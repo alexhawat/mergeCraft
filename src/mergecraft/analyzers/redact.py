@@ -8,80 +8,18 @@ import math
 import re
 from re import Pattern
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from mergecraft.redaction_structured import redact_structured_value
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
-# The key may carry a prefix (``DB_PASSWORD``, ``GITHUB_TOKEN``,
-# ``aws_secret_access_key``): the credential word only has to start a segment,
-# so the lookbehind admits ``_`` and ``-`` where ``\b`` would not.
 _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
-    r"(?<![A-Za-z0-9])"
-    r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret|token|password"
-    r"""|passwd|credential)\s*[:=]\s*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
+    r"\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*"
     r"""(?:"(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|"""
     r"(?P<unquoted>[^\s'\"]{8,}))",
     re.I,
-)
-# A password is redacted whatever its length: ``password: hunter2`` falls under
-# the 8-character floor the other credential words keep.
-_PASSWORD_ASSIGNMENT_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
-    r"""(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|"""
-    r"(?P<unquoted>[^\s'\"]+))",
-    re.I,
-)
-_ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
-    {_ASSIGNMENT_SECRET_PATTERN, _PASSWORD_ASSIGNMENT_PATTERN}
-)
-
-# A shell word is a run of unquoted pieces (backslash plus the next character is
-# part of the word, including escaped spaces and quotes) and quoted segments,
-# which shell joins into one value. Possessive quantifiers keep long inputs
-# linear, and a pure quoted value keeps its quotes in the redacted output.
-_SHELL_WORD_LOOSE_ATOM = r"""(?:['"]|[^\s'"\\]|\\[\s\S]|\\(?=\s|$))"""
-_SHELL_QUOTED_SEGMENT = r"""(?:'(?:\\[\s\S]|[^'\\])*+'|"(?:\\[\s\S]|[^"\\])*+")"""
-_SHELL_WORD = rf"""(?:{_SHELL_QUOTED_SEGMENT}|{_SHELL_WORD_LOOSE_ATOM})++"""
-_SHELL_WORD_BOUNDARY = r"(?=$|\s|[;&|<>()])"
-
-# ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
-# keeps the option and user name; only the password half is replaced. A quoted
-# value keeps its quotes, joined shell-word pieces are redacted as one value,
-# and escaped characters stay part of the shell word. The option must start a
-# shell token, so a URL path like ``/foo-user:latest`` is untouched.
-_CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w./-])"
-    r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
-    rf"(?P<value>{_SHELL_WORD})"
-)
-# ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
-# the value is the password itself.
-_CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
-    r"(?:"
-    rf"""(?P<quote>['"])(?P<quoted_password>(?:\\[\s\S]|(?!(?P=quote))[^\\])++)(?P=quote){_SHELL_WORD_BOUNDARY}"""
-    rf"""|(?P<password>{_SHELL_WORD})"""
-    r")"
-)
-# ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
-# A password may contain a quote when the URL is not wrapped in quotes, but a
-# quoted URL stops at its closing quote, so compact JSON fields cannot merge.
-_URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9+.-])(?<!["'])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>[^\s:@/?#]*):"""
-    r"""(?P<password>(?:\\[\s\S]|[^\s@/?#"'\\]|["'](?![,:\]\}]))++)@"""
-)
-_URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: Pattern[str] = re.compile(
-    r"""(?<=")(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#"])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#"])++)@"""
-)
-_URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
-    r"""(?<=')(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#'])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#'])++)@"""
 )
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
@@ -95,16 +33,7 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{20,}"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\b(?:xox[baprs]-)[A-Za-z0-9-]{10,}\b"),
-    re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
-    # Slack incoming webhooks: the whole path after ``/services/`` is the credential.
-    re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
-    _CLI_USERINFO_PASSWORD_PATTERN,
-    _CLI_PASSWORD_FLAG_PATTERN,
-    _URL_USERINFO_PASSWORD_PATTERN,
-    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
-    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
-    _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
 )
 
@@ -165,61 +94,7 @@ _UPPER_RUN_RE = re.compile(r"[A-Z]{2,}")
 _BENIGN_FILENAME_RE = re.compile(
     r"^[\w.-]+\.(?:txt|json|yaml|yml|sh|py|js|ts|md|toml|lock|html|proto)$"
 )
-# Any other lowercase extension (``.go``, ``.java``, ``.swift``, ``.hpp``) is a
-# filename only when every stem part is a word: a random stem stays redactable.
-_ANY_EXTENSION_FILENAME_RE = re.compile(r"^(?P<stem>[\w.-]+)\.[a-z][a-z0-9]{0,7}$")
-_NAME_PART_SPLIT_RE = re.compile(r"[._-]+")
-_WORD_PART_RE = re.compile(r"[a-z]+[0-9]*|[0-9]+|[A-Z]{1,6}[0-9]{1,6}")
-# PascalCase type and file names (``UserProfileService``, ``HTTPServer``) held
-# to the same wordiness rules as camelCase keys.
-_PASCAL_CASE_IDENTIFIER_RE = re.compile(
-    rf"^(?:[A-Z][a-z]+|[A-Z]{{2,4}}(?=[A-Z][a-z]))[0-9]*(?:{_CAMEL_CASE_HUMP}[0-9]*)*$"
-)
-# Migration-style names: a timestamp run, then snake_case words.
-_TIMESTAMPED_SNAKE_RE = re.compile(r"^[0-9]{6,14}_[a-z][a-z0-9_]*$")
-_BENIGN_ISO_TIMESTAMP_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?$"
-)
-# GitHub advisory ids use a fixed 4x3 alphabet without vowels or ambiguous digits.
-_GHSA_ID_RE = re.compile(r"^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$")
-# Structural analyzer tokens (``python.lang.security.audit.eval-detected``,
-# ``B101:assert_used``, ``tests/test_x.py::test_foo``, ``pkg:pypi/requests@2.31.0``):
-# separator-joined parts that are each a word, a number or a short rule code.
-_STRUCTURAL_SPLIT_RE = re.compile(r"[.:/@#]+")
-_MAX_STRUCTURAL_TOKEN_CHARS = 512
-# ``user:pass@host`` (no ``/`` between the ``:`` and the ``@``) is userinfo,
-# never a structural id; ``pkg:pypi/requests@2.31.0`` has one.
-_VERSION_AT_RE = re.compile(r"@(?:v?[0-9]|sha256:)")
-_USERINFO_SHAPE_RE = re.compile(r"(?:^|//)[^/@\s]*:[^/@\s]*@")
-_SCP_REMOTE_RE = re.compile(
-    r"^[A-Za-z0-9._-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
-    r":[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
-)
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$")
-_URI_WITHOUT_PASSWORD_RE = re.compile(
-    r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9.-]+"
-    r"(?::\d{1,5})?(?:/[\w./~%+-]*)?$"
-)
-_URL_SCHEME_ASSIGNMENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=[A-Za-z][A-Za-z0-9+.-]*$")
-_CLI_OPTION_TOKEN_RE = re.compile(r"^--[a-z][a-z0-9-]*=$")
-# macOS per-user temp roots (``/private/var/folders/2p/<hash>/T``): the hash
-# segment is random by construction, and ``$TMPDIR`` checkouts live under it.
-_MACOS_TEMP_ROOT_RE = re.compile(
-    r"(?:/private)?/var/folders/[A-Za-z0-9_+-]{2}/[A-Za-z0-9_+-]{1,64}/[A-Z](?=/|$|[^\w/.-])"
-)
-# Generic http(s) links, host and path only: the query and fragment never join
-# the match and stay subject to the normal passes. Userinfo (``user:pw@``) and
-# Slack webhooks never match: the host class has no ``@`` and the pattern pass
-# blanks webhooks first.
-_HTTP_LINK_RE = re.compile(
-    r"(?<![\w.+/-])https?://"
-    r"(?P<host>[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+)(?::[0-9]{1,5})?(?![\w-])"
-    r"(?P<path>(?:/[\w.~%+-]{0,200}(?![\w.~%+-])){0,32})"
-)
-# A filename suffix after a path token (the entropy alphabet excludes dots).
-# Compiled once and matched *at* a position: slicing the remaining text per
-# token made redaction quadratic in the input size.
-_PATH_SUFFIX_RE = re.compile(r"\.[a-z][a-z0-9]{0,7}(?![\w.])")
+_BENIGN_ISO_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z?$")
 _BENIGN_HTTP_URL_RE = re.compile(r"^https?://[\w.-]+(?::\d+)?(?:/[\w./#:?=&%+-]*)?$")
 _LOWERCASE_SLUG_RE = re.compile(r"^[a-z]{12,24}$")
 _SLUG_ENTROPY_SLACK = 0.12
@@ -247,34 +122,6 @@ _CREDENTIAL_KEY_WORD_RE = re.compile(
 # no token shaping the pattern space is exempted, so secret redaction is
 # unchanged for every value that is not literally one of these strings.
 _KNOWN_SAFE_LITERALS: frozenset[str] = frozenset({"--remote-debugging-port"})
-
-# Docker/OCI image references (``ghcr.io/owner/app:v1.2.3``, ``repo@sha256:…``).
-# A reference is public build metadata; only the shapes below are exempt, and
-# every host label, path segment and tag must pass the same ordinary-word rules
-# the path exemption uses, so a credential pasted into a reference stays redacted.
-_IMAGE_REF_RE = re.compile(
-    r"^(?P<host>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
-    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)"
-    r"(?P<path>(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)+)"
-    r"(?::(?P<tag>[A-Za-z0-9][A-Za-z0-9._-]{0,31}))?"
-    r"(?:@(?P<digest>sha256:[a-f0-9]{64}))?$"
-)
-# Version strings (SemVer 2.0 with an optional ``v``/PEP 440 short suffix, and
-# their image-tag variants such as ``3.12-slim``). The release core needs at
-# least two numeric parts, and every dot/hyphen/plus-separated identifier is
-# bounded, so a long build blob never rides in on a version.
-_VERSION_TOKEN_RE = re.compile(
-    r"^v?(?P<release>[0-9]+(?:\.[0-9]+)+)"
-    r"(?P<pep440>[a-z][0-9]*)?"
-    r"(?P<prerelease>-(?:[0-9A-Za-z-]+)(?:\.[0-9A-Za-z-]+)*)?"
-    r"(?P<build>\+(?:[0-9A-Za-z-]+)(?:\.[0-9A-Za-z-]+)*)?$"
-)
-_MAX_VERSION_TOKEN_CHARS = 48
-_MAX_VERSION_IDENTIFIER_CHARS = 16
-_MAX_VERSIONED_STEM_CHARS = 48
-# A path segment with more than this many digit runs is a random-looking run
-# (``e405ee00d36e8e0``), not a name with a version suffix (``x86_64``).
-_MAX_PATH_SEGMENT_DIGIT_RUNS = 2
 
 # GitHub permalinks (#1281). With an embedded 40/64-hex SHA or run id, a link
 # scores ~4.5-4.6 bits/char once the entropy pass sees ``com/<owner>/<repo>/…``
@@ -338,74 +185,14 @@ def _is_benign_camel_case(token: str) -> bool:
     return vowels >= _CAMEL_CASE_MIN_VOWEL_SHARE * len(letters)
 
 
-def _is_benign_pascal_case(token: str) -> bool:
-    """Wordy PascalCase type names; random mixed-case blobs do not qualify."""
-    if _PASCAL_CASE_IDENTIFIER_RE.match(token) is None:
-        return False
-    if len(token) < _MIN_ENTROPY_LENGTH:
-        return True
-    if len(_DIGIT_RUN_RE.findall(token)) > 1 or len(_UPPER_RUN_RE.findall(token)) > 1:
-        return False
-    humps = _CAMEL_CASE_HUMP_RE.findall(token)
-    if len(token) < _CAMEL_CASE_MIN_CHARS_PER_WORD * len(humps):
-        return False
-    if any(len(hump) == 2 and hump[1].islower() and not _has_vowel(hump) for hump in humps):
-        return False
-    letters = [char for char in token.lower() if char.isalpha()]
-    vowels = sum(1 for char in letters if char in _VOWELS)
-    return vowels >= _CAMEL_CASE_MIN_VOWEL_SHARE * len(letters)
-
-
 def _is_benign_identifier(token: str) -> bool:
-    """Catalog identifiers: snake/kebab/SCREAMING case and wordy camel/PascalCase names."""
-    return (
-        _BENIGN_IDENTIFIER_RE.match(token) is not None
-        or _TIMESTAMPED_SNAKE_RE.match(token) is not None
-        or _is_benign_camel_case(token)
-        or _is_benign_pascal_case(token)
-    )
-
-
-def _is_word_part(part: str) -> bool:
-    """One separator-free part of a name: a word, a number, a rule code or an identifier."""
-    return _WORD_PART_RE.fullmatch(part) is not None or _is_benign_identifier(part)
+    """Catalog identifiers: snake/kebab/SCREAMING case and wordy camelCase keys."""
+    return _BENIGN_IDENTIFIER_RE.match(token) is not None or _is_benign_camel_case(token)
 
 
 def _is_benign_filename(token: str) -> bool:
     """Common repo-relative filenames that are not credential material."""
-    if _BENIGN_FILENAME_RE.fullmatch(token) is not None:
-        return True
-    match = _ANY_EXTENSION_FILENAME_RE.fullmatch(token)
-    if match is None:
-        return False
-    parts = [part for part in _NAME_PART_SPLIT_RE.split(match.group("stem")) if part]
-    return bool(parts) and all(_is_word_part(part) for part in parts)
-
-
-def _is_benign_structural_token(token: str) -> bool:
-    """Rule ids, advisory ids, node ids and ``path:line`` values from analyzer reports."""
-    if _GHSA_ID_RE.fullmatch(token) is not None:
-        return True
-    if len(token) > _MAX_STRUCTURAL_TOKEN_CHARS or _STRUCTURAL_SPLIT_RE.search(token) is None:
-        return False
-    if _USERINFO_SHAPE_RE.search(token) is not None:
-        return False
-    # ``@`` only joins a version or digest (``requests@2.31.0``, ``image@sha256:…``);
-    # an address-shaped ``name@host`` keeps the dense-token rule.
-    if "@" in token and _VERSION_AT_RE.search(token) is None:
-        return False
-    parts = [part for part in _STRUCTURAL_SPLIT_RE.split(token) if part]
-    if len(parts) < 2:
-        return False
-    for part in parts:
-        if _GHSA_ID_RE.fullmatch(part) is not None:
-            continue
-        words = [word for word in re.split(r"[_-]+", part) if word]
-        if not words or not (
-            _is_benign_identifier(part) or all(_is_word_part(word) for word in words)
-        ):
-            return False
-    return True
+    return _BENIGN_FILENAME_RE.fullmatch(token) is not None
 
 
 def _is_benign_iso_timestamp(token: str) -> bool:
@@ -481,133 +268,14 @@ def _should_force_redact_dense_token(token: str) -> bool:
 
 
 def _looks_like_repo_path_token(token: str) -> bool:
-    """Repo-relative, absolute and ``name=/path`` paths are not secrets.
-
-    A token is kept when it carries a filename suffix on its last segment, or
-    when **every** segment is a bounded ordinary word (``src/mergecraft/cli``,
-    ``/root/.cache/mergecraft/analyzers``, ``python=/usr/bin/python3.12``). A
-    single dense segment makes the whole token ineligible, so a credential
-    pasted into a path stays redacted.
-    """
-    candidate = token
-    if "=" in token:
-        key, _, value = token.partition("=")
-        if _SIMPLE_METADATA_TOKEN_RE.fullmatch(key) is None:
-            return False
-        if _CREDENTIAL_KEY_WORD_RE.search(key) is not None:
-            return False
-        candidate = value
-    if "/" not in candidate or _REPO_PATH_TOKEN_RE.match(candidate) is None:
+    """Repo-relative path prefixes are not secrets — preserve for CI blame paths."""
+    if "/" not in token or _REPO_PATH_TOKEN_RE.match(token) is None:
         return False
-    segments = [segment for segment in candidate.split("/") if segment]
+    segments = [segment for segment in token.split("/") if segment]
     if not segments or not all(re.search(r"[A-Za-z]", segment) for segment in segments):
         return False
     last = segments[-1]
-    if "." in last or _is_benign_filename(candidate):
-        return True
-    return _is_benign_path_prefix(segments)
-
-
-def _is_benign_path_prefix(segments: list[str]) -> bool:
-    """Every segment is an ordinary word; a dotted version may end the path."""
-    for index, segment in enumerate(segments):
-        if _is_ordinary_path_segment(segment):
-            continue
-        if index == len(segments) - 1 and _is_benign_versioned_stem(segment):
-            continue
-        return False
-    return True
-
-
-def _is_ordinary_path_segment(segment: str) -> bool:
-    """A segment that is a bounded ordinary word, not a random-looking run."""
-    candidate = segment.removeprefix(".")
-    if not _is_benign_path_stem_segment(candidate):
-        return False
-    # A random hex/base32 run alternates letters and digits many times, and its
-    # digit runs are long. A name with a version or architecture suffix
-    # (``python3``, ``sha256``, ``x86_64``) has at most two short ones.
-    digit_runs = _DIGIT_RUN_RE.findall(candidate)
-    if len(digit_runs) > _MAX_PATH_SEGMENT_DIGIT_RUNS:
-        return False
-    return len(digit_runs) < 2 or all(len(run) <= 2 for run in digit_runs)
-
-
-def _is_benign_versioned_stem(segment: str) -> bool:
-    """A benign stem plus a dotted numeric/identifier tail (``python3.12``)."""
-    candidate = segment.removeprefix(".")
-    if len(candidate) > _MAX_VERSIONED_STEM_CHARS or "." not in candidate:
-        return False
-    head, *tail = candidate.split(".")
-    if not head or not tail or not _is_benign_path_stem_segment(head):
-        return False
-    return all(part.isdigit() or _is_benign_identifier(part) for part in tail)
-
-
-def _looks_like_version_token(token: str) -> bool:
-    """A bounded version string is public build metadata, not a secret."""
-    if len(token) > _MAX_VERSION_TOKEN_CHARS or _VERSION_TOKEN_RE.match(token) is None:
-        return False
-    identifiers = [part for part in re.split(r"[.+-]", token.removeprefix("v")) if part]
-    return all(len(part) <= _MAX_VERSION_IDENTIFIER_CHARS for part in identifiers)
-
-
-def _looks_like_image_ref_token(token: str) -> bool:
-    """A container image reference is public build metadata, not a secret."""
-    match = _IMAGE_REF_RE.match(token)
-    if match is None:
-        return False
-    host_labels = match.group("host").split(".")
-    segments = [segment for segment in match.group("path").split("/") if segment]
-    tag = match.group("tag")
-    return (
-        all(_is_benign_path_stem_segment(label) for label in host_labels)
-        and bool(segments)
-        and _is_benign_path_prefix(segments)
-        and (tag is None or _is_benign_image_tag(tag))
-    )
-
-
-def _is_benign_image_tag(tag: str) -> bool:
-    """A tag is a version or one bounded ordinary word (``latest``, ``3.12-slim``)."""
-    return _looks_like_version_token(tag) or _is_ordinary_path_segment(tag)
-
-
-def _is_benign_email(token: str) -> bool:
-    """An ordinary email address is public metadata, not credential material."""
-    if _EMAIL_RE.fullmatch(token) is None:
-        return False
-    local = token.split("@", 1)[0]
-    if len(local) > 32:
-        return False
-    return all(_is_word_part(part) for part in re.split(r"[._%+-]+", local) if part)
-
-
-def _is_benign_scp_remote(token: str) -> bool:
-    """``git@host:org/repo.git`` is a git remote, not a credential."""
-    return _SCP_REMOTE_RE.fullmatch(token) is not None
-
-
-def _is_benign_uri_without_password(token: str) -> bool:
-    """A URI whose userinfo has no password (``ssh://git@host:22/x``)."""
-    return _URI_WITHOUT_PASSWORD_RE.fullmatch(token) is not None
-
-
-def _is_exempt_public_token(token: str) -> bool:
-    """Public build metadata kept verbatim: paths, remotes, emails, URIs, images and versions."""
-    if _looks_like_repo_path_token(token):
-        return True
-    if (
-        _is_benign_scp_remote(token)
-        or _is_benign_email(token)
-        or _is_benign_uri_without_password(token)
-    ):
-        return True
-    # An image reference and a version string both contain a dot, and the
-    # entropy token alphabet has none: only the whole-token check can see them.
-    if "." not in token:
-        return False
-    return _looks_like_image_ref_token(token) or _looks_like_version_token(token)
+    return "." in last or _is_benign_filename(token)
 
 
 def _is_benign_path_stem_segment(segment: str) -> bool:
@@ -638,76 +306,26 @@ def _is_exempt_github_permalink(match: re.Match[str]) -> bool:
     return all(_is_ordinary_permalink_segment(segment) for segment in segments)
 
 
-def _is_ordinary_link_segment(segment: str) -> bool:
-    """A link host label or path segment made of words that survives redaction alone."""
-    if _GHSA_ID_RE.fullmatch(segment) is not None:
-        return True
-    parts = [part for part in re.split(r"[._~%+-]+", segment) if part]
-    return all(_is_word_part(part) for part in parts) and _is_ordinary_permalink_segment(segment)
-
-
-def _is_exempt_http_link(match: re.Match[str]) -> bool:
-    """A documentation or advisory link (``https://avd.aquasec.com/nvd/cve-2024-35195``)."""
-    labels = match.group("host").split(".")
-    segments = [segment for segment in match.group("path").split("/") if segment]
-    return all(_is_ordinary_link_segment(part) for part in [*labels, *segments])
-
-
-def _exempt_spans(text: str) -> list[tuple[int, int]]:
-    """Spans the entropy pass must not see: ordinary links and macOS temp roots.
-
-    Each span is structural by construction (an exempt GitHub permalink, a link
-    whose host and path are ordinary words, or a ``/var/folders/<hash>/T`` temp
-    root) and is kept verbatim; everything around it is redacted as usual.
-    """
-    spans: list[tuple[int, int]] = [
-        match.span()
-        for match in _GITHUB_PERMALINK_RE.finditer(text)
-        if _is_exempt_github_permalink(match)
-    ]
-    if "/var/folders/" in text:
-        spans.extend(match.span() for match in _MACOS_TEMP_ROOT_RE.finditer(text))
-    if "://" in text:
-        spans.extend(
-            match.span()
-            for match in _HTTP_LINK_RE.finditer(text)
-            if match.group("path") and _is_exempt_http_link(match)
-        )
-    if len(spans) < 2:
-        return spans
-    merged: list[tuple[int, int]] = []
-    for start, end in sorted(spans):
-        if merged and start < merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-def _strip_exempt_spans(text: str) -> str:
-    spans = _exempt_spans(text)
-    if not spans:
+def _strip_exempt_github_permalinks(text: str) -> str:
+    if "https://github.com/" not in text:
         return text
-    parts: list[str] = []
-    cursor = 0
-    for start, end in spans:
-        parts.append(text[cursor:start])
-        cursor = end
-    parts.append(text[cursor:])
-    return "".join(parts)
+    return _GITHUB_PERMALINK_RE.sub(
+        lambda match: "" if _is_exempt_github_permalink(match) else match.group(0), text
+    )
 
 
-def _entropy_redact_outside_exempt_spans(text: str) -> str:
-    """Run the entropy pass on everything except exempt links and temp roots (#1281)."""
-    spans = _exempt_spans(text)
-    if not spans:
+def _entropy_redact_outside_permalinks(text: str) -> str:
+    """Run the entropy pass on everything except exempt GitHub permalinks (#1281)."""
+    if "https://github.com/" not in text:
         return _entropy_redact(text)
     parts: list[str] = []
     cursor = 0
-    for start, end in spans:
-        parts.append(_entropy_redact(text[cursor:start]))
-        parts.append(text[start:end])
-        cursor = end
+    for match in _GITHUB_PERMALINK_RE.finditer(text):
+        if not _is_exempt_github_permalink(match):
+            continue
+        parts.append(_entropy_redact(text[cursor : match.start()]))
+        parts.append(match.group(0))
+        cursor = match.end()
     parts.append(_entropy_redact(text[cursor:]))
     return "".join(parts)
 
@@ -717,30 +335,24 @@ def _entropy_redact(text: str) -> str:
         token = match.group(0)
         if token in _KNOWN_SAFE_LITERALS:
             return token
-        if _CLI_OPTION_TOKEN_RE.match(token):
-            return token
-        if text.startswith("://", match.end()) and _URL_SCHEME_ASSIGNMENT_RE.match(token):
-            return token
-        if "/" in token:
-            # The entropy alphabet excludes dots, so inspect a bounded filename
-            # suffix before classifying a normal path prefix as a dense token.
-            # An absolute directory path needs no suffix. A leading "/" yields
-            # one empty segment (#1255); every real segment must still be an
-            # ordinary, bounded word.
-            absolute = token.startswith("/") and token.count("/") >= 2
-            if absolute or _PATH_SUFFIX_RE.match(text, match.end()) is not None:
-                segments = token.removeprefix("/").split("/")
-                if _is_benign_path_prefix(segments):
-                    return token
-        if _is_exempt_public_token(token):
+        # The entropy alphabet excludes dots, so inspect a bounded filename
+        # suffix before classifying a normal path prefix as a dense token.
+        suffix = re.match(
+            r"\.(?:py|js|ts|md|json|yaml|yml|toml|sh|txt)(?![\w.])", text[match.end() :]
+        )
+        if suffix and "/" in token:
+            # An absolute path's leading "/" yields one empty segment (#1255);
+            # every real segment must still be an ordinary, bounded word.
+            segments = token.removeprefix("/").split("/")
+            if all(_is_benign_path_stem_segment(part) for part in segments):
+                return token
+        if _looks_like_repo_path_token(token):
             return token
         if len(token) < _MIN_ENTROPY_LENGTH:
             return token
         if _BENIGN_HEX_40_RE.match(token) or _BENIGN_HEX_64_RE.match(token):
             return token
         if _is_benign_identifier(token):
-            return token
-        if _GHSA_ID_RE.fullmatch(token) is not None:
             return token
         if _is_benign_filename(token):
             return token
@@ -774,135 +386,12 @@ def _redact_bearer(match: re.Match[str]) -> str:
     return match.group("scheme") + REDACTION_SENTINEL
 
 
-_ShellChar = tuple[str, int, int]
-_ShellComponent = tuple[str, int, int, tuple[_ShellChar, ...]]
-
-
-def _shell_word_components(raw: str) -> list[_ShellComponent]:
-    """Split a shell word into quoted and unquoted components with raw spans."""
-    components: list[_ShellComponent] = []
-    i = 0
-    length = len(raw)
-    while i < length:
-        char = raw[i]
-        if char in "'\"":
-            start = i
-            i += 1
-            chars: list[_ShellChar] = []
-            closed = False
-            while i < length:
-                current = raw[i]
-                if current == "\\":
-                    if i + 1 < length:
-                        chars.append((raw[i + 1], i, i + 2))
-                        i += 2
-                        continue
-                    chars.append(("\\", i, i + 1))
-                    i += 1
-                    continue
-                if current == char:
-                    i += 1
-                    closed = True
-                    break
-                chars.append((current, i, i + 1))
-                i += 1
-            if closed:
-                components.append((char, start, i, tuple(chars)))
-                continue
-            components.append(("u", start, start + 1, ((char, start, start + 1),)))
-            i = start + 1
-            continue
-        start = i
-        chars = []
-        while i < length and raw[i] not in "'\"":
-            current = raw[i]
-            if current == "\\":
-                if i + 1 < length:
-                    chars.append((raw[i + 1], i, i + 2))
-                    i += 2
-                else:
-                    chars.append(("\\", i, i + 1))
-                    i += 1
-            else:
-                chars.append((current, i, i + 1))
-                i += 1
-        components.append(("u", start, i, tuple(chars)))
-    return components
-
-
-def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
-    prefix = match.group("prefix")
-    value = match.group("value")
-    components = _shell_word_components(value)
-    colon: tuple[int, int, int] | None = None
-    for component_index, (_kind, _start, _end, chars) in enumerate(components):
-        for char_index, (char, raw_start, _raw_end) in enumerate(chars):
-            if char == ":":
-                colon = (component_index, char_index, raw_start)
-                break
-        if colon is not None:
-            break
-    if colon is None:
-        return f"{prefix}{value}"
-    component_index, char_index, colon_start = colon
-    kind, component_start, component_end, chars = components[component_index]
-    password_has_characters = bool(chars[char_index + 1 :]) or any(
-        later_chars for _kind, _start, _end, later_chars in components[component_index + 1 :]
-    )
-    if not password_has_characters:
-        return match.group(0)
-    if kind != "u":
-        if char_index > 0:
-            return f"{prefix}{value[:colon_start]}:{REDACTION_SENTINEL}{kind}"
-        return f"{prefix}{value[:component_start]}:{REDACTION_SENTINEL}"
-    user_raw = value[:colon_start]
-    if chars[char_index + 1 :]:
-        return f"{prefix}{user_raw}:{REDACTION_SENTINEL}"
-    after = components[component_index + 1 :]
-    if (
-        len(after) == 1
-        and after[0][0] != "u"
-        and after[0][1] == component_end
-        and after[0][2] == len(value)
-    ):
-        quote = after[0][0]
-        return f"{prefix}{user_raw}:{quote}{REDACTION_SENTINEL}{quote}"
-    return f"{prefix}{user_raw}:{REDACTION_SENTINEL}"
-
-
-def _redact_cli_flag_password(match: re.Match[str]) -> str:
-    quote = match.group("quote")
-    if quote:
-        return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
-    raw_password = match.group("password")
-    if raw_password and all(
-        not chars for _kind, _start, _end, chars in _shell_word_components(raw_password)
-    ):
-        return match.group(0)
-    return f"{match.group('prefix')}{REDACTION_SENTINEL}"
-
-
-def _redact_url_userinfo_password(match: re.Match[str]) -> str:
-    return f"{match.group('scheme')}{match.group('user')}:{REDACTION_SENTINEL}@"
-
-
-_PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
-    _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
-    _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
-    _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
-    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
-    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
-}
-
-
 def _pattern_redact(text: str) -> str:
     redacted = text
     for pattern in _SECRET_PATTERNS:
-        custom = _PATTERN_REDACTORS.get(pattern)
-        if custom is not None:
-            redacted = pattern.sub(custom, redacted)
-            continue
-        replacement = _redact_assignment if pattern in _ASSIGNMENT_PATTERNS else REDACTION_SENTINEL
+        replacement = (
+            _redact_assignment if pattern is _ASSIGNMENT_SECRET_PATTERN else REDACTION_SENTINEL
+        )
         redacted = pattern.sub(replacement, redacted)
     return _BEARER_TOKEN_PATTERN.sub(_redact_bearer, redacted)
 
@@ -915,16 +404,16 @@ def _maybe_redact_entire_string(text: str, redacted: str) -> str:
         return redacted
     if len(text) < _MIN_ENTROPY_LENGTH or any(char.isspace() for char in text):
         return redacted
-    residual = _strip_exempt_spans(text)
+    residual = _strip_exempt_github_permalinks(text)
     if residual != text:
         # ``(https://github.com/o/r/pull/1).``: only what surrounds the exempt
-        # span decides; the span itself already passed its own checks.
+        # permalink decides; the link itself already passed its segment checks.
         if residual and _maybe_redact_entire_string(residual, residual) == REDACTION_SENTINEL:
             return REDACTION_SENTINEL
         return redacted
     if _BENIGN_HEX_40_RE.match(text) or _BENIGN_HEX_64_RE.match(text):
         return redacted
-    if _is_exempt_public_token(text):
+    if _looks_like_repo_path_token(text):
         return redacted
     if _is_benign_identifier(text):
         return redacted
@@ -937,8 +426,6 @@ def _maybe_redact_entire_string(text: str, redacted: str) -> str:
     if _is_benign_lowercase_slug(text):
         return redacted
     if _is_benign_metadata_assignment(text):
-        return redacted
-    if _is_benign_structural_token(text.removeprefix("file://")):
         return redacted
     if _should_force_redact_dense_token(text):
         return REDACTION_SENTINEL
@@ -963,39 +450,8 @@ def redact_secrets(text: str) -> str:
     """Redact secret-like values from arbitrary text by pattern and entropy."""
     if not text:
         return text
-    redacted = _entropy_redact_outside_exempt_spans(_pattern_redact(text))
+    redacted = _entropy_redact_outside_permalinks(_pattern_redact(text))
     return _maybe_redact_entire_string(text, redacted)
-
-
-_UNTRUSTED_URL_RE = re.compile(r"https?://[^\s'\"]+")
-
-
-def _safe_url_origin(match: re.Match[str]) -> str:
-    """Keep only a safe origin class: URL userinfo can carry a password."""
-    try:
-        parsed = urlparse(match.group(0).rstrip(".,);]"))
-    except ValueError:
-        return "<redacted-url>"
-    if parsed.hostname == "github.com" and "/releases/" in parsed.path:
-        return "<github-release-url>"
-    return "<redacted-url>"
-
-
-def redacted_diagnostic_text(text: str, *, limit: int, first_line_only: bool = False) -> str:
-    """Redact secrets and URL origins in untrusted diagnostic text, then bound it.
-
-    Exception text can echo a file the tool read. ``redact_secrets`` covers the
-    named credential shapes, but a password in a URL's userinfo is not one of
-    them, so every URL is reduced to an origin class first. ``first_line_only``
-    keeps a multi-line exception to its first line; ``limit`` caps the result so
-    a runaway message cannot grow a row, a log line or a trace.
-    """
-    raw = text.strip() or "unspecified error"
-    without_urls = _UNTRUSTED_URL_RE.sub(_safe_url_origin, raw)
-    if first_line_only:
-        without_urls = without_urls.split("\n", 1)[0]
-    redacted = " ".join(redact_secrets(without_urls).split()) or "unspecified error"
-    return redacted[:limit]
 
 
 def _redact_json_value(value: Any) -> Any:
@@ -1006,15 +462,6 @@ def _json_dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-# Errors a JSON decode of untrusted output can raise: deep nesting overflows
-# the decoder's recursion guard rather than failing as a ``JSONDecodeError``.
-_JSON_DECODE_ERRORS = (json.JSONDecodeError, RecursionError, ValueError)
-# Failed ``raw_decode`` attempts tolerated before the rest of the text is
-# redacted as plain text. Each failed attempt can scan to the end of the input,
-# so an unbounded loop over every brace was quadratic (``"[" * 32000``).
-_MAX_FAILED_JSON_DECODES = 64
-
-
 def _looks_like_jsonl(raw: str) -> bool:
     lines = [line for line in raw.splitlines() if line.strip()]
     if not lines:
@@ -1022,7 +469,7 @@ def _looks_like_jsonl(raw: str) -> bool:
     for line in lines:
         try:
             json.loads(line)
-        except _JSON_DECODE_ERRORS:
+        except json.JSONDecodeError:
             return False
     return True
 
@@ -1036,7 +483,7 @@ def _redact_jsonl(raw: str) -> str:
             continue
         try:
             payload = json.loads(line)
-        except _JSON_DECODE_ERRORS:
+        except json.JSONDecodeError:
             out_lines.append(redact_secrets(line))
         else:
             out_lines.append(_json_dumps(_redact_json_value(payload)))
@@ -1050,7 +497,7 @@ def _redact_json_text(raw: str) -> str | None:
         return raw
     try:
         payload = json.loads(stripped)
-    except _JSON_DECODE_ERRORS:
+    except json.JSONDecodeError:
         pass
     else:
         if isinstance(payload, (dict, list)):
@@ -1070,7 +517,6 @@ def _redact_json_text(raw: str) -> str | None:
     # splits one run cannot split a secret out of the pattern's reach.
     literal: list[str] = []
     found_json = False
-    failed_decodes = 0
 
     def _flush_literal() -> None:
         if literal:
@@ -1086,13 +532,9 @@ def _redact_json_text(raw: str) -> str | None:
             literal.append(raw[index:next_json])
             index = next_json
             continue
-        if failed_decodes >= _MAX_FAILED_JSON_DECODES:
-            literal.append(raw[index:])
-            break
         try:
             payload, end = decoder.raw_decode(raw, index)
-        except _JSON_DECODE_ERRORS:
-            failed_decodes += 1
+        except json.JSONDecodeError:
             literal.append(raw[index])
             index += 1
             continue
@@ -1107,22 +549,16 @@ def _redact_json_text(raw: str) -> str | None:
 
 
 def redact_analyzer_output(raw: str, *, tool_id: str) -> str:
-    """Redact analyzer stdout/stderr before any downstream consumer. Never raises.
-
-    Output that nests too deeply to walk structurally is redacted as plain text.
-    """
+    """Redact analyzer stdout/stderr before any downstream consumer."""
     _ = tool_id
     if not raw:
         return raw
     stripped = raw.lstrip()
     if not stripped.startswith(("{", "[")):
         return redact_secrets(raw)
-    try:
-        if _looks_like_jsonl(raw):
-            return _redact_jsonl(raw)
-        redacted = _redact_json_text(raw)
-    except RecursionError:
-        return redact_secrets(raw)
+    if _looks_like_jsonl(raw):
+        return _redact_jsonl(raw)
+    redacted = _redact_json_text(raw)
     if redacted is not None:
         return redacted
     return redact_secrets(raw)
@@ -1230,5 +666,4 @@ __all__ = [
     "redact_known_secret_patterns",
     "redact_log_message",
     "redact_secrets",
-    "redacted_diagnostic_text",
 ]

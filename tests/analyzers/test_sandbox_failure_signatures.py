@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from mergecraft.analyzers.redact import redact_analyzer_output
+from tests.analyzers.support import import_module
 
 NETWORK_REASON = "sandboxed: network is disabled"
 WRITE_REASON = "sandboxed: path not writable"
@@ -108,8 +109,7 @@ WRITE_POSITIVE_SAMPLES: tuple[str, ...] = (
 
 
 def _classifier() -> Callable[[str], str | None]:
-    import mergecraft.analyzers.sandbox_failures as module
-
+    module = import_module("mergecraft.analyzers.sandbox_failures")
     for name in ("classify_sandbox_failure", "sandbox_failure_reason", "classify_stderr"):
         candidate: Any = getattr(module, name, None)
         if callable(candidate):
@@ -121,8 +121,7 @@ def _classifier() -> Callable[[str], str | None]:
 
 
 def _detail_classifier() -> Callable[[str], Any]:
-    import mergecraft.analyzers.sandbox_failures as module
-
+    module = import_module("mergecraft.analyzers.sandbox_failures")
     candidate: Any = getattr(module, "classify_sandbox_failure_detail", None)
     if callable(candidate):
         return candidate
@@ -132,8 +131,7 @@ def _detail_classifier() -> Callable[[str], Any]:
 
 
 def _unambiguous_classifier() -> Callable[[str], Any]:
-    import mergecraft.analyzers.sandbox_failures as module
-
+    module = import_module("mergecraft.analyzers.sandbox_failures")
     candidate: Any = getattr(module, "classify_unambiguous_sandbox_failure_detail", None)
     if callable(candidate):
         return candidate
@@ -212,10 +210,7 @@ def test_redacted_write_denied_line_classifies_as_path_not_writable() -> None:
     raw = "mkdir: cannot create directory '/workspace/build': Permission denied"
     redacted = redact_analyzer_output(raw, tool_id="gate")
 
-    # An ordinary absolute directory path now survives redaction; a path segment
-    # the redactor does blank still leaves the operation recognizable.
-    assert redacted == raw, redacted
-    assert _classifier()(redacted) == WRITE_REASON
+    assert redacted == REDACTED_DENIED_WRITE, redacted
     assert _classifier()(REDACTED_DENIED_WRITE) == WRITE_REASON
 
 

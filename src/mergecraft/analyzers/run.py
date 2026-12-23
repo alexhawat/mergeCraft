@@ -2,47 +2,31 @@
 
 from __future__ import annotations
 
-import codecs
 import contextlib
 import os
 import re
+import resource
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers._resource_limits import resource_limited_argv
-from mergecraft.analyzers.redact import redact_analyzer_output, redact_secrets
-from mergecraft.errors import ConfigurationError
-from mergecraft.utils.process_group import kill_process_group, track_process_group
-from mergecraft.utils.process_scope import check_process_cancelled
+from mergecraft.analyzers.redact import redact_analyzer_output
+from mergecraft.utils.process_group import kill_process_group
 from mergecraft.utils.secrets import filter_env
 
 if TYPE_CHECKING:
-    from typing import IO
+    from collections.abc import Callable
 
     from mergecraft.analyzers.resolve import AnalyzerPlan
     from mergecraft.analyzers.sandbox import SandboxContext
 
 CHECK_TIMEOUT_S = 300
-# Display limit: characters of the combined output shown in an outcome. The full
-# (capture-limited) output is persisted for parsers.
 MAX_OUTPUT_CHARS = 8_000
-# Capture limit: per-stream ceiling, in UTF-8 bytes, on analyzer output that is
-# redacted and parsed. Enforced while the pipe is read (the reader keeps only the
-# head and discards the rest), so a chatty analyzer cannot grow the parent's
-# memory; a multi-byte stream therefore keeps fewer characters than this (#1591).
-MAX_CAPTURED_OUTPUT_BYTES = 32 * 1024 * 1024
-# Read size for one pipe chunk, and the bound on joining a reader whose stream
-# never reaches EOF because a process outside the killed group still holds it.
-_CAPTURE_READ_CHARS = 64 * 1024
-_READER_JOIN_TIMEOUT_S = 5.0
 
 _SANDBOX_BOOTSTRAP_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
 _RESTORE_PAYLOAD_ENV = """set -eu
@@ -51,8 +35,7 @@ unset MERGECRAFT_PAYLOAD_ENV_FD
 while IFS= read -r -d '' _MERGECRAFT_BOOTSTRAP_ENTRY; do
     export "$_MERGECRAFT_BOOTSTRAP_ENTRY"
 done <&"$_MERGECRAFT_BOOTSTRAP_FD"
-case "$_MERGECRAFT_BOOTSTRAP_FD" in ''|*[!0-9]*) exit 2 ;; esac
-eval "exec ${_MERGECRAFT_BOOTSTRAP_FD}<&-"
+exec {_MERGECRAFT_BOOTSTRAP_FD}<&-
 exec "$@"
 """
 
@@ -141,135 +124,47 @@ def _run_tmpdir(plan: AnalyzerPlan, *, output_dir: Path | None = None) -> Path:
     return tmpdir
 
 
-def _persist_output(
-    redacted: str, *, plan: AnalyzerPlan, output_dir: Path | None = None
-) -> str | None:
-    """Persist already-redacted parser input; the caller redacts each stream once."""
-    if not redacted:
+def _persist_output(raw: str, *, plan: AnalyzerPlan, output_dir: Path | None = None) -> str | None:
+    if not raw:
         return None
     from mergecraft.analyzers.parse import persist_analyzer_output
 
+    redacted = redact_analyzer_output(raw, tool_id=plan.manifest_id)
     path = persist_analyzer_output(
         redacted, tmpdir=_run_tmpdir(plan, output_dir=output_dir), tool_id=plan.manifest_id
     )
     return str(path)
 
 
-def _utf8_len(text: str) -> int:
-    """Length of *text* in UTF-8 bytes, counted as the bounded reader counts them."""
-    return len(text.encode("utf-8", "replace"))
-
-
-def _utf8_head(text: str, limit: int) -> str:
-    """The longest prefix of *text* that fits in *limit* UTF-8 bytes.
-
-    The cut never splits a character, so the result is always valid UTF-8.
-    """
-    encoded = text.encode("utf-8", "replace")
-    if len(encoded) <= limit:
-        return text
-    return encoded[:limit].decode("utf-8", "ignore")
-
-
-def _cap_captured(text: str) -> tuple[str, bool]:
-    """Keep the head of one captured stream (parsers need its start); flag a cut."""
-    if _utf8_len(text) <= MAX_CAPTURED_OUTPUT_BYTES:
-        return text, False
-    return _utf8_head(text, MAX_CAPTURED_OUTPUT_BYTES), True
-
-
-# Characters a credential-shaped token (or URL userinfo) is made of. A cut at any
-# other character cannot split one, so nothing redaction would catch whole is
-# left behind as a prefix.
-_TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-+/=.~:@%")
-_TOKEN_BOUNDARY_SCAN_CHARS = 4096
-
-
-def _redaction_safe_head(text: str) -> str:
-    """Return the head of a cut stream, cut where no value straddles the cut.
-
-    Applies to an over-cap stream and to a stream the reader truncated: the cut
-    lands after the last complete line inside the limit, or, when the head is one
-    long line (minified JSON), just before the last character that cannot belong
-    to a token. Either way the kept text stays within the limit, and a quoted
-    value the head opens but does not close is dropped as well. The limit is
-    the capture limit in UTF-8 bytes, applied as the characters that fit in it.
-    """
-    limit = len(_utf8_head(text, MAX_CAPTURED_OUTPUT_BYTES))
-    newline = text.rfind("\n", 0, limit)
-    if newline >= limit // 2:
-        return _drop_open_quoted_value(text[:newline])
-    for index in range(limit - 1, max(limit - _TOKEN_BOUNDARY_SCAN_CHARS, 0) - 1, -1):
-        if text[index] not in _TOKEN_CHARS:
-            return _drop_open_quoted_value(text[:index])
-    return _drop_open_quoted_value(text[:limit])
-
-
-def _last_unescaped(text: str, quote: str) -> int:
-    index = text.rfind(quote)
-    while index > 0 and text[index - 1] == "\\":
-        index = text.rfind(quote, 0, index)
-    return index
-
-
-def _opens_value(text: str, quote_index: int) -> bool:
-    """Whether the quote at *quote_index* directly follows ``:`` or ``=`` (spaces allowed)."""
-    before = quote_index - 1
-    while before >= 0 and text[before].isspace():
-        before -= 1
-    return before >= 0 and text[before] in ":="
-
-
-def _drop_open_quoted_value(head: str) -> str:
-    """Cut *head* before a quoted value it opens (``key: "`` / ``key='``) but never closes.
-
-    The redactor's assignment rules match a quoted value only up to its closing
-    quote, so a value the cut left open would otherwise be kept as written. A
-    quote is taken as opening a value when it is the last unescaped quote of its
-    kind and directly follows ``:`` or ``=``.
-    """
-    for _ in range(4):
-        cut = len(head)
-        for quote in ('"', "'"):
-            index = _last_unescaped(head, quote)
-            if index >= 0 and _opens_value(head, index):
-                cut = min(cut, index)
-        if cut == len(head):
-            break
-        head = head[:cut]
-    return head
-
-
-def _redact_stream(text: str, *, plan: AnalyzerPlan) -> str:
-    return redact_analyzer_output(text, tool_id=plan.manifest_id) if text else text
-
-
-def _redact_captured(text: str, *, plan: AnalyzerPlan, truncated: bool = False) -> tuple[str, bool]:
-    """Redact one captured stream, keeping at most the cap; flag a cut.
-
-    Redaction has to see whole credentials: a cut at an arbitrary offset can
-    leave a token's prefix below every rule's minimum length, and that prefix
-    survives redaction. An over-cap stream -- and a stream the reader truncated
-    at the cap -- is cut on a safe boundary first, so the redactor sees no
-    straddling value and its work stays bounded by the cap. The result is capped
-    again only after redaction, where a cut can no longer expose anything.
-    """
-    cut = truncated or _utf8_len(text) > MAX_CAPTURED_OUTPUT_BYTES
-    head = _redaction_safe_head(text) if cut else text
-    redacted, recut = _cap_captured(_redact_stream(head.strip(), plan=plan))
-    return redacted, cut or recut
+def _sandbox_preexec(context: SandboxContext, process_limit: tuple[int, int]) -> None:
+    if sys.platform == "win32":
+        return
+    with contextlib.suppress(OSError):
+        resource.setrlimit(resource.RLIMIT_NPROC, process_limit)
+    if context.memory_mb > 0:
+        with contextlib.suppress(OSError):
+            byte_limit = context.memory_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (byte_limit, byte_limit))
 
 
 @dataclass(frozen=True, slots=True)
-class _SandboxLimits:
-    """Resolved limits and sandbox context for the isolated child launcher.
+class _SandboxPreexec:
+    """Preexec callable that also carries the sandbox context.
 
-    The process cap is calibrated in the parent before launch because its
-    credential-changing probe must run outside the limited child.
+    ``_run_subprocess`` gets only the argv and the preexec, so the context rides
+    on the callable to point a dropped payload's ``HOME`` at the scratch dir.
+    ``process_limit`` is the ``RLIMIT_NPROC`` pair resolved in the parent before
+    forking — a dropping payload's cap is calibrated against the kernel's own
+    answer by :func:`~mergecraft.analyzers.sandbox.process_limit_for_drop` (SX-D2),
+    which must run here, in the parent, because it reads ``/proc`` and probes with
+    a subprocess; inside ``preexec_fn`` only async-signal-safe work is allowed.
     """
 
     context: SandboxContext
     process_limit: tuple[int, int]
+
+    def __call__(self) -> None:
+        _sandbox_preexec(self.context, self.process_limit)
 
 
 def _truncate(text: str, *, output_path: str | None = None) -> str:
@@ -314,11 +209,12 @@ def _trusted_identity_drop(
     ):
         return plan, None
     from mergecraft.analyzers import sandbox as sandbox_mod
+    from mergecraft.main import _ConfigurationError
     from mergecraft.utils.privilege import _path_owned_by_uid
 
     try:
         drop = sandbox_mod.build_privilege_drop_argv()
-    except ConfigurationError as exc:
+    except _ConfigurationError as exc:
         return plan, f"identity drop unavailable, analyzer not run as root: {exc}"
     if not drop:
         return plan, None
@@ -368,7 +264,7 @@ def _sandboxed_argv(
     analyzer_id: str = "",
     netns_name: str | None = None,
     egress_session: Any | None = None,
-) -> tuple[list[str], _SandboxLimits | None]:
+) -> tuple[list[str], Callable[[], None] | None]:
     """Wrap ``plan.argv`` in namespace isolation when the sandbox context requires it.
 
     The untrusted (read-only source) context is always wrapped. A trusted context
@@ -393,12 +289,12 @@ def _sandboxed_argv(
     )
 
     # The drop target's ``RLIMIT_NPROC`` pair is resolved here, in the parent:
-    # the child launcher must not probe while under its own resource limits. A
+    # only async-signal-safe work is allowed inside ``preexec_fn``, and a
     # credential-changing ``execve`` is refused ``EAGAIN`` when the target uid
     # already exceeds ``RLIMIT_NPROC`` (SX-D2). ``process_limit_for_drop`` probes
     # the kernel for a limit that carries the drop, so it must run outside the
-    # limited child.
-    preexec_fn = _SandboxLimits(
+    # fork.
+    preexec_fn = _SandboxPreexec(
         sandbox_context,
         process_limit=process_limit_for_drop(
             sandbox_context.max_processes,
@@ -443,130 +339,6 @@ def _requires_wrapping(
     return sandbox_context.read_only_source or egress_session is not None or netns_name is not None
 
 
-class _CapturedProcess(subprocess.CompletedProcess[str]):
-    """A completed run that also records which streams a reader had to cut."""
-
-    def __init__(
-        self,
-        args: str | list[str],
-        returncode: int,
-        stdout: str | None,
-        stderr: str | None,
-        *,
-        truncated: frozenset[str],
-        undecodable: frozenset[str] = frozenset(),
-    ) -> None:
-        super().__init__(args, returncode, stdout, stderr)
-        self.truncated = truncated
-        self.undecodable = undecodable
-
-
-class _StreamReader:
-    """One pipe's bounded reader: its retained text and whether bytes were dropped."""
-
-    def __init__(self, name: str, stream: IO[str] | None) -> None:
-        self.name = name
-        self.text = ""
-        self.truncated = False
-        self.undecodable = False
-        self._stream = stream
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        if self._stream is None:
-            return
-        self._thread = threading.Thread(
-            target=self._drain, name=f"analyzer-{self.name}", daemon=True
-        )
-        self._thread.start()
-
-    def _drain(self) -> None:
-        if self._stream is not None:
-            self.text, self.truncated, self.undecodable = _read_bounded_stream(
-                self._stream, MAX_CAPTURED_OUTPUT_BYTES
-            )
-
-    @property
-    def alive(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
-
-    def join(self, deadline: float | None = None) -> None:
-        """Wait (bounded) for this reader; a reader that outlives the wait dropped output."""
-        if self._thread is None:
-            return
-        timeout = (
-            _READER_JOIN_TIMEOUT_S if deadline is None else max(deadline - time.monotonic(), 0.0)
-        )
-        self._thread.join(timeout=timeout)
-        if self._thread.is_alive():
-            self.truncated = True
-
-    def close(self) -> None:
-        """Close the pipe, unless a reader is still blocked on it."""
-        if self.alive or self._stream is None:
-            return
-        with contextlib.suppress(OSError, ValueError):
-            self._stream.close()
-
-
-def _read_bounded_stream(stream: IO[str], cap: int) -> tuple[str, bool, bool]:
-    """Read one pipe to EOF, keeping at most ``cap`` bytes and discarding the rest.
-
-    Reads the pipe's byte buffer rather than the text wrapper, so one undecodable
-    byte cannot end the drain: the bytes are decoded with replacement characters
-    and reading continues to EOF, and the child therefore never blocks on a full
-    pipe. The cap counts UTF-8 bytes, so a multi-byte stream may retain fewer than
-    ``cap`` characters. Returns the retained text, whether bytes were dropped at
-    the cap, and whether the stream carried bytes that are not valid UTF-8; a read
-    that ends before EOF (the parent closed the pipe after a bounded join) counts
-    as a dropped tail, not a complete stream.
-    """
-    kept: list[str] = []
-    retained = 0
-    truncated = False
-    decode_failed = False
-    buffer = getattr(stream, "buffer", None)
-    reader: IO[bytes] | IO[str] = buffer if buffer is not None else stream
-    byte_stream = buffer is not None
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
-    try:
-        while True:
-            chunk = reader.read(_CAPTURE_READ_CHARS)
-            if not chunk:
-                break
-            if isinstance(chunk, bytes):
-                encoded = chunk
-                try:
-                    text = decoder.decode(chunk)
-                except UnicodeDecodeError:
-                    decode_failed = True
-                    text = chunk.decode("utf-8", "replace")
-                    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            else:
-                text = chunk
-                encoded = chunk.encode("utf-8", "replace")
-            if truncated:
-                continue
-            if retained + len(encoded) <= cap:
-                kept.append(text)
-                retained += len(encoded)
-                continue
-            truncated = True
-            remaining = cap - retained
-            if remaining > 0:
-                kept.append(encoded[:remaining].decode("utf-8", "ignore"))
-        if byte_stream and not decode_failed:
-            try:
-                decoder.decode(b"", final=True)
-            except UnicodeDecodeError:
-                decode_failed = True
-    except (OSError, ValueError):
-        # The parent closed the pipe after the bounded join, so the tail was
-        # dropped: report a cut, never a complete stream.
-        return "".join(kept), True, decode_failed
-    return "".join(kept), truncated, decode_failed
-
-
 def _run_in_own_session(
     run_argv: list[str],
     *,
@@ -574,33 +346,17 @@ def _run_in_own_session(
     timeout_s: int,
     env: dict[str, str],
     pass_fds: tuple[int, ...],
-    preexec_fn: _SandboxLimits | None,
-) -> _CapturedProcess:
+    preexec_fn: Callable[[], None] | None,
+) -> subprocess.CompletedProcess[str]:
     """``subprocess.run`` that heads its own session and reaps the whole group.
 
     ``subprocess.run`` kills only the direct child on timeout, so a grandchild
     (a language server, a watcher, a forked test runner) outlives the analyzer
     and keeps the stdout/stderr pipes -- and the runner -- busy. Start the child
-    as a session leader before the resource-limit launcher and namespace
-    privilege drop, and ``killpg`` the group on timeout.
-
-    Both pipes are drained by one reader thread each, which keeps at most
-    ``MAX_CAPTURED_OUTPUT_BYTES`` bytes and keeps reading past the cap so the
-    child never blocks on a full pipe. The run is finished only when the child
-    has exited **and** both pipes reached EOF: a grandchild still holding a pipe
-    keeps the output incomplete, which is reported as a timeout and takes the
-    group down, exactly as ``communicate()`` treated it.
+    as a session leader (``setsid`` runs before ``preexec_fn``, so the sandbox
+    privilege drop is unaffected) and ``killpg`` the group on timeout.
     """
-    if isinstance(preexec_fn, _SandboxLimits):
-        # A Python callback between fork and exec can inherit locked interpreter
-        # state from another analyzer worker. Apply limits after a fresh exec.
-        run_argv = resource_limited_argv(
-            run_argv,
-            process_limit=preexec_fn.process_limit,
-            memory_mb=preexec_fn.context.memory_mb,
-        )
-    check_process_cancelled()
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         run_argv,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -608,58 +364,23 @@ def _run_in_own_session(
         text=True,
         env=env,
         pass_fds=pass_fds,
+        preexec_fn=preexec_fn,
         start_new_session=True,
-    )
-    readers = [
-        _StreamReader("stdout", proc.stdout),
-        _StreamReader("stderr", proc.stderr),
-    ]
-    with contextlib.ExitStack() as scope:
-        deadline = time.monotonic() + timeout_s
+    ) as proc:
         try:
-            scope.enter_context(track_process_group(proc))
-            for reader in readers:
-                reader.start()
-            # EOF first: it arrives as soon as every writer closes, with none of
-            # the poll interval ``Popen.wait`` uses, so a killed child is seen at
-            # once. A pipe a grandchild still holds is the timeout
-            # ``communicate()`` reported, and it takes the group down below.
-            for reader in readers:
-                reader.join(deadline)
-            proc.wait(timeout=max(deadline - time.monotonic(), 0.0))
-            if any(reader.alive for reader in readers):
-                raise subprocess.TimeoutExpired(run_argv, timeout_s)
-            check_process_cancelled()
+            stdout, stderr = proc.communicate(timeout=timeout_s)
         except BaseException:
             # TimeoutExpired, KeyboardInterrupt, ...: take the whole tree down.
             kill_process_group(proc.pid)
             try:
-                proc.wait(timeout=5)
+                proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(OSError):
                     proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=1)
-            # One shared drain deadline: a pipe holder outside the group must not
-            # extend the timeout budget once per reader.
-            drain_deadline = time.monotonic() + _READER_JOIN_TIMEOUT_S
-            for reader in readers:
-                reader.join(drain_deadline)
             raise
-        finally:
-            # Never close a pipe a reader is still blocked on: ``close()`` waits
-            # for that thread's lock, and the writer may never let go. A daemon
-            # reader left blocked here dies with the parent.
-            for reader in readers:
-                reader.close()
-    return _CapturedProcess(
-        run_argv,
-        proc.returncode,
-        readers[0].text,
-        readers[1].text,
-        truncated=frozenset(reader.name for reader in readers if reader.truncated),
-        undecodable=frozenset(reader.name for reader in readers if reader.undecodable),
-    )
+        return subprocess.CompletedProcess(run_argv, proc.returncode, stdout, stderr)
 
 
 def _run_subprocess(
@@ -668,10 +389,10 @@ def _run_subprocess(
     plan: AnalyzerPlan,
     cwd: Path | None,
     timeout_s: int,
-    preexec_fn: _SandboxLimits | None,
+    preexec_fn: Callable[[], None] | None,
     command: str,
     sandboxed: bool = False,
-) -> _CapturedProcess | AnalyzerOutcome:
+) -> subprocess.CompletedProcess[str] | AnalyzerOutcome:
     """Run the analyzer subprocess; a caught timeout/OSError becomes a terminal outcome."""
     try:
         with contextlib.ExitStack() as resources:
@@ -682,7 +403,7 @@ def _run_subprocess(
             pass_fds: tuple[int, ...] = ()
             if sandboxed:
                 payload_env = plan.env or filter_env()
-                if os.geteuid() == 0 and isinstance(preexec_fn, _SandboxLimits):
+                if os.geteuid() == 0 and isinstance(preexec_fn, _SandboxPreexec):
                     # SX2: a payload dropped to the agent user cannot write the
                     # runner-owned HOME it inherited; point it at the writable
                     # scratch tmpfs instead, or every cache write fails (P-8).
@@ -748,56 +469,28 @@ def _outcome_from_completed(
     plan: AnalyzerPlan,
     command: str,
     output_dir: Path | None = None,
-    truncated: frozenset[str] = frozenset(),
-    undecodable: frozenset[str] = frozenset(),
 ) -> AnalyzerOutcome:
-    """Combine stdout/stderr, redact, persist to disk, and build the final outcome.
-
-    Each stream is redacted exactly once, on input already bounded by the capture
-    layer (:func:`_read_bounded_stream`). A stream whose reader dropped bytes is
-    cut on a redaction-safe boundary and reported with the exceeded notice, even
-    when the retained text is under the capture limit (UTF-8 bytes). A stream that
-    carried bytes which are not valid UTF-8 gets its own notice: it was drained to
-    EOF, so it must not be reported as an over-cap cut.
-    """
-    stdout, stdout_cut = _redact_captured(
-        completed.stdout or "", plan=plan, truncated="stdout" in truncated
-    )
-    stderr, stderr_cut = _redact_captured(
-        completed.stderr or "", plan=plan, truncated="stderr" in truncated
-    )
-    for_parser = stdout or stderr
-    combined = for_parser
-    if stderr and stdout:
-        combined = f"{stdout}\n{stderr}".strip()
-    elif stderr:
-        combined = stderr
+    """Combine stdout/stderr, redact, persist to disk, and build the final outcome."""
+    raw_stdout = (completed.stdout or "").strip()
+    raw_stderr = (completed.stderr or "").strip()
+    raw_for_parser = raw_stdout or raw_stderr
+    combined = raw_for_parser
+    if raw_stderr and raw_stdout:
+        combined = f"{raw_stdout}\n{raw_stderr}".strip()
+    elif raw_stderr:
+        combined = raw_stderr
     if plan.version_note:
-        combined = f"{redact_secrets(plan.version_note)}\n{combined}".strip()
+        combined = f"{plan.version_note}\n{combined}".strip()
+    redacted = redact_analyzer_output(combined, tool_id=plan.manifest_id)
     # Persist only what a parser can read. ``combined`` is the display string and
     # may be nothing but ``plan.version_note`` prose when the analyzer wrote to
     # neither stream; persisting that turned a clean run into "failed to parse".
-    output_path = _persist_output(for_parser, plan=plan, output_dir=output_dir)
-    display = _truncate(combined, output_path=output_path)
-    notices: list[str] = []
-    if stdout_cut or stderr_cut:
-        notices.append(
-            f"analyzer output exceeded the capture limit of {MAX_CAPTURED_OUTPUT_BYTES} "
-            "bytes (UTF-8) per stream; the rest was dropped before parsing"
-        )
-    if undecodable:
-        streams = " and ".join(sorted(undecodable))
-        notices.append(
-            f"analyzer output on {streams} was not valid UTF-8; "
-            "undecodable bytes were replaced before parsing"
-        )
-    if notices:
-        display = "\n".join([*notices, display])
+    output_path = _persist_output(raw_for_parser, plan=plan, output_dir=output_dir)
     return AnalyzerOutcome(
         name=plan.manifest_id,
         command=command,
         status="passed" if completed.returncode == 0 else "failed",
-        output=display,
+        output=_truncate(redacted, output_path=output_path),
         exit_code=completed.returncode,
         output_path=output_path,
     )
@@ -917,14 +610,7 @@ def run_plan(
         )
         if isinstance(result, AnalyzerOutcome):
             return result
-        return _outcome_from_completed(
-            result,
-            plan=plan,
-            command=command,
-            output_dir=output_dir,
-            truncated=result.truncated,
-            undecodable=result.undecodable,
-        )
+        return _outcome_from_completed(result, plan=plan, command=command, output_dir=output_dir)
     except FilteredEgressSetupError as exc:
         return AnalyzerOutcome(
             name=plan.manifest_id,
@@ -953,10 +639,11 @@ def run_version_probe(
     prefix: list[str] = []
     if sys.platform != "win32" and os.geteuid() == 0:
         from mergecraft.analyzers.sandbox import build_privilege_drop_argv
+        from mergecraft.main import _ConfigurationError
 
         try:
             prefix = build_privilege_drop_argv()
-        except ConfigurationError as exc:
+        except _ConfigurationError as exc:
             logger.info(
                 "version probe for {} not run: identity drop unavailable ({})", argv[0], exc
             )
