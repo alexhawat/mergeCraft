@@ -893,6 +893,14 @@ The integration run is reserved before the parts start: `review.splitReview.maxR
 must fit the requested parts plus that one integration run, or the split is refused.
 A `split_only` trial skips the integration run and can never approve.
 
+To recover from an incomplete split verdict, read the step summary's unresolved
+checks and the reasons printed with the verdict. A part that failed or left lines unread
+is retried with `gh run rerun <run-id> --failed`, which runs the integration step after
+the parts succeed. A missing, failed, stale, malformed, contradictory or `cannot_tell`
+integration result is never approval: correct the cause (including a missing provider
+credential or an over-large request) and start a new run. A moved pull request head or a
+push to the branch also needs a new run. Do not approve around an unresolved check.
+
 The pull request gets one review. The parts and the integration run post nothing:
 their token cannot write to pull requests. When every part and the required
 integration evidence are complete, the run merges findings, drops duplicates while

@@ -2597,12 +2597,19 @@ def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list
 
 
 def combine(
-    plan: dict[str, Any], records: dict[int, object], *, change_id: str
+    plan: dict[str, Any],
+    records: dict[int, object],
+    *,
+    change_id: str,
+    integration: object = None,
 ) -> tuple[str, list[str]]:
     """Return the combined verdict and the reasons it is not ``success``.
 
-    ``success``: every part finished and approved. ``failure``: every part finished and at
-    least one objected. ``neutral``: the review is not complete, so there is no verdict.
+    ``success``: every part finished and approved and the integration evidence is
+    complete with no objection. ``failure``: complete evidence carries a part or
+    integration objection. ``neutral``: the review is not complete, so there is no
+    verdict. Integration reads never count toward a part's coverage and cannot
+    reverse a part objection or fill a read gap.
     """
     if plan.get("trial"):
         # Carry or a small diff can leave just one part, even in a trial.
@@ -2619,6 +2626,8 @@ def combine(
     if unfinished:
         return "neutral", [*unfinished, *objections]
     packets = _packets(plan, records)
+    if plan.get("change_id") != change_id:
+        return "neutral", [f"the plan names pull request {plan.get('change_id')}, not {change_id}"]
     if any(packet.get("change_id") != change_id for packet in packets):
         return "neutral", [f"a part reviewed another pull request than {change_id}"]
     # Independent of the plan: a line no part read is in every packet's unread list.
@@ -2630,7 +2639,12 @@ def combine(
     if left:
         shown = ", ".join(f"{path}:{start}-{end}" for path, start, end in left[:5])
         return "neutral", [f"{len(left)} range(s) were read by no part ({shown})"]
-    return ("failure", objections) if objections else ("success", [])
+    checked = check_integration(plan, records, integration)
+    if checked.incomplete:
+        return "neutral", [*checked.incomplete, *objections, *checked.objections]
+    if objections or checked.objections:
+        return "failure", [*objections, *checked.objections]
+    return "success", []
 
 
 def _packets(plan: dict[str, Any], records: dict[int, object]) -> list[dict[str, Any]]:
@@ -2705,8 +2719,128 @@ def _comment_line(row: dict[str, Any], hunks: list[list[Any]]) -> int | None:
     return None
 
 
+def _part_coverage_lines(plan: dict[str, Any], packets: list[dict[str, Any]]) -> list[str]:
+    """Render one coverage row for each planned part from its evidence packet."""
+    lines = ["**Coverage by part**", ""]
+    for index, part in enumerate(plan["parts"]):
+        number = part["part"]
+        packet = packets[index] if index < len(packets) else None
+        coverage = packet.get("coverage") if isinstance(packet, dict) else None
+        if not isinstance(coverage, Mapping):
+            lines.append(f"- Part {number}: coverage unavailable")
+            continue
+        hunks_total = coverage.get("hunks_total", 0)
+        hunks_covered = coverage.get("hunks_covered", 0)
+        lines_total = coverage.get("lines_total", 0)
+        lines_covered = coverage.get("lines_covered", 0)
+        state = "complete" if coverage.get("complete") is True else "incomplete"
+        lines.append(
+            f"- Part {number}: {hunks_covered}/{hunks_total} hunks, "
+            f"{lines_covered}/{lines_total} changed lines read ({state})"
+        )
+    return lines
+
+
+def _check_label(check: Mapping[str, Any]) -> str:
+    status = check.get("status")
+    if status is None:
+        return "unanswered"
+    if status == "problem":
+        finding = check.get("finding")
+        severity = finding.get("severity") if isinstance(finding, Mapping) else None
+        return f"problem ({severity})" if severity else "problem"
+    return str(status)
+
+
+def _integration_lines(
+    plan: dict[str, Any], checks: list[dict[str, Any]], *, integration: object
+) -> list[str]:
+    """Render every crossing check with its answer and the unresolved checks."""
+    lines = ["**Crossing checks**", ""]
+    if not checks:
+        lines.append("- none")
+    for check in checks:
+        kind = check.get("kind")
+        label = _plain(_check_label(check))
+        if kind == "edge":
+            question = _plain(check.get("question", ""))
+            lines.append(f"- {_code(check.get('key', ''))} — {label}: {question}")
+        elif kind == "unchanged_consumer":
+            lines.append(
+                f"- unchanged consumer {_code(check.get('path', ''))} "
+                f"({_code(check.get('symbol', ''))}) — {label}"
+            )
+        elif kind == "unknown_file":
+            lines.append(f"- unknown file {_code(check.get('path', ''))} — {label}")
+    questions = plan.get("manifest", {}).get("additional_questions", [])
+    if questions:
+        lines.extend(["", "**Additional questions passed to the integration run**", ""])
+        lines.extend(f"- {_plain(_one_line(str(question)))}" for question in questions)
+    unresolved = [check for check in checks if check.get("status") in {None, "cannot_tell"}]
+    if unresolved:
+        lines.extend(["", "**Unresolved checks**", ""])
+        for check in unresolved:
+            label = _plain(_check_label(check))
+            kind = check.get("kind")
+            if kind == "edge":
+                lines.append(f"- edge {_code(check.get('key', ''))}: {label}")
+            elif kind == "unchanged_consumer":
+                lines.append(
+                    f"- unchanged consumer {_code(check.get('path', ''))} "
+                    f"({_code(check.get('symbol', ''))}): {label}"
+                )
+            else:
+                lines.append(f"- unknown file {_code(check.get('path', ''))}: {label}")
+    return lines
+
+
+def _recorded_cost_lines(
+    plan: dict[str, Any], packets: list[dict[str, Any]], integration: object
+) -> list[str]:
+    """Render actual run count against the ceiling and recorded cost when known."""
+    tried = [*packets]
+    if isinstance(integration, Mapping) and isinstance(integration.get("packet"), Mapping):
+        tried.append(integration["packet"])
+    max_runs = plan.get("max_runs")
+    used = len(plan["parts"]) + (1 if isinstance(integration, Mapping) else 0)
+    parts_label = (
+        f"{len(plan['parts'])} parts + 1 integration"
+        if isinstance(integration, Mapping)
+        else f"{len(plan['parts'])} parts"
+    )
+    if isinstance(max_runs, int) and not isinstance(max_runs, bool):
+        run_line = f"- Runs: {used} of {max_runs} ceiling ({parts_label})"
+    else:
+        run_line = f"- Runs: {used} ({parts_label}; ceiling unknown)"
+    total = 0.0
+    known = 0
+    for packet in tried:
+        metrics = packet.get("run_metrics") if isinstance(packet, Mapping) else None
+        value = metrics.get("recorded_cost_usd") if isinstance(metrics, Mapping) else None
+        if (
+            isinstance(value, int | float)
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value) >= 0
+        ):
+            total += float(value)
+            known += 1
+    if known == 0:
+        cost_line = "- Recorded cost: unavailable"
+    else:
+        availability = "available" if known == len(tried) else "partial"
+        cost_line = f"- Recorded cost: ${total:.2f} USD ({availability})"
+    return ["**Run budget and cost**", "", run_line, cost_line]
+
+
 def render_review(
-    plan: dict[str, Any], packets: list[dict[str, Any]], verdict: str, reasons: list[str]
+    plan: dict[str, Any],
+    packets: list[dict[str, Any]],
+    verdict: str,
+    reasons: list[str],
+    *,
+    integration: object = None,
+    records: Mapping[int, object] | None = None,
 ) -> dict[str, Any]:
     """Return the GitHub request for the single review of all parts.
 
@@ -2714,7 +2848,8 @@ def render_review(
     body. The event is always ``COMMENT``: the required check carries the verdict.
     """
     words = {"success": "approved", "failure": "changes requested", "neutral": "not complete"}
-    findings = merged_findings(packets)
+    checked = check_integration(plan, records or {}, integration)
+    findings = merged_findings([*packets, {"findings": checked.findings}])
     comments: list[dict[str, Any]] = []
     listed: list[str] = []
     for row in findings:
@@ -2739,6 +2874,11 @@ def render_review(
         "",
         "No single reviewer saw the whole change at once.",
     ]
+    body.extend(_part_coverage_lines(plan, packets))
+    body.append("")
+    body.extend(_integration_lines(plan, checked.checks, integration=integration))
+    body.append("")
+    body.extend(_recorded_cost_lines(plan, packets, integration))
     body.extend(_carried_lines(plan))
     if plan.get("ignored_paths"):
         ignored = ", ".join(_code(path) for path in plan["ignored_paths"][:20])
@@ -3126,6 +3266,31 @@ def _cmd_check_part(args: argparse.Namespace) -> int:
     return 1 if unfinished else 0
 
 
+def _pull_request_head(repo: str, pull_number: int) -> str | None:
+    """Return the pull request's current head SHA, or ``None`` when unreadable."""
+    try:
+        done = subprocess.run(
+            ["gh", "api", f"repos/{repo}/pulls/{pull_number}"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    head = data.get("head")
+    sha = head.get("sha") if isinstance(head, Mapping) else None
+    return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
 def _cmd_verdict(args: argparse.Namespace) -> int:
     """Publish one review for a complete run, then write the outputs the gate reads.
 
@@ -3135,18 +3300,42 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     """
     plan = _load_plan(Path(args.plan), head=args.head)
     records = _load_records(Path(args.records), plan)
-    verdict, reasons = combine(plan, records, change_id=f"{args.repo}#{args.pr}")
+    integration = _load(Path(args.records) / "integration.json")
+    verdict, reasons = combine(
+        plan,
+        records,
+        change_id=f"{args.repo}#{args.pr}",
+        integration=integration,
+    )
     if args.parts_result != "success":
         verdict = "neutral"
         reasons.insert(0, f"not every part finished ({args.parts_result or 'no result'})")
-    review = render_review(plan, _packets(plan, records), verdict, reasons)
+    if verdict != "neutral":
+        current = _pull_request_head(args.repo, args.pr)
+        if current is None:
+            verdict = "neutral"
+            reasons.append("the pull request head could not be verified before publication")
+        elif current != plan["head_sha"]:
+            verdict = "neutral"
+            reasons.append(f"the pull request head moved to {current} before publication")
+    review = render_review(
+        plan,
+        _packets(plan, records),
+        verdict,
+        reasons,
+        integration=integration,
+        records=records,
+    )
     _append("GITHUB_STEP_SUMMARY", _inline_as_text(review)["body"] + "\n")
     for reason in reasons:
         print(f"::error title=mergecraft split review::{_annotation(reason)}")
     print(f"combined verdict: {verdict}")
     if verdict != "neutral":
         publish_review(review, repo=args.repo, pull_number=args.pr)
-    _append("GITHUB_OUTPUT", f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n")
+    _append(
+        "GITHUB_OUTPUT",
+        f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n",
+    )
     return 0 if verdict == "success" else 1
 
 
