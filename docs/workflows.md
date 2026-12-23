@@ -862,17 +862,52 @@ reviews them. `mergecraft review` passes only when all of these hold:
 - every part approved, with no Critical or Major finding;
 - every part reviewed the commit the run was started on, and the same diff;
 - every part read all the changed lines it was given;
-- no changed line is listed as unread by every part.
+- no changed line is listed as unread by every part;
+- the integration evidence is present, matches the request, head, manifest and pull
+  request, and answers every required edge, unchanged consumer and unknown file with
+  `ok` or a non-blocking typed finding, never `cannot_tell`;
+- the integration run did not request changes or report a Critical or Major problem.
 
-The pull request gets one review. The parts post nothing: their token cannot write to
-pull requests. When every part is done, the run merges their findings, drops duplicates
-and publishes a single comment review, with an inline comment for each reviewer finding
-on a changed line and the rest in its body. If the parts raised blocking findings, that
-review says so and the check fails.
+The parts' reviews do not finish a large change alone: one further read-only
+integration run follows them. Its prompt receives the trusted manifest, every part's
+findings, the required edges, each unchanged consumer and each unknown file as a
+request bound to the pull request, head commit and manifest digest. It is asked to
+use Plan mode with source access and return one structured answer through
+`set_output` without submitting or publishing a review; it runs with a read-only
+token and disabled status checks, so it cannot post a review or check. The Action's
+evidence packet must also be present and agree with the request: a matching change
+id and reviewed head, a neutral decision, no terminal review verdict, no draft notes
+and a successful `set_output` call. The integration run answers every required edge
+with `ok`, `problem` (with a typed Critical, Major, Minor or Trivial finding) or
+`cannot_tell`. It performs the same check for every unchanged consumer and every
+file marked `edges: unknown`. Answers keyed to another manifest, head or pull request,
+duplicates, malformed or foreign answers, a stale or partial packet, a monitoring
+failure fallback, or an unanswered check leave the combined verdict `neutral`; they
+never approve. A `problem` at Critical or Major severity or a `request_changes`
+integration verdict is an objection and fails the combined verdict; a Minor or
+Trivial problem is kept as a non-blocking finding. Integration reads never count
+toward a part's coverage, and the integration run cannot reverse a part objection or
+fill a part's read gap.
+
+The integration run is reserved before the parts start: `review.splitReview.maxRuns`
+must fit the requested parts plus that one integration run, or the split is refused.
+A `split_only` trial skips the integration run and can never approve.
+
+The pull request gets one review. The parts and the integration run post nothing:
+their token cannot write to pull requests. When every part and the required
+integration evidence are complete, the run merges findings, drops duplicates while
+keeping every blocker, and publishes a single comment review. The review lists each
+part's coverage, what was carried over, every required edge with its answer, the
+unresolved checks, the run count against the ceiling and the recorded cost when
+known; reviewer findings on a changed line get inline comments and the rest appear
+in its body. If a part or the integration run objected, that review says so and the
+check fails.
 
 A part that did not finish reading its lines fails the run, and nothing is published yet.
-`gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
-A push to the branch makes the result worthless, so start a new run.
+`gh run rerun <run-id> --failed` repeats those parts, then runs the integration step and
+publishes the review. A missing, failed, stale or incomplete integration result is never
+approval: start a new run after correcting the cause. A push to the branch makes the
+result worthless, so start a new run.
 
 The parts are planned with the `review.ignorePaths` of the pull request's base, the same
 rule the Action uses, so a pull request cannot hide its own files from the review.
@@ -923,11 +958,15 @@ when all of these hold:
 
 - its whole section of the diff is the same as in the earlier run;
 - every line of that section was in a part that finished and approved;
-- no part of the earlier run reported a Critical or Major finding against it.
+- no part of the earlier run reported a Critical or Major finding against it;
+- no required crossing edge connects it to a file that changed in the new run.
 
-Every other file is reviewed again, in fewer parts of about the same size. The published
-review says how many files kept an approval, from which run and commit, and repeats the
-minor findings made there. A later run can name this run in turn.
+A file whose required crossing edge reaches a changed neighbor is reviewed again rather
+than reused: the new plan rebuilds part ownership for the changed and invalidated files
+and the integration run answers the new manifest. Every other file is reviewed again,
+in fewer parts of about the same size. The published review says how many files kept an
+approval, from which run and commit, and repeats the minor findings made there. A later
+run can name this run in turn.
 
 This is a trade: an approved file gets no second look, even when a change in another file
 affects it. Leave `split_carry` empty for a full review. Run records are kept for 14 days.
