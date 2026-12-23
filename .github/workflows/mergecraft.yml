@@ -2228,7 +2228,7 @@ jobs:
         # The part always ends red by itself; check-part below decides why.
         continue-on-error: true
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
-        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        uses: alexhawat/mergeCraft@ffe747479bb5fb7288f7aa229a3f14b92d8c9191 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
         with:
           prompt: ${{ steps.prompt.outputs.payload }}
           timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m

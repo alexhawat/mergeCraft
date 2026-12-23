@@ -7,14 +7,14 @@
   "binding": {
     "model": "opencode-go/deepseek-v4.1-flash",
     "harness": "opencode",
-    "harness_version": "2.5.1",
-    "action_image": "sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd",
+    "harness_version": "2.6.4",
+    "action_image": "sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c",
     "coverage_implementation": "mergecraft-coverage-v1"
   },
   "sizing": {
     "resolved": false,
     "row": null,
-    "reason": "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd)"
+    "reason": "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c)"
   },
   "quality": {
     "present": false,
@@ -44,7 +44,7 @@
       "eligible": false,
       "requires_operator_consent": true,
       "reasons": [
-        "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd)",
+        "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c)",
         "quality measurements are missing; no recorded review results exist"
       ]
     },
@@ -56,13 +56,13 @@
       "promotion_started": null,
       "disputed_approvals": 0,
       "reasons": [
-        "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd)",
+        "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c)",
         "quality measurements are missing; no recorded review results exist"
       ]
     }
   },
   "reasons": [
-    "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd)",
+    "no measured sizing row matches the exact reviewer binding (model opencode-go/deepseek-v4.1-flash, action image sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c)",
     "quality measurements are missing; no recorded review results exist"
   ],
   "rollback": {

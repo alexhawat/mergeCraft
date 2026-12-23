@@ -73,7 +73,7 @@ treats missing data as approval.
 
 `evals/labeled_pr_accuracy/rollout_record.json` is the committed operator decision
 record for the current binding (model `opencode-go/deepseek-v4.1-flash`, `opencode`
-harness 2.5.1, Action image digest `sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd`,
+harness 2.6.4, Action image digest `sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c`,
 coverage implementation `mergecraft-coverage-v1`). It records the exact binding, sizing
 evidence, dates, source artifacts, per-stage eligibility and pass or hold reasons.
 

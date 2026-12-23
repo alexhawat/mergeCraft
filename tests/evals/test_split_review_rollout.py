@@ -22,8 +22,8 @@ _HEAD = "a" * 40
 _BINDING: dict[str, str] = {
     "model": "opencode-go/deepseek-v4.1-flash",
     "harness": "opencode",
-    "harness_version": "2.5.1",
-    "action_image": "sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd",
+    "harness_version": "2.6.4",
+    "action_image": "sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c",
     "coverage_implementation": "mergecraft-coverage-v1",
 }
 _EXTRA_FP = {
@@ -687,9 +687,9 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     assert record["promotion_eligible"] is False
     assert record["binding"]["model"] == "opencode-go/deepseek-v4.1-flash"
     assert record["binding"]["harness"] == "opencode"
-    assert record["binding"]["harness_version"] == "2.5.1"
+    assert record["binding"]["harness_version"] == "2.6.4"
     assert record["binding"]["action_image"] == (
-        "sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd"
+        "sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c"
     )
     assert record["sizing"]["resolved"] is False
     assert record["quality"]["present"] is False
