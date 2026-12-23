@@ -372,3 +372,33 @@ def test_freeze_records_independent_settlement_for_a_third_person(tmp_path: Path
         slack=manifest.scoring_line_slack,
     )
     assert receipt.get("label_status") == "independently_adjudicated"
+
+
+def test_a_receipt_status_must_match_the_resolution_resolver(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    resolution["resolved_by"] = "third-party-reviewer"
+    resolution["cases"][disputed]["agreed_by"] = ["third-party-reviewer"]
+    _rewrite_resolution(campaign, resolution)
+    error: str | None = None
+    try:
+        _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is not None
+    assert "label_status" in error
+
+
+def test_an_independently_adjudicated_receipt_cannot_name_a_rater(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    payload = _receipt_payload(campaign)
+    payload["label_status"] = "independently_adjudicated"
+    _write_receipt(campaign, payload)
+    error: str | None = None
+    try:
+        _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is not None
+    assert "label_status" in error
