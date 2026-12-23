@@ -9,4 +9,5 @@ uv run mergecraft eval detection mine --limit 40 --window-days 180
 uv run mergecraft eval detection run --repeats 3
 ```
 
-Live provider runs require `--live`, a printed cost estimate, and `--yes`.
+Live detection is not available in this build: `--live` always refuses with
+`live mergecraft review integration is not enabled in this build`.
