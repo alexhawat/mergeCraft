@@ -456,7 +456,11 @@ def run(
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
-        help="Materialize the diff and print the Review prompt without invoking an agent.",
+        help=(
+            "Materialize the diff and print the Review prompt without invoking an agent. "
+            "Refuses an output that needs findings: --json, --evidence-packet, "
+            "--output-format json|jsonl|sarif to a file, hunk, or --agent with --output."
+        ),
         rich_help_panel=_PANEL_AGENT,
     ),
     tracing: bool | None = typer.Option(
@@ -611,6 +615,12 @@ def run(
         validate_review_flag_conflicts(
             explicit_cwd=getattr(ctx.get_parameter_source("cwd"), "name", "") == "COMMANDLINE",
             token=token,
+            dry_run=dry_run,
+            output_format=_resolve_review_output_format(ctx, output_format=output_format),
+            output=output,
+            json_output=json_output,
+            evidence_packet=evidence_packet,
+            agent_mode=agent_mode,
             diff=diff,
             repo=repo,
             base=base,

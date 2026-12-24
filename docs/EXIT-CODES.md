@@ -16,7 +16,7 @@ this table instead: usage and operator-input errors exit `2`, and most former
 |------|----------|------|
 | `0` | `CLI_SUCCESS_EXIT_CODE` | Command completed successfully (including `--version`, successful auth writes, empty config validation). |
 | `1` | `CLI_AUDIT_VERIFY_FAILED_EXIT_CODE` | A verification found a problem: `opencode doctor --strict` (a failed check). |
-| `2` | `CLI_USAGE_EXIT_CODE` | Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output. |
+| `2` | `CLI_USAGE_EXIT_CODE` | Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`, `review --dry-run` with an output that needs findings), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output. |
 
 ## Review outcomes (`mergecraft review`)
 
@@ -85,3 +85,10 @@ The CLI JSON preview and MCP review preview also report a null outcome. The
 `review --dry-run` JSON preview envelope carries `schema_version` `"1.1.0"`
 for its additive `dry_run` and `outcome` fields; other CLI JSON payloads keep
 `"1.0.0"`.
+
+A preview has no findings, so an output that would hold them is refused with
+exit `2` before any work starts: `--json`, `--evidence-packet`,
+`--output-format sarif`, `jsonl` or `hunk`, `--output-format json` with
+`--output`, and `--agent` with `--output`. An empty file would read as a review
+without findings. The two forms that mark themselves as a preview stay
+available: root `--format json` and `--agent`, both on stdout.

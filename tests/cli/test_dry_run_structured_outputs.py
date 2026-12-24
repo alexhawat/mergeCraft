@@ -19,7 +19,6 @@ from mergecraft.cli.exits import CLI_USAGE_EXIT_CODE
 
 runner = CliRunner()
 _ENV = {"NO_COLOR": "1", "TERM": "dumb"}
-_red = pytest.mark.xfail(reason="green after W3", strict=True)
 
 #: Arguments after ``review --dry-run`` ("{out}" is a file path) and the option named.
 REFUSED = [
@@ -50,7 +49,6 @@ def repo(tmp_path: Path) -> Path:
     return root
 
 
-@_red
 @pytest.mark.parametrize(("arguments", "option"), REFUSED, ids=[" ".join(a) for a, _ in REFUSED])
 def test_an_output_a_dry_run_cannot_fill_is_refused(
     repo: Path, tmp_path: Path, arguments: list[str], option: str
@@ -69,7 +67,6 @@ def test_an_output_a_dry_run_cannot_fill_is_refused(
     assert not out.exists()
 
 
-@_red
 def test_the_root_json_format_does_not_leave_a_named_file_empty(repo: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
 
