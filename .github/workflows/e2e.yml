@@ -18,6 +18,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      reuse-promotion:
+        description: A matching successful promotion job was verified on push to main
+        type: boolean
+        default: false
       required-security:
         description: Run the required image security slice for a release caller
         required: false
@@ -75,21 +79,21 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: inputs.image-artifact == ''
+        if: inputs.reuse-promotion != true && (inputs.image-artifact == '')
 
       - name: Download shared slim image
-        if: inputs.image-artifact != ''
+        if: inputs.reuse-promotion != true && (inputs.image-artifact != '')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.image-artifact }}
           path: ${{ runner.temp }}/slim-image
 
       - name: Load shared slim image
-        if: inputs.image-artifact != ''
+        if: inputs.reuse-promotion != true && (inputs.image-artifact != '')
         run: docker load --input "${{ runner.temp }}/slim-image/mergecraft-slim.tar"
 
       - name: Build production image (PR artifact)
-        if: inputs.image-artifact == ''
+        if: inputs.reuse-promotion != true && (inputs.image-artifact == '')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -100,6 +104,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=mergeCraft-slim
 
       - name: Prepare E2E helpers
+        if: inputs.reuse-promotion != true
         run: |
           mkdir -p "${E2E_CHECK_RUNS_DIR}"
           chmod +x docker/e2e/run_action_e2e.sh \
@@ -107,6 +112,7 @@ jobs:
             docker/e2e/fake-provider-cli/*
 
       - name: Start mock GitHub API
+        if: inputs.reuse-promotion != true
         run: |
           python3 docker/e2e/mock_github_api.py \
             --host 0.0.0.0 \
@@ -123,6 +129,7 @@ jobs:
           test -f /tmp/mock-github-ready
 
       - name: Action E2E — pull_request fixture
+        if: inputs.reuse-promotion != true
         env:
           E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
         run: |
@@ -130,6 +137,7 @@ jobs:
           docker/e2e/run_action_e2e.sh "${E2E_IMAGE}" pull_request
 
       - name: Action E2E — failing provider modes
+        if: inputs.reuse-promotion != true
         env:
           E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
         run: |
@@ -139,6 +147,7 @@ jobs:
           done
 
       - name: Action E2E — pull_request_target fixture
+        if: inputs.reuse-promotion != true
         env:
           E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
         run: |
@@ -146,10 +155,11 @@ jobs:
           docker/e2e/run_action_e2e.sh "${E2E_IMAGE}" pull_request_target
 
       - name: In-image W4 adversarial suite (shell × push)
+        if: inputs.reuse-promotion != true
         run: docker/e2e/run_in_image_adversarial.sh "${E2E_IMAGE}"
 
       - name: Stop mock GitHub API
-        if: always()
+        if: inputs.reuse-promotion != true && (always())
         run: |
           if [[ -n "${MOCK_PID:-}" ]]; then
             kill "${MOCK_PID}" 2>/dev/null || true

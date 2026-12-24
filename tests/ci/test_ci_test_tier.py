@@ -200,6 +200,8 @@ def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
     docs = results()
     docs["changes"]["outputs"]["code"] = "false"
     docs["static"]["result"] = "skipped"
+    assert run(docs).returncode != 0
+    docs["static"]["result"] = "success"
     assert run(docs).returncode == 0
     code = results()
     code["changes"]["outputs"]["code"] = "true"
@@ -220,6 +222,7 @@ def test_the_work_jobs_skip_documentation_only_changes_without_a_job_if() -> Non
             step
             for step in _steps(job(doc, job_id))
             if step.get("run")
+            and step.get("name") != "Verify generated documentation and docs tests"
             and "make " in str(step.get("run"))
             and "needs.changes.outputs.code == 'true'" not in str(step.get("if", ""))
         ]
@@ -240,3 +243,13 @@ def test_ci_yml_job_names_are_unchanged() -> None:
         if spec.get("name")
     }
     assert names == _CI_JOB_NAMES
+
+
+def test_docs_always_run_and_audit_follows_lock_change() -> None:
+    steps = _steps(job(_tier(), "static"))
+    docs = next(step for step in steps if "make docs-check" in str(step.get("run")))
+    assert "if" not in docs
+    assert "pytest tests/docs" in docs["run"]
+    assert any("uv.lock" in str(step.get("run")) and step.get("id") == "lock" for step in steps)
+    audit = next(step for step in steps if step.get("run") == "make security-deps")
+    assert "steps.lock.outputs.changed == 'true'" in audit["if"]

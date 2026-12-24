@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pull requests to test check documentation and audit changed lockfiles. Main
+  builds can reuse successful promotion jobs for the identical Git tree.
 - A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.
 
 - Automatic split review can now run from the trusted base-owned review workflow

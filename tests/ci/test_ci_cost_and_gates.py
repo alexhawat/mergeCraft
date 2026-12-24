@@ -125,9 +125,9 @@ def test_slim_image_is_built_once_and_reused() -> None:
 def test_e2e_skips_its_own_build_when_given_the_shared_image() -> None:
     steps = _steps("e2e.yml", "e2e-pr")
     build = next(s for s in steps if s.get("name") == "Build production image (PR artifact)")
-    assert build["if"] == "inputs.image-artifact == ''"
+    assert build["if"] == "inputs.reuse-promotion != true && (inputs.image-artifact == '')"
     load = next(s for s in steps if s.get("name") == "Load shared slim image")
-    assert load["if"] == "inputs.image-artifact != ''"
+    assert load["if"] == "inputs.reuse-promotion != true && (inputs.image-artifact != '')"
     assert "mergecraft-slim.tar" in load["run"]
 
 
