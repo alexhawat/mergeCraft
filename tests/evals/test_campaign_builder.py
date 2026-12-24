@@ -146,7 +146,7 @@ def _select(repository: FakeRepository, tmp_path: Path, **changes: Any) -> dict[
     options: dict[str, Any] = {
         "merged_from": START.date(),
         "merged_to": START.date() + timedelta(days=60),
-        "cap": 50,
+        "caps": {"clean": 50, "defective": 50},
         "max_context_bytes": 100_000,
     }
     selection = select_repository(
@@ -212,6 +212,34 @@ def test_a_bug_fix_that_replaces_its_lines_makes_a_pull_request_defective(
     assert list(found["defective"]) == [culprit]
     assert found["defective"][culprit].fix_sha == fix
     assert list(found["clean"]) == [other]
+
+
+def test_a_fix_that_mostly_replaces_other_lines_does_not_blame_a_pull_request(
+    repository: FakeRepository, tmp_path: Path
+) -> None:
+    culprit = repository.pull({"a.py": repository.body("a", 9)})
+    typo = repository.body("a", 9).replace("a_0 = 0", "a_zero = 0")
+    bystander = repository.pull({"a.py": typo, "b.py": repository.body("b")})
+    fixed = "".join(f"new_{line} = 1\n" for line in range(3)) + "".join(
+        f"a_{line} = {line}\n" for line in range(3, 9)
+    )
+    repository.pull({"a.py": fixed}, bug_opened=repository.when + timedelta(minutes=1))
+    repository.later()
+
+    found = _select(repository, tmp_path)
+
+    assert list(found["defective"]) == [culprit]
+    assert bystander not in found["clean"], "its line did change later"
+
+
+def test_moving_a_release_note_does_not_spoil_a_clean_pull_request(
+    repository: FakeRepository, tmp_path: Path
+) -> None:
+    number = repository.pull({"a.py": repository.body("a"), "changes/1.md": "Added a.\n"})
+    repository.commit({"changes/1.md": None, "NEWS.md": "Added a.\n"}, "release")
+    repository.later()
+
+    assert list(_select(repository, tmp_path)["clean"]) == [number]
 
 
 def test_a_change_without_a_recorded_bug_makes_a_pull_request_neither(
@@ -339,8 +367,8 @@ def test_the_cap_and_a_second_run_choose_the_same_candidates(
         repository.pull({f"m{number}.py": repository.body(f"m{number}")})
     repository.later()
 
-    first = _select(repository, tmp_path, cap=3)
-    second = _select(repository, tmp_path, cap=3)
+    first = _select(repository, tmp_path, caps={"clean": 3, "defective": 3})
+    second = _select(repository, tmp_path, caps={"clean": 3, "defective": 3})
 
     assert len(first["clean"]) == 3
     assert first["selection"] == second["selection"]
@@ -454,9 +482,11 @@ def test_the_repository_cap_holds_for_the_real_campaign_size() -> None:
         merged_from=date(2026, 1, 1),
         merged_to=date(2026, 2, 1),
     )
-    assert (rules.cases_per_class, rules.repository_cap) == (36, 8)
-    assert rules.repository_cap <= 0.25 * (36 - 3), "also after the most exclusions"
-    assert rules.population_floor == 72
+    assert rules.repository_cap("clean") == 8, "a quarter of the 33 left after the exclusions"
+    assert rules.population_floor("clean") == 72
+    more = rules.model_copy(update={"defective_cases": 48})
+    assert (more.repository_cap("defective"), more.population_floor("defective")) == (11, 96)
+    assert (more.repository_cap("clean"), more.population_floor("clean")) == (8, 72)
 
 
 @pytest.fixture(scope="module")
@@ -484,7 +514,8 @@ def _build(world: tuple[Path, list[FakeRepository]], tmp_path: Path, **changes: 
                 "repositories": [repository.name for repository in repositories],
                 "merged_from": str(START.date()),
                 "merged_to": str(START.date() + timedelta(days=60)),
-                "cases_per_class": 10,
+                "clean_cases": 10,
+                "defective_cases": 10,
             }
             | changes
         ),

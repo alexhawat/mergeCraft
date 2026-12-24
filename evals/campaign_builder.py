@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import random
 import re
 import shutil
@@ -45,6 +46,7 @@ from evals.campaign_selection import (
     CLASSES,
     REPAIR_DAYS,
     Candidate,
+    CaseClass,
     GitHub,
     RepositorySelection,
     git,
@@ -89,7 +91,8 @@ class SelectionRules(BaseModel):
     repositories: list[str] = Field(min_length=1)
     merged_from: date
     merged_to: date
-    cases_per_class: int = Field(default=36, ge=1)
+    clean_cases: int = Field(default=36, ge=1)
+    defective_cases: int = Field(default=36, ge=1)
     #: Skip a pull request whose pre-patch tree is larger: the tree is published.
     max_context_bytes: int = Field(default=10_000_000, gt=0)
 
@@ -107,20 +110,22 @@ class SelectionRules(BaseModel):
             raise ValueError("merged_from is after merged_to")
         return self
 
-    @property
-    def repository_cap(self) -> int:
-        """Most candidates one repository may add to a class.
+    def size(self, case_class: CaseClass) -> int:
+        """Return how many cases of a class are drawn."""
+        return self.clean_cases if case_class == "clean" else self.defective_cases
+
+    def repository_cap(self, case_class: CaseClass) -> int:
+        """Return the most candidates one repository may add to a class.
 
         No draw can then give it more than a quarter of the class, also after
         the most exclusions a draw allows.
         """
-        kept = self.cases_per_class - max_exclusions(self.cases_per_class)
+        kept = self.size(case_class) - max_exclusions(self.size(case_class))
         return max(1, int(_MAX_REPOSITORY_SHARE * kept))
 
-    @property
-    def population_floor(self) -> int:
-        """Fewest candidates a class needs before it can be drawn."""
-        return max(MIN_SAMPLE_POPULATION, int(self.cases_per_class / MAX_SAMPLE_FRACTION))
+    def population_floor(self, case_class: CaseClass) -> int:
+        """Return the fewest candidates a class needs before it can be drawn."""
+        return max(MIN_SAMPLE_POPULATION, math.ceil(self.size(case_class) / MAX_SAMPLE_FRACTION))
 
 
 def _sha256(data: bytes) -> str:
@@ -141,9 +146,9 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _populations(
     rules: SelectionRules, selections: list[RepositorySelection]
-) -> dict[str, dict[str, Candidate]]:
+) -> dict[CaseClass, dict[str, Candidate]]:
     """Return each class's candidates by pull-request URL, or say what is missing."""
-    populations: dict[str, dict[str, Candidate]] = {
+    populations: dict[CaseClass, dict[str, Candidate]] = {
         name: {
             candidate.pull_url: candidate
             for selection in selections
@@ -153,9 +158,10 @@ def _populations(
         for name in CLASSES
     }
     short = [
-        f"{name}: {len(found)} candidates, {rules.population_floor} needed"
+        f"{name}: {len(found)} candidates, {rules.population_floor(name)} needed, at most "
+        f"{rules.repository_cap(name)} from one repository"
         for name, found in populations.items()
-        if len(found) < rules.population_floor
+        if len(found) < rules.population_floor(name)
     ]
     if short:
         rows = [
@@ -169,8 +175,8 @@ def _populations(
         raise ValueError(
             "too few candidates to draw from ("
             + "; ".join(short)
-            + f"). One repository adds at most {rules.repository_cap} per class; "
-            "add repositories or widen the window.\n" + "\n".join(rows)
+            + "). Add repositories or widen the window.\n"
+            + "\n".join(rows)
         )
     languages = {c.language for found in populations.values() for c in found.values()}
     if len(languages) < MIN_LANGUAGES:
@@ -244,7 +250,7 @@ def build_campaign(
                 clone_url=clone_url(repository),
                 merged_from=rules.merged_from,
                 merged_to=rules.merged_to,
-                cap=rules.repository_cap,
+                caps={name: rules.repository_cap(name) for name in CLASSES},
                 max_context_bytes=rules.max_context_bytes,
             )
         )
@@ -253,7 +259,7 @@ def build_campaign(
         name: CampaignSample(
             seed=sample_seed(list(found), rules.campaign_id),
             population=sorted(found),
-            size=rules.cases_per_class,
+            size=rules.size(name),
         )
         for name, found in populations.items()
     }

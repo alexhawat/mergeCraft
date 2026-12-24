@@ -364,7 +364,8 @@ rules file fixes everything the operator decides:
   "repositories": ["<owner>/<repo>"],
   "merged_from": "2025-07-01",
   "merged_to": "2026-06-27",
-  "cases_per_class": 36
+  "clean_cases": 36,
+  "defective_cases": 48
 }
 ```
 
@@ -381,14 +382,19 @@ as follows:
   GitHub's record. Its base and head are commits of the default branch.
 - *Defective*: a later change reverted it, or a merged pull request that closes
   an issue marked as a bug (its type or a label), opened after the merge,
-  replaced source lines `git blame` attributes to it. Test files do not count.
-- *Clean*: after 180 days every line it added is still there, with nothing
-  inserted between them. Any other pull request is not a candidate.
+  replaced source lines, at least half of which `git blame` attributes to it.
+  Test files do not count. This is a mechanical guess: the raters decide, and a
+  case they call clean counts as clean. Draw more defective cases than the bar
+  needs.
+- *Clean*: after 180 days every source line it added is still there, with
+  nothing inserted between them. Any other pull request is not a candidate.
 - Each repository adds at most a quarter of a class to that class's population,
-  counted after the most exclusions a draw allows: 8 for 36 cases. Which ones
-  follows from the SHA-256 of their URLs. A class of 36 needs 72 candidates, so
-  at least nine repositories with eight each. Choose busy ones that mark their
-  bug issues: a quiet repository often has no defective candidate at all.
+  counted after the most exclusions a draw allows: 8 for 36 cases, 11 for 48.
+  Which ones follows from the SHA-256 of their URLs. A draw takes at most half
+  its population, so either size needs at least nine repositories that fill it.
+  Choose busy ones that mark their bug issues: a quiet repository often has no
+  defective candidate at all. A window of two years and a higher
+  `max_context_bytes` both add candidates.
 - A pull request is skipped when it changes a binary file, a link or a dotenv
   file, or when its repository uses mergeCraft or is larger than
   `max_context_bytes` (10 MB unless the rules say otherwise). Links, submodules
@@ -408,7 +414,7 @@ from the settled `resolution.json`, before `adjudication-freeze`:
 make -C evals campaign-exclude INPUTS=<inputs> CASE=case-001 \
     REASON="labelling-impossible: the raters could not agree"
 make -C evals campaign-manifest INPUTS=<inputs> MODEL_A=<provider/model> \
-    MODEL_B=<provider/model> REVIEW_BUDGET_USD=0.50 CEILING_USD=216
+    MODEL_B=<provider/model> REVIEW_BUDGET_USD=0.50 CEILING_USD=252
 ```
 
 ### Commands
@@ -511,11 +517,16 @@ it may only settle cases where the two sealed label sets differ.
 ### What to commit
 
 The sealed inputs under `evals/campaigns/<id>/` (manifest, protocol, cases,
-both label sets, the resolution and any sealed addendum) and everything under
+both label sets, the resolution and any sealed addendum), without the
+`cases/<case>/repo/` trees, and everything under
 `evals/results/campaigns/<id>/` exactly as written, including the attempt lines
 of discarded runs in `attempts.jsonl`. Never edit a recorded result, a seal
 or the attempt log; the gate recomputes the numbers and refuses any of these
 that do not match.
+
+The `repo/` trees are large. The gate does not read them, and each can be
+written again from its case's `base_sha`; the protocol pins its digest. Only the
+run and `detection-summarize` need them on disk.
 
 ## See also
 

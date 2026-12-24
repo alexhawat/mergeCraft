@@ -5,10 +5,10 @@ local clone plus GitHub's record of merged pull requests and linked issues. A
 pull request that fits neither class is not a candidate.
 
 *Defective*: within 180 days a later change reverted the pull request, or a
-merged pull request that closes a newer bug issue replaced source lines which
-``git blame`` attributes to it. *Clean*: after 180 days every line it added is
-still attributed to it, with nothing inserted between them, and nothing reverted
-it.
+merged pull request that closes a newer bug issue replaced source lines, at least
+half of which ``git blame`` attributes to it. *Clean*: after 180 days every
+source line it added is still attributed to it, with nothing inserted between
+them, and nothing reverted it.
 
 Module: evals.campaign_selection
 Depends: mergecraft.utils.git_hardening
@@ -514,19 +514,27 @@ class _Selector:
             landed = self.landed(fix) if reports else None
             if landed is None:
                 continue
-            for file in _file_diffs(self.clone, landed):
-                path = file.old_path
-                if path is None or not file.removed or not _is_source(path) or _is_test_path(path):
-                    continue
-                for commit, _ in _blame(self.clone, landed.base, path, file.removed):
-                    target = owners.get(commit)
-                    # A bug reported before the merge is not this pull request's.
-                    if target is not None and max(reports) > target.merged_at:
-                        _keep_first(found, target, _Repair(fix.merged_at, landed.head))
+            replaced = [
+                commit
+                for file in _file_diffs(self.clone, landed)
+                if (path := file.old_path) is not None
+                and file.removed
+                and _is_source(path)
+                and not _is_test_path(path)
+                for commit, _ in _blame(self.clone, landed.base, path, file.removed)
+            ]
+            shares = Counter(owners[commit].number for commit in replaced if commit in owners)
+            targets = {pull.number: pull for pull in owners.values()}
+            for number, lines in shares.items():
+                target = targets[number]
+                # One touched line among many is not the origin of the bug, and a
+                # bug reported before the merge is not this pull request's.
+                if 2 * lines >= len(replaced) and max(reports) > target.merged_at:
+                    _keep_first(found, target, _Repair(fix.merged_at, landed.head))
         return found
 
     def untouched(self, pull: _Pull, landed: _Landed) -> bool:
-        """Whether every added line survives the repair window in its original run."""
+        """Whether every added source line survives the repair window in its original run."""
         until = pull.merged_at + timedelta(days=REPAIR_DAYS)
         later = git(
             self.clone,
@@ -538,7 +546,14 @@ class _Selector:
             self.branch,
         )
         end = later.decode("ascii").strip()
-        files = [file for file in _file_diffs(self.clone, landed) if file.added]
+        source = [
+            file
+            for file in _file_diffs(self.clone, landed)
+            if _is_source(file.new_path or file.old_path or "")
+        ]
+        if not source:
+            return True  # Nothing to compare; ``candidate`` refuses it as no source code.
+        files = [file for file in source if file.added]
         if not files or not end:
             return False
         present = {path for _, _, _, path in _tree(self.clone, end)}
@@ -649,10 +664,10 @@ def select_repository(
     clone_url: str,
     merged_from: date,
     merged_to: date,
-    cap: int,
+    caps: dict[CaseClass, int],
     max_context_bytes: int,
 ) -> RepositorySelection:
-    """Return up to ``cap`` candidates of each class from one repository.
+    """Return one repository's candidates, up to ``caps`` of each class.
 
     Candidates are considered in the order of their URL's SHA-256, so which ones
     fill the cap follows from the rules alone.
@@ -701,7 +716,7 @@ def select_repository(
     for pull, landed in considered:
         found = repairs.get(pull.number)
         case_class: CaseClass = "defective" if found is not None else "clean"
-        if len(chosen[case_class]) >= cap:
+        if len(chosen[case_class]) >= caps[case_class]:
             continue
         if found is None and not selector.untouched(pull, landed):
             selector.skipped["changed later, no recorded bug"] += 1
