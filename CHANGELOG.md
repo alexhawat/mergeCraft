@@ -124,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/isolation_canary.py` plants instruction, settings, hook, MCP and skill files in a
   scratch repository, runs Claude Code, Codex or OpenCode with mergeCraft's isolation
   arguments and reports pass (exit 0), a leaked marker (exit 1) or an inconclusive run
-  (exit 2) without printing a key or a raw log.
+  (exit 2) without printing a key or a raw log. `--model` picks the OpenCode model, and an
+  unexpected error or a scratch folder that cannot be removed no longer looks like a leak.
 
 - Hosted templates and lens creation open on demand with a roster preview and missing-model checks.
 
