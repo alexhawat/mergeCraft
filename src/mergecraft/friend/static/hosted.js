@@ -66,6 +66,7 @@ const state = {
   loadPipeline: null,
   catalog: null,
   absent: absentControls(),
+  analyzerFilters: {},
   templateId: "",
   templateNames: {},
   pulls: [],
@@ -158,7 +159,7 @@ function draftNow() {
 }
 
 function sendDirty() {
-  const dirty = state.store.isDirty();
+  const dirty = state.store.isDirty() || state.settingEdits.size > 0;
   if (dirty === state.lastDirty) {
     return;
   }
@@ -209,7 +210,7 @@ const scheduleRefresh = createRefresher(() => refresh());
 
 /** Take a reload the host asked for: at once, or on request when the draft has edits. */
 function hostReload() {
-  if (state.store && state.store.isDirty()) {
+  if (state.store && (state.store.isDirty() || state.settingEdits.size)) {
     state.banner = CHANGED_ELSEWHERE;
     state.needsReload = true;
     redraw();
@@ -294,6 +295,7 @@ async function setSetting(path, value) {
   const operation = { kind: "settings.set", path, value };
   const entry = { path, value };
   state.settingEdits.set(path, entry);
+  sendDirty();
   // A correction supersedes this attempt. Concurrent edits to other fields
   // require validating the combined document before committing it.
   while (state.settingEdits.get(path) === entry) {
@@ -696,6 +698,9 @@ async function draw() {
 
 async function reloadBase() {
   const load = checkReply("load", await bridge.request("load", {}));
+  // Only an explicit reload discards uncommitted input. Save acknowledgements
+  // must preserve newer pending validations and rejected text across applyLoad.
+  state.settingEdits.clear();
   applyLoad(load);
   sendDirty();
   await refresh();
@@ -723,7 +728,6 @@ function applyLoad(load) {
     pipelinesEqual(live.pipeline, original.pipeline) &&
     !operationsFor(live.log, state.effective?.origins || {}, "base").length,
   );
-  state.settingEdits.clear();
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }

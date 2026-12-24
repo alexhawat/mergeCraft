@@ -98,7 +98,7 @@ export function analyzerRows(registry, config, filters) {
 
 function analyzerLibrary(body, registry, config, context, applyValue) {
   const library = element("section", "analyzer-library");
-  const filters = {};
+  const filters = context.analyzerFilters || {};
   const count = element("p", "muted");
   count.setAttribute("role", "status");
   const list = element("div", "analyzer-results");
@@ -112,6 +112,7 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
       const path = "analyzers.overrides." + row.id + ".enabled";
       const [model] = context.lockModels([{path, kind: "boolean"}]);
       const item = element("details");
+      item.open = filters.selected === row.id;
       const summary = element("summary", null, row.id + " · " + row.status + " · " + row.source);
       if (model.locked) summary.textContent += " · locked";
       item.appendChild(summary);
@@ -127,7 +128,10 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
           button.type = "button";
           button.setAttribute("aria-label", row.id + " " + label);
           button.disabled = row.source === "override" ? value === config.overrides[row.id].enabled : value === undefined;
-          button.addEventListener("click", () => applyValue(path, value, value === undefined));
+          button.addEventListener("click", () => {
+            filters.selected = row.id;
+            applyValue(path, value, value === undefined);
+          });
           item.appendChild(button);
         }
       }
@@ -136,6 +140,21 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
   }
   library.appendChild(element("h3", null, "Analyzer library"));
   library.appendChild(element("p", "muted", "Explicit overrides take priority over the group switch. Reset inherits the group and catalog defaults. Review base edits before opening a pull request."));
+  const known = new Set(all.map((row) => row.id));
+  const unknown = Object.keys(config.overrides || {}).filter((key) => !known.has(key));
+  if (unknown.length) {
+    library.appendChild(element("p", "muted",
+      "Outside this catalog, excluded from counts and left unchanged: " + unknown.join(", ")));
+  }
+  if (config.enabled === false) {
+    const restored = analyzerRows(registry, { ...config, enabled: true }, {})
+      .filter((row) => row.source === "inherited");
+    const enabled = restored.filter((row) => row.active === true).length;
+    const automatic = restored.filter((row) => row.active === "auto").length;
+    library.appendChild(element("p", "warning-line",
+      "Turning on the group will enable " + enabled + " inherited checks and restore " +
+      automatic + " automatic checks. Explicit overrides stay unchanged."));
+  }
   function filter(key, label, options) {
     const input = element(options ? "select" : "input");
     input.setAttribute("aria-label", label);
@@ -149,7 +168,9 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
       input.type = "search";
       input.placeholder = label;
     }
+    input.value = filters[key] || "";
     input.addEventListener(options ? "change" : "input", () => {
+      filters.selected = null;
       filters[key] = input.value;
       refresh();
     });

@@ -1050,7 +1050,7 @@ test("a refused setting keeps the typed value with the reason beside the field",
     assert.equal(field().querySelector("input").value, "3001");
     assert.ok(textOf(field()).includes(message), textOf(field()));
     assert.ok(textOf(field()).includes("The draft keeps 600."), textOf(field()));
-    assert.deepEqual(dirtyFlags(running.page), []);
+    assert.deepEqual(dirtyFlags(running.page), [true], "navigation must protect rejected input");
   } finally {
     running.done();
   }
@@ -1330,3 +1330,54 @@ test("settings help, invalid draft blocking and stale timeout refusals", async (
     running.done();
   }
 });
+
+for (const pending of [false, true]) {
+  const phase = pending ? "pending" : "rejected";
+  test(`an acknowledged save preserves a newer ${phase} setting`, async () => {
+    const state = {
+      properties: { timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 } },
+      parseRefusal: { code: "invalid", message: "Must be at most 3000 seconds" },
+    };
+    const running = await start({
+      state,
+      load: (_payload, count) => ({
+        ...answersFor().load(),
+        revision: count > 1 ? "rev-2" : "rev-1",
+      }),
+    });
+    const { page, dom } = running;
+    try {
+      await makeEdits(running);
+      await goToSave(running);
+      page.withhold();
+      saveButton(dom.app, "my-ci").fire("click");
+      await flush();
+      const save = page.sent("save-my-ci").at(-1);
+      page.resume();
+      page.location.hash = "#/pipeline";
+      await flush();
+      dom.app.querySelector('[data-node="my-ci"]').fire("click");
+      await flush();
+      const field = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      if (pending) page.withhold();
+      field().value = "3060";
+      field().fire("change");
+      await flush();
+      const parse = computeMessages(page, "stage-parse").at(-1);
+      page.resume();
+      page.deliver({ data: { friend: 1, id: save.id, ok: true, payload: { revision: "rev-2" } } });
+      await flush();
+      assert.equal(field().value, "3060");
+      if (pending) {
+        page.deliver({ data: { friend: 1, id: parse.id, ok: false, error: state.parseRefusal } });
+        await flush();
+      }
+      assert.equal(field().getAttribute("aria-invalid"), "true");
+      assert.ok(textOf(dom.app).includes(state.parseRefusal.message));
+      await goToSave(running);
+      assert.equal(saveButton(dom.app, "pull request").disabled, true);
+    } finally {
+      running.done();
+    }
+  });
+}

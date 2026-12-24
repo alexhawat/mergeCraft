@@ -294,6 +294,7 @@ function stageContext(state, context) {
   return {
     api: context.api,
     mode: "hosted",
+    analyzerFilters: state.analyzerFilters,
     state: { view, commented: false, issues: view.issues || [] },
     effective: state.effective,
     formValues: () => (state.effective && state.effective.config) || {},

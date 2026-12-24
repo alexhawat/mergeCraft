@@ -402,7 +402,7 @@ function fieldHelp(wrapper, control, model, handlers) {
   const effect = (value) => {
     if (threshold && Object.hasOwn(THRESHOLD_HELP, value)) return THRESHOLD_HELP[value];
     if (Object.hasOwn(SETTING_HELP, key)) return SETTING_HELP[key];
-    return model.description || `Custom setting for ${model.label}. Check the configured provider for supported values.`;
+    return model.description || `Custom setting for ${model.label}. Check the configuration reference for supported values.`;
   };
   const short = element("p", "field-description", effect(model.value ?? model.default));
   short.id = controlId(model.path) + "-help";
