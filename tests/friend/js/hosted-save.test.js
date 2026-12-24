@@ -1045,6 +1045,133 @@ test("a refused setting keeps the typed value with the reason beside the field",
   }
 });
 
+test("only the latest preview selection can supply a plan or expose a retry", async () => {
+  const running = await start({
+    state: {
+      plan: { levels: [], verifier: { ...VERIFIER_ROW, runs: "decided-at-run-time" } },
+      answers: {
+        preview: (payload) => ({
+          ...previewAnswer(payload),
+          pulls: [PULL, { ...PULL, number: 8, title: "Later change" }],
+        }),
+      },
+    },
+  });
+  const { page, dom } = running;
+  const pull = () => control(dom.app, "Pull request");
+  try {
+    await goToSave(running);
+    page.withhold();
+    pull().value = "7";
+    pull().fire("change");
+    const first = page.sent("preview").at(-1);
+    page.resume();
+    pull().value = "8";
+    pull().fire("change");
+    await flush();
+    page.deliver({
+      data: {
+        friend: 1, id: first.id, ok: true,
+        payload: { ...previewAnswer({ pull: 7 }), skip: { code: "review-off", message: "old choice" } },
+      },
+    });
+    await flush();
+    assert.equal(pull().value, "8");
+    assert.equal(computeMessages(page, "plan").length, 1);
+    const text = textOf(dom.app);
+    assert.ok(!text.includes("old choice"), text);
+    assert.equal(text.split("verifier · anthropic").length, 2);
+    assert.match(text, /decided-at-run-time/);
+    assert.match(text, /estimates unavailable/i);
+    assert.equal(page.sent("try").length, 0);
+    pull().value = "";
+    pull().fire("change");
+    await flush();
+    assert.equal(dom.app.querySelector(".plan-levels"), null);
+    assert.equal(page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("preview distinguishes unknown paths from a blocked or empty plan", async () => {
+  const skip = { code: "skip-paths-undetermined", message: "Wait for the diff" };
+  const running = await start({
+    state: {
+      plan: { levels: [[{ ...VERIFIER_ROW, agent: "security" }]], verifier: null },
+      answers: { preview: (payload) => ({ ...previewAnswer(payload), skip }) },
+    },
+  });
+  try {
+    await goToSave(running);
+    const select = control(running.dom.app, "Pull request");
+    select.value = "7";
+    select.fire("change");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.match(text, /Wait for the diff/);
+    assert.doesNotMatch(text, /would not start/);
+    running.page.location.hash = "#/pipeline";
+    await flush();
+    await makeEdits(running);
+    await goToSave(running);
+    assert.equal(running.dom.app.querySelector(".plan-levels"), null);
+    assert.equal(running.page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a missing credential keeps the runner's blocker even without reviewer rows", async () => {
+  const skip = { code: "no-review-credential", message: "Add a provider credential" };
+  const running = await start({
+    state: {
+      plan: { levels: [], verifier: null },
+      answers: { preview: (payload) => ({ ...previewAnswer(payload), skip }) },
+    },
+  });
+  try {
+    await goToSave(running);
+    const select = control(running.dom.app, "Pull request");
+    select.value = "7";
+    select.fire("change");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.match(text, /Add a provider credential/);
+    assert.doesNotMatch(text, /names a reviewer, so there is no order/);
+    assert.equal(running.page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("resetting a single destination preserves the other group and Undo restores both", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const { app } = running.dom;
+    buttonByText(app, "Reset base edits").fire("click");
+    await flush();
+    assert.equal(buttonByText(app, "Open a pull request"), undefined);
+    assert.ok(buttonByText(app, "Save in my-ci"));
+    running.page.location.hash = "#/pipeline";
+    await flush();
+    buttonByText(app, "Undo").fire("click");
+    await flush();
+    await goToSave(running);
+    assert.ok(buttonByText(app, "Open a pull request"));
+    buttonByText(app, "Reset settings and reviewers").fire("click");
+    await flush();
+    assert.ok(buttonByText(app, "Open a pull request"));
+    assert.equal(buttonByText(app, "Save in my-ci"), undefined);
+    assert.equal(running.page.sent("save-base").length, 0);
+    assert.equal(running.page.sent("save-my-ci").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
 async function previewWith(plan) {
   const running = await start({ state: { plan, answers: { preview: previewAnswer } } });
   await goToSave(running);

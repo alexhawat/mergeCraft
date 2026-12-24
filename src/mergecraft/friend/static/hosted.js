@@ -69,6 +69,10 @@ const state = {
   templateNames: {},
   pulls: [],
   pullsLoaded: false,
+  previewSequence: 0,
+  effectiveDraft: null,
+  retryPending: false,
+  saveResults: {},
   previewPull: null,
   previewSkip: null,
   plan: null,
@@ -103,6 +107,11 @@ function drawShell() {
   }
   if (state.message) {
     shell.appendChild(notice(state.message));
+  }
+  for (const result of Object.values(state.saveResults)) {
+    const status = notice(result);
+    status.setAttribute("role", "status");
+    shell.appendChild(status);
   }
   if (state.status) {
     const status = notice(state.status);
@@ -161,6 +170,8 @@ function sendDirty() {
  * draw. Failures keep the draft and are shown as a notice.
  */
 async function refresh() {
+  clearPreview();
+  state.effectiveDraft = null;
   const draft = draftNow();
   try {
     const effective = checkReply(
@@ -183,6 +194,7 @@ async function refresh() {
         },
       }),
     );
+    state.effectiveDraft = draft;
     state.effective = effective;
     state.view = view;
     state.message = null;
@@ -229,6 +241,8 @@ async function hostWrite(type, payload) {
 
 /** Drop what the page said about an earlier action: the draft has moved on. */
 function clearFeedback() {
+  clearPreview();
+  state.saveResults = {};
   state.status = null;
   state.rejectedSetting = null;
 }
@@ -362,8 +376,28 @@ async function loadPulls() {
   }
 }
 
+// A pull selection owns both the skip check and the later plan request.
+// Invalidate even on Undo to a previously selected snapshot.
+function clearPreview() {
+  state.previewSequence += 1;
+  state.previewPull = null;
+  state.previewSkip = null;
+  state.plan = null;
+  state.runId = null;
+  state.pullError = null;
+}
+
 async function previewPull(number) {
+  clearPreview();
+  if (number === null) return draw();
   const draft = draftNow();
+  const sequence = state.previewSequence;
+  const current = () => sequence === state.previewSequence && draftNow() === draft;
+  state.previewPull = number;
+  if (state.effectiveDraft !== draft || state.settingEdits?.size) {
+    state.pullError = "Check your draft and resolve pending settings before previewing.";
+    return draw();
+  }
   try {
     const answer = checkReply(
       "preview",
@@ -374,52 +408,60 @@ async function previewPull(number) {
         baseText: draft.baseText,
       }),
     );
-    state.previewPull = number;
+    if (!current()) return;
     state.previewSkip = answer.skip;
-    state.runId = null;
-    state.pullError = null;
-    const pull = answer.pull || {};
-    state.plan = checkReply(
+    if (!answer.pull) throw new Error("Pull request unavailable. Choose another pull request.");
+    const plan = checkReply(
       "plan",
       await bridge.request("compute", {
         name: "plan",
-        body: {
-          effective: state.effective,
-          pull: {
-            author: pull.author || "",
-            labels: pull.labels || [],
-            paths: [],
-            bot: Boolean(pull.bot),
-          },
-        },
+        body: { effective: state.effective, pull: { ...answer.pull, paths: [] } },
       }),
     );
+    if (!current()) return;
+    state.plan = plan;
   } catch (error) {
+    if (!current()) return;
     state.absent = hideAfterRefusal(state.absent, "preview", error);
-    state.plan = null;
-    if (error.code !== "unknown-type") {
-      state.pullError = error.message;
-    }
+    if (error.code !== "unknown-type") state.pullError = "Preview unavailable. " + error.message;
   }
   await draw();
 }
 
-async function tryRun() {
+async function tryRun(selected) {
   const number = state.previewPull;
-  if (number === null) {
-    return;
-  }
+  const sequence = state.previewSequence;
+  if (number !== selected || number === null || !state.plan || state.readOnly ||
+      (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined") || state.store.isDirty() ||
+      state.settingEdits?.size || state.retryPending || state.needsReload) return;
+  state.retryPending = true;
   try {
     const answer = checkReply("try", await bridge.request("try", { pull: number }));
+    if (sequence !== state.previewSequence) return;
     state.runId = answer.run;
     await bridge.request("open", { target: "run", id: String(answer.run) });
   } catch (error) {
+    if (sequence !== state.previewSequence) return;
     state.absent = hideAfterRefusal(state.absent, "try", error);
-    if (error.code !== "unknown-type") {
-      state.message = error.message;
-    }
+    if (error.code !== "unknown-type") state.message = error.message;
+  } finally {
+    state.retryPending = false;
+    await draw();
   }
-  await draw();
+}
+
+function resetGroup(group) {
+  if (state.writing) return;
+  const draft = draftNow();
+  const defaults = group === "base"
+    ? { baseText: state.loadBaseText }
+    : { pipeline: state.loadPipeline, settings: state.loadSettings };
+  const log = draft.log.filter((op) => ownerOf(op, state.effective.origins) !== group);
+  state.store.push({ ...draft, ...defaults, log });
+  state.draft = draftNow();
+  clearFeedback();
+  sendDirty();
+  scheduleRefresh().catch(() => {});
 }
 
 function redraw() {
@@ -510,6 +552,7 @@ const context = {
     editBase([operation]);
   },
   previewPull,
+  resetGroup,
   tryRun,
   openRun: (id) => {
     bridge.request("open", { target: "run", id: String(id) }).catch(() => {});
@@ -567,7 +610,7 @@ const context = {
         state.revision = answer.revision;
       }
       state.message = null;
-      state.status = "Saved in my-ci. The change applies from the next run or retry.";
+      state.saveResults.settings = "Saved in my-ci. The change applies from the next run or retry.";
       await afterSave("base");
     } catch (error) {
       await handleRefusal(error);
@@ -587,7 +630,7 @@ const context = {
       state.message = null;
       const pull = answer && Number.isInteger(answer.number) ? ` #${answer.number}` : "";
       const url = answer && typeof answer.url === "string" ? `: ${answer.url}` : "";
-      state.status = `Opened pull request${pull}${url}. The change applies after it merges.`;
+      state.saveResults.base = `Opened pull request${pull}${url}. The change applies after it merges.`;
       await afterSave("my-ci");
     } catch (error) {
       await handleRefusal(error);

@@ -206,6 +206,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A late hosted preview can no longer replace the selected pull request’s
+  plan. The preview distinguishes unknown paths from blocked reviews and the
+  save page can reset each destination independently.
+
 - The editor refuses YAML documents whose aliases expand past the size limit or
   that reference themselves, returning a 422 fixed message on every loader and
   route and leaving the file unchanged. Validation errors on the editor's routes

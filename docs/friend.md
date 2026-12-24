@@ -134,11 +134,16 @@ What the page shows:
   replaces the my-ci pipeline and nothing else;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
-  state of its key — without a model call. my-ci stores no list of changed
-  paths, so the panel says that the plan is not narrowed by path. **Run the
+  state of its key. A separate verifier appears once after the reviewers.
+  Fallbacks come from the matching effective model chain. Changing a draft or
+  pull request clears the old preview. No preview calls a model or queues a
+  review. The editor cannot estimate cost or usage from a model name. my-ci
+  stores no list of changed paths, so path decisions stay pending until the
+  run sees the diff. **Run the
   saved pipeline on this pull request** asks the host to start the review and
   links the run it names; it is disabled with "save first: my-ci runs the saved
-  pipeline" while the draft has unsaved changes. The page never starts a review
+  pipeline" while the draft has unsaved changes. A blocked or skipped
+  review cannot be retried from the preview. The page never starts a review
   itself;
 - the free-tier warning on the review-and-save page when a first-level
   reviewer's first slot is a model the catalog marks free tier: the diff, the
@@ -150,7 +155,8 @@ What the page shows:
   the draft and are checked by `effective`, base-config items go through
   `compute edit`;
 - the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. The my-ci group takes effect at
+  changes handed to the host as a pull request. Reset either group separately
+  and use Undo on the pipeline page to restore it. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes
   effect after the pull request merges, because my-ci reads the base branch.
   The page draws its own YAML diff and never sends it; a group with no change is

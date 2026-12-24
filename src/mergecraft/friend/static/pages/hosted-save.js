@@ -52,6 +52,8 @@ function reviewerOptions(before, after, index) {
   }
   const lines = [];
   for (const [key, word] of [
+    ["name", "name"],
+    ["label", "label"],
     ["after", "runs after"],
     ["lens", "lens"],
     ["required", "required"],
@@ -119,11 +121,13 @@ export function describePipelineChanges(before, after) {
         lines.push(
           `Reviewer ${index + 1}, ${current.label || old.label || `model ${slot + 1}`}: ${old.model} changes to ${current.model}`,
         );
-      } else if (old.label !== current.label) {
+      }
+      if (old && current && old.label !== current.label) {
         lines.push(
           `Reviewer ${index + 1}, model ${slot + 1}: label ${old.label} changes to ${current.label}`,
         );
-      } else if (old.credential !== current.credential) {
+      }
+      if (old && current && old.credential !== current.credential) {
         lines.push(
           `Reviewer ${index + 1}, ${current.label}: key ${old.credential} changes to ${current.credential}`,
         );
@@ -173,7 +177,7 @@ function button(label, onClick, reason, readOnly) {
   return node;
 }
 
-function pullSelect(state, context) {
+function pullSelect(state, context, results) {
   const label = element("label", "field-label", "Pull request");
   const select = element("select");
   select.setAttribute("aria-label", "Pull request");
@@ -188,9 +192,11 @@ function pullSelect(state, context) {
   }
   select.value = state.previewPull === null ? "" : String(state.previewPull);
   select.addEventListener("change", () => {
-    if (select.value !== "") {
-      context.previewPull(Number(select.value));
-    }
+    const number = select.value === "" ? null : Number(select.value);
+    const pending = element("p", "muted", number ? "Checking this pull request…" : "");
+    pending.setAttribute("role", "status");
+    results.replaceChildren(pending);
+    context.previewPull(number);
   });
   label.appendChild(select);
   return label;
@@ -201,28 +207,27 @@ function previewPanel(state, context) {
   if (state.absent.preview) {
     return null;
   }
-  const card = group("Preview");
-  card.appendChild(
+  const panel = group("Preview");
+  panel.appendChild(
     element(
       "p",
       "muted",
       "This shows what my-ci would run. It calls no model and starts nothing.",
     ),
   );
-  card.appendChild(pullSelect(state, context));
+  const card = element("div", "preview-results");
+  panel.appendChild(pullSelect(state, context, card));
+  panel.appendChild(card);
   if (state.pullError) {
     card.appendChild(notice(state.pullError));
   }
-  if (!state.plan) {
-    return card;
-  }
-  const preview = previewRows(state.plan, state.previewSkip);
-  if (preview.skip) {
-    card.appendChild(notice(preview.skip));
-    card.appendChild(element("p", "muted", "my-ci would not start this review"));
-  }
+  const preview = previewRows(state.plan, state.previewSkip, state.view);
+  if (preview.skip) card.appendChild(notice(preview.skip));
+  if (!state.plan) return panel;
+  const stopped = state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined";
+  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. No usage data was supplied."));
   card.appendChild(element("p", "muted", PATHS_NOTE));
-  if (!preview.rows.length) {
+  if (!preview.rows.length && !stopped && !preview.verifier) {
     card.appendChild(notice(NO_REVIEWER));
   }
   const list = element("ol", "plan-levels");
@@ -231,7 +236,7 @@ function previewPanel(state, context) {
     heading.appendChild(element("span", "plan-level-label", label));
     const rows = element(
       "ul",
-      preview.skip ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
+      stopped ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
     );
     heading.appendChild(rows);
     list.appendChild(heading);
@@ -258,14 +263,25 @@ function previewPanel(state, context) {
   }
   card.appendChild(list);
   if (!state.readOnly && !state.absent.try) {
+    card.appendChild(element("p", "muted", "Retry uses the saved configuration and asks my-ci for confirmation."));
     const run = element("button", "save-button", TRY_LABEL);
     run.type = "button";
-    if (state.store.isDirty()) {
+    if (state.retryPending || stopped) {
+      run.disabled = true;
+      run.appendChild(element("span", "muted", state.retryPending ? " — retry pending" : " — review blocked or skipped"));
+    } else if (state.needsReload || state.settingEdits?.size) {
+      run.disabled = true;
+      run.appendChild(element("span", "muted", " — resolve draft conflicts first"));
+    } else if (state.store.isDirty()) {
       run.disabled = true;
       run.setAttribute("title", TRY_DIRTY);
       run.appendChild(element("span", "muted", ` — ${TRY_DIRTY}`));
     } else {
-      run.addEventListener("click", () => context.tryRun());
+      const selected = state.previewPull;
+      run.addEventListener("click", () => {
+        run.disabled = true;
+        context.tryRun(selected);
+      });
     }
     card.appendChild(run);
   }
@@ -276,7 +292,7 @@ function previewPanel(state, context) {
     card.appendChild(link);
     card.appendChild(element("p", "muted", "my-ci queued the saved pipeline for this pull request."));
   }
-  return card;
+  return panel;
 }
 
 function group(title) {
@@ -366,6 +382,9 @@ export async function render(state, context) {
     );
     if (save) {
       myCi.appendChild(save);
+      if (context.resetGroup) myCi.appendChild(button(
+        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+      ));
     }
     section.appendChild(myCi);
   }
@@ -425,6 +444,9 @@ export async function render(state, context) {
     );
     if (save) {
       base.appendChild(save);
+      if (context.resetGroup) base.appendChild(button(
+        "Reset base edits", () => context.resetGroup("base"), null, false,
+      ));
     }
     section.appendChild(base);
   }
