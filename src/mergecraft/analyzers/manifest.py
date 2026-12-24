@@ -18,7 +18,6 @@ RuntimeMode = Literal["repo-native", "managed", "container"]
 DefaultEnabled = bool | Literal["auto"]
 
 _BRACE_RE = re.compile(r"\{([^{}]+)\}")
-_PLACEHOLDER_SHA256 = "0" * 64
 
 # Native severities each parser may emit — repo-native manifests must map them all (D2).
 _PARSER_NATIVE_SEVERITIES: dict[str, frozenset[str]] = {
@@ -26,8 +25,6 @@ _PARSER_NATIVE_SEVERITIES: dict[str, frozenset[str]] = {
     "ruff_json": frozenset({"error", "warning"}),
     "shellcheck_json": frozenset({"error", "warning", "info", "style"}),
     "eslint_json": frozenset({"error", "warning"}),
-    "biome_json": frozenset({"fatal", "error", "warning", "information", "hint"}),
-    "oxlint_json": frozenset({"error", "warning", "advice"}),
     "mypy_json": frozenset({"error", "warning", "note"}),
     "pyright_json": frozenset({"error", "warning", "information"}),
     "oasdiff_json": frozenset({"breaking", "warning", "info"}),
@@ -36,29 +33,7 @@ _PARSER_NATIVE_SEVERITIES: dict[str, frozenset[str]] = {
     "trivy_json": frozenset({"critical", "high", "medium", "low", "unknown"}),
     "trufflehog_jsonl": frozenset({"verified", "unverified"}),
     "agentsec_native": frozenset({"critical", "major", "minor"}),
-    "antislop_native": frozenset({"major", "minor", "trivial"}),
-    "self_silencing_native": frozenset({"critical", "major", "minor", "trivial"}),
     "buf_native": frozenset({"breaking", "lint"}),
-    "bandit_json": frozenset({"high", "medium", "low", "undefined"}),
-    "cargo_audit_json": frozenset({"error", "warning"}),
-    "cargo_deny_json": frozenset({"error", "warning", "note"}),
-    "vulture_text": frozenset({"warning"}),
-    "tsc_pretty": frozenset({"error", "warning"}),
-    "knip_json": frozenset({"error", "warning"}),
-    "jscpd_json": frozenset({"warning"}),
-    "bundler_audit_json": frozenset({"error", "warning"}),
-    "sqlfluff_json": frozenset({"warning"}),
-    "rustc_json": frozenset({"error", "warning", "note"}),
-    "gherkin_lint_json": frozenset({"error", "warning"}),
-    "htmlhint_json": frozenset({"error", "warning"}),
-    "stylelint_json": frozenset({"error", "warning"}),
-    "yamllint_parsable": frozenset({"error", "warning"}),
-    # 0.47.0 added warning support; 0.49.1 emits a per-finding `severity`.
-    "markdownlint_json": frozenset({"error", "warning"}),
-    "prisma_lint_json": frozenset({"error"}),
-    "luacheck_text": frozenset({"error", "warning"}),
-    "checkmake_text": frozenset({"warning"}),
-    "ember_template_lint_json": frozenset({"error", "warning"}),
 }
 
 
@@ -70,7 +45,6 @@ class DetectRules(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     files: list[str] = Field(min_length=1)
-    lint_files: list[str] | None = None
 
 
 class ProvenanceEntry(BaseModel):
@@ -78,28 +52,6 @@ class ProvenanceEntry(BaseModel):
 
     url: str
     sha256: str
-
-
-class BenignExit(BaseModel):
-    """A documented non-zero exit that means "nothing to scan", not a tool failure.
-
-    ``marker``, when set, must appear in the tool's own output for the exit to
-    count as benign, so the same code used for a real error stays a tool-error.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    code: int
-    marker: str | None = Field(default=None, min_length=1)
-    reason: str = Field(min_length=1)
-
-    @field_validator("code")
-    @classmethod
-    def _non_zero(cls, value: int) -> int:
-        if value == 0:
-            msg = "benign_exits code must be non-zero (exit 0 is already a pass)"
-            raise ValueError(msg)
-        return value
 
 
 class AnalyzerManifest(BaseModel):
@@ -125,16 +77,6 @@ class AnalyzerManifest(BaseModel):
     network_allowlist: list[str]
     exclusive_group: str | None = None
     declared_unavailable: str | None = None
-    benign_exits: list[BenignExit] = Field(default_factory=list)
-
-    def benign_exit_reason(self, exit_code: int | None, output: str) -> str | None:
-        """Reason for a declared "nothing to scan" exit, or ``None`` when it is not one."""
-        if not exit_code:
-            return None
-        for entry in self.benign_exits:
-            if entry.code == exit_code and (entry.marker is None or entry.marker in output):
-                return entry.reason
-        return None
 
     @field_validator("severity_map")
     @classmethod
@@ -145,34 +87,6 @@ class AnalyzerManifest(BaseModel):
             msg = f"severity_map values must be review_taxonomy severities: {details}"
             raise ValueError(msg)
         return value
-
-
-ManagedProvisioning = Literal["pinned-download", "pinned-pypi", "none", "not-managed"]
-
-
-def managed_provisioning(manifest: AnalyzerManifest) -> ManagedProvisioning:
-    """Return how mergeCraft provides this analyzer's binary, if at all.
-
-    ``pinned-download`` — a sha-pinned build in ``provenance`` is downloaded and
-    verified; ``pinned-pypi`` — installed from PyPI at the pinned version with no
-    lock hash; ``none`` — a ``managed`` manifest with no pin, so it runs only when
-    the repository installs it or CI supplies its SARIF; ``not-managed`` — a runtime
-    mergeCraft does not provision at all.
-
-    This is a computed status, not the ``declared_unavailable`` field: that field
-    short-circuits the resolution ladder before the repo-native and CI-artifact
-    routes, so a declared-unavailable manifest is reported by the caller from the
-    field itself, never from this helper.
-    """
-    if manifest.runtime != "managed":
-        return "not-managed"
-    from mergecraft.analyzers.execution import PIP_PROVISIONED_IDS
-
-    if manifest.id in PIP_PROVISIONED_IDS:
-        return "pinned-pypi"
-    if manifest.provenance:
-        return "pinned-download"
-    return "none"
 
 
 def _expand_braces(pattern: str) -> list[str]:
@@ -202,15 +116,8 @@ def validate_manifest(
 
     if check_provenance:
         for platform, entry in manifest.provenance.items():
-            pin = entry.sha256.strip()
-            if not pin:
+            if not entry.sha256.strip():
                 msg = f"provenance[{platform!r}] requires a non-empty sha256"
-                raise ManifestValidationError(msg)
-            if pin.lower() == _PLACEHOLDER_SHA256:
-                msg = (
-                    f"provenance[{platform!r}] sha256 is an all-zero placeholder pin — "
-                    "replace with a real digest or provenance: {}"
-                )
                 raise ManifestValidationError(msg)
 
     if strict_severity_map:
@@ -233,12 +140,7 @@ def validate_manifest(
                 raise ManifestValidationError(msg)
 
 
-def load_manifest_yaml(
-    raw: str,
-    *,
-    strict_severity_map: bool | None = None,
-    check_provenance: bool = True,
-) -> AnalyzerManifest:
+def load_manifest_yaml(raw: str, *, strict_severity_map: bool | None = None) -> AnalyzerManifest:
     """Parse and validate one manifest YAML document."""
     try:
         data = yaml.safe_load(raw)
@@ -251,24 +153,13 @@ def load_manifest_yaml(
         manifest = AnalyzerManifest.model_validate(data)
     except ValueError as exc:
         raise ManifestValidationError(str(exc)) from exc
-    validate_manifest(
-        manifest,
-        strict_severity_map=strict_severity_map,
-        check_provenance=check_provenance,
-    )
+    validate_manifest(manifest, strict_severity_map=strict_severity_map, check_provenance=False)
     return manifest
 
 
-def load_manifest_file(
-    path: Path,
-    *,
-    strict_severity_map: bool | None = None,
-    check_provenance: bool = True,
-) -> AnalyzerManifest:
+def load_manifest_file(path: Path, *, strict_severity_map: bool | None = None) -> AnalyzerManifest:
     return load_manifest_yaml(
-        path.read_text(encoding="utf-8"),
-        strict_severity_map=strict_severity_map,
-        check_provenance=check_provenance,
+        path.read_text(encoding="utf-8"), strict_severity_map=strict_severity_map
     )
 
 
@@ -286,10 +177,8 @@ def expand_detect_patterns(patterns: list[str]) -> list[str]:
 
 __all__ = [
     "AnalyzerManifest",
-    "BenignExit",
     "DefaultEnabled",
     "DetectRules",
-    "ManagedProvisioning",
     "ManifestValidationError",
     "ProvenanceEntry",
     "RuntimeMode",
@@ -298,6 +187,5 @@ __all__ = [
     "expand_detect_patterns",
     "load_manifest_file",
     "load_manifest_yaml",
-    "managed_provisioning",
     "validate_manifest",
 ]

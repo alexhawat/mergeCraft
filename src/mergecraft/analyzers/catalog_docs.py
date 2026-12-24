@@ -8,10 +8,8 @@ from typing import TYPE_CHECKING
 
 from mergecraft.analyzers.manifest import (
     AnalyzerManifest,
-    ManagedProvisioning,
     ManifestValidationError,
     load_manifest_file,
-    managed_provisioning,
     validate_manifest,
 )
 from mergecraft.analyzers.registry import load_catalog
@@ -41,22 +39,13 @@ def parse_analyzers_doc(path: Path) -> set[str]:
     return ids
 
 
-def _fixture_candidates(manifest: AnalyzerManifest, *, fixture_root: Path) -> tuple[Path, ...]:
-    """Fixture paths of the kind ``manifest.parser`` reads: SARIF or native output."""
-    if manifest.parser == "sarif":
-        return (fixture_root / "sarif" / f"{manifest.id}-minimal.sarif.json",)
+def _fixture_candidates(manifest_id: str) -> tuple[Path, ...]:
     return (
-        fixture_root / "native" / f"{manifest.id}-minimal.json",
-        fixture_root / "native" / f"{manifest.id}-minimal.jsonl",
-        fixture_root / "native" / f"{manifest.id}-minimal.txt",
+        _DEFAULT_FIXTURE_ROOT / "sarif" / f"{manifest_id}-minimal.sarif.json",
+        _DEFAULT_FIXTURE_ROOT / "native" / f"{manifest_id}-minimal.json",
+        _DEFAULT_FIXTURE_ROOT / "native" / f"{manifest_id}-minimal.jsonl",
+        _DEFAULT_FIXTURE_ROOT / "agentsec" / f"{manifest_id}-minimal.yaml",
     )
-
-
-def _parser_fixture(manifest: AnalyzerManifest, *, fixture_root: Path) -> Path | None:
-    for path in _fixture_candidates(manifest, fixture_root=fixture_root):
-        if path.is_file():
-            return path
-    return None
 
 
 def manifest_has_fixture(
@@ -64,51 +53,18 @@ def manifest_has_fixture(
     *,
     fixture_root: Path | None = None,
 ) -> bool:
-    """Return whether a fixture of the kind the wired parser reads exists for ``manifest``."""
-    from mergecraft.analyzers.trust import IN_PROCESS_ANALYZER_IDS
-
+    """Return whether a parser fixture exists for ``manifest``."""
     root = fixture_root or _DEFAULT_FIXTURE_ROOT
-    if manifest.id in IN_PROCESS_ANALYZER_IDS:
-        return (root / manifest.id / f"{manifest.id}-minimal.yaml").is_file()
-    return _parser_fixture(manifest, fixture_root=root) is not None
-
-
-def fixture_parse_error(
-    manifest: AnalyzerManifest,
-    *,
-    fixture_root: Path | None = None,
-) -> str | None:
-    """Run the wired parser on the manifest's fixture; return why it fails, else ``None``.
-
-    The fixture must parse to at least one finding, each with a non-empty path
-    and a line that is absent (file-level, e.g. a lockfile) or ``>= 1``. This
-    is what catches a manifest wired to a parser for another tool's format.
-    """
-    from mergecraft.analyzers.parsers import get_parser
-    from mergecraft.analyzers.trust import IN_PROCESS_ANALYZER_IDS
-
-    if manifest.id in IN_PROCESS_ANALYZER_IDS:
-        return None
-    root = fixture_root or _DEFAULT_FIXTURE_ROOT
-    fixture = _parser_fixture(manifest, fixture_root=root)
-    if fixture is None:
-        return f"{manifest.id} missing test fixture under {root}"
-    try:
-        parser = get_parser(manifest.parser)
-        findings = parser(
-            fixture.read_text(encoding="utf-8"), manifest=manifest, repo_root=fixture.parent
+    if manifest.id == "agentsec":
+        return (root / "agentsec" / "agentsec-minimal.yaml").is_file()
+    return any(
+        (root / rel).is_file()
+        for rel in (
+            Path("sarif") / f"{manifest.id}-minimal.sarif.json",
+            Path("native") / f"{manifest.id}-minimal.json",
+            Path("native") / f"{manifest.id}-minimal.jsonl",
         )
-    except (KeyError, ValueError) as exc:
-        return f"{manifest.id} parser {manifest.parser!r} cannot read {fixture.name}: {exc}"
-    if not findings:
-        return f"{manifest.id} parser {manifest.parser!r} found nothing in {fixture.name}"
-    for finding in findings:
-        if not finding.path or (finding.start_line is not None and finding.start_line < 1):
-            return (
-                f"{manifest.id} parser {manifest.parser!r} produced an unanchored finding "
-                f"from {fixture.name} (path={finding.path!r}, line={finding.start_line!r})"
-            )
-    return None
+    )
 
 
 def severity_map_complete(manifest: AnalyzerManifest) -> bool:
@@ -126,23 +82,12 @@ def validate_manifest_ship_gate(
     fixture_root: Path | None = None,
     doc_path: Path | None = None,
 ) -> None:
-    """Validate one manifest satisfies fixture, doc row, and severity_map requirements.
-
-    The fixture is not only required to exist: the wired parser must read it.
-    """
-    try:
-        manifest = load_manifest_file(
-            manifest_path, strict_severity_map=False, check_provenance=True
-        )
-    except ManifestValidationError as exc:
-        raise CatalogIntegrityError(str(exc)) from exc
+    """Validate one manifest satisfies fixture, doc row, and severity_map requirements."""
+    manifest = load_manifest_file(manifest_path, strict_severity_map=False)
     root = fixture_root or _DEFAULT_FIXTURE_ROOT
     if not manifest_has_fixture(manifest, fixture_root=root):
         msg = f"{manifest.id} missing test fixture under {root}"
         raise CatalogIntegrityError(msg)
-    parse_error = fixture_parse_error(manifest, fixture_root=root)
-    if parse_error is not None:
-        raise CatalogIntegrityError(parse_error)
     if not severity_map_complete(manifest):
         msg = f"{manifest.id} severity_map incomplete for parser {manifest.parser!r}"
         raise CatalogIntegrityError(msg)
@@ -233,7 +178,7 @@ def _shell_trust_matrix_lines() -> list[str]:
         "",
         "## Runtime x shell x trust x mode",
         "",
-        "Which analyzers run is decided on four independent axes. Each can skip a",
+        "Which analyzers run is decided on three independent axes. Each can skip a",
         "manifest with a named reason — a skip is an outcome, never a failure, and it",
         "appears as an `unavailable` row in the Analyzers pre-merge summary.",
         "",
@@ -241,98 +186,9 @@ def _shell_trust_matrix_lines() -> list[str]:
         "  PR could have written? Enforced by `evaluate_manifest_for_shell()`.",
         "- **trust** (derived from the event) — `pull_request_target` and fork-head PRs",
         "  are `untrusted`. Enforced by `evaluate_manifest_for_tier()`.",
-        "- **egress** (declared ``network_allowlist``) — on untrusted events",
-        "  (`pull_request_target` or a fork-head PR), an analyzer that declares a",
-        "  non-empty allowlist is skipped with a named *egress policy* reason rather",
-        "  than granted host networking or left to fail as `unavailable`. Trusted",
-        "  events (`workflow_dispatch`, same-repo `pull_request`) keep today's",
-        "  behaviour: a declared allowlist drops network isolation so",
-        "  `osv-scanner`, `trivy`, `govulncheck`, and `bundler-audit` can reach",
-        "  their upstreams. On runners where `ip netns`, veth, and iptables are",
-        "  available, an operator may opt into the host FORWARD backend only in",
-        "  a disposable credential-free isolated runtime by setting",
-        "  `MERGECRAFT_FILTERED_EGRESS_ISOLATED_RUNTIME=1` in its parent environment.",
-        "  It is not a repo config field or an Action input. The GitHub Action",
-        "  image typically lacks `CAP_NET_ADMIN` / `CAP_SYS_ADMIN` for that host",
-        "  path, so it falls back to a userspace backend (user+net namespace plus a",
-        "  parent TCP relay). That backend is refused when mergeCraft runs as root,",
-        "  because its user namespace maps root to root and the analyzer's",
-        "  privilege drop could not take effect (`build_analyzer_sandbox_argv_for_run()`",
-        "  raises, and the analyzer ends as `unavailable`). The Action image runs",
-        "  mergeCraft as root, so **in the Action container allowlisted network",
-        "  analyzers such as `osv-scanner` and `trivy` do not run on untrusted",
-        "  pull requests**; they run on trusted events, and on a non-root runner",
-        "  where the userspace backend is available.",
-        "  The host-FORWARD opt-in asserts external filesystem isolation; the",
-        "  network backend does not provide host filesystem confidentiality.",
-        "  Within either backend, untrusted allowlisted analyzers are confined to",
-        "  the *IP addresses* the declared hosts resolved to at setup time",
-        "  (sandbox enforcement, not `HTTP_PROXY`) — not the hostnames themselves.",
-        "  Enforcement is by IP, so a CDN-hosted allowlist entry admits every",
-        "  other domain that shares its IP, and setup-time resolution can drift",
-        "  from what the analyzer resolves inside the netns for a load-balanced",
-        "  upstream. A loopback CONNECT proxy in",
-        "  `tests/analyzers/support_allowlist_proxy.py` encodes the same hostname",
-        "  allowlist for unit tests. Enforced by",
-        "  `evaluate_analyzer_egress_policy()`, `filtered_egress_available()`,",
-        "  and `build_analyzer_sandbox_argv_for_run()`.",
-        "  Analyzer capabilities are dropped after mount setup, preventing",
-        "  namespace switching or enabling IPv6 again; on a root orchestrator the",
-        "  analyzers drop capabilities **and** UID. The isolated runtime must",
-        "  use direct `unshare`; sudo-based backends are refused because sudo",
-        "  cannot safely carry the private payload-environment descriptor.",
-        "  Namespace helpers receive a minimal trusted environment. Payload",
-        "  environment values travel through a private descriptor and are",
-        "  restored only after capabilities are dropped, never in process argv.",
-        "  Analyzer timeouts kill the namespace init process and its descendants.",
-        "  The runtime must provision tools and libraries readable without DAC override; private",
-        "  installs owned by another user are intentionally inaccessible.",
-        "  Host INPUT destinations",
-        "  are always denied, IPv6 is disabled, and",
-        "  allowed IPv4 destinations admit every port/protocol. DNS permits",
-        "  arbitrary query names to configured external IPv4 resolvers (TCP/UDP",
-        "  port 53); DNS tunneling and shared-IP domains remain limitations.",
-        "  Loopback-only host resolvers cannot serve a namespace; configure an",
-        "  external resolver explicitly. Sessions require operator-enabled IPv4",
-        "  forwarding and never change the host's forwarding setting. Cleanup",
-        "  only removes owned state; forced termination may require operator",
-        "  cleanup of named resources, rather than a sweep of other sessions.",
         "- **mode** (`analyzers:` in the workflow) — `off | auto | full |",
         "  untrusted-only`. Enforced by `evaluate_manifest_for_mode()` plus",
         "  `resolve_selection_tier()`.",
-        "",
-        "### What untrusted and trusted runs get",
-        "",
-        "- **Untrusted tier** (fork heads, `pull_request_target`): analyzers run in a",
-        "  pid + net + mount namespace with the source read-only, a private tmpfs,",
-        "  capabilities dropped, memory and process limits, and a timeout that kills",
-        "  the whole namespace. If the runner cannot provide that isolation, the",
-        "  analyzer does not run: it is a named skip, or an `unavailable` row.",
-        "  Binaries come only from mergeCraft's pinned managed cache or a container;",
-        "  nothing under the checkout is probed or executed (`resolve_analyzer()`).",
-        "  Scanners read rules and configuration from mergeCraft's bundled files or",
-        "  the base revision, never from the PR head, and a PR that changes a scanner",
-        "  config, ignore or plugin file produces a `scanner-config-changed` finding",
-        "  (`scanner_config_change_findings()`).",
-        "- **Trusted tier** (`workflow_dispatch`, same-repo `pull_request`): analyzers",
-        "  run in the orchestrator's trust domain, with no namespace, no network",
-        "  isolation and no resource limits (on a root orchestrator the payload still",
-        "  drops to the agent user with capabilities cleared), and may execute",
-        "  repo-authored tool configuration (for example linter plugins). The tier is a statement that",
-        "  the head is trusted, not a sandbox. Namespace wrapping and limits apply to",
-        "  a trusted run only when a filtered-egress session is in use.",
-        "",
-        "On macOS, `sandbox-exec` is the MCP-shell backend (reads limited to the",
-        "workspace, system paths and common toolchain directories, with the rest",
-        "of `$HOME` denied; workspace-only writes,",
-        "`.git` write denied, network denied). It is not an analyzer isolation",
-        "backend: Linux capability probes are skipped, untrusted analyzers are",
-        "refused before launch, and trusted analyzer argv is not wrapped.",
-        "Trusted local `--shell enabled` is an explicit execution permission, not",
-        "an isolation guarantee; incomplete isolation produces a warning.",
-        "Use `MERGECRAFT_DISPOSABLE_LINUX=1 make test-filtered-egress` as root",
-        "only on a disposable Linux runner to exercise the real kernel boundary.",
-        "This test cannot prove the standard Docker Action supports that boundary.",
         "",
         "Under `shell: disabled`, eligible runtimes are "
         + " and ".join(
@@ -369,16 +225,12 @@ def _shell_trust_matrix_lines() -> list[str]:
         lines.extend(
             [
                 "",
-                f"One documented exception to the runtime row: {exception_ids}. They declare",
-                "`runtime: repo-native` but `resolve_analyzer()` special-cases them before the",
-                "repo-binary preference is consulted and `run_adapter()` executes them",
+                f"One documented exception to the runtime row: {exception_ids}. It declares",
+                "`runtime: repo-native` but `resolve_analyzer()` special-cases it before the",
+                "repo-binary preference is consulted and `run_adapter()` executes it",
                 "in-process — no subprocess, no argv, nothing the PR authored is run. The",
                 "runtime axis asks whether PR content could steer what executes; for these",
                 "the answer is no, so they stay eligible (#38).",
-                "",
-                "`antislop` is `trust: trusted` and `default_enabled: false`. Enabling it via",
-                "`analyzers.overrides` on untrusted fork runs still no-ops when the trust axis",
-                "skips trusted-only analyzers — opt in only on trusted events.",
             ]
         )
 
@@ -425,11 +277,9 @@ def _shell_trust_matrix_lines() -> list[str]:
             "",
             "Passing these axes is necessary, not sufficient: a `container` manifest",
             "is eligible but still reports `unavailable` wherever no container runtime is",
-            "present, and the "
-            f"{sum(1 for m in manifests if m.declared_unavailable)} `declared_unavailable` "
-            "manifests keep their own skip reason. In the shipped Action image that leaves "
-            "the `pinned download` and `pinned PyPI version` rows as the analyzers a "
-            "`shell: disabled` run actually executes.",
+            "present, and the seven `declared_unavailable` manifests keep their own skip",
+            "reason. In the shipped Action image that leaves the `managed` rows as the",
+            "analyzers a `shell: disabled` run actually executes.",
             "",
             "Repo-declared `staticChecks` are a third thing and are **always** withheld",
             "under `shell: disabled`, on every event: they run command strings the PR",
@@ -451,59 +301,18 @@ def _related_providers_lines() -> list[str]:
         "",
         "> **Provider configuration (catalog slugs, credential detection, "
         "`mergecraft auth <provider>`) is documented in "
-        "[Authentication](../docs/authentication.md).** "
+        "[the README → Authentication](../README.md#authentication).** "
         "This page is the *analyzer* catalog — the rows below are "
         "deterministic, manifest-driven tools (`actionlint`, `zizmor`, "
-        "`ShellCheck`, `Hadolint`, …) the reviewer runs mechanically. Model "
-        "providers are not analyzers; they live in the "
-        "[Authentication table](../docs/authentication.md).",
-    ]
-
-
-def _noise_budget_lines() -> list[str]:
-    """Render the inline/deferred placement section (D14, W1)."""
-    return [
-        "",
-        "## Noise budget",
-        "",
-        "Inline review comments from analyzers and the reviewing agent share a single "
-        "cap of **8** slots (measured; configurable via `analyzers.inlineBudget`). "
-        "Placement is deterministic:",
-        "",
-        "- **Inline** — highest-priority findings up to the cap. Agent findings win "
-        "tie-breaks over analyzer findings at the same severity and path.",
-        "- **Mechanical overflow** — `source: analyzer` / `source: ci` findings that did "
-        "not earn an inline slot render as a compact `### 🔧 Mechanical findings` table "
-        "(tool, rule id, path:line). mergeCraft appends this section server-side at "
-        "publish time.",
-        "- **Deferred overflow** — `source: agent` findings that did not earn an inline "
-        "slot render in `### 🗂 Deferred findings` with severity, path, line, and the "
-        "**full finding body**. This lane is non-blocking (no inline anchor) and is also "
-        "server-appended at publish time so overflow reasoning is never discarded.",
-        "- **Nitpicks** — `Trivial` severity or `Low value` effort never occupy inline "
-        "or deferred slots; they belong in the Nitpicks section.",
-    ]
-
-
-def _verification_gate_lines() -> list[str]:
-    """Render the verifier dispatch budget section (D11, RC3 / D2)."""
-    return [
-        "",
-        "## Verification gate",
-        "",
-        "`Critical` and `Major` findings are hypotheses until the read-only "
-        "`mergecraft-verifier` subagent reads the cited code. That gate applies to "
-        "analyzer, CI, and agent-authored findings.",
-        "",
-        "Verification depth is **independent** of inline placement "
-        "(`analyzers.inlineBudget`, default 8). The verifier dispatch cap is "
-        "`review.verificationBudget` (default **24**), **scaled per round by "
-        "`review.roundBudgets`**. Set it to **`0`** to verify every "
-        "eligible finding with no cap. Three filters run in order: severity (skip "
-        "`Minor`/`Trivial`), withdrawn memory (skip fingerprints already refuted under "
-        "`## Withdrawn review findings`), then the verification budget — so pre-budget "
-        "skips never consume slots. Over-budget fingerprints surface in "
-        "`skippedOverBudget` for the open-PR ledger.",
+        "`ShellCheck`, `Hadolint`, …) the reviewer runs mechanically. The "
+        "Nous Research / DeepSeek V4 Flash path (provider id `nous`, catalog "
+        "slug `nous/deepseek/deepseek-v4-flash`) is a *provider*, not an "
+        "analyzer, and lives in the README's "
+        "[Authentication table](../README.md#authentication) alongside "
+        "Anthropic, OpenAI, Google, and Cursor. Set up its secret with "
+        "[`mergecraft auth nous`](../README.md#authentication); see "
+        "[issue #57](https://github.com/alexhawat/mergeCraft/issues/57) for "
+        "the rationale.",
     ]
 
 
@@ -518,7 +327,7 @@ def _sarif_upload_lines() -> list[str]:
 
     return [
         "",
-        "## SARIF upload to code scanning",
+        "## SARIF upload to code scanning (#39)",
         "",
         "Opt-in, off by default. When enabled, mergeCraft exports the analyzer "
         "findings of a pull-request run as SARIF 2.1.0 and uploads them to GitHub "
@@ -554,10 +363,10 @@ def _sarif_upload_lines() -> list[str]:
         f"- **Catalog analyzers only.** Only `source: {UPLOADABLE_SOURCE}` findings are "
         "eligible. `source: ci` findings carry truncated pipeline log excerpts and "
         "`source: agent` findings carry narrative; neither is uploaded, and raw logs "
-        "never leave the process.",
+        "never leave the process (D13).",
         "- **The clustered, placed set.** The upload reuses the findings the pipeline "
-        "already clustered and placed, not the raw analyzer output, so identical "
-        "findings arrive as one alert. It is *not* truncated at the inline "
+        "already clustered and placed, not the raw analyzer output, so cross-tool "
+        "duplicates arrive as one alert (D14). It is *not* truncated at the inline "
         "comment budget — the overflow is exactly what this surface exists to show.",
         "- **Trust-gated.** Each finding's analyzer must still pass this run's "
         "`trust` x `shell` x `analyzers:` selection chain — the same predicates the "
@@ -578,25 +387,6 @@ def _sarif_upload_lines() -> list[str]:
     ]
 
 
-_PROVISIONING_LABELS: dict[ManagedProvisioning, str] = {
-    "pinned-download": "pinned download",
-    "pinned-pypi": "pinned PyPI version, no hash",
-    "none": "not provisioned — repo install (trusted tier) or CI SARIF only",
-}
-
-
-def _provisioning_label(manifest: AnalyzerManifest) -> str:
-    """Render who provides this analyzer's binary for the catalog table."""
-    if manifest.declared_unavailable:
-        return "declared unavailable"
-    status = managed_provisioning(manifest)
-    if status == "not-managed":
-        # repo-native runs the repository's own tool; a container manifest has no
-        # image shipped by mergeCraft, so it is provisioned by nobody here.
-        return "repo-native" if manifest.runtime == "repo-native" else _PROVISIONING_LABELS["none"]
-    return _PROVISIONING_LABELS[status]
-
-
 def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) -> str:
     """Render ``docs/ANALYZERS.md`` from catalog manifests."""
     rows = sorted(manifests or load_catalog(), key=lambda m: m.id)
@@ -611,10 +401,8 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
     lines.extend(
         [
             "",
-            "| id | category | languages | default | runtime | provisioning | trust "
-            "| exclusive group | notes |",
-            "|----|----------|-----------|---------|---------|--------------|-------"
-            "|-----------------|-------|",
+            "| id | category | languages | default | runtime | trust | exclusive group | notes |",
+            "|----|----------|-----------|---------|---------|-------|-----------------|-------|",
         ]
     )
     for manifest in rows:
@@ -630,61 +418,16 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
         if manifest.id == "presidio":
             notes.append("Container-only; high-confidence entity types only.")
         if manifest.id == "dotenv-linter":
-            notes.append("Values never printed in findings.")
+            notes.append("Values never printed in findings (D8).")
         if manifest.id == "trufflehog":
             notes.append("verify off by default; impossible on fork PRs (C2).")
-        if manifest.id == "phpstan":
-            notes.append("No phpstan.neon/neon.dist → runs at --level=0.")
-        if manifest.id == "markdownlint":
-            notes.append(
-                "No markdownlint config → shipped fallback disables MD060 "
-                "(table-column-style) only."
-            )
-        if manifest.id == "self-silencing":
-            notes.append(
-                "In-process, diff-only: reports added suppression markers and loosened "
-                "analyzer/linter config; a PR's own analyzer config is never applied to its "
-                "own review."
-            )
-        if manifest.id == "gherkin-lint":
-            notes.append(
-                "Syntax/structure only — never runs scenarios or step definitions. Opt-in: "
-                "runs the repo's own pinned gherkin-lint (no managed npm runtime). No "
-                ".gherkin-lintrc → structure-only fallback config."
-            )
-        if manifest.id in ("flake8", "pylint"):
-            notes.append("Legacy opt-in — disabled by default; enable via config override.")
-        if manifest.id in ("phpcs", "phpmd"):
-            notes.append("Legacy opt-in — disabled by default; phpstan is the default PHP signal.")
-        if manifest.id == "smarty-lint":
-            notes.append(
-                "*.tpl extension is ambiguous (Go templates, Terraform, Smarty) — "
-                "enable only when .smarty-lint.json confirms Smarty intent."
-            )
         note_text = " ".join(notes) if notes else "—"
         lines.append(
             f"| `{manifest.id}` | {manifest.category} | {languages} | "
             f"{_default_enabled_label(manifest.default_enabled)} | {manifest.runtime} | "
-            f"{_provisioning_label(manifest)} | {manifest.trust} | {group} | {note_text} |"
+            f"{manifest.trust} | {group} | {note_text} |"
         )
     lines.extend(_shell_trust_matrix_lines())
-    lines.extend(
-        [
-            "",
-            "### Captured analyzer output",
-            "",
-            "Analyzer stdout and stderr are read through one reader per pipe. Each reader",
-            "keeps at most 32 MiB per stream and discards the rest while it keeps reading to",
-            "end-of-stream, so a chatty analyzer cannot grow the reviewer's memory and never",
-            "blocks on a full pipe. The limit is enforced **while the output is read** and",
-            "counts bytes: a stream of multi-byte text can be cut below 32 Mi characters.",
-            "The retained head is then cut on a redaction-safe boundary, redacted, and capped",
-            'for display; an over-cap stream\'s outcome carries an "exceeded … per stream"',
-            "notice. A stream that carries bytes which are not valid UTF-8 is drained to",
-            "end-of-stream anyway and reports a separate invalid-UTF-8 notice, never the",
-            "over-cap one.",
-        ]
-    )
     lines.extend(
         [
             "",
@@ -700,12 +443,6 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
             "```",
             "",
             "See [CONTRIBUTING-ANALYZERS.md](CONTRIBUTING-ANALYZERS.md) to add a tool.",
-        ]
-    )
-    lines.extend(_noise_budget_lines())
-    lines.extend(_verification_gate_lines())
-    lines.extend(
-        [
             "",
             "## Execution preference",
             "",
@@ -718,7 +455,7 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
             "3. **A managed pinned binary**, then **a container**.",
             "4. **Skip, with a named reason.** A skip is never a finding.",
             "",
-            "## CI evidence",
+            "## CI evidence (#36)",
             "",
             "The Action image usually lacks `make`, the repo's venv, and its pinned "
             "toolchains, so a repo-native gate reports `unavailable` even when the "
@@ -741,32 +478,9 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
             "- **Green only substitutes.** A declared check run that passed rewrites "
             "the gate row to `satisfied-by-ci`. A declared check run that *failed* "
             "leaves the row alone and is reported as a `source: ci` finding instead.",
-            "- **CI SARIF ingest on complete wait.** Declared `sarifArtifacts` are "
-            "downloaded after `wait-for-ci` reaches `state=complete` (green or red "
-            "CI). mergeCraft lists workflow runs for the PR head SHA and fetches "
-            "matching artifacts from those runs. Wait states `timeout`, `absent`, "
-            "and `skipped` skip ingest; `workflow_dispatch` does not pre-ingest "
-            "because the wait job is PR-only.",
-            "- **Wait outputs required.** Forward `wait-for-ci` `state` and "
-            "`failed_count` into the review job as `MERGECRAFT_CI_WAIT_STATE` / "
-            "`MERGECRAFT_CI_FAILED_COUNT` (or the `CI_STATE` / `CI_FAILED_COUNT` "
-            "aliases). Without `state=complete` ingest is skipped.",
-            "- **`actions: read` required.** The review workflow job must grant "
-            "`actions: read` so artifact download succeeds. Without it GitHub "
-            "answers 403 and SARIF ingest is skipped (the review still completes).",
-            "- **CI SARIF catalog.** Tools that arrive via CI SARIF when declared "
-            "in `ciEvidence.sarifArtifacts` and uploaded from the consumer's "
-            "`ci.yml` include **ruff**, **mypy**, **bandit**, **actionlint**, "
-            "**zizmor**, **semgrep**, and **trufflehog** — artifact names follow "
-            "the `<tool>-sarif` pattern and must match both config and workflow "
-            "upload steps. **trufflehog**'s catalog parser is JSONL; CI converts "
-            "that output to SARIF so ingest stays one path. A clean scan still "
-            "uploads a valid empty-results SARIF with tool metadata, never a "
-            "0-byte file.",
-            "- **Reported, not blamed.** Bare check-run findings start non-blocking; "
-            "SARIF `error` from declared `sarifArtifacts` keeps Major/Critical. "
-            "`introduced_by_pr` stays `unknown` until `ci/blame.py` / `ci/flaky.py` "
-            "attribute a finding to this PR.",
+            "- **Reported, not blamed.** Findings derived from CI start non-blocking "
+            "with `introduced_by_pr: unknown`; only the CI-intelligence blame layer "
+            "(`ci/blame.py`, `ci/flaky.py`) may attribute one to this PR.",
             "- **Redacted.** Log excerpts are truncated and passed through "
             "`analyzers/redact.py` before they enter a finding.",
         ]

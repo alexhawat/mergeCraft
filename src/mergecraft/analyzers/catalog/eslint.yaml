@@ -16,7 +16,7 @@ command:
   - "{files}"
 scope: diff
 parser: eslint_json
-supports_fix: true
+supports_fix: false
 default_enabled: auto
 version: "8.57.0"
 runtime: repo-native

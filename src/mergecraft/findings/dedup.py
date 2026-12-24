@@ -11,12 +11,10 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
 
-from mergecraft.evidence.merge import _severity_rank
 from mergecraft.review_policy.paths import normalize_repo_path
 from mergecraft.review_policy.security_tokens import DOMAIN_HINT_GROUPS
 
 if TYPE_CHECKING:
-    from mergecraft.analyzers.dispositions import DispositionLedger
     from mergecraft.analyzers.finding import Finding
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{3,}", re.IGNORECASE)
@@ -191,12 +189,7 @@ def _messages_semantically_similar(first: str, second: str) -> bool:
     return shared_domain == 1 and each_side_two and ratio >= _SINGLE_DOMAIN_OVERLAP_RATIO
 
 
-def location_key(finding: Finding) -> tuple[str, int | None, int | None, str]:
-    """Return the dedup bucket key for a finding (path, line span, message)."""
-    return _location_key(finding)
-
-
-def _location_key(finding: Finding) -> tuple[str, int | None, int | None, str]:
+def _location_key(finding: Finding) -> tuple[str, int, int, str]:
     return (
         normalize_repo_path(finding.path),
         finding.start_line,
@@ -205,76 +198,15 @@ def _location_key(finding: Finding) -> tuple[str, int | None, int | None, str]:
     )
 
 
-def _strongest_member(cluster: list[tuple[int, Finding]]) -> tuple[int, Finding]:
-    """Select the most severe member of a semantic cluster (N5, D7).
-
-    Dedup must not let a weaker paraphrase arriving first hide a blocker. The
-    survivor is the strongest member by the shared ``evidence.merge`` ranking,
-    and its original index is returned alongside it so ``kept_indices`` points
-    at the row actually kept (lane B's RB6 realigns on those indices).
-    """
-    return min(cluster, key=lambda item: (_severity_rank(item[1]), item[0]))
-
-
-def _merge_member_evidence(survivor: Finding, cluster: list[tuple[int, Finding]]) -> None:
-    """Fold every discarded member's evidence into the survivor, in place.
-
-    The survivor object is returned as-is (not copied) so identity is
-    preserved; its evidence list is the one field this helper may change.
-    """
-    merged = list(survivor.evidence)
-    seen = set(merged)
-    for _, member in cluster:
-        if member is survivor:
-            continue
-        for entry in member.evidence:
-            if entry not in seen:
-                merged.append(entry)
-                seen.add(entry)
-    survivor.evidence = merged
-
-
-def _record_merged(
-    ledger: DispositionLedger | None,
-    cluster: list[tuple[int, Finding]],
-    survivor: Finding,
-) -> None:
-    if ledger is None:
-        return
-    from mergecraft.analyzers.dispositions import hit_id_for
-
-    survivor_id = hit_id_for(survivor)
-    for _index, member in cluster:
-        if member is survivor or hit_id_for(member) == survivor_id:
-            continue
-        ledger.record_dropped(
-            member,
-            "merged",
-            stage="dedupe",
-            reason="semantically duplicates the strongest finding at this location",
-            ref=survivor.fingerprint,
-        )
-
-
-def dedupe_findings_with_indices(
-    findings: list[Finding], *, ledger: DispositionLedger | None = None
-) -> DedupeResult:
-    """Return deduped findings and the input indices that survived.
-
-    Within a semantic cluster the survivor is the **strongest** member, not the
-    first: corroborating paraphrases augment evidence, they do not dilute
-    severity. ``kept_indices`` names the row actually kept.
-    """
+def dedupe_findings_with_indices(findings: list[Finding]) -> DedupeResult:
+    """Return deduped findings and the input indices that survived."""
     if not findings:
         return DedupeResult(findings=[], kept_indices=[])
 
     indexed: list[tuple[int, Finding]] = list(enumerate(findings))
-    buckets: dict[tuple[str, int | None, int | None, str, str, str], list[tuple[int, Finding]]] = {}
+    buckets: dict[tuple[str, int, int, str], list[tuple[int, Finding]]] = {}
     for index, finding in indexed:
-        # Contradictory attribution remains explicit instead of borrowing a
-        # weaker copy's causality or promoting a pre-existing defect to new.
-        key = (*_location_key(finding), finding.scope, finding.introduced_by_pr)
-        buckets.setdefault(key, []).append((index, finding))
+        buckets.setdefault(_location_key(finding), []).append((index, finding))
 
     deduped: list[Finding] = []
     kept_indices: list[int] = []
@@ -290,19 +222,15 @@ def dedupe_findings_with_indices(
             if not placed:
                 clusters.append([(index, finding)])
         for cluster in clusters:
-            survivor_index, survivor = _strongest_member(cluster)
-            _record_merged(ledger, cluster, survivor)
-            _merge_member_evidence(survivor, cluster)
+            survivor_index, survivor = cluster[0]
             deduped.append(survivor)
             kept_indices.append(survivor_index)
     return DedupeResult(findings=deduped, kept_indices=kept_indices)
 
 
-def dedupe_findings(
-    findings: list[Finding], *, ledger: DispositionLedger | None = None
-) -> list[Finding]:
+def dedupe_findings(findings: list[Finding]) -> list[Finding]:
     """Return findings with duplicate defects collapsed to one row each."""
-    return dedupe_findings_with_indices(findings, ledger=ledger).findings
+    return dedupe_findings_with_indices(findings).findings
 
 
-__all__ = ["DedupeResult", "dedupe_findings", "dedupe_findings_with_indices", "location_key"]
+__all__ = ["DedupeResult", "dedupe_findings", "dedupe_findings_with_indices"]

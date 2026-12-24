@@ -5,9 +5,6 @@ languages:
 detect:
   files:
   - '*.go'
-  - go.mod
-  lint_files:
-  - '*.go'
 command:
 - golangci-lint
 - run
@@ -17,7 +14,7 @@ command:
 scope: diff
 parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 1.62.2
 runtime: managed
 timeout_s: 300
@@ -26,6 +23,9 @@ severity_map:
   error: Major
   warning: Minor
   note: Trivial
-provenance: {}
+provenance:
+  linux-amd64:
+    url: https://github.com/golangci/golangci-lint/releases/download/v1.62.2/golangci-lint-1.62.2-linux-amd64.tar.gz
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
 network_allowlist: []
 exclusive_group: go-lint

@@ -9,20 +9,19 @@ detect:
   - .markdownlint.yaml
 command:
 - markdownlint
-- --json
 - '{files}'
 scope: diff
-parser: markdownlint_json
+parser: sarif
 supports_fix: false
-default_enabled: auto
-version: 0.42.2
+default_enabled: false
+version: 0.37.4
 runtime: repo-native
 timeout_s: 60
 trust: trusted
 severity_map:
   error: Major
-  # 0.47.0 added warning support; unmapped natives raise, so both are declared.
   warning: Minor
+  note: Trivial
 provenance: {}
 network_allowlist: []
 exclusive_group: null

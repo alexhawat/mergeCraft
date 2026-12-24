@@ -12,11 +12,11 @@ command:
 - --input
 - '{files}'
 - --report
-- sarif:/dev/stdout
+- sarif:detekt.sarif
 scope: diff
 parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 1.23.7
 runtime: repo-native
 timeout_s: 300

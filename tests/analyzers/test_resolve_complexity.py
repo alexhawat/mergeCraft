@@ -24,7 +24,6 @@ from pathlib import Path
 
 from mergecraft.analyzers.registry import load_catalog
 from mergecraft.analyzers.resolve import _TYPE_CHECKER_IDS, resolve_analyzer
-from mergecraft.analyzers.trust import IN_PROCESS_ANALYZER_IDS
 
 CATALOG = {m.id: m for m in load_catalog()}
 
@@ -35,8 +34,8 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
     Four scenarios per manifest:
 
     1. Nothing available — only `declared_unavailable` manifests and the
-       always-in-process native engines (`agentsec`, `antislop`) resolve to
-       anything but `skip`.
+       always-in-process `agentsec` special case resolve to anything but
+       `skip`.
     2. The repo already has the tool installed — repo-native wins for
        everyone except `declared_unavailable`, which is checked first and
        short-circuits regardless of tool availability.
@@ -64,7 +63,7 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
         )
         if manifest.declared_unavailable:
             expected_mode = "skip"
-        elif manifest_id in IN_PROCESS_ANALYZER_IDS:
+        elif manifest_id == "agentsec":
             expected_mode = "repo-native"
         else:
             expected_mode = "skip"
@@ -74,9 +73,6 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
             )
         if plan.mode == "skip" and not plan.reason:
             failures.append(f"{manifest_id} nothing-available: skip with no reason recorded")
-
-        sqlfluff_needs_dialect = manifest_id == "sqlfluff"
-        # tmp_path has no .sqlfluff / [tool.sqlfluff]; Finding 4 skips sqlfluff.
 
         # -- scenario 2: repo already has the tool installed -----------------
         plan = resolve_analyzer(
@@ -89,16 +85,13 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
             managed_available=True,
             container_available=True,
         )
-        if manifest.declared_unavailable or sqlfluff_needs_dialect:
-            expected_mode = "skip"
-        else:
-            expected_mode = "repo-native"
+        expected_mode = "skip" if manifest.declared_unavailable else "repo-native"
         if plan.mode != expected_mode:
             failures.append(
                 f"{manifest_id} repo-has-tool: mode={plan.mode!r}, expected {expected_mode!r}"
             )
         if (
-            manifest_id not in IN_PROCESS_ANALYZER_IDS
+            manifest_id != "agentsec"
             and plan.mode == "repo-native"
             and (not plan.version_note or "9.9.9" not in plan.version_note)
         ):
@@ -116,9 +109,9 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
             managed_available=True,
             container_available=False,
         )
-        if manifest.declared_unavailable or sqlfluff_needs_dialect:
+        if manifest.declared_unavailable:
             expected_mode = "skip"
-        elif manifest_id in IN_PROCESS_ANALYZER_IDS:
+        elif manifest_id == "agentsec":
             expected_mode = "repo-native"
         elif manifest_id in _TYPE_CHECKER_IDS:
             expected_mode = "skip"
@@ -141,9 +134,9 @@ def test_resolve_analyzer_behaviour_unchanged(tmp_path: Path) -> None:
             managed_available=True,
             container_available=True,
         )
-        if manifest.declared_unavailable or sqlfluff_needs_dialect:
+        if manifest.declared_unavailable:
             expected_mode = "skip"
-        elif manifest_id in IN_PROCESS_ANALYZER_IDS:
+        elif manifest_id == "agentsec":
             expected_mode = "repo-native"
         elif manifest_id in _TYPE_CHECKER_IDS:
             expected_mode = "skip"

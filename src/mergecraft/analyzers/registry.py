@@ -6,6 +6,8 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from loguru import logger
+
 from mergecraft.analyzers.detect import (
     detect_js_linter_intent,
     has_basedpyright_config,
@@ -40,13 +42,13 @@ def load_catalog() -> tuple[AnalyzerManifest, ...]:
         return ()
     manifests: list[AnalyzerManifest] = []
     for path in sorted(_CATALOG_DIR.glob("*.yaml")):
-        manifest = load_manifest_file(path, strict_severity_map=False, check_provenance=True)
+        manifest = load_manifest_file(path, strict_severity_map=False)
         manifests.append(manifest)
     return tuple(manifests)
 
 
 def _glob_match(path: str, pattern: str) -> bool:
-    return PurePosixPath(path).match(pattern)
+    return PurePosixPath(path).match(pattern, case_sensitive=True)
 
 
 def _matches_detect_patterns(changed_file: str, patterns: list[str]) -> bool:
@@ -59,20 +61,6 @@ def filter_changed_files_for_manifest(
 ) -> list[str]:
     """Keep only changed paths that match the manifest's ``detect.files`` globs."""
     patterns = manifest.detect.files
-    return [path for path in changed_files if _matches_detect_patterns(path, patterns)]
-
-
-def filter_lint_targets_for_manifest(
-    manifest: AnalyzerManifest,
-    changed_files: list[str],
-) -> list[str]:
-    """Keep paths that may be expanded into the command ``{files}`` token.
-
-    ``detect.files`` may include enablement markers (``composer.json``,
-    ``go.mod``, ``pyproject.toml``). When ``detect.lint_files`` is set, only
-    those source globs are passed to the tool.
-    """
-    patterns = manifest.detect.lint_files or manifest.detect.files
     return [path for path in changed_files if _matches_detect_patterns(path, patterns)]
 
 
@@ -112,11 +100,7 @@ def _auto_manifest_enabled(manifest: AnalyzerManifest, repo_root: Path) -> bool:
     if manifest.id == "ruff":
         return has_ruff_config(repo_root)
     if manifest.id == "mypy":
-        # mypy is the default type checker (D16): auto-enabled when it has its own
-        # config, or when no explicit pyright/basedpyright config is present.
-        return has_mypy_config(repo_root) or not (
-            has_pyright_config(repo_root) or has_basedpyright_config(repo_root)
-        )
+        return has_mypy_config(repo_root)
     if manifest.id == "pyright":
         return has_pyright_config(repo_root)
     if manifest.id == "basedpyright":
@@ -330,12 +314,22 @@ def known_analyzer_ids() -> frozenset[str]:
     return frozenset(m.id for m in load_catalog())
 
 
+def warn_unknown_analyzer_overrides(settings: dict[str, Any]) -> None:
+    """Log a warning for override keys that do not match a catalog id."""
+    analyzers = settings.get("analyzers") or {}
+    overrides = analyzers.get("overrides") or {}
+    known = known_analyzer_ids()
+    for analyzer_id in overrides:
+        if analyzer_id not in known:
+            logger.warning("unknown analyzer id in config overrides: {}", analyzer_id)
+
+
 __all__ = [
     "detect_enabled",
     "filter_changed_files_for_manifest",
-    "filter_lint_targets_for_manifest",
     "get_manifest",
     "known_analyzer_ids",
     "load_catalog",
     "select_enabled_analyzers",
+    "warn_unknown_analyzer_overrides",
 ]

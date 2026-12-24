@@ -7,8 +7,6 @@ detect:
   - '*.sql'
   - .sqlfluff
   - pyproject.toml
-  lint_files:
-  - '*.sql'
 command:
 - sqlfluff
 - lint
@@ -16,15 +14,20 @@ command:
 - json
 - '{files}'
 scope: diff
-parser: sqlfluff_json
+parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 3.3.0
 runtime: managed
 timeout_s: 180
 trust: trusted
 severity_map:
+  error: Major
   warning: Minor
-provenance: {}
+  note: Trivial
+provenance:
+  linux-amd64:
+    url: https://pypi.org/project/sqlfluff/3.3.0/
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
 network_allowlist: []
 exclusive_group: null

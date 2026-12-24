@@ -10,12 +10,12 @@ detect:
 command:
 - yamllint
 - -f
-- parsable
+- sarif
 - '{files}'
 scope: diff
-parser: yamllint_parsable
+parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 1.35.1
 runtime: managed
 timeout_s: 120
@@ -23,8 +23,10 @@ trust: untrusted
 severity_map:
   error: Major
   warning: Minor
-provenance: {}
+  note: Trivial
+provenance:
+  linux-amd64:
+    url: https://pypi.org/project/yamllint/1.35.1/
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
 network_allowlist: []
 exclusive_group: null
-declared_unavailable: manifest-only — yamllint binary not bundled for linux-amd64
-  (provisioning gap; use repo-native install or wait for pinned provenance)

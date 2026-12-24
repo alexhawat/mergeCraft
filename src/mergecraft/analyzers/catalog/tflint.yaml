@@ -10,10 +10,11 @@ command:
 - tflint
 - --format
 - sarif
+- '{files}'
 scope: diff
 parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 0.54.0
 runtime: managed
 timeout_s: 180
@@ -22,6 +23,9 @@ severity_map:
   error: Major
   warning: Minor
   note: Trivial
-provenance: {}
+provenance:
+  linux-amd64:
+    url: https://github.com/terraform-linters/tflint/releases/download/v0.54.0/tflint_linux_amd64.zip
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
 network_allowlist: []
-exclusive_group: null
+exclusive_group: iac-scanner

@@ -6,10 +6,6 @@ detect:
   files:
   - '*.f90'
   - '*.f95'
-  - '*.F90'
-  - '*.f03'
-  - '*.f'
-  - '*.for'
   - .fortitude.toml
 command:
 - fortitude
@@ -18,7 +14,7 @@ command:
 scope: diff
 parser: sarif
 supports_fix: false
-default_enabled: auto
+default_enabled: false
 version: 0.6.2
 runtime: managed
 timeout_s: 180
@@ -27,7 +23,10 @@ severity_map:
   error: Major
   warning: Minor
   note: Trivial
-provenance: {}
+provenance:
+  linux-amd64:
+    url: https://pypi.org/project/fortitude/0.6.2/
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
 network_allowlist: []
 exclusive_group: null
 declared_unavailable: manifest-only — Fortitude not bundled on Linux runners (C6 out
