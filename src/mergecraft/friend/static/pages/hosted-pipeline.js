@@ -12,7 +12,7 @@ import {
   reviewerIndex,
   templateCanApply,
 } from "../hosted-model.js";
-import { addModelField } from "../model-picker.js";
+import { addModelField, modelChoices } from "../model-picker.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { element, issueList, notice } from "../widgets.js";
@@ -85,7 +85,7 @@ export function filledTemplate(state) {
 }
 
 export function missingTemplateModels(template, catalog) {
-  const available = new Set(catalog.models.map((entry) => entry.slug));
+  const available = modelChoices(catalog);
   const models = template.pipeline.flatMap((reviewer) => reviewer.chain.map((slot) => slot.model));
   return [...new Set(models.filter((model) => !available.has(model)))];
 }
@@ -222,7 +222,7 @@ function lensCard(state, context) {
 
 /** Return whether the host gave the page a catalog to draw from. */
 export function catalogAvailable(state) {
-  return Boolean(state.catalog && (state.catalog.models || []).length);
+  return modelChoices(state.catalog).size > 0;
 }
 
 function toolbar(state, context) {

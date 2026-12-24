@@ -53,7 +53,7 @@ the displayed maximum can be lowered without losing other draft edits.
 Filter models by provider or search the full ID. Filtering leaves the chain
 unchanged. Enter a supported `provider/model` under **Other model** for an
 unlisted ID. The base configuration only accepts registered models. Register
-those with `mergecraft model add` first. For my-ci slots, review the credential
+those with the experimental `mergecraft model add` command first. For my-ci slots, review the credential
 name when changing providers. Moving a slot keeps its own credential name.
 
 Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.

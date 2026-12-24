@@ -391,3 +391,13 @@ test("duplicate after creates one undoable reviewer and an explicit dependency",
     running.done();
   }
 });
+
+test("template requirements include models registered in the base document", async () => {
+  const { missingTemplateModels, catalogAvailable } = await import(
+    "../../../src/mergecraft/friend/static/pages/hosted-pipeline.js"
+  );
+  const catalog = { models: [], providers: [{ label: "Acme", models: ["acme/only"] }] };
+  const template = { pipeline: [{ chain: [{ model: "acme/only" }] }] };
+  assert.equal(catalogAvailable({ catalog }), true);
+  assert.deepEqual(missingTemplateModels(template, catalog), []);
+});
