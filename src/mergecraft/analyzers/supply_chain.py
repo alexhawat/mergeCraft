@@ -13,11 +13,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers.adapters import (
-    AdapterRunResult,
-    AnalyzerTimedOutError,
-    timed_out_result,
-)
+from mergecraft.analyzers.adapters import AdapterRunResult
 from mergecraft.analyzers.execution import (
     finalize_plan,
     provision_resolved_plan,
@@ -30,7 +26,7 @@ from mergecraft.analyzers.provision import ProvisionError
 from mergecraft.analyzers.registry import get_manifest
 from mergecraft.analyzers.resolve import AnalyzerPlan, expand_analyzer_argv
 from mergecraft.analyzers.run import run_plan
-from mergecraft.analyzers.sandbox import fresh_analyzer_scratch_dir, plan_sandbox
+from mergecraft.analyzers.sandbox import plan_sandbox
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.finding import Finding
@@ -122,39 +118,15 @@ def _enrich_vuln_finding(
     elif finding.remediation:
         remediation = finding.remediation
     else:
-        # No fixed version is published (an unmaintained or yanked package, or a
-        # vulnerability without a release), so "upgrade" would name nothing.
-        remediation = _NO_FIXED_VERSION_REMEDIATION
+        remediation = "Upgrade to a patched version"
     evidence = list(finding.evidence)
     if not any("direct" in item.casefold() or "transitive" in item.casefold() for item in evidence):
         evidence.append(f"dependency: {relationship}")
     return finding.model_copy(update={"remediation": remediation, "evidence": evidence})
 
 
-_NO_FIXED_VERSION_REMEDIATION: Final[str] = (
-    "No fixed version is published for this advisory; replace or remove the "
-    "dependency, or record why the risk is accepted"
-)
-
-
-def _delta_findings(
-    base: list[Finding],
-    head: list[Finding],
-    *,
-    head_path_of: dict[str, str] | None = None,
-) -> list[Finding]:
-    """Return the head findings the base side does not already carry.
-
-    ``head_path_of`` maps each base file to the head file it is the earlier
-    version of. The base copy of a manifest is scanned from a scratch path, so
-    without the mapping no base advisory ever shares a key with its head twin
-    and every advisory already present at base reads as introduced by the change.
-    """
-    paths = head_path_of or {}
-    base_by_key = {
-        _vuln_key(item.model_copy(update={"path": paths.get(item.path, item.path)})): item
-        for item in base
-    }
+def _delta_findings(base: list[Finding], head: list[Finding]) -> list[Finding]:
+    base_by_key = {_vuln_key(item): item for item in base}
     delta: list[Finding] = []
     for item in head:
         key = _vuln_key(item)
@@ -296,8 +268,7 @@ def _run_osv_scan(
     lockfiles: list[str],
     tier: TrustTier,
     allow_repo_binaries: bool = True,
-) -> tuple[list[Finding], str | None, str | None]:
-    """Return ``(findings, skip reason, nothing-to-scan reason)`` for one osv side."""
+) -> tuple[list[Finding], str | None]:
     from mergecraft.analyzers.parsers.osv_json import parse_osv_json
     from mergecraft.analyzers.resolve import resolve_analyzer
 
@@ -309,8 +280,7 @@ def _run_osv_scan(
     )
     provisioned, provision_failure = _provision_plan(plan, manifest=manifest, repo_root=repo_root)
     if provisioned is None:
-        reason = provision_failure or plan.reason or f"skipped {manifest.id}: provisioning failed"
-        return [], reason, None
+        return [], provision_failure or plan.reason or f"skipped {manifest.id}: provisioning failed"
 
     existing = [rel for rel in lockfiles if safe_repo_relative_path(repo_root, rel) is not None]
     argv = expand_analyzer_argv(provisioned.argv, repo_root=repo_root, changed_files=existing)
@@ -323,7 +293,8 @@ def _run_osv_scan(
         tier=tier,
     )
 
-    scratch = fresh_analyzer_scratch_dir(manifest.id)
+    scratch = repo_root / ".mergecraft" / "analyzer-scratch" / manifest.id
+    scratch.mkdir(parents=True, exist_ok=True)
     sandbox = plan_sandbox(
         manifest=manifest,
         tier=tier,
@@ -333,30 +304,24 @@ def _run_osv_scan(
     if not sandbox.can_run:
         from mergecraft.analyzers.sandbox import sandbox_skip_findings
 
-        return sandbox_skip_findings(sandbox), sandbox.skip_reason, None
+        return sandbox_skip_findings(sandbox), sandbox.skip_reason
 
     outcome = run_plan(finalized, sandbox_context=sandbox.context)
-    if outcome.status == "timed_out":
-        raise AnalyzerTimedOutError(outcome.output)
     if not outcome.ran:
-        return [], outcome.output, None
+        return [], outcome.output
 
     raw = (
         Path(outcome.output_path).read_text(encoding="utf-8")
         if outcome.output_path
         else outcome.output
     )
-    benign = manifest.benign_exit_reason(outcome.exit_code, raw)
-    if benign is not None:
-        logger.info("{}: exit {} — {}", manifest.id, outcome.exit_code, benign)
-        return [], None, benign
     manifest_paths = _manifest_paths(repo_root, existing)
     package_names = _osv_package_names_by_file(raw)
     findings = parse_osv_json(raw, manifest=manifest, repo_root=repo_root)
     enriched = _enrich_osv_findings(
         findings, manifest_paths=manifest_paths, package_names=package_names
     )
-    return enriched, None, None
+    return enriched, None
 
 
 # Trivy fetches its vulnerability DB over the network on every invocation (no
@@ -387,8 +352,6 @@ def _run_trivy_and_parse(
     last_error: ValueError | None = None
     for attempt in range(1, _TRIVY_MAX_ATTEMPTS + 1):
         outcome = run_plan(finalized, sandbox_context=sandbox_context)
-        if outcome.status == "timed_out":
-            raise AnalyzerTimedOutError(outcome.output)
         if not outcome.ran:
             return [], "", outcome.output
 
@@ -456,7 +419,8 @@ def _run_trivy_fs(
         tier=tier,
     )
 
-    scratch = fresh_analyzer_scratch_dir(manifest.id)
+    scratch = repo_root / ".mergecraft" / "analyzer-scratch" / manifest.id
+    scratch.mkdir(parents=True, exist_ok=True)
     sandbox = plan_sandbox(
         manifest=manifest,
         tier=tier,
@@ -540,7 +504,8 @@ def _run_trivy_config(
         tier=tier,
     )
 
-    scratch = fresh_analyzer_scratch_dir(f"{manifest.id}-config")
+    scratch = repo_root / ".mergecraft" / "analyzer-scratch" / f"{manifest.id}-config"
+    scratch.mkdir(parents=True, exist_ok=True)
     sandbox = plan_sandbox(
         manifest=manifest,
         tier=tier,
@@ -571,8 +536,7 @@ def _scan_side(
     files: list[str],
     tier: TrustTier,
     allow_repo_binaries: bool = True,
-) -> tuple[list[Finding], str | None, str | None]:
-    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``."""
+) -> tuple[list[Finding], str | None]:
     snapshot = _snapshot_dir(repo_root, files)
     try:
         if tool_id == "osv-scanner":
@@ -592,34 +556,19 @@ def _scan_side(
                 allow_repo_binaries=allow_repo_binaries,
             )
             if err and not fs_findings:
-                return [], err, None
-            try:
-                config_findings, _ = _run_trivy_config(
-                    manifest=manifest,
-                    repo_root=snapshot,
-                    iac_files=_iac_files(files),
-                    tier=tier,
-                    allow_repo_binaries=allow_repo_binaries,
-                )
-            except AnalyzerTimedOutError as exc:
-                raise AnalyzerTimedOutError(str(exc), fs_findings) from exc
-            return fs_findings + config_findings, None, None
+                return [], err
+            config_findings, _ = _run_trivy_config(
+                manifest=manifest,
+                repo_root=snapshot,
+                iac_files=_iac_files(files),
+                tier=tier,
+                allow_repo_binaries=allow_repo_binaries,
+            )
+            return fs_findings + config_findings, None
         msg = f"unsupported differential tool: {tool_id}"
         raise ValueError(msg)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
-
-
-def _timed_out_scan(
-    tool_id: str, error: AnalyzerTimedOutError, head_findings: list[Finding]
-) -> AdapterRunResult:
-    """Report a scan with a side that timed out, keeping what the head side showed."""
-    return replace(
-        timed_out_result(tool_id, str(error)),
-        findings=[
-            item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
-        ],
-    )
 
 
 def run_differential_scan(
@@ -648,17 +597,14 @@ def run_differential_scan(
         # skip duplicate network scans that can flake under parallel xdist.
         return AdapterRunResult(findings=[])
 
-    try:
-        head_findings, head_err, head_pass_reason = _scan_side(
-            tool_id,
-            manifest=manifest,
-            repo_root=repo_root,
-            files=head_files,
-            tier=tier,
-            allow_repo_binaries=allow_repo_binaries,
-        )
-    except AnalyzerTimedOutError as exc:
-        return _timed_out_scan(tool_id, exc, exc.findings)
+    head_findings, head_err = _scan_side(
+        tool_id,
+        manifest=manifest,
+        repo_root=repo_root,
+        files=head_files,
+        tier=tier,
+        allow_repo_binaries=allow_repo_binaries,
+    )
     if head_err:
         if head_findings:
             return AdapterRunResult(
@@ -669,17 +615,14 @@ def run_differential_scan(
         logger.info("{}", head_err)
         return AdapterRunResult(findings=[], skipped=True, skip_reason=head_err)
 
-    try:
-        base_findings, base_err, _ = _scan_side(
-            tool_id,
-            manifest=manifest,
-            repo_root=repo_root,
-            files=base_files,
-            tier=tier,
-            allow_repo_binaries=allow_repo_binaries,
-        )
-    except AnalyzerTimedOutError as exc:
-        return _timed_out_scan(tool_id, exc, head_findings)
+    base_findings, base_err = _scan_side(
+        tool_id,
+        manifest=manifest,
+        repo_root=repo_root,
+        files=base_files,
+        tier=tier,
+        allow_repo_binaries=allow_repo_binaries,
+    )
     if base_err and not base_findings and not head_findings:
         return AdapterRunResult(
             findings=base_findings,
@@ -687,26 +630,7 @@ def run_differential_scan(
             skip_reason=base_err,
         )
 
-    if base_err and not base_findings:
-        # The base side could not be scanned, so nothing shows which advisories the
-        # change introduced. Report them without claiming novelty.
-        logger.info("{}: base side not scanned — {}", tool_id, base_err)
-        return AdapterRunResult(
-            findings=[
-                item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
-            ],
-            pass_reason=head_pass_reason,
-        )
-
-    # A head side with nothing to scan keeps its reason on the passed row.
-    return AdapterRunResult(
-        findings=_delta_findings(
-            base_findings,
-            head_findings,
-            head_path_of=dict(zip(base_files, head_files, strict=False)),
-        ),
-        pass_reason=head_pass_reason,
-    )
+    return AdapterRunResult(findings=_delta_findings(base_findings, head_findings))
 
 
 def run_supply_chain_adapter(

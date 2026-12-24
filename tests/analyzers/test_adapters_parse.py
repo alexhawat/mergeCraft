@@ -169,9 +169,7 @@ def test_jscpd_parses_scratch_report_when_stdout_has_no_output_path(
 
     def _run_plan(received: AnalyzerPlan, **_kwargs):
         captured.append(received)
-        # The adapter points jscpd at its per-run scratch via ``--output``.
-        output_dir = Path(received.argv[received.argv.index("--output") + 1])
-        report = output_dir / "jscpd-report.json"
+        report = tmp_path / ".mergecraft" / "analyzer-scratch" / tool_id / "jscpd-report.json"
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(report_json.read_text(encoding="utf-8"), encoding="utf-8")
         return AnalyzerOutcome(
@@ -201,10 +199,7 @@ def test_jscpd_parses_scratch_report_when_stdout_has_no_output_path(
     assert captured, "run_plan must receive the jscpd argv patch"
     argv = captured[0].argv
     assert "--output" in argv
-    output_dir = Path(argv[argv.index("--output") + 1])
-    # Scratch lives under the per-run root, outside the reviewed tree.
-    assert tmp_path.resolve() not in output_dir.parents
-    assert output_dir.name == tool_id
+    assert str(tmp_path / ".mergecraft" / "analyzer-scratch" / tool_id) in argv
     assert result.skipped is False, result.skip_reason
     assert result.findings, "jscpd-report.json must parse through the generic output_path path"
     assert result.findings[0].rule_id == "clone"
@@ -330,11 +325,8 @@ def test_tsc_help_stdout_is_parse_failure_not_pass(
     )
     assert result.skipped is True
     assert result.findings == []
-    # Exit 1 with output that is not a report is the tool failing, not a parse quirk.
-    assert result.tool_error is True
     reason = result.skip_reason or ""
-    assert reason.startswith("tool-error tsc: analyzer exited 1"), reason
-    assert "COMMON COMMANDS" not in reason
+    assert "failed to parse" in reason, reason
 
 
 def test_unreadable_output_logs_exception_without_leaking_into_skip_reason(

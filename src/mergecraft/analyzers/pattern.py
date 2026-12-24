@@ -14,7 +14,7 @@ from loguru import logger
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.finding import Finding
-    from mergecraft.analyzers.manifest import AnalyzerManifest, TrustTier
+    from mergecraft.analyzers.manifest import AnalyzerManifest
     from mergecraft.analyzers.resolve import AnalyzerPlan
 
 _CATALOG_DIR = Path(__file__).resolve().parent / "catalog"
@@ -30,53 +30,6 @@ PATTERN_EXCLUSIVE_GROUP = "pattern-scanner"
 # Bound on a ``uv pip install``: it runs while holding the shared cache lock, so a
 # hung resolver must not block every other worker on the machine indefinitely.
 _PIP_INSTALL_TIMEOUT_S = 600
-
-# The only process-environment variables a managed install may inherit. Everything
-# else can name an index, a config file or an interpreter for the reviewed checkout
-# (a PR can write ``uv.toml``, a workflow can set ``UV_*``/``PIP_*``), so it is dropped.
-_ISOLATED_INSTALL_ENV_ALLOWLIST: tuple[str, ...] = (
-    "PATH",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "path",
-    "lang",
-    "lc_all",
-    "tmpdir",
-    "ssl_cert_file",
-    "ssl_cert_dir",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-)
-
-
-def _isolated_install_env(cache_dir: Path) -> dict[str, str]:
-    """Return the environment a managed package install runs with.
-
-    Built from an explicit allowlist rather than a copy of the process
-    environment: the process env is shaped by the reviewed checkout and its
-    workflow, and ``UV_*`` / ``PIP_*`` / ``PYTHON*`` / ``VIRTUAL_ENV`` can redirect
-    the install. ``HOME``, ``XDG_CONFIG_HOME`` and ``UV_CACHE_DIR`` are pointed at
-    mergeCraft's own cache so no user- or system-level uv/pip configuration is
-    read, and interpreter downloads are disabled.
-
-    ``PATH``, the proxy variables and the CA bundle stay because an install behind
-    an operator's proxy needs them. They select the transport, not the index or
-    the package: ``--no-config`` plus the dropped index variables pin both.
-    """
-    env = {name: os.environ[name] for name in _ISOLATED_INSTALL_ENV_ALLOWLIST if name in os.environ}
-    home = cache_dir / "pip" / ".home"
-    env["HOME"] = str(home)
-    env["XDG_CONFIG_HOME"] = str(home)
-    env["UV_CACHE_DIR"] = str(cache_dir / "pip" / ".uv-cache")
-    env["UV_PYTHON_DOWNLOADS"] = "never"
-    return env
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,11 +161,8 @@ def detect_astgrep_repo_config(repo_root: Path) -> PatternRulesetSelection | Non
     return None
 
 
-def resolve_semgrep_ruleset(
-    repo_root: Path, *, tier: TrustTier = "trusted"
-) -> PatternRulesetSelection:
-    """Pick the Semgrep-family ruleset; the untrusted tier always gets the shipped one."""
-    repo_rules = detect_semgrep_repo_config(repo_root) if tier == "trusted" else None
+def resolve_semgrep_ruleset(repo_root: Path) -> PatternRulesetSelection:
+    repo_rules = detect_semgrep_repo_config(repo_root)
     if repo_rules is not None:
         return repo_rules
     return PatternRulesetSelection(
@@ -222,11 +172,8 @@ def resolve_semgrep_ruleset(
     )
 
 
-def resolve_astgrep_ruleset(
-    repo_root: Path, *, tier: TrustTier = "trusted"
-) -> PatternRulesetSelection:
-    """Pick the ast-grep ruleset; the untrusted tier always gets the shipped one."""
-    repo_rules = detect_astgrep_repo_config(repo_root) if tier == "trusted" else None
+def resolve_astgrep_ruleset(repo_root: Path) -> PatternRulesetSelection:
+    repo_rules = detect_astgrep_repo_config(repo_root)
     if repo_rules is not None:
         return repo_rules
     return PatternRulesetSelection(
@@ -270,37 +217,10 @@ def pattern_tool_enabled(
     return True
 
 
-def resolve_pattern_ruleset(
-    tool_id: str, repo_root: Path, *, tier: TrustTier = "trusted"
-) -> PatternRulesetSelection:
-    """Resolve the ruleset for one pattern scan.
-
-    On the untrusted tier the rules come from the shipped default ruleset, never
-    from the reviewed tree: rules the PR head carries cannot decide what the scan
-    of that same PR looks for.
-    """
+def resolve_pattern_ruleset(tool_id: str, repo_root: Path) -> PatternRulesetSelection:
     if tool_id == "ast-grep":
-        return resolve_astgrep_ruleset(repo_root, tier=tier)
-    return resolve_semgrep_ruleset(repo_root, tier=tier)
-
-
-def _repo_ruleset_present(tool_id: str, repo_root: Path) -> bool:
-    if tool_id == "ast-grep":
-        return detect_astgrep_repo_config(repo_root) is not None
-    return detect_semgrep_repo_config(repo_root) is not None
-
-
-#: Untrusted-tier Semgrep-family flags: no ``.semgrepignore`` and no VCS ignore
-#: files from the reviewed tree decide which targets are scanned. Both flags are
-#: in Semgrep 1.170.0 and OpenGrep 1.26.0 (the catalog pins).
-_UNTRUSTED_SEMGREP_FLAGS: tuple[str, ...] = ("--x-ignore-semgrepignore-files", "--no-git-ignore")
-
-
-def _untrusted_astgrep_config_argv() -> tuple[str, ...]:
-    """``-c`` to mergeCraft's empty root config, replacing ``sgconfig.yml`` discovery."""
-    from mergecraft.analyzers.execution import neutral_config_dir
-
-    return ("-c", str(neutral_config_dir() / "sgconfig.yml"))
+        return resolve_astgrep_ruleset(repo_root)
+    return resolve_semgrep_ruleset(repo_root)
 
 
 def build_pattern_scan_argv(
@@ -309,86 +229,28 @@ def build_pattern_scan_argv(
     binary: str,
     repo_root: Path,
     file_paths: list[str],
-    tier: TrustTier = "trusted",
 ) -> tuple[tuple[str, ...], PatternRulesetSelection]:
-    """Build argv for one pattern scan and return ruleset metadata.
-
-    On the untrusted tier the argv also pins the tool's own config discovery:
-    ast-grep reads mergeCraft's empty root config instead of an ``sgconfig.yml``
-    in its working directory, and Semgrep-family scans apply no ignore files.
-    """
+    """Build argv for one pattern scan and return ruleset metadata."""
     repo_root = repo_root.resolve()
-    ruleset = resolve_pattern_ruleset(tool_id, repo_root, tier=tier)
+    ruleset = resolve_pattern_ruleset(tool_id, repo_root)
     if tool_id == "ast-grep":
-        pinned = _untrusted_astgrep_config_argv() if tier == "untrusted" else ()
         argv = (
             binary,
             "scan",
             "--format",
             "sarif",
-            *pinned,
             *ruleset.config_argv,
             *file_paths,
         )
         return argv, ruleset
 
     adapter = _pattern_adapter(tool_id)
-    config_argv = ruleset.config_argv
-    if tier == "untrusted":
-        config_argv = (*config_argv, *_UNTRUSTED_SEMGREP_FLAGS)
     argv = adapter.build_scan_argv(
         binary=binary,
-        config_argv=config_argv,
+        config_argv=ruleset.config_argv,
         files=tuple(file_paths),
     )
     return argv, ruleset
-
-
-def _event_base_revision(repo_root: Path, event: dict[str, object] | None) -> str | None:
-    """The PR base commit named by ``event`` when it resolves in ``repo_root``."""
-    from mergecraft.analyzers.settings_pin import _event_base, _resolvable_base
-
-    sha, ref = _event_base(event)
-    if not (sha or ref):
-        return None
-    try:
-        return _resolvable_base(repo_root, sha, ref)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-
-
-def astgrep_config_in_base(repo_root: Path, event: dict[str, object] | None) -> bool:
-    """Whether the PR's base revision carries ``sgconfig.yml`` (ast-grep opt-in)."""
-    from mergecraft.utils.git_hardening import git_argv
-
-    base = _event_base_revision(repo_root, event)
-    if base is None:
-        return False
-    try:
-        probe = subprocess.run(
-            git_argv(["-C", str(repo_root), "cat-file", "-e", f"{base}:sgconfig.yml"]),
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return probe.returncode == 0
-
-
-def _untrusted_astgrep_skip_reason(repo_root: Path, event: dict[str, object] | None) -> str | None:
-    """Why ast-grep does not run on this untrusted scan, or ``None`` when it does.
-
-    ast-grep is enabled by an ``sgconfig.yml``. On the untrusted tier that opt-in
-    is read from the base revision, so a config file added in the reviewed tree
-    alone does not turn the scanner on.
-    """
-    if astgrep_config_in_base(repo_root, event):
-        return None
-    return (
-        "skipped ast-grep: enabled only by an sgconfig.yml the base revision does not "
-        "carry; on the untrusted tier the opt-in is read from the base revision"
-    )
 
 
 def pattern_home_dir(scratch_dir: Path) -> Path:
@@ -424,19 +286,8 @@ def prepare_pattern_plan(
     manifest: AnalyzerManifest,
     repo_root: Path,
     file_paths: list[str],
-    tier: TrustTier,
-    event: dict[str, object] | None = None,
 ) -> tuple[AnalyzerPlan, PatternRulesetSelection]:
-    """Replace manifest argv with a resolved pattern scan command.
-
-    ``tier`` is required so no caller can forget it: on the untrusted tier the
-    shipped default ruleset is used whatever rules the reviewed tree carries,
-    and ast-grep runs only when the base revision (``event``'s PR base; the
-    run's GitHub event when omitted) carries the ``sgconfig.yml`` that enables it.
-    A plan that may not run comes back as ``mode="skip"`` with the reason.
-    """
-    from dataclasses import replace
-
+    """Replace manifest argv with a resolved pattern scan command."""
     from mergecraft.analyzers.resolve import AnalyzerPlan as Plan
 
     if not plan.argv:
@@ -448,22 +299,8 @@ def prepare_pattern_plan(
         binary=binary,
         repo_root=repo_root,
         file_paths=file_paths,
-        tier=tier,
     )
     config_note = f"ruleset: {ruleset.name} ({ruleset.source})"
-    if tier == "untrusted" and manifest.id == "ast-grep":
-        if event is None:
-            from mergecraft.utils.payload import read_github_event
-
-            event = read_github_event()
-        skip_reason = _untrusted_astgrep_skip_reason(repo_root.resolve(), event)
-        if skip_reason is not None:
-            return (
-                replace(plan, mode="skip", argv=(), reason=skip_reason, config_note=config_note),
-                ruleset,
-            )
-    if tier == "untrusted" and _repo_ruleset_present(manifest.id, repo_root):
-        config_note = f"{config_note}; repository rules not applied on the untrusted tier"
     version_note = f"{plan.version_note}; {config_note}" if plan.version_note else config_note
     return (
         Plan(
@@ -538,11 +375,7 @@ def provision_pip_script(
         if _pip_cache_entry_valid(install_root, package=package, script=script):
             return install_root / "bin" / script
         _install_pip_script(
-            install_root=install_root,
-            cache_dir=cache_dir,
-            package=package,
-            version=version,
-            script=script,
+            install_root=install_root, package=package, version=version, script=script
         )
     return install_root / "bin" / script
 
@@ -550,7 +383,6 @@ def provision_pip_script(
 def _install_pip_script(
     *,
     install_root: Path,
-    cache_dir: Path,
     package: str,
     version: str,
     script: str,
@@ -559,22 +391,12 @@ def _install_pip_script(
 
     Caller holds the cache lock. A stale entry is moved aside, never deleted
     under a concurrent reader; a failed install leaves the existing entry intact.
-
-    ``uv`` runs from a directory mergeCraft owns and with ``--no-config``, so a
-    ``uv.toml`` or ``pyproject.toml [tool.uv]`` in the reviewed checkout cannot
-    name the index the package comes from, and with an allowlisted environment so
-    a workflow's ``UV_*`` / ``PIP_*`` cannot either.
     """
     # Provisioning once per interpreter: install into a staging tree, validate it, then publish it atomically.
     staging = install_root.with_name(f".{install_root.name}.staging-{os.getpid()}")
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True, exist_ok=True)
-    install_cwd = install_root.parent
-    install_cwd.mkdir(parents=True, exist_ok=True)
-    isolated_env = _isolated_install_env(cache_dir)
-    (cache_dir / "pip" / ".home").mkdir(parents=True, exist_ok=True)
-    (cache_dir / "pip" / ".uv-cache").mkdir(parents=True, exist_ok=True)
     pip_python = _resolve_pip_python(package=package)
     logger.info(
         "provisioning {} {} via pip into {} (python={})",
@@ -589,15 +411,12 @@ def _install_pip_script(
                 "uv",
                 "pip",
                 "install",
-                "--no-config",
+                f"{package}=={version}",
                 "--python",
                 pip_python,
                 "--target",
                 str(staging),
-                f"{package}=={version}",
             ],
-            cwd=install_cwd,
-            env=isolated_env,
             capture_output=True,
             text=True,
             check=False,
@@ -646,7 +465,6 @@ __all__ = [
     "PatternRulesetSelection",
     "PatternScanner",
     "SemgrepAdapter",
-    "astgrep_config_in_base",
     "augment_pattern_env",
     "build_pattern_scan_argv",
     "detect_astgrep_repo_config",

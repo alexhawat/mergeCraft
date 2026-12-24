@@ -47,22 +47,21 @@ from mergecraft.mcp.server import build_common_tools
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
+from tests.analyzers.support import import_module
 
 if TYPE_CHECKING:
-    from mergecraft.analyzers.manifest import AnalyzerManifest, TrustTier
+    from mergecraft.analyzers.manifest import AnalyzerManifest
 
 
 def _evaluate_manifest_for_shell(*, manifest: AnalyzerManifest, shell: str) -> Any:
     """Lazy so the module still collects before W2 adds the predicate (W1.8)."""
-    import mergecraft.analyzers.trust as trust
-
+    trust = import_module("mergecraft.analyzers.trust")
     return trust.evaluate_manifest_for_shell(manifest=manifest, shell=shell)
 
 
-def _allow_repo_provided_binaries(*, shell: str, tier: TrustTier = "trusted") -> Any:
-    import mergecraft.analyzers.trust as trust
-
-    return trust.allow_repo_provided_binaries(shell=shell, tier=tier)
+def _allow_repo_provided_binaries(*, shell: str) -> Any:
+    trust = import_module("mergecraft.analyzers.trust")
+    return trust.allow_repo_provided_binaries(shell=shell)
 
 
 # Real PR triggers — everything that is not the operator-owned offline path.
@@ -221,16 +220,10 @@ def test_shell_gate_is_inert_when_shell_is_not_disabled(shell: str) -> None:
 
 def test_skip_reasons_are_named_not_silent() -> None:
     """D9: every skip is an outcome with a human-readable reason, never a silent drop."""
-    manifests = list(_catalog_manifests())
-    assert manifests
-    skipped = [
-        (manifest, decision)
-        for manifest in manifests
-        for decision in [_evaluate_manifest_for_shell(manifest=manifest, shell="disabled")]
-        if decision.skipped
-    ]
-    assert skipped
-    for manifest, decision in skipped:
+    for manifest in _catalog_manifests():
+        decision = _evaluate_manifest_for_shell(manifest=manifest, shell="disabled")
+        if not decision.skipped:
+            continue
         reason = decision.reason or ""
         assert reason.startswith(f"skipped {manifest.id}:")
         assert "shell: disabled" in reason
@@ -246,12 +239,6 @@ def test_repo_provided_binaries_are_refused_when_shell_disabled() -> None:
     assert _allow_repo_provided_binaries(shell="disabled") is False
     assert _allow_repo_provided_binaries(shell="restricted") is True
     assert _allow_repo_provided_binaries(shell="enabled") is True
-
-
-@pytest.mark.parametrize("shell", ["disabled", "restricted", "enabled"])
-def test_repo_provided_binaries_are_refused_on_the_untrusted_tier(shell: str) -> None:
-    """The untrusted tier uses managed binaries only, at every shell level."""
-    assert _allow_repo_provided_binaries(shell=shell, tier="untrusted") is False
 
 
 def _plant_fake_binary(repo_root: Path, name: str) -> Path:

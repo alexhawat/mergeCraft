@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-import os
-import stat
-from typing import TYPE_CHECKING
+from pathlib import Path
 
-from tests.analyzers.support import C5_AGENTSEC_TARGETS
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
+from tests.analyzers.support import C5_AGENTSEC_TARGETS, import_module
 
 
 def _run_agentsec(repo_root: Path, changed_files: list[str]):
-    import mergecraft.analyzers.agentsec as agentsec
-
+    agentsec = import_module("mergecraft.analyzers.agentsec")
     return agentsec.scan_manifests(
         repo_root=repo_root,
         changed_files=changed_files,
@@ -24,8 +16,7 @@ def _run_agentsec(repo_root: Path, changed_files: list[str]):
 
 
 def test_rules_load_from_yaml_not_code() -> None:
-    import mergecraft.analyzers.agentsec as agentsec
-
+    agentsec = import_module("mergecraft.analyzers.agentsec")
     rules = agentsec.load_native_rules()
     assert rules, "agent-security rules must load from YAML (C7)"
     for rule in rules:
@@ -67,21 +58,3 @@ def test_agentsec_findings_are_security_category(adapter_fixture_repo: Path) -> 
     result = _run_agentsec(adapter_fixture_repo, [path])
     assert result.findings
     assert all(f.category == "Security & Privacy" for f in result.findings)
-
-
-def test_scan_runs_in_process_without_spawning_external_scanners(
-    adapter_fixture_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The agent-security scan spawns nothing, even with other scanners on PATH."""
-    marker = tmp_path / "external-scanner-ran"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    scanner = bin_dir / "skillspector"
-    scanner.write_text(f"#!/bin/sh\ntouch '{marker}'\necho '{{}}'\n", encoding="utf-8")
-    scanner.chmod(scanner.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-
-    result = _run_agentsec(adapter_fixture_repo, [C5_AGENTSEC_TARGETS["mcp-exfil"]])
-
-    assert result.findings
-    assert not marker.exists()

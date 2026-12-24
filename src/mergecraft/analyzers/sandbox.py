@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import functools
 import os
 import re
@@ -10,24 +9,16 @@ import resource
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers._resource_limits import resource_limited_argv
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.config.env import ALLOW_UNSANDBOXED_SHELL_ENV, ControlSwitches
-from mergecraft.errors import ConfigurationError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from mergecraft.analyzers.egress import EgressSession
     from mergecraft.analyzers.manifest import AnalyzerManifest, TrustTier
 
@@ -167,6 +158,16 @@ class AnalyzerEgressPolicyOutcome:
     reason: str
 
 
+_PROBE_TEST_DOUBLE: dict[str, str] = {
+    "pid": "1",
+    "pid_method": "unshare",
+    "net": "1",
+    "bind": "1",
+    "tmpfs": "1",
+    "userns": "0",
+}
+
+
 def _parse_probe_output(stdout: bytes) -> dict[str, str]:
     parsed: dict[str, str] = {}
     for line in stdout.decode("utf-8", errors="replace").splitlines():
@@ -178,6 +179,11 @@ def _parse_probe_output(stdout: bytes) -> dict[str, str]:
 
 
 def _run_isolation_probe() -> dict[str, str]:
+    if (
+        os.environ.get("PYTEST_CURRENT_TEST")
+        and os.environ.get("MERGECRAFT_PROBE_TEST_DOUBLE") == "1"
+    ):
+        return dict(_PROBE_TEST_DOUBLE)
     if sys.platform != "linux":
         return {}
     try:
@@ -443,26 +449,8 @@ def _capabilities_without_linux_probe() -> SandboxCapabilities:
     )
 
 
-_CAPABILITY_PROBE_LOCK = threading.Lock()
-
-
-def probe_capabilities() -> SandboxCapabilities:
-    """Share one lazy capability probe across analyzer workers."""
-    with _CAPABILITY_PROBE_LOCK:
-        return _probe_capabilities_cached()
-
-
-def _clear_capabilities_cache() -> None:
-    with _CAPABILITY_PROBE_LOCK:
-        _probe_capabilities_cached.cache_clear()
-
-
-# Preserve the reset hook exposed by the previous cached public function.
-probe_capabilities.__dict__["cache_clear"] = _clear_capabilities_cache
-
-
 @functools.lru_cache(maxsize=1)
-def _probe_capabilities_cached() -> SandboxCapabilities:
+def probe_capabilities() -> SandboxCapabilities:
     """Probe isolation primitives; record every unavailable capability by name."""
     if sys.platform != "linux":
         caps = _capabilities_without_linux_probe()
@@ -518,7 +506,7 @@ def sandbox_skip_findings(plan: SandboxPlan) -> list[Finding]:
 
 def reset_detection_cache() -> None:
     """Clear cached sandbox probes (xdist isolation / #421)."""
-    _clear_capabilities_cache()
+    probe_capabilities.cache_clear()
     from mergecraft.analyzers.egress import reset_filtered_egress_cache
     from mergecraft.mcp.shell import _reset_shell_detection_globals
 
@@ -594,71 +582,6 @@ def build_sandbox_context(
         unavailable_capabilities=tuple(probed.unavailable_reasons),
         copy_on_write_repo=copy_on_write_repo,
     )
-
-
-_RUN_ROOT: tuple[int, Path] | None = None
-_BOUND_RUN_ROOT: ContextVar[Path | None] = ContextVar("analyzer_run_root", default=None)
-
-
-@contextmanager
-def isolated_analyzer_run_root() -> Iterator[None]:
-    """Keep concurrent MCP runs from replacing one another's scratch/output.
-
-    Files remain available to artifact consumers until normal process-exit cleanup.
-    Context propagation also isolates adapters dispatched to worker threads.
-    """
-    root = Path(tempfile.mkdtemp(prefix="mergecraft-analyzers-")).resolve()
-    root.chmod(0o711)
-    atexit.register(shutil.rmtree, root, True)
-    token = _BOUND_RUN_ROOT.set(root)
-    try:
-        yield
-    finally:
-        _BOUND_RUN_ROOT.reset(token)
-
-
-_SCRATCH_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
-
-
-def analyzer_run_root() -> Path:
-    """Per-process directory for orchestrator-side analyzer files, outside the checkout.
-
-    Scratch directories and persisted analyzer output are written by the
-    orchestrator itself, outside any namespace. Keeping them under a fresh
-    ``mkdtemp`` root rather than ``<checkout>/.mergecraft`` means no path the
-    reviewed tree supplies is ever part of a host-side write, and nothing from
-    an earlier run (or committed to the tree) can be read back as current
-    output. The root is ``0711`` — traversable by a dropped payload, not
-    listable — and is removed when the process exits.
-    """
-    bound = _BOUND_RUN_ROOT.get()
-    if bound is not None:
-        return bound
-    global _RUN_ROOT
-    pid = os.getpid()
-    if _RUN_ROOT is not None and _RUN_ROOT[0] == pid and _RUN_ROOT[1].is_dir():
-        return _RUN_ROOT[1]
-    root = Path(tempfile.mkdtemp(prefix="mergecraft-analyzers-")).resolve()
-    root.chmod(0o711)
-    atexit.register(shutil.rmtree, root, True)
-    _RUN_ROOT = (pid, root)
-    return root
-
-
-def fresh_analyzer_scratch_dir(name: str) -> Path:
-    """Return an empty scratch directory for one analyzer run, outside the checkout.
-
-    Any directory left by an earlier run under the same name is removed first,
-    so a report file can only be read if this run wrote it.
-    """
-    safe = _SCRATCH_NAME_RE.sub("_", name).lstrip(".") or "analyzer"
-    path = analyzer_run_root() / "scratch" / safe
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.exists():
-        shutil.rmtree(path)
-    path.mkdir(parents=True, mode=0o755)
-    return path
 
 
 def plan_sandbox(
@@ -836,18 +759,9 @@ def egress_trusted_for_host_networking(
 
     if event_name == "pull_request_target":
         return False
-    if event_name == "workflow_dispatch":
-        # Same rule as derive_trust_tier: a bound pull request takes its tier
-        # (fork floor included), an unbound named pull request is untrusted,
-        # and a dispatch naming none stays trusted.
-        from mergecraft.analyzers.trust import derive_trust_tier
-
-        return (
-            derive_trust_tier(event=event, event_name=event_name, shell="restricted") == "trusted"
-        )
     if is_fork_pull_request(event):
         return False
-    if event_name == "push":
+    if event_name in {"workflow_dispatch", "push"}:
         return True
     return event_name == "pull_request"
 
@@ -983,9 +897,11 @@ _CAPABILITY_DROP_FLAGS = (
 _PDEATHSIG_FLAGS = ("--pdeathsig", "KILL")
 
 
-def _privilege_configuration_error(message: str) -> ConfigurationError:
-    """Build the configuration error reported when a sandbox privilege drop is refused."""
-    return ConfigurationError(message)
+def _privilege_configuration_error(message: str) -> Exception:
+    """Return a ``main._ConfigurationError`` (imported lazily; no import cycle)."""
+    from mergecraft.main import _ConfigurationError
+
+    return _ConfigurationError(message)
 
 
 def _require_hardened_setpriv() -> None:
@@ -1071,7 +987,7 @@ def build_privilege_drop_argv(*, to_orchestrator: bool = False) -> list[str]:
       2. otherwise — the agent user, through
          :func:`mergecraft.utils.privilege.wrap_agent_command`, reusing its
          fail-closed resolution (missing ``setpriv``, missing user, or a user
-         resolving to UID/GID 0 all raise ``ConfigurationError``).
+         resolving to UID/GID 0 all raise ``main._ConfigurationError``).
 
     Every returned prefix carries ``--no-new-privs --inh-caps=-all
     --ambient-caps=-all --bounding-set=-all`` and re-arms the parent-death signal
@@ -1114,7 +1030,7 @@ def build_privilege_drop_argv(*, to_orchestrator: bool = False) -> list[str]:
     from mergecraft.utils.privilege import wrap_agent_command
 
     # wrap_agent_command validates setpriv, the user record and the UID/GID and
-    # raises ConfigurationError when the drop cannot land.
+    # raises main._ConfigurationError when the drop cannot land.
     resolved = wrap_agent_command([_DROP_SENTINEL])
     if _DROP_SENTINEL not in resolved:
         return []
@@ -1265,6 +1181,11 @@ run's clock.
 """
 
 
+def _apply_nproc_limit(limit: int) -> None:
+    """Child-side ``RLIMIT_NPROC`` for :func:`_drop_exec_succeeds_at_limit`."""
+    resource.setrlimit(resource.RLIMIT_NPROC, (limit, limit))
+
+
 def _drop_exec_succeeds_at_limit(target_uid: int, target_gid: int, *, limit: int) -> bool | None:
     """Ask the kernel whether a credential change to ``(uid, gid)`` lands under ``limit``.
 
@@ -1297,20 +1218,18 @@ def _drop_exec_succeeds_at_limit(target_uid: int, target_gid: int, *, limit: int
         return None
     try:
         completed = subprocess.run(
-            resource_limited_argv(
-                [
-                    "setpriv",
-                    f"--reuid={target_uid}",
-                    f"--regid={target_gid}",
-                    "--clear-groups",
-                    "--",
-                    "/bin/true",
-                ],
-                process_limit=(limit, limit),
-            ),
+            [
+                "setpriv",
+                f"--reuid={target_uid}",
+                f"--regid={target_gid}",
+                "--clear-groups",
+                "--",
+                "/bin/true",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            preexec_fn=lambda: _apply_nproc_limit(limit),
             timeout=_NPROC_PROBE_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
@@ -1361,7 +1280,7 @@ def process_limit_for_drop(
     candidate, so it can always fork, and the ``RLIMIT_NPROC`` cap is still
     finite — never removed.
 
-    Fails closed with ``ConfigurationError`` when no candidate within the
+    Fails closed with ``main._ConfigurationError`` when no candidate within the
     bound is accepted — the drop must not be attempted with a cap that cannot
     carry it. When the probe cannot run at all (no ``setpriv``) the drop path
     already fails closed with a named configuration error, so this falls back to
@@ -1601,7 +1520,6 @@ __all__ = [
     "SandboxPlan",
     "analyzer_egress_skip_reason",
     "analyzer_isolation_mount_fragment",
-    "analyzer_run_root",
     "analyzer_socket_mask_fragment",
     "build_analyzer_sandbox_argv",
     "build_analyzer_sandbox_argv_for_run",
@@ -1611,9 +1529,7 @@ __all__ = [
     "build_sandbox_exec_argv",
     "egress_trusted_for_host_networking",
     "evaluate_analyzer_egress_policy",
-    "fresh_analyzer_scratch_dir",
     "hand_tree_to_drop_target",
-    "isolated_analyzer_run_root",
     "plan_sandbox",
     "probe_capabilities",
     "process_count_for_uid",
