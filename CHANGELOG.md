@@ -364,6 +364,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cursor Cloud runs on pull requests are refused before a cloud client is created, on every trust
   tier, and when the pull request binding or trust tier cannot be determined; runs without a pull
   request continue to start.
+- Cursor Cloud is also refused when the prompt or a workflow-dispatch input names a pull
+  request by number, as `PR 7`, as `pull/7` or by its URL on any host. A dispatch about a
+  branch or a file still runs.
+- Password arguments are redacted for every client of the MySQL, MariaDB, MongoDB and Redis
+  families and for every registry login, including inside quoted scripts, code spans and
+  quoted argument lists. `Authorization: Bearer` and `Basic` values are redacted whatever
+  their length. Port and directory options such as `docker run -p 80:80` stay readable.
 - Credential redaction now covers command-aware password options (bundled `curl` short flags,
   `mysql`/`mysqldump`/`mariadb -p<value>`, `docker`/`podman`/`helm registry`/`az login -p`,
   `sshpass -p`, `redis-cli -a`, `mongosh -p`, `smbclient -U`, piped `--password-stdin` and
