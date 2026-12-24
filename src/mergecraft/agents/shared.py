@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import subprocess
 import threading
 from collections import deque
@@ -12,7 +11,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 from uuid import uuid4
 
 from loguru import logger
@@ -20,7 +19,6 @@ from loguru import logger
 from mergecraft.agents.activity_watchdog import DEFAULT_IDLE_TIMEOUT_S
 from mergecraft.errors import ConfigurationError
 from mergecraft.mcp.endpoints import mcp_role_url as _mcp_role_url
-from mergecraft.utils.run_bounds import StreamCharges
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -355,8 +353,6 @@ class AgentUsage:
 
 
 INFRA_REASON_KEY: Final[str] = "infra_reason"
-UNUSABLE_WINNER_KEY: Final[str] = "unusable_winner"
-"""Metadata key naming the fallback reason an attempt was unusable at the chain tail."""
 """``AgentResult.metadata`` key a driver sets when a failure is the reviewer's
 infrastructure rather than the review (an expired credential, say). The run
 classifies such a failure as ``RunOutcome.infra_error`` instead of ``failed``."""
@@ -367,129 +363,6 @@ FAILOVER_ELIGIBLE_KEY: Final[str] = "failover_eligible"
 against the same login*). An expired subscription login is the case it exists
 for (#1009): no retry of that login can succeed, but the next vendor's
 credential is independent of it, so the cascade must still fail over."""
-
-
-ProviderErrorKind = Literal["auth", "rate_limit", "quota", "server", "other"]
-
-#: One table for every CLI's provider-error prose. Order is precedence: a
-#: message carrying both a rate-limit status and a quota word is a rate limit
-#: (``429 RESOURCE_EXHAUSTED: quota exceeded``), and auth wording wins over a
-#: generic server phrase. Patterns are plain prose or status-like context, never
-#: a bare number, so an issue number or a line number is not a provider error.
-_PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], ...]]] = {
-    "auth": (
-        re.compile(
-            r"invalid api key|api key (?:is )?not valid|missing api key|invalid x-api-key"
-            r"|authentication[_ ]failed|authentication_failed|unauthenticated|unauthorized"
-            r"|not authorized|expired (?:login|credential|token)|credential expired"
-        ),
-    ),
-    "rate_limit": (
-        re.compile(
-            r"rate[ _-]?limit|too many requests|resource[_ ]exhausted|overloaded"
-            r"|over capacity|slow down"
-            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
-            r"\s*[:=]?\s*\(?429\b"
-        ),
-    ),
-    "quota": (
-        re.compile(
-            r"quota|usage limit|insufficient_quota|credit balance|credits? exhausted"
-            r"|exceeded your (?:current )?(?:quota|usage)"
-            r"|\b(?:credits?|balance|billing)\b"
-        ),
-    ),
-    "server": (
-        re.compile(
-            r"internal server error|service unavailable|bad gateway|gateway timeout"
-            r"|server error|connection error|connection reset|connection refused"
-            r"|econnreset|econnrefused|etimedout|stream disconnected"
-            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
-            r"\s*[:=]?\s*\(?5\d\d\b"
-        ),
-    ),
-    "other": (),
-}
-
-#: Context that marks a provider refusal as an HTTP 404 (plain prose or a
-#: structured payload's ``statusCode``). Used only with the legacy billing
-#: class, so a billing 404 keeps its retryable failover decision.
-_HTTP_404_CONTEXT: Final[re.Pattern[str]] = re.compile(
-    r"\bhttp(?:/\d(?:\.\d)?)?(?:[ =:]+)404\b"
-    r"|\bstatus(?:[ _-]?code)?\"?\s*[:=]\s*\(?404\b"
-    r"|\bstatus(?:[ _-]?code)?\s+404\b"
-    r"|\b404\s+not found\b",
-    re.IGNORECASE,
-)
-
-
-def classify_provider_error_kind(
-    message: str, *, status_code: int | None = None, returncode: int | None = None
-) -> ProviderErrorKind:
-    """Map one provider error message, optional HTTP status and exit code to its kind (D2).
-
-    Without ``status_code``, the ``statusCode`` of a JSON error in ``message`` is used:
-    the prose patterns below do not read a quoted JSON key.
-    """
-    from mergecraft.utils.json_load import try_load_json_object
-    from mergecraft.utils.provider_failure import (
-        ProviderFailureClass,
-        classify_provider_failure,
-        structured_status_code,
-    )
-
-    if status_code is None:
-        status_code = structured_status_code(try_load_json_object(message))
-    if status_code == 401:
-        return "auth"
-    if status_code == 429 or returncode in {429, 498}:
-        return "rate_limit"
-    if status_code == 404:
-        # OpenCode passes the structured error's status separately and a plain
-        # unwrapped message. A non-unknown-model 404 stays retryable (#466).
-        return "other" if "does not exist" in message.casefold() else "server"
-    if status_code is not None and 500 <= status_code <= 599:
-        return "server"
-    # #466 — a parsed, non-unknown-model HTTP 404 is retryable failover. The
-    # legacy classifier owns that distinction (unknown-model 404 stays other).
-    legacy = classify_provider_failure(message, status_code=status_code)
-    if legacy is ProviderFailureClass.UNKNOWN_MODEL:
-        return "other"
-    if legacy is ProviderFailureClass.HTTP_404:
-        return "server"
-    if legacy is ProviderFailureClass.BILLING and _HTTP_404_CONTEXT.search(message):
-        return "server"
-    lowered = message.casefold()
-    for kind in ("auth", "rate_limit", "quota", "server"):
-        if any(pattern.search(lowered) for pattern in _PROVIDER_ERROR_PATTERNS[kind]):
-            return kind
-    return "other"
-
-
-def provider_error_metadata(
-    *, kind: ProviderErrorKind, returncode: int, retryable_hint: bool = False
-) -> dict[str, Any]:
-    """Metadata for a failed provider attempt, decided by error kind (D3).
-
-    ``auth`` is not retryable and is failover-eligible at any exit code; a
-    fresh credential for the next vendor is independent of this one. Rate
-    limits and server/transport failures are retryable. Quota exhaustion is
-    failover-eligible, not retried against the same login. ``other`` keeps the
-    previous exit-code rule: an exit-zero provider error is failover-eligible,
-    a non-zero one is not.
-    """
-    if kind == "auth":
-        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
-    if kind in {"rate_limit", "server"}:
-        return {"retryable": True}
-    if kind == "quota":
-        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
-    if retryable_hint:
-        return {"retryable": True}
-    metadata: dict[str, Any] = {}
-    if returncode == 0:
-        metadata[FAILOVER_ELIGIBLE_KEY] = True
-    return metadata
 
 
 @dataclass(slots=True)
@@ -540,9 +413,6 @@ class AgentRunContext:
     # Slice 6 — no-output watchdog interval for this attempt. ``0`` disables it.
     idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S
     budget_tracker: Any | None = None
-    # This dispatch's own streamed total. ``replace`` copies the reference, so
-    # every dispatch must replace it with a fresh one.
-    stream_charges: StreamCharges = field(default_factory=StreamCharges)
 
 
 def mcp_auth_headers(ctx: AgentRunContext) -> dict[str, str]:

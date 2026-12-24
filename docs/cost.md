@@ -22,13 +22,6 @@ on your provider, model, plan and the size of the change.
 | File-group fan-out (opt-in) | Yes. Each group is a full provider dispatch, so six groups cost roughly six extra reviewer runs ([agent roster](agent-roster.md)). |
 | Jev screening (opt-in) | Calls a hosted service rather than your model provider; see [Jev gate patterns](jev-gate-patterns.md#data-sent-to-typesafe). |
 
-The cost and tokens mergeCraft reports for a run, and the run budget it charges
-(`runBounds.tokenBudget`, `runBounds.costBudgetUsd`), include every reviewer
-dispatch — the primary reviewer, each extra roster reviewer and each file-group
-reviewer — not only the primary reviewer. Reviewers that run at the same time
-are each charged their whole usage: what one streamed never reduces what another
-is charged.
-
 ## Levers you control
 
 - **Subscription or API key.** A Claude Pro/Max or ChatGPT login is billed under
@@ -54,8 +47,10 @@ is charged.
   delta at dispatch finalize. Crossing the target alone does not invalidate a
   completed review (#1477); crossing the ceiling during dispatch ends the
   attempt with `inconclusive` and names the budget in the run output.
-- **Preview before spending.** `mergecraft review --dry-run` prints the review
-  prompt without calling a model.
+- **Preview before spending.** `mergecraft plan` prints the model chain,
+  toolset, analyzers and a token estimate without any provider call, and
+  `mergecraft review --dry-run` prints the review prompt without calling a
+  model.
 
 ## Review budget trends
 

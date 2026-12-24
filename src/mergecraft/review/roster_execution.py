@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -23,19 +22,10 @@ from loguru import logger
 from mergecraft.agents.gates import subagent_denied_tool_names
 from mergecraft.agents.registry import AgentBinding, AgentRole, Registry, load_registry
 from mergecraft.agents.resolution.credentials import (
-    SlotBinding,
-    SlotCredentialError,
-    bound_credential_env_names,
-    build_missing_credential_degradation,
     credential_status_for_slug,
     format_credential_gap_message,
-    slot_credential,
-    slot_locks_for_registry,
-    slot_status,
-    slot_target,
 )
 from mergecraft.agents.resolution.runtime import (
-    agent_binary_available,
     resolve_model,
     resolve_runtime_agent,
 )
@@ -55,12 +45,9 @@ from mergecraft.review.file_group_fanout import (
     plan_file_groups,
 )
 from mergecraft.review.roster_dispatch import reviewer_dispatch_batches
-from mergecraft.review.usage_charging import charge_reviewer_usage, observed_stream_usage
-from mergecraft.utils.run_bounds import BudgetExhausted, StreamCharges
-from mergecraft.utils.secrets import bound_credential_env_scope
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import Callable
 
     from mergecraft.agents.shared import AgentResult, AgentRunContext
     from mergecraft.config.settings import RepoSettings
@@ -278,90 +265,6 @@ def _stamp_reviewer_evidence(
     return stamped
 
 
-def run_budget_exhaustion(tool_context: ToolContext) -> BudgetExhausted | None:
-    """Return the run's recorded budget exhaustion, or ``None`` while budget remains.
-
-    The tracker keeps the exhaustion wherever it was tripped — a streamed step,
-    a final usage charge, or an MCP tool call whose handler already answered
-    the caller — so this is the one check made before opening another paid
-    provider dispatch.
-
-    Args:
-        tool_context: The run's tool context.
-
-    Returns:
-        The exhaustion the run's budget tracker recorded, if any.
-    """
-    tracker = getattr(tool_context, "budget_tracker", None)
-    exhausted = getattr(tracker, "last_exhausted", None)
-    return exhausted if isinstance(exhausted, BudgetExhausted) else None
-
-
-def _charge_observed_partial_usage(
-    *,
-    tool_context: ToolContext,
-    agent_name: str,
-    model: str | None,
-    streamed: StreamCharges,
-) -> BudgetExhausted | None:
-    """List a reviewer's observed spend once when it ended before reporting usage (#1588).
-
-    A timed-out or raising dispatch returns no ``AgentResult.usage``, yet the
-    steps it streamed were already charged. Their observed split is priced,
-    listed and charged like any usage row, net of the stream's own charges, so
-    the run pays for it once and the token summary attributes it. A stream that
-    reported nothing lists nothing.
-
-    Returns:
-        The exhaustion raised by charging the row, if it crossed a ceiling.
-    """
-    partial = observed_stream_usage(streamed, agent=agent_name)
-    if partial is None:
-        return None
-    try:
-        charge_reviewer_usage(
-            tool_state=tool_context.tool_state,
-            budget_tracker=tool_context.budget_tracker,
-            usage=partial,
-            model=model,
-            streamed=streamed,
-        )
-    except BudgetExhausted as exc:
-        return exc
-    return None
-
-
-class _AttemptOutcome(NamedTuple):
-    """One attempt's outcome, its raw result, and whether it timed out."""
-
-    outcome: _SecondaryOutcome
-    result: AgentResult | None
-    timed_out: bool = False
-
-
-@asynccontextmanager
-async def _attempt_lock(lock: asyncio.Lock | None) -> AsyncIterator[None]:
-    """Take one target's lock when the run created one; otherwise run directly."""
-    if lock is None:
-        yield
-        return
-    async with lock:
-        yield
-
-
-def _slot_locks(tool_context: ToolContext, registry: Registry) -> dict[str, asyncio.Lock]:
-    """Return this run's per-target locks, creating them only when something is bound.
-
-    The map lives on the run's tool state so peers of one run share it and a
-    run with no bound reviewer never creates a lock.
-    """
-    locks = tool_context.tool_state.slot_credential_locks
-    if locks:
-        return locks
-    locks.update(slot_locks_for_registry(registry))
-    return locks
-
-
 async def _dispatch_reviewer(
     *,
     binding: AgentBinding,
@@ -379,210 +282,7 @@ async def _dispatch_reviewer(
     require_recorded_run: bool = False,
     instructions_for: Callable[[str], ResolvedInstructions | None] | None = None,
 ) -> _SecondaryOutcome:
-    """Dispatch one reviewer, walking a bound binding's positions in order.
-
-    An unbound binding runs exactly one attempt, as before. A bound binding
-    picks the first position whose variable is set and whose agent binary is
-    available, runs it with its own key, and advances to the next position
-    after an eligible failure under the reviewer's one deadline.
-    """
-    with bound_credential_env_scope(bound_credential_env_names(settings)):
-        registry = load_registry(settings=settings, repo_root=repo_root)
-        if binding.credential_env:
-            # Fail closed before dispatch when a bound position has no API-key
-            # target; the run path never starts a provider it cannot key.
-            registry.validate()
-        locks = _slot_locks(tool_context, registry)
-        if not binding.credential_env:
-            attempt = await _dispatch_attempt(
-                binding=binding,
-                record_as=record_as,
-                label=label,
-                base_ctx=base_ctx,
-                tool_context=tool_context,
-                settings=settings,
-                payload=payload,
-                repo_root=repo_root,
-                timeout_s=timeout_s,
-                submit_instructions=submit_instructions,
-                owns_finding=owns_finding,
-                stamp_reviewer_evidence=stamp_reviewer_evidence,
-                require_recorded_run=require_recorded_run,
-                instructions_for=instructions_for,
-                locks=locks,
-            )
-            return attempt.outcome
-        return await _dispatch_bound_reviewer(
-            binding=binding,
-            record_as=record_as,
-            label=label,
-            base_ctx=base_ctx,
-            tool_context=tool_context,
-            settings=settings,
-            payload=payload,
-            repo_root=repo_root,
-            timeout_s=timeout_s,
-            submit_instructions=submit_instructions,
-            owns_finding=owns_finding,
-            stamp_reviewer_evidence=stamp_reviewer_evidence,
-            require_recorded_run=require_recorded_run,
-            instructions_for=instructions_for,
-            registry=registry,
-            locks=locks,
-        )
-
-
-async def _dispatch_bound_reviewer(
-    *,
-    binding: AgentBinding,
-    record_as: str,
-    label: str,
-    base_ctx: AgentRunContext,
-    tool_context: ToolContext,
-    settings: RepoSettings,
-    payload: dict[str, Any],
-    repo_root: Path,
-    timeout_s: float | None,
-    submit_instructions: str,
-    owns_finding: Callable[[dict[str, Any]], bool] | None,
-    stamp_reviewer_evidence: bool,
-    require_recorded_run: bool,
-    instructions_for: Callable[[str], ResolvedInstructions | None] | None,
-    registry: Registry,
-    locks: dict[str, asyncio.Lock],
-) -> _SecondaryOutcome:
-    """Run a bound reviewer's positions under one deadline, keyed by position index."""
-    from mergecraft.agents.resolution.chain import may_advance_chain
-
-    clock = asyncio.get_running_loop().time
-    deadline = clock() + timeout_s if timeout_s is not None and timeout_s > 0 else None
-    skipped: list[tuple[int, str, str]] = []
-    last_outcome = _SecondaryOutcome(None)
-    attempted = False
-    chain = binding.model_chain
-    sources = binding.credential_env
-    for position, (slug, source) in enumerate(zip(chain, sources, strict=True)):
-        slot = SlotBinding(slug=slug, source=source, agent_id=record_as)
-        if not slot_status(slot, settings).available:
-            skipped.append((position, source, "variable is unset"))
-            logger.warning(
-                "» bound reviewer {} slot p{} skipped: variable {} is unset",
-                record_as,
-                position,
-                source,
-            )
-            continue
-        if not agent_binary_available(slug):
-            skipped.append((position, source, "agent binary is unavailable"))
-            logger.warning(
-                "» bound reviewer {} slot p{} skipped: agent binary for {} is unavailable",
-                record_as,
-                position,
-                slug,
-            )
-            continue
-        remaining = None
-        if deadline is not None:
-            remaining = deadline - clock()
-            if remaining <= 0:
-                reason = f"{label} {record_as!r} timed out after {timeout_s:.1f}s"
-                return _abnormal_outcome(
-                    tool_context,
-                    record_as=record_as,
-                    reason=reason,
-                    agent_name=label,
-                    model=slug,
-                    streamed=None,
-                )
-        before_findings = _agent_findings_snapshot(tool_context.tool_state)
-        attempted = True
-        attempt = await _dispatch_attempt(
-            binding=binding,
-            record_as=record_as,
-            label=label,
-            base_ctx=base_ctx,
-            tool_context=tool_context,
-            settings=settings,
-            payload=payload,
-            repo_root=repo_root,
-            timeout_s=remaining,
-            submit_instructions=submit_instructions,
-            owns_finding=owns_finding,
-            stamp_reviewer_evidence=stamp_reviewer_evidence,
-            require_recorded_run=require_recorded_run,
-            instructions_for=instructions_for,
-            attempt_slug=slug,
-            record_failure=False,
-            locks=locks,
-            slot=slot,
-        )
-        last_outcome = attempt.outcome
-        if attempt.outcome.error is None:
-            return attempt.outcome
-        if attempt.timed_out:
-            break
-        if position >= len(chain) - 1:
-            break
-        if _binding_already_recorded(tool_context.tool_state, record_as):
-            break
-        if _findings_since(before_findings, tool_context.tool_state):
-            break
-        if run_budget_exhaustion(tool_context) is not None:
-            break
-        if attempt.result is None or not may_advance_chain(attempt.result):
-            break
-
-    if not attempted and skipped:
-        position, source, _why = skipped[0]
-        slot = SlotBinding(slug=chain[position], source=source)
-        reason = build_missing_credential_degradation(
-            agent_id=record_as,
-            slot=f"p{position}",
-            slug=chain[position],
-            wired=True,
-            settings=settings,
-            cwd=repo_root,
-            status=slot_status(slot, settings),
-        )
-        record_reviewer_dispatch_error(tool_context.tool_state, agent_id=record_as, reason=reason)
-        return _SecondaryOutcome(reason)
-
-    final_reason = last_outcome.error
-    if final_reason is not None and skipped:
-        detail = ", ".join(f"p{index} ({source}: {why})" for index, source, why in skipped)
-        final_reason = f"{final_reason}; skipped bound position(s): {detail}"
-    if final_reason is not None:
-        if record_as not in final_reason:
-            final_reason = f"{label} {record_as!r}: {final_reason}"
-        record_reviewer_dispatch_error(
-            tool_context.tool_state, agent_id=record_as, reason=final_reason
-        )
-        return _SecondaryOutcome(final_reason, last_outcome.infra_reason)
-    return last_outcome
-
-
-async def _dispatch_attempt(
-    *,
-    binding: AgentBinding,
-    record_as: str,
-    label: str,
-    base_ctx: AgentRunContext,
-    tool_context: ToolContext,
-    settings: RepoSettings,
-    payload: dict[str, Any],
-    repo_root: Path,
-    timeout_s: float | None,
-    submit_instructions: str = _ROSTER_SUBMIT_INSTRUCTIONS,
-    owns_finding: Callable[[dict[str, Any]], bool] | None = None,
-    stamp_reviewer_evidence: bool = False,
-    require_recorded_run: bool = False,
-    instructions_for: Callable[[str], ResolvedInstructions | None] | None = None,
-    attempt_slug: str | None = None,
-    record_failure: bool = True,
-    locks: dict[str, asyncio.Lock] | None = None,
-    slot: SlotBinding | None = None,
-) -> _AttemptOutcome:
-    """Run one reviewer attempt server-side and record its outcome under ``record_as``.
+    """Run one reviewer binding server-side and record its outcome under ``record_as``.
 
     The shared core of the secondary roster and the file-group fan-out: resolve
     the binding's model, check its credential, render the reviewer instructions
@@ -608,9 +308,8 @@ async def _dispatch_attempt(
         stamp_reviewer_evidence: Append ``reviewer: <record_as> (<model>)`` to
             the evidence of every row the run claims, in the run's findings and
             in the stored rows the evidence packet reads.
-        require_recorded_run: Require an explicit outcome for every secondary
-            reviewer: their shared finding snapshots cannot establish ownership,
-            so a silent reviewer is never assumed to have reviewed.
+        require_recorded_run: Require an explicit outcome for concurrent roster
+            reviewers, whose shared finding snapshots cannot establish ownership.
         instructions_for: When given, maps the reviewer's harness name to the
             instructions resolved at run start; they are used instead of
             rendering new ones from ``repo_root``. A harness it has no entry
@@ -618,45 +317,29 @@ async def _dispatch_attempt(
 
     Returns:
         The dispatch's hard error and infrastructure reason, both ``None`` on success.
-
-    Raises:
-        BudgetExhausted: The dispatch's usage crossed the run's budget ceiling. A
-            dispatch error naming the budget is recorded first, so the reviewer is
-            never silently reported as merely failed. A dispatch that timed out
-            or raised keeps its own reason and is charged its observed partial
-            usage; when that charge crosses the ceiling it raises too.
     """
     from mergecraft.agents.registry import resolve_agent_model as _resolve
     from mergecraft.modes import compute_modes
     from mergecraft.utils.instructions import resolve_instructions
 
     tool_state = tool_context.tool_state
-    if attempt_slug is not None:
-        slug = attempt_slug
-    else:
-        try:
-            resolved = _resolve(binding, settings=settings)
-        except RuntimeError as exc:
-            if record_failure:
-                record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=str(exc))
-            return _AttemptOutcome(_SecondaryOutcome(str(exc)), None)
+    try:
+        resolved = _resolve(binding, settings=settings)
+    except RuntimeError as exc:
+        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=str(exc))
+        return _SecondaryOutcome(str(exc))
 
-        slug = resolved.dispatched_model
-    status = (
-        slot_status(slot, settings)
-        if slot is not None
-        else credential_status_for_slug(
-            slug,
-            settings=settings,
-            cwd=repo_root,
-            wired=True,
-        )
+    slug = resolved.dispatched_model
+    status = credential_status_for_slug(
+        slug,
+        settings=settings,
+        cwd=repo_root,
+        wired=True,
     )
     if not status.available:
         reason = format_credential_gap_message(slug=slug, status=status, wired=True)
-        if record_failure:
-            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-        return _AttemptOutcome(_SecondaryOutcome(reason), None)
+        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _SecondaryOutcome(reason)
 
     attempt_model = resolve_model(slug=slug, respect_env_override=False)
     attempt_agent = resolve_runtime_agent(model=attempt_model, settings=settings)
@@ -673,9 +356,8 @@ async def _dispatch_attempt(
                 f"{label} {record_as!r}: no instructions were resolved at run start for "
                 f"harness {attempt_agent.name!r}"
             )
-            if record_failure:
-                record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-            return _AttemptOutcome(_SecondaryOutcome(reason), None)
+            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+            return _SecondaryOutcome(reason)
         instructions = run_start
     else:
         instructions = resolve_instructions(
@@ -691,10 +373,8 @@ async def _dispatch_attempt(
             xrepo_learnings_file_path=tool_state.xrepo_learnings_file_path,
             xrepo_learnings_headings=settings.xrepo_learnings_headings,
             repo_root=repo_root,
-            local_review_cwd=Path(repo_root) if tool_context.local_review else None,
             trust_tier=str(tool_state.trust_tier or "untrusted"),
             review_mcp_names=list(tool_state.review_mcp_names),
-            untrusted_paths=tool_state.pr_untrusted_instruction_paths,
         )
     tail = submit_instructions.strip()
     system = (instructions.system or "").strip()
@@ -715,8 +395,6 @@ async def _dispatch_attempt(
         instructions=instructions,
         subagent_denied_tools=denied,
         verifier_denied_tools=verifier_denied,
-        # Peers run concurrently on one tracker, so each counts its own stream.
-        stream_charges=StreamCharges(),
     )
     before_findings = _agent_findings_snapshot(tool_state)
     logger.info(
@@ -737,111 +415,44 @@ async def _dispatch_attempt(
         ):
             return await attempt_agent.run(run_ctx)
 
-    try:
-        target = slot_target(slug, settings)
-    except SlotCredentialError:
-        target = None
-    lock = (locks or {}).get(target) if target is not None else None
-
-    async def _invoke_under_slot() -> AgentResult:
-        if slot is None:
-            return await _invoke()
-        with slot_credential(slot, settings):
-            tool_state.reviewer_running_models[record_as] = slug
-            try:
-                return await _invoke()
-            finally:
-                tool_state.reviewer_running_models.pop(record_as, None)
-
     token = tool_context.reviewer_sessions.issue() if base_ctx.mcp_auth_token else ""
     run_ctx.mcp_auth_token = token
-    lock_started = asyncio.get_running_loop().time() if lock is not None else None
     try:
-        async with _attempt_lock(lock):
-            if timeout_s is not None and timeout_s > 0:
-                # Only a shared target lock adds wait time to this attempt's
-                # deadline: a reviewer queued behind another bound attempt must
-                # not get the full budget again once it finally holds the lock.
-                # An unbound dispatch has no lock and keeps the exact budget.
-                remaining = timeout_s
-                if lock_started is not None:
-                    remaining = timeout_s - (asyncio.get_running_loop().time() - lock_started)
-                    if remaining <= 0:
-                        raise TimeoutError
-                result = await asyncio.wait_for(_invoke_under_slot(), timeout=remaining)
-            else:
-                result = await _invoke_under_slot()
+        if timeout_s is not None and timeout_s > 0:
+            result = await asyncio.wait_for(_invoke(), timeout=timeout_s)
+        else:
+            result = await _invoke()
     except TimeoutError:
         reason = f"{label} {record_as!r} timed out after {timeout_s:.1f}s"
         tool_state.agent_diagnostic = {"diagnostic": reason, "wall_clock_timeout": True}
-        outcome = _abnormal_outcome(
-            tool_context,
-            record_as=record_as,
-            reason=reason,
-            agent_name=attempt_agent.name,
-            model=attempt_model,
-            streamed=run_ctx.stream_charges,
-            record=record_failure,
-        )
-        return _AttemptOutcome(outcome, None, True)
+        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _SecondaryOutcome(reason)
     except Exception as exc:  # any runtime failure is this reviewer's outcome, not the run's
         reason = f"{label} {record_as!r} failed: {type(exc).__name__}: {exc}"
-        outcome = _abnormal_outcome(
-            tool_context,
-            record_as=record_as,
-            reason=reason,
-            agent_name=attempt_agent.name,
-            model=attempt_model,
-            streamed=run_ctx.stream_charges,
-            record=record_failure,
-        )
-        return _AttemptOutcome(outcome, None)
+        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _SecondaryOutcome(reason)
     finally:
         if token:
             tool_context.reviewer_sessions.revoke(token)
-
-    # Every dispatched reviewer's usage is priced, listed and charged before its
-    # result is judged, so a reviewer that failed after spending is still
-    # accounted for. An overrun is not this reviewer's failure: record the reason
-    # naming the budget, then let ``BudgetExhausted`` reach the run.
-    try:
-        charge_reviewer_usage(
-            tool_state=tool_state,
-            budget_tracker=tool_context.budget_tracker,
-            usage=result.usage,
-            model=attempt_model,
-            streamed=run_ctx.stream_charges,
-        )
-    except BudgetExhausted as exc:
-        record_reviewer_dispatch_error(
-            tool_state,
-            agent_id=record_as,
-            reason=f"{label} {record_as!r} exceeded the run budget: {exc}",
-        )
-        raise
 
     if not result.success:
         from mergecraft.agents.shared import INFRA_REASON_KEY
 
         reason = result.error or f"{label} agent failed"
         infra_reason = (result.metadata or {}).get(INFRA_REASON_KEY)
-        if record_failure:
-            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-        return _AttemptOutcome(
-            _SecondaryOutcome(
-                reason,
-                infra_reason if isinstance(infra_reason, str) and infra_reason else None,
-            ),
-            result,
+        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _SecondaryOutcome(
+            reason,
+            infra_reason if isinstance(infra_reason, str) and infra_reason else None,
         )
 
     if recorded_error := tool_state.reviewer_dispatch_errors.get(record_as):
-        return _AttemptOutcome(_SecondaryOutcome(recorded_error), result)
+        return _SecondaryOutcome(recorded_error)
     if not _binding_already_recorded(tool_state, record_as):
         if require_recorded_run:
             reason = f"{label} {record_as!r} finished without recording its outcome"
             record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-            return _AttemptOutcome(_SecondaryOutcome(reason), result)
+            return _SecondaryOutcome(reason)
         findings = _findings_since(before_findings, tool_state)
         if owns_finding is not None:
             findings = [row for row in findings if owns_finding(row)]
@@ -855,37 +466,7 @@ async def _dispatch_attempt(
             findings=findings,
             model_slug=slug,
         )
-    return _AttemptOutcome(_SecondaryOutcome(None), result)
-
-
-def _abnormal_outcome(
-    tool_context: ToolContext,
-    *,
-    record_as: str,
-    reason: str,
-    agent_name: str,
-    model: str | None,
-    streamed: StreamCharges | None,
-    record: bool = True,
-) -> _SecondaryOutcome:
-    """Record a timed-out or raising dispatch: its observed usage, then its reason.
-
-    The reason is what the reviewer's outcome names even when charging its
-    partial usage crossed the run's budget; that exhaustion is then raised so
-    it reaches the run, as for a dispatch that finished over budget.
-    """
-    exhausted = (
-        _charge_observed_partial_usage(
-            tool_context=tool_context, agent_name=agent_name, model=model, streamed=streamed
-        )
-        if streamed is not None
-        else None
-    )
-    if record:
-        record_reviewer_dispatch_error(tool_context.tool_state, agent_id=record_as, reason=reason)
-    if exhausted is not None:
-        raise exhausted
-    return _SecondaryOutcome(reason)
+    return _SecondaryOutcome(None)
 
 
 async def _run_one_secondary_reviewer(
@@ -917,33 +498,6 @@ async def _run_one_secondary_reviewer(
         require_recorded_run=require_recorded_run,
         instructions_for=instructions_for,
     )
-
-
-def _record_budget_skips(
-    tool_context: ToolContext,
-    batch: tuple[str, ...],
-    *,
-    primary_id: str,
-    exhausted: BudgetExhausted,
-    settings: RepoSettings,
-) -> list[str]:
-    """Record every pending reviewer of ``batch`` as not dispatched for want of budget.
-
-    Returns:
-        The reasons of the required reviewers among them.
-    """
-    required: list[str] = []
-    for agent_id in batch:
-        if agent_id == primary_id or _binding_already_recorded(tool_context.tool_state, agent_id):
-            continue
-        reason = (
-            f"secondary reviewer {agent_id!r} was not dispatched: "
-            f"the run budget is exhausted ({exhausted})"
-        )
-        record_reviewer_dispatch_error(tool_context.tool_state, agent_id=agent_id, reason=reason)
-        if reviewer_is_required(settings, agent_id):
-            required.append(reason)
-    return required
 
 
 _SECONDARY_TIMEOUT_CEILING_S = 900.0
@@ -1006,13 +560,6 @@ async def run_pending_roster_reviewers(
     ``instructions_for`` maps a harness name to the instructions resolved at run
     start. When it is given, every reviewer uses those instead of rendering new
     ones from ``repo_root``, which may hold the reviewed head by now.
-
-    Once the run's budget is exhausted, no further dispatch level starts:
-    each reviewer left is recorded as not dispatched, naming the budget, and a
-    required one is part of ``hard_error``.
-
-    Raises:
-        BudgetExhausted: A reviewer's own usage exhausted the run's budget.
     """
     from mergecraft.config.settings_snapshot import repo_settings_from_context
 
@@ -1034,20 +581,6 @@ async def run_pending_roster_reviewers(
 
     errors: list[str] = []
     for batch in batches:
-        if (exhausted := run_budget_exhaustion(tool_context)) is not None:
-            # The run's budget is spent: no further provider dispatch opens (#1584).
-            # The tracker keeps the exhaustion, so the run still resolves to the
-            # budget outcome; each reviewer left is recorded as never dispatched.
-            errors.extend(
-                _record_budget_skips(
-                    tool_context,
-                    batch,
-                    primary_id=primary_id,
-                    exhausted=exhausted,
-                    settings=effective_settings,
-                )
-            )
-            continue
         pending: list[AgentBinding] = []
         for agent_id in batch:
             if agent_id == primary_id:
@@ -1080,7 +613,7 @@ async def run_pending_roster_reviewers(
                     timeout_s=secondary_reviewer_timeout_s(
                         binding, per_reviewer_timeout_s=per_reviewer_timeout_s
                     ),
-                    require_recorded_run=True,
+                    require_recorded_run=len(pending) > 1,
                     instructions_for=instructions_for,
                 )
                 for binding in pending
@@ -1088,11 +621,6 @@ async def run_pending_roster_reviewers(
             return_exceptions=True,
         )
         for binding, outcome in zip(pending, outcomes, strict=True):
-            if isinstance(outcome, BudgetExhausted):
-                # An overrun is the run's, never a degraded reviewer; the dispatch
-                # already recorded why. Re-raise it past this gather so it reaches
-                # the run instead of being recorded as this reviewer's failure.
-                raise outcome
             if isinstance(outcome, BaseException):
                 reason = (
                     f"secondary reviewer {binding.agent_id!r} failed: "
@@ -1124,52 +652,6 @@ async def run_pending_roster_reviewers(
         dispatched_agent_ids=tuple(dispatched),
         infra_reason=infra_reason,
     )
-
-
-def record_budget_skipped_reviewers(
-    tool_context: ToolContext,
-    *,
-    exhausted: BudgetExhausted,
-    repo_root: Path | None = None,
-) -> RosterExecutionSummary:
-    """Record every secondary reviewer not yet recorded as not dispatched; dispatch nothing.
-
-    The skip-only half of :func:`run_pending_roster_reviewers`, for a caller that
-    already knows the run's budget is spent: every dispatch level is walked and
-    each reviewer without a recorded run or error is marked as never dispatched,
-    naming the budget, the same way the roster marks the levels it skips itself.
-    No reviewer is resolved or invoked, whatever the budget tracker holds.
-
-    Args:
-        tool_context: The run's tool context.
-        exhausted: The exhaustion that stopped dispatch.
-        repo_root: The checkout root; defaults to the primary checkout.
-
-    Returns:
-        A summary whose ``hard_error`` names the required reviewers left
-        undispatched, and that dispatched no one.
-    """
-    from mergecraft.config.settings_snapshot import repo_settings_from_context
-
-    root = repo_root or Path(primary_repo_state_dir(tool_context.tool_state))
-    effective_settings = repo_settings_from_context(tool_context)
-    registry = load_registry(settings=effective_settings, repo_root=root)
-    reviewers = registry.resolve_roles(AgentRole.reviewer)
-    if len(reviewers) <= 1:
-        return RosterExecutionSummary(hard_error=None, dispatched_agent_ids=())
-    primary_id = reviewers[0].agent_id
-    errors: list[str] = []
-    for batch in reviewer_dispatch_batches(registry):
-        errors.extend(
-            _record_budget_skips(
-                tool_context,
-                batch,
-                primary_id=primary_id,
-                exhausted=exhausted,
-                settings=effective_settings,
-            )
-        )
-    return RosterExecutionSummary(hard_error="; ".join(errors) or None, dispatched_agent_ids=())
 
 
 class _FileGroupDispatchError(RuntimeError):
@@ -1341,12 +823,6 @@ async def run_file_group_reviewers(
     dispatch error plus one run-scoped ``Minor`` row in ``agent_findings``, and
     is never a hard error.
 
-    The run's budget is shared by every group (#1583). Once it is exhausted —
-    by a group's usage, or anywhere else the tracker records it — no queued
-    group starts; groups already in flight finish and are charged. A group
-    that never started is recorded as not dispatched, with no run-health row,
-    and the exhaustion is raised to the run.
-
     Args:
         tool_context: The run's tool context; ``agent_id`` is restored after.
         base_run_ctx: The primary run context each group dispatch derives from.
@@ -1360,10 +836,6 @@ async def run_file_group_reviewers(
 
     Returns:
         The fan-out summary; ``failures`` rows carry the bare group id.
-
-    Raises:
-        BudgetExhausted: The run's budget was exhausted before or during the
-            fan-out.
     """
     from mergecraft.config.settings_snapshot import repo_settings_from_context
     from mergecraft.mcp.tool_state import primary_repo_state
@@ -1441,11 +913,6 @@ async def run_file_group_reviewers(
                     stamp_reviewer_evidence=True,
                     instructions_for=instructions_for,
                 )
-        except BudgetExhausted:
-            # The run's overrun, already recorded by the dispatch; never a group
-            # failure. ``dispatch_file_groups`` halts on it: no queued group
-            # starts, and the exhaustion is raised to the run below.
-            raise
         except Exception as exc:
             reason = str(exc) or exc.__class__.__name__
             record_reviewer_dispatch_error(tool_state, agent_id=agent_id, reason=reason)
@@ -1460,25 +927,12 @@ async def run_file_group_reviewers(
             record_reviewer_dispatch_error(tool_state, agent_id=agent_id, reason=reason)
         tool_state.agent_findings.append(_file_group_health_row(agent_id, reason))
 
-    summary = await dispatch_file_groups(
+    return await dispatch_file_groups(
         plan,
         _dispatch,
         on_failure=_record_failure,
         concurrency=fanout.concurrency,
-        halt_on=(BudgetExhausted,),
-        halted=lambda: run_budget_exhaustion(tool_context),
     )
-    if summary.halted is not None:
-        # A group that never started produced nothing and failed nothing: it is
-        # noted as not dispatched, never as a group that "produced no findings".
-        for group_id in summary.skipped:
-            record_reviewer_dispatch_error(
-                tool_state,
-                agent_id=file_group_agent_id(group_id),
-                reason=f"not dispatched: the run budget is exhausted ({summary.halted})",
-            )
-        raise summary.halted
-    return summary
 
 
 def primary_repo_state_dir(tool_state: ToolState) -> str:
@@ -1493,11 +947,9 @@ __all__ = [
     "ROSTER_INFRA_REASON_KEY",
     "RosterExecutionSummary",
     "apply_roster_failure",
-    "record_budget_skipped_reviewers",
     "reviewer_is_required",
     "roster_dispatch_failure_message",
     "roster_dispatch_gaps",
-    "run_budget_exhaustion",
     "run_file_group_reviewers",
     "run_pending_roster_reviewers",
     "secondary_reviewer_agent_ids",

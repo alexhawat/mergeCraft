@@ -29,7 +29,7 @@ from mergecraft.agents.shared import AgentResult
 from mergecraft.analyzers.trust import allow_repo_command_overrides
 from mergecraft.config import load_repo_settings
 from mergecraft.config.settings import RepoInfo, apply_trust_tier_to_repo_settings
-from mergecraft.errors import ConfigurationError, ModelFallbackPolicyError
+from mergecraft.errors import ModelFallbackPolicyError
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.endpoints import mcp_role_url
 from mergecraft.mcp.server import start_mcp_http_server
@@ -56,7 +56,6 @@ from mergecraft.utils.instructions import resolve_instructions
 from mergecraft.utils.run_bounds import (
     BudgetExhausted,
     BudgetTracker,
-    StreamCharges,
     budget_exhaustion_outcome,
     record_agent_usage,
     resolve_run_bounds,
@@ -223,16 +222,9 @@ def _prepare_offline_agent(
     setup_script_skip_reason = bind_filtered_execution_settings(settings, resolved_tier, drops)
     if setup_script_skip_reason:
         tool_state.setup_script_skip_reason = setup_script_skip_reason
-    from mergecraft.config.env import AgentRuntimeEnv
-
-    if AgentRuntimeEnv().agents_sdk_harvest_port is not None:
-        # Preparation and dispatch must share the same single-model policy.
-        settings = settings.model_copy(update={"model_pin": True})
     chain = effective_model_chain(settings, head=model, pin=settings.model_pin)
     if not chain:
-        raise ConfigurationError(
-            "no model chain configured — set models: in .mergecraft/config.yaml"
-        )
+        raise ValueError("no model chain configured — set models: in .mergecraft/config.yaml")
     resolved_model = resolve_model(slug=chain[0] if chain else model, respect_env_override=False)
     # Context construction must not reject an unavailable primary before
     # the shared fallback loop can inspect it. Runtime resolution happens
@@ -269,7 +261,6 @@ def _prepare_offline_agent(
         mcp_server_url="",
         tmpdir=str(tmpdir),
         pr_approve_enabled=False,
-        local_review=True,
         static_checks=configured_static_checks(settings),
         static_checks_enabled=allow_repo_command_overrides(resolved_tier),
         analyzers_mode="auto",
@@ -359,7 +350,6 @@ def _resolve_offline_instructions(
         output_schema=output_schema,
         setup_script_skip_reason=prepared.setup_script_skip_reason,
         repo_root=cwd,
-        local_review_cwd=cwd,
         trust_tier=prepared.trust_tier,
         changed_paths=changed_paths,
         review_instruction_settings=prepared.settings.review,
@@ -462,7 +452,6 @@ async def _dispatch_offline_agent(
             resolved_model=attempt_model,
             instructions=attempt_instructions,
             subagent_denied_tools=subagent_denied_tool_names(tool_context, output_schema),
-            stream_charges=StreamCharges(),
         )
         if budget_tracker.last_exhausted is not None:
             raise budget_tracker.last_exhausted
@@ -483,12 +472,7 @@ async def _dispatch_offline_agent(
             result = await attempt_agent.run(attempt_ctx)
         usage = apply_catalog_cost_to_usage(result.usage, model=attempt_model)
         tool_state.usage_entries.append(usage)
-        record_agent_usage(
-            budget_tracker,
-            usage,
-            phase="reviewer_dispatch",
-            streamed=attempt_ctx.stream_charges,
-        )
+        record_agent_usage(budget_tracker, usage, phase="reviewer_dispatch")
         return replace(result, usage=usage)
 
     from mergecraft.agents.token_budget import bind_run_budget
@@ -738,14 +722,7 @@ async def run_offline_agent_review(
             diff_path=str(materialization.path),
         )
     except Exception as exc:
-        # A known configuration error is an operator fix, not a crash: one line,
-        # no stack trace (#1569). Everything else keeps its traceback so a
-        # genuine defect stays diagnosable; both still classify through
-        # ``_offline_error_outcome`` for the exit code.
-        if isinstance(exc, ConfigurationError):
-            logger.error("offline diff-review failed: {}", exc)
-        else:
-            logger.exception("offline diff-review failed")
+        logger.exception("offline diff-review failed")
         result = _offline_failure(
             error=str(exc),
             outcome=_offline_error_outcome(exc),

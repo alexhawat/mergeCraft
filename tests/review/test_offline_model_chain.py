@@ -9,13 +9,11 @@ import pytest
 
 from mergecraft.agents.curated_model_catalog import ULTRAMARINE_1_FLASH_SLUG
 from mergecraft.agents.shared import AgentImpl, AgentResult, AgentUsage
-from mergecraft.agents.stream_budget import charge_review_stream_step
 from mergecraft.config.settings import ProviderRegistryEntry, RepoSettings, ReviewSettings
 from mergecraft.review import offline_agent
 from mergecraft.run_outcome import RunOutcome
 from mergecraft.utils.agent_resolve import CredentialStatus
 from mergecraft.utils.offline_diff import DiffMaterialization
-from tests.support.chain_usage import CHAIN_SCRIPTS, expected_cost, install_chain_rates
 
 PRIMARY = "anthropic/claude-sonnet"
 BACKUP = "openai/gpt-5.3-codex"
@@ -24,7 +22,6 @@ BACKUP = "openai/gpt-5.3-codex"
 @pytest.fixture
 def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     seen: dict[str, Any] = {"models": [], "prompts": [], "results": {}, "available": True}
-    seen["streams"] = {}
     monkeypatch.delenv("MERGECRAFT_MODEL", raising=False)
     monkeypatch.setattr(offline_agent, "load_repo_settings", lambda **_: seen["settings"])
     monkeypatch.setattr(
@@ -52,14 +49,6 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             assert ctx.tool_state.terminal_submission is None
             assert ctx.tool_state.output is None
             ctx.tool_state.output = "attempt output"
-            tokens, cost = seen["streams"].get(ctx.resolved_model, (0, 0.0))
-            charge_review_stream_step(
-                {"input_tokens": tokens, "output_tokens": 0},
-                budget_tracker=ctx.budget_tracker,
-                provider_budget=None,
-                stream_charges=ctx.stream_charges,
-                cost_usd=cost,
-            )
             return seen["results"].get(
                 ctx.resolved_model, AgentResult(success=True, terminal_submission_received=True)
             )
@@ -112,8 +101,8 @@ async def test_offline_model_precedence(
 async def test_offline_model_fallback_policy(
     dispatch: dict[str, Any], tmp_path: Path, retryable: bool, allow: bool, pin: bool
 ) -> None:
-    dispatch["settings"] = RepoSettings.model_validate(
-        {"models": [PRIMARY, BACKUP], "allow_fallback": allow, "model_pin": pin}
+    dispatch["settings"] = RepoSettings(
+        models=[PRIMARY, BACKUP], allow_fallback=allow, model_pin=pin
     )
     primary = offline_agent.resolve_model(slug=PRIMARY, respect_env_override=False)
     dispatch["results"][primary] = AgentResult(
@@ -121,25 +110,12 @@ async def test_offline_model_fallback_policy(
     )
     result = await run(dispatch, tmp_path)
     assert result.success is (retryable and allow and not pin)
-    assert allow or result.outcome == RunOutcome.configuration_error
-    assert len(dispatch["models"]) == 2 if result.success else set(dispatch["models"]) == {primary}
-
-
-async def test_capped_sdk_harvest_pins_the_actual_dispatch(
-    dispatch: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("MERGECRAFT_AGENTS_SDK_HARVEST_PORT", "1234")
-    dispatch["settings"] = RepoSettings.model_validate(
-        {"models": [BACKUP, PRIMARY], "allow_fallback": True}
-    )
-    head = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
-    dispatch["results"][head] = AgentResult(
-        success=False, error="provider unavailable", metadata={"retryable": True}
-    )
-    result = await run(dispatch, tmp_path, BACKUP)
-    assert not result.success
-    # The normal same-model retry remains within the shared allowance.
-    assert dispatch["models"] == [head, head]
+    if not allow:
+        assert result.outcome == RunOutcome.configuration_error
+    if result.success:
+        assert len(dispatch["models"]) == 2
+    else:
+        assert set(dispatch["models"]) == {primary}
 
 
 @pytest.fixture
@@ -227,7 +203,7 @@ async def test_offline_no_credentials_never_dispatches(
 async def test_offline_process_success_without_terminal_is_inconclusive(
     dispatch: dict[str, Any], tmp_path: Path
 ) -> None:
-    dispatch["settings"] = RepoSettings.model_validate({"models": [PRIMARY], "model_pin": True})
+    dispatch["settings"] = RepoSettings(models=[PRIMARY], model_pin=True)
     primary = offline_agent.resolve_model(slug=PRIMARY, respect_env_override=False)
     dispatch["results"][primary] = AgentResult(success=True)
     result = await run(dispatch, tmp_path)
@@ -324,11 +300,8 @@ async def test_offline_residency_rejection_never_dispatches(
     from mergecraft.enterprise.controls import EnterpriseSettings
     from mergecraft.enterprise.runtime import bind_enterprise_from_settings
 
-    dispatch["settings"] = RepoSettings.model_validate(
-        {
-            "models": [PRIMARY],
-            "enterprise": EnterpriseSettings.model_validate({"allowed_regions": ("eu-west-1",)}),
-        }
+    dispatch["settings"] = RepoSettings(
+        models=[PRIMARY], enterprise=EnterpriseSettings(allowed_regions=("eu-west-1",))
     )
     try:
         result = await run(dispatch, tmp_path)
@@ -382,50 +355,12 @@ async def test_offline_fallback_budget_is_cumulative(
     assert len(dispatch["models"]) == 2
     assert tracker.tokens_used == 18
     assert tracker.cost_used == pytest.approx(0.012)
-    is_cost = kind == "cost"
-    assert result.outcome is (RunOutcome.inconclusive if is_cost else RunOutcome.passed)
-    assert not is_cost or "cost budget" in (result.error or "").lower()
-    assert is_cost or tracker.over_target is True
-
-
-async def test_offline_fallback_charge_is_not_reduced_by_the_failed_stream(
-    dispatch: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A fallback attempt pays its whole usage; the failed attempt's stream is not its own."""
-    from mergecraft.utils.run_bounds import resolve_run_bounds
-
-    primary, backup = (
-        offline_agent.resolve_model(slug=slug, respect_env_override=False)
-        for slug in (PRIMARY, BACKUP)
-    )
-    dispatch["streams"][primary] = (120_000, 1.0)
-    dispatch["results"][primary] = AgentResult(
-        success=False,
-        error="temporary",
-        metadata={"retryable": True},
-        usage=AgentUsage(agent="claude", input_tokens=120_000, output_tokens=0, cost_usd=1.0),
-    )
-    dispatch["results"][backup] = AgentResult(
-        success=True,
-        terminal_submission_received=True,
-        usage=AgentUsage(agent="claude", input_tokens=100_000, output_tokens=0, cost_usd=0.9),
-    )
-    bounds = resolve_run_bounds(settings=dispatch["settings"])
-    tracker = offline_agent.BudgetTracker(bounds)
-    monkeypatch.setattr(offline_agent, "BudgetTracker", lambda _bounds: tracker)
-
-    await offline_agent.run_offline_agent_review(
-        cwd=tmp_path,
-        materialization=dispatch["materialization"],
-        prompt="review",
-        model=None,
-        tmpdir=tmp_path,
-        run_bounds=bounds,
-    )
-
-    assert dispatch["models"] == [primary, backup]
-    assert tracker.tokens_used == 220_000
-    assert tracker.cost_used == pytest.approx(1.9)
+    if kind == "cost":
+        assert result.outcome is RunOutcome.inconclusive
+        assert "cost budget" in result.error.lower()
+    else:
+        assert result.outcome is RunOutcome.passed
+        assert tracker.over_target is True
 
 
 async def test_offline_attempts_keep_the_nearest_instructions_under_a_tight_cap(
@@ -436,12 +371,10 @@ async def test_offline_attempts_keep_the_nearest_instructions_under_a_tight_cap(
     config = tmp_path / ".mergecraft" / "config.yaml"
     config.parent.mkdir()
     config.write_text("review:\n  instructionBundleByteCap: 768\n", encoding="utf-8")
-    dispatch["settings"] = RepoSettings.model_validate(
-        {
-            "models": [PRIMARY, BACKUP],
-            "allow_fallback": True,
-            "review": ReviewSettings(instructionBundleByteCap=768),
-        }
+    dispatch["settings"] = RepoSettings(
+        models=[PRIMARY, BACKUP],
+        allow_fallback=True,
+        review=ReviewSettings(instructionBundleByteCap=768),
     )
     dispatch["materialization"].path.write_text(
         "diff --git a/packages/z/src.py b/packages/z/src.py\n"
@@ -466,51 +399,6 @@ async def test_offline_attempts_keep_the_nearest_instructions_under_a_tight_cap(
 
     assert result.success, result.error
     assert len(dispatch["prompts"]) == 2
-    prompts = dispatch["prompts"]
-    assert prompts
-    for prompt in prompts:
+    for prompt in dispatch["prompts"]:
         section = section_text(prompt, REPO_INSTRUCTIONS_HEADER)
         assert "NEAREST_PACKAGE_RULE" in section
-
-
-@pytest.mark.parametrize("script", sorted(CHAIN_SCRIPTS))
-async def test_offline_accounts_for_the_scripted_chain_like_the_action(
-    dispatch: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
-) -> None:
-    """#1586 — the Action's chain test, scripted the same way on the offline entry point."""
-    from mergecraft.utils.run_bounds import resolve_run_bounds
-
-    attempts = CHAIN_SCRIPTS[script]
-    first, second = (
-        offline_agent.resolve_model(slug=slug, respect_env_override=False)
-        for slug in (PRIMARY, BACKUP)
-    )
-    assert first is not None
-    assert second is not None
-    models = (first, second)
-    install_chain_rates(monkeypatch, models)
-    # The fixture streams input tokens only.
-    assert all(attempt.output_tokens == 0 for attempt in attempts if attempt.streamed)
-    for model, attempt in zip(models, attempts, strict=True):
-        dispatch["results"][model] = attempt.result()
-        if attempt.streamed:
-            dispatch["streams"][model] = (attempt.input_tokens, attempt.cost_usd)
-    bounds = resolve_run_bounds(settings=dispatch["settings"])
-    tracker = offline_agent.BudgetTracker(bounds)
-    monkeypatch.setattr(offline_agent, "BudgetTracker", lambda _bounds: tracker)
-
-    result = await offline_agent.run_offline_agent_review(
-        cwd=tmp_path,
-        materialization=dispatch["materialization"],
-        prompt="review",
-        model=None,
-        tmpdir=tmp_path,
-        run_bounds=bounds,
-    )
-
-    costs = [expected_cost(attempt, position=index) for index, attempt in enumerate(attempts)]
-    assert dispatch["models"] == list(models)
-    assert result.total_tokens == sum(attempt.tokens for attempt in attempts)
-    assert result.cost_usd == pytest.approx(sum(costs))
-    assert tracker.tokens_used == sum(attempt.tokens for attempt in attempts)
-    assert tracker.cost_used == pytest.approx(sum(costs))
