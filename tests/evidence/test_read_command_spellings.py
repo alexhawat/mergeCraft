@@ -54,7 +54,6 @@ def _covered(tmp_path: Path, command: str) -> int:
         "sed -n 1,200p other.py {}",
     ],
 )
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_command_that_prints_fewer_lines_covers_nothing(
     tmp_path: Path, command: str, target: str
 ) -> None:
@@ -83,7 +82,6 @@ def test_a_command_that_prints_fewer_lines_covers_nothing(
         "sed -n 1,200p --help DIFF",
     ],
 )
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_an_option_that_prints_something_else_covers_nothing(tmp_path: Path, command: str) -> None:
     assert _covered(tmp_path, command) == 0
 
@@ -99,7 +97,6 @@ def test_an_option_that_prints_something_else_covers_nothing(tmp_path: Path, com
         "cat 'about DIFF'",
     ],
 )
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_command_that_only_mentions_the_diff_covers_nothing(tmp_path: Path, command: str) -> None:
     assert _covered(tmp_path, command) == 0
 

@@ -229,9 +229,6 @@ _TOOL_INTENTS: Final[dict[str, Intent]] = {
     "kill_background": "report",
 }
 
-# Commands that print the whole file, so a read of them covers every added line.
-_FULL_FILE_READ_COMMANDS: Final[frozenset[str]] = frozenset({"bat", "cat", "less", "more", "nl"})
-
 # Leading argv tokens that mean "this command looked at something".
 _READ_COMMANDS: Final[frozenset[str]] = frozenset(
     {
@@ -1234,18 +1231,16 @@ def _diff_read_marker(
     for raw in sorted(candidates, key=len, reverse=True):
         if raw not in command:
             continue
-        from mergecraft.evidence.diff_coverage import command_line_span
+        from mergecraft.evidence.diff_coverage import parse_file_read
 
-        span = command_line_span(command)
-        if span is not None:
-            start, end = span
-            return raw, (0, -1) if start <= 0 else (start, end)
-        # No explicit span: only commands that print the whole file earn
-        # whole-file coverage. ``grep``/``awk``/``tail``/``diff`` over the diff
-        # show a subset, so recording them as (0, 0) would suppress the nudge.
-        argv = _argv(command)
-        tool = argv[0].rsplit("/", maxsplit=1)[-1] if argv else ""
-        return raw, (0, 0) if tool in _FULL_FILE_READ_COMMANDS else (0, -1)
+        # Only a command that prints the diff, or a named range of it, covers lines.
+        # ``grep``/``awk``/``tail``/``diff`` show a subset, and a command can mention
+        # the path without reading the file: recording either as a read of the whole
+        # diff would suppress the nudge.
+        read = parse_file_read(command)
+        if read is None or raw not in read.operands:
+            return raw, UNKNOWN_READ_SPAN
+        return raw, read.span or (0, 0)
     return "", None
 
 

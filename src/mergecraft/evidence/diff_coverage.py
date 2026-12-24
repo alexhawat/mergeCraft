@@ -36,6 +36,7 @@ Exports:
     FileDiffCoverage — Covered/unread ranges for one file.
     DiffCoverageBreakdown — Whole-diff coverage with unread ranges.
     parse_diff_toc — Parse a unified diff into TOC entries.
+    parse_file_read — The files and lines a simple read command printed.
     compute_diff_coverage — Map observed reads onto the TOC.
     coverage_nudge — One-time actionable nudge text naming unread ranges.
 """
@@ -69,7 +70,7 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # A command that chains, pipes or redirects is not one of these: its printed lines
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
-_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
+_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&", "\n")
 # The git subcommand that prints a file the call named. ``git show HEAD:<path>``
 # prints the whole file; ``diff``/``log``/``grep``/``blame`` print a subset the
 # tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
@@ -77,27 +78,49 @@ _COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||"
 _WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"show"})
 # Options of a whole-file reader that keep one output line per file line.
 _LINE_KEEPING_OPTIONS: Final[frozenset[str]] = frozenset({"-n", "--number", "-p", "--plain"})
-# ``nl`` options that take a value, so the operand parser does not read it as a path.
-_NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
-    {
-        "-b",
-        "--body-numbering",
-        "-f",
-        "--footer-numbering",
-        "-h",
-        "--header-numbering",
-        "-i",
-        "--line-increment",
-        "-n",
-        "--number-format",
-        "-s",
-        "--separator",
-        "-v",
-        "--starting-line-number",
-        "-w",
-        "--width",
-    }
-)
+
+
+def _options(letters: str, names: str = "") -> frozenset[str]:
+    """Spell out short options from their letters and long ones from their names."""
+    return frozenset(
+        [*(f"-{letter}" for letter in letters), *(f"--{name}" for name in names.split())]
+    )
+
+
+# The options that leave each reader printing the lines of the files it was given. An
+# option that is not here may print something else (``--version``), fewer lines
+# (``bat --line-range``) or another file, so a command that carries one covers nothing.
+_PLAIN_FLAGS: Final[dict[str, frozenset[str]]] = {
+    "cat": _options(
+        "AbeEnstTuv",
+        "show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting",
+    ),
+    "nl": _options("p", "no-renumber"),
+    "less": _options("aceEfFgGiIJKLmMnNqQrRsSuUwWX"),
+    "more": _options("cdeflpsu"),
+    "bat": _options(
+        "AfnpPSu", "show-all force-colorization number plain unbuffered chop-long-lines"
+    ),
+    "head": _options("qv", "quiet silent verbose"),
+    "sed": _options("nErsu", "quiet silent regexp-extended separate unbuffered"),
+}
+# The same for options that take a value.
+_PLAIN_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
+    "nl": _options(
+        "bdfhilnsvw",
+        "body-numbering section-delimiter footer-numbering header-numbering line-increment"
+        " join-blank-lines number-format separator starting-line-number width",
+    ),
+    "less": _options("x", "tabs"),
+    "bat": _options(
+        "lH",
+        "language highlight-line style theme color decorations paging tabs wrap terminal-width",
+    ),
+    "head": _options("n", "lines"),
+    "sed": _options("e", "expression"),
+}
+_HEAD_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"^-(?P<count>\d+)$")
+_UNKNOWN_SPAN: Final[tuple[int, int]] = (0, 0)
 # Generated artifacts are in the diff but not worth a human read. The nudge
 # names them, as pullfrog does, so the agent can decide to skip deliberately
 # rather than silently.
@@ -430,103 +453,149 @@ def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
     return tuple(entries)
 
 
+@dataclass(frozen=True, slots=True)
+class FileRead:
+    """A simple read command whose output is known to be lines of the files it names."""
+
+    tool: str
+    options: tuple[tuple[str, str], ...]
+    """``(option, value)`` pairs in order; the value of a flag is empty."""
+    operands: tuple[str, ...]
+    """The files it reads."""
+    span: tuple[int, int] | None
+    """The 1-based lines printed of every file, or ``None`` for all of them."""
+
+    def values(self, *names: str) -> list[str]:
+        """Return the value of every occurrence of the given options."""
+        return [value for name, value in self.options if name in names]
+
+
+def _parse_options(
+    args: Sequence[str], *, flags: frozenset[str], takes_value: frozenset[str]
+) -> tuple[list[tuple[str, str]], list[str]] | None:
+    """Split *args* into options and operands; ``None`` for an option that is not known."""
+    options: list[tuple[str, str]] = []
+    operands: list[str] = []
+    rest = list(args)
+    while rest:
+        token = rest.pop(0)
+        if token == "--":
+            operands.extend(rest)
+            break
+        if token == "-" or not token.startswith("-"):
+            operands.append(token)
+            continue
+        if token.startswith("--"):
+            name, equals, value = token.partition("=")
+            if name in takes_value:
+                if not equals:
+                    if not rest:
+                        return None
+                    value = rest.pop(0)
+            elif token not in flags:
+                return None
+            options.append((name, value))
+            continue
+        letters = token[1:]
+        while letters:
+            name, letters = f"-{letters[0]}", letters[1:]
+            if name in takes_value:
+                if not letters and not rest:
+                    return None
+                options.append((name, letters or rest.pop(0)))
+                break
+            if name not in flags:
+                return None
+            options.append((name, ""))
+    return options, operands
+
+
+def _head_span(read: FileRead) -> tuple[int, int]:
+    """Return what ``head`` printed: it obeys its last count, so two name no span."""
+    counts = read.values("-n", "--lines")
+    if len(counts) != 1 or _HEAD_N_RE.match(counts[0]) is None:
+        return _UNKNOWN_SPAN
+    count = int(counts[0])
+    return (1, count) if count > 0 else _UNKNOWN_SPAN
+
+
+def _sed_span(read: FileRead, expressions: Sequence[str]) -> tuple[int, int]:
+    """Return the first range ``sed -n`` printed.
+
+    Every expression must be a print range, because any other can stop the output or
+    change it. Line numbers run on from one file into the next, so only one is allowed.
+    """
+    if not read.values("-n", "--quiet", "--silent"):
+        return _UNKNOWN_SPAN
+    ranges = [_SED_RANGE_RE.match(text) or _SED_SINGLE_RE.match(text) for text in expressions]
+    first = ranges[0] if ranges and all(ranges) else None
+    if first is None or len(read.operands) > 1:
+        return _UNKNOWN_SPAN
+    start = int(first.group("start"))
+    end = int(first.groupdict().get("end") or start)
+    return (start, end) if end >= start else _UNKNOWN_SPAN
+
+
+def parse_file_read(command: str) -> FileRead | None:
+    """Parse one simple read command, or return ``None`` when its output has no name.
+
+    ``sed -n 'A,Bp'`` / ``sed -n 'Ap'`` and ``head`` print the span they name, and a
+    whole-file reader used on its own prints every line. ``None`` covers everything
+    else: another tool, a command that pipes, redirects or chains, an option that is
+    not known to keep the output, and a repeated line count.
+    """
+    text = command.replace("\\\n", " ").strip()
+    if any(token in text for token in _COMPOUND_SHELL_SYNTAX):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    # The shell drops a comment, so nothing in one is an option or a file.
+    comment = next((i for i, token in enumerate(argv) if token.startswith("#")), len(argv))
+    argv = argv[:comment]
+    if not argv:
+        return None
+    tool, args = argv[0].rsplit("/", maxsplit=1)[-1], argv[1:]
+    if tool not in _PLAIN_FLAGS:
+        return None
+    if tool == "head":
+        args = [_HEAD_COUNT_RE.sub(r"-n\g<count>", token) for token in args]
+    parsed = _parse_options(
+        args, flags=_PLAIN_FLAGS[tool], takes_value=_PLAIN_VALUE_OPTIONS.get(tool, frozenset())
+    )
+    if parsed is None:
+        return None
+    options, operands = parsed
+    if tool in {"less", "more"} and any(token.startswith("+") for token in operands):
+        # A start command, not a file.
+        return None
+    read = FileRead(tool, tuple(options), tuple(operands), None)
+    if tool in _WHOLE_FILE_READERS:
+        return read
+    if tool == "head":
+        span = _head_span(read)
+    else:
+        expressions = read.values("-e", "--expression")
+        if not expressions:
+            expressions, operands = operands[:1], operands[1:]
+            read = replace(read, operands=tuple(operands))
+        span = _sed_span(read, expressions)
+    return None if span == _UNKNOWN_SPAN else replace(read, span=span)
+
+
 def command_line_span(command: str | None) -> tuple[int, int] | None:
     """Read the line span a simple read command printed.
 
-    ``sed -n 'A,Bp'`` / ``sed -n 'Ap'`` and ``head`` return the span they named.
-    A whole-file reader used on its own — ``cat``, ``bat``, ``less``, ``more``,
-    ``nl`` — returns ``None``: its output is the whole file. Every other tool, and
-    any command that pipes, redirects or chains, returns ``(0, 0)``: the lines it
-    printed cannot be told from the command, so it covers nothing. ``None`` and
-    ``(0, 0)`` are distinct so callers never credit an unknown span as whole-file.
+    ``None`` means the whole file and ``(0, 0)`` that the printed lines cannot be told
+    from the command, so it covers nothing; see :func:`parse_file_read`. The two are
+    distinct so callers never credit an unknown span as whole-file. A call without a
+    command is a native read, which shows the whole file unless it carries its own span.
     """
     if not command:
         return None
-    try:
-        argv = shlex.split(command)
-    except ValueError:
-        return (0, 0)
-    if not argv:
-        return (0, 0)
-    if any(token in command for token in _COMPOUND_SHELL_SYNTAX):
-        return (0, 0)
-    tool = argv[0].rsplit("/", maxsplit=1)[-1]
-    if tool == "sed":
-        for index, token in enumerate(argv):
-            if token in {"-n", "--quiet", "--silent"}:
-                continue
-            if token in {"-e", "--expression"} and index + 1 < len(argv):
-                expression = argv[index + 1]
-            elif index > 0 and argv[index - 1] == "-n":
-                expression = token
-            else:
-                continue
-            match = _SED_RANGE_RE.match(expression) or _SED_SINGLE_RE.match(expression)
-            if match is not None:
-                start = int(match.group("start"))
-                end = int(match.groupdict().get("end") or start)
-                return (start, end) if end >= start else (0, 0)
-        return (0, 0)
-    if tool == "head":
-        for index, token in enumerate(argv[1:], start=1):
-            if token in {"-n", "--lines"} and index + 1 < len(argv):
-                match = _HEAD_N_RE.match(argv[index + 1])
-                if match is None:
-                    return (0, 0)
-                count = int(match.group("count"))
-                return (1, count) if count > 0 else (0, 0)
-            if token.startswith("-n") and len(token) > 2:
-                match = _HEAD_N_RE.match(token[2:])
-                if match is None:
-                    return (0, 0)
-                count = int(match.group("count"))
-                return (1, count) if count > 0 else (0, 0)
-            if token.startswith("-") and token[1:].isdigit():
-                count = int(token[1:])
-                return (1, count) if count > 0 else (0, 0)
-        return (0, 0)
-    if tool in _WHOLE_FILE_READERS:
-        return None
-    return (0, 0)
-
-
-def _read_paths(command: str | None) -> list[str]:
-    """Return the path operands of one simple read command."""
-    if not command:
-        return []
-    try:
-        argv = shlex.split(command)
-    except ValueError:
-        return []
-    if not argv:
-        return []
-    tool = argv[0].rsplit("/", maxsplit=1)[-1]
-    if tool not in {"cat", "bat", "less", "more", "nl", "head", "tail", "sed", "awk", "diff"}:
-        return []
-    operands: list[str] = []
-    skip_next = False
-    consumed_pattern = False
-    value_options = (
-        {"-e", "--expression", "-f", "--file"}
-        if tool in {"sed", "awk"}
-        else _NL_VALUE_OPTIONS
-        if tool == "nl"
-        else {"-n", "--lines", "-c", "--bytes"}
-    )
-    for token in argv[1:]:
-        if skip_next:
-            skip_next = False
-            continue
-        if token in value_options:
-            skip_next = True
-            consumed_pattern = consumed_pattern or tool in {"sed", "awk"}
-            continue
-        if token.startswith("-"):
-            continue
-        operands.append(token)
-    if tool in {"sed", "awk"} and operands and not consumed_pattern:
-        operands = operands[1:]
-    return operands
+    read = parse_file_read(command)
+    return read.span if read is not None else _UNKNOWN_SPAN
 
 
 def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None] | None:
@@ -540,21 +609,18 @@ def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None
         return (1, None) if len(call.paths) == 1 and _git_whole_file_read(call) else None
     if call.tool != "shell":
         return None
-    span = command_line_span(command)
-    argv = shlex.split(command) if span != (0, 0) else []
-    if not argv:
+    read = parse_file_read(command)
+    if read is None or len(read.operands) != 1:
         return None
-    tool = argv[0].rsplit("/", maxsplit=1)[-1]
-    if span is None and tool != "nl":
-        options = {token for token in argv[1:] if token.startswith("-")}
-        if options - _LINE_KEEPING_OPTIONS or len(argv) - 1 - len(options) != 1:
-            return None
-        return (1, None)
-    if len(_read_paths(command)) != 1:
+    if read.tool in {"cat", "bat", "less", "more"}:
+        plain = all(name in _LINE_KEEPING_OPTIONS for name, _ in read.options)
+        return (1, None) if plain else None
+    if len(read.values("-e", "--expression")) > 1:
         return None
-    if tool == "sed" and sum(token in {"-e", "--expression"} for token in argv) > 1:
+    if any(name in {"-v", "--verbose"} for name, _ in read.options) and read.tool == "head":
+        # Its first output line is a title.
         return None
-    return (1, None) if span is None else span
+    return (1, None) if read.span is None else read.span
 
 
 def _normalize_path(value: str) -> str:
@@ -588,11 +654,11 @@ def _diff_read_range(
     if not diff_path:
         return None
     target = _normalize_path(diff_path)
-    candidates = [*call.paths]
-    if call.command:
-        candidates.extend(_read_paths(call.command))
-    named = any(_normalize_path(item) == target for item in candidates)
-    if not named and (not call.command or target not in call.command):
+    read = parse_file_read(call.command) if call.command else None
+    candidates = [*call.paths, *(read.operands if read is not None else ())]
+    # A command that only mentions the path (in a comment, or as part of another
+    # file's name) printed none of it.
+    if all(_normalize_path(item) != target for item in candidates):
         return None
     # A row carries its own span when the output of the read was cut.
     span = call.diff_read if call.diff_read is not None else command_line_span(call.command)
@@ -951,6 +1017,7 @@ __all__ = [
     "DiffCoverageBreakdown",
     "DiffTocEntry",
     "FileDiffCoverage",
+    "FileRead",
     "LineRange",
     "command_line_span",
     "compute_diff_coverage",
@@ -958,4 +1025,5 @@ __all__ = [
     "depth_nudge",
     "largely_unread",
     "parse_diff_toc",
+    "parse_file_read",
 ]
