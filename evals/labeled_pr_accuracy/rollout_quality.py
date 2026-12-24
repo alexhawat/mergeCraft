@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -17,15 +18,16 @@ from evals.labeled_pr_accuracy.rollout_corpus import (
     REQUIRED_ARMS,
     SCHEMA_VERSION,
     SEVERE_RECALL_MARGIN,
-    SEVERE_SEVERITIES,
     BoundaryCase,
     BoundaryCorpus,
     RolloutValidationError,
     _normalize_binding,
     _require_bool,
+    boundary_postimages,
     validate_boundary_corpus,
 )
-from evals.labeled_pr_accuracy.scoring import reported_rows_to_findings, score_labeled_case
+from evals.labeled_pr_accuracy.scoring import reported_rows_to_findings
+from mergecraft.evals.scoring import ReportedFinding
 
 
 def _validate_observations(
@@ -129,25 +131,47 @@ def _validate_observations(
     return seen
 
 
+def _diagnoses_seed(
+    case: BoundaryCase, finding: ReportedFinding, files: dict[str, str], slack: int
+) -> bool:
+    seed = case.expected_findings[0]
+    if finding.path == seed.path:
+        start, end = seed.start_line, seed.end_line
+    elif finding.path == (case.unchanged_reader or case.enforced_cut.neighbor_path):
+        start = end = case.consumer_line
+    else:
+        return False
+    if finding.end_line > len(files[finding.path].splitlines()):
+        return False
+    if finding.start_line > end + slack or finding.end_line < start - slack:
+        return False
+    # Require the contract and its affected use in the same finding. An identifier
+    # in a code excerpt or in a different finding cannot fill a missing concept.
+    prose = re.sub(r"(?ms)^[ ]{0,3}(`{3,}|~{3,}).*?(?:^ *\1.*?$|\Z)", "", finding.message)
+    prose = re.sub(r"(?m)^(?: *> |    |\t).*", "", prose)
+    words = set(re.findall(r"[a-z0-9_]+", prose.casefold()))
+    return all(words.intersection(group) for group in case.diagnosis_terms)
+
+
 def _score_observation(
     case: BoundaryCase,
     observation: Mapping[str, Any],
     *,
     slack: int,
 ) -> dict[str, int]:
-    findings = reported_rows_to_findings([dict(row) for row in observation["findings"]])
-    report = score_labeled_case(case, findings, slack=slack)
-    matched = {match.issue_id for match in report.matches}
-    severe_ids = {
-        finding.id for finding in case.expected_findings if finding.severity in SEVERE_SEVERITIES
-    }
-    all_ids = {finding.id for finding in case.expected_findings}
+    rows = observation["findings"]
+    findings = reported_rows_to_findings([dict(row) for row in rows])
+    files = boundary_postimages(case)
+    # Each boundary case has one severe seed. Count it once even if both sides
+    # report it. Keep every other finding in the precision denominator.
+    # Severity belongs to the ground truth, independent of the reviewer classification.
+    found = int(any(_diagnoses_seed(case, finding, files, slack) for finding in findings))
     return {
-        "severe_found": len(matched & severe_ids),
-        "severe_total": len(severe_ids),
-        "all_found": len(matched & all_ids),
-        "all_total": len(all_ids),
-        "false_positives": len(report.unmatched_finding_indexes),
+        "severe_found": found,
+        "severe_total": 1,
+        "all_found": found,
+        "all_total": 1,
+        "false_positives": len(rows) - found,
     }
 
 

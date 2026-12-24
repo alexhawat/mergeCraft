@@ -89,6 +89,8 @@ class BoundaryCase(LabeledCase):
 
     category: str
     seeded_interaction: str
+    consumer_line: int = Field(ge=1)
+    diagnosis_terms: list[list[str]] = Field(min_length=2)
     enforced_cut: EnforcedCut
     unchanged_reader: str | None = None
 
@@ -121,8 +123,11 @@ class BoundaryCase(LabeledCase):
     def _boundary_metadata(self) -> BoundaryCase:
         if self.clean:
             raise ValueError("boundary case must seed a defect, not a clean change")
-        if not self.expected_findings:
-            raise ValueError("boundary case must declare its seeded finding")
+        if len(self.expected_findings) != 1:
+            raise ValueError("each boundary case describes exactly one seeded interaction")
+        for group in self.diagnosis_terms:
+            if not group or any(not re.fullmatch(r"[a-z0-9_]+", term) for term in group):
+                raise ValueError("each diagnosis group needs lowercase identifier alternatives")
         if any(finding.severity not in SEVERE_SEVERITIES for finding in self.expected_findings):
             raise ValueError("boundary seeded findings must be severe (Critical or Major)")
         return self
@@ -273,7 +278,8 @@ def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: st
     return "".join(output)
 
 
-def _validate_case_diff(case: BoundaryCase) -> None:
+def boundary_postimages(case: BoundaryCase) -> dict[str, str]:
+    """Apply the validated patch to the base files, retaining unchanged readers."""
     files = {item.path: item.content for item in case.files}
     sections = re.split(r"(?m)^diff --git ", case.diff)[1:]
     if not sections:
@@ -298,14 +304,16 @@ def _validate_case_diff(case: BoundaryCase) -> None:
         if patched == files[path]:
             msg = f"{case.id}: diff leaves changed path {path!r} unchanged"
             raise RolloutValidationError(msg)
+        files[path] = patched
     if case.unchanged_reader is not None and case.unchanged_reader in changed_paths:
         msg = f"{case.id}: unchanged reader {case.unchanged_reader!r} is changed in the diff"
         raise RolloutValidationError(msg)
+    return files
 
 
 def validate_boundary_case(case: BoundaryCase) -> None:
     """Reject a case whose seeded defect does not cross the enforced cut."""
-    _validate_case_diff(case)
+    files = boundary_postimages(case)
     try:
         validate_case_anchors(case)
     except ValueError as err:
@@ -337,6 +345,9 @@ def validate_boundary_case(case: BoundaryCase) -> None:
     if cut.seed_part == cut.neighbor_part:
         msg = f"{case.id}: seeded defect stays inside one part of the enforced cut"
         raise RolloutValidationError(msg)
+    consumer = case.unchanged_reader or cut.neighbor_path
+    if consumer in files and case.consumer_line > len(files[consumer].splitlines()):
+        raise RolloutValidationError(f"{case.id}: consumer anchor outside postimage")
     if case.unchanged_reader is not None:
         if case.unchanged_reader not in {item.path for item in case.files}:
             msg = (
