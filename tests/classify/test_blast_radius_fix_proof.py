@@ -655,9 +655,13 @@ def _packet_ctx(
 
 
 def _packet(tmp_path: Path, **kwargs: Any) -> Any:
+    from tests.support.publication import record_accepted
+
     from mergecraft.evidence.run_packet import build_run_packet
 
-    return build_run_packet(_packet_ctx(tmp_path, **kwargs), run_succeeded=True)
+    ctx = _packet_ctx(tmp_path, **kwargs)
+    record_accepted(ctx)
+    return build_run_packet(ctx, run_succeeded=True)
 
 
 def _packet_codes(packet: Any) -> list[str]:

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.agents.resolution import credentials, runtime
-from mergecraft.agents.shared import AgentResult
+from mergecraft.agents.shared import UNUSABLE_WINNER_KEY, AgentResult
 from mergecraft.config.env import AgentRuntimeEnv
 from mergecraft.errors import ModelFallbackPolicyError
 from mergecraft.models import MAX_FALLBACK_DEPTH, MODEL_ALIASES, ModelAlias
@@ -908,6 +908,13 @@ async def run_with_model_chain(
                         slug,
                         skip_reason.value,
                     )
+                    # Nothing follows this entry, so this attempt is the answer
+                    # even though it is not a usable review. Name why on the
+                    # result: a successful driver exit must not read as a pass
+                    # when the model never selected a mode to review in.
+                    meta = dict(result.metadata or {})
+                    meta[UNUSABLE_WINNER_KEY] = skip_reason.value
+                    result.metadata = meta
 
             # The ``agent.attempt`` span has now closed and emitted. Emit
             # "would-have-advanced" synthetic spans for any chain entries

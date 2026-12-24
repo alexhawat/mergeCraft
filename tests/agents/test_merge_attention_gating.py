@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from tests.evidence.support import sample_minimal_packet_dict
+from tests.support.approval import packet_approval
 
-from mergecraft.agents.gates import decide_approval, select_rule_id
+from mergecraft.agents.gates import select_rule_id
 from mergecraft.evidence.packet import MergeEvidencePacket
 from mergecraft.merge_attention.compose import compose_merge_attention
 
@@ -38,6 +39,6 @@ def test_decide_approval_ignores_high_merge_attention() -> None:
     packet = _packet(blast_radius=blast)
     stamped = packet.model_copy(update={"merge_attention": compose_merge_attention(packet)})
     assert (
-        decide_approval(packet, run_succeeded=True, tier="trusted").verdict
-        == decide_approval(stamped, run_succeeded=True, tier="trusted").verdict
+        packet_approval(packet, run_succeeded=True, tier="trusted").verdict
+        == packet_approval(stamped, run_succeeded=True, tier="trusted").verdict
     )

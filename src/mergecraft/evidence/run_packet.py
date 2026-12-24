@@ -57,8 +57,10 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from mergecraft.agents.gates import AcceptedVerdict
     from mergecraft.classify import BlastRadiusClassification
     from mergecraft.classify.blast_radius import FixProofSignal, ScopeSignal
+    from mergecraft.config.settings import RepoSettings
     from mergecraft.evidence.gate_policy import GateActionPolicy
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import RepoToolState, ToolState
@@ -66,6 +68,12 @@ if TYPE_CHECKING:
 
 TRIAGE_SKIP_REASON = "no LLM review ran (triage tier skip)"
 TRIAGE_LITE_REASON = "a lite review is one capped LLM call, not a full review (triage tier lite)"
+
+DIFF_PARSER_TOOL = "diff-parser"
+"""The run-health row's tool for the review diff the parser could not read."""
+
+UNPARSEABLE_DIFF_RULE_ID = "unparseable-diff-paths"
+"""The run-health row's rule id for an unparseable review diff."""
 
 PACKET_FILENAME = "merge-evidence-packet.json"
 """Stable basename for the emitted packet, under whichever directory wins."""
@@ -612,7 +620,12 @@ def _finalize_packet_with_gate(
 
     gate_mode = _resolve_gate_mode(ctx, pinned=pinned)
     gate_policy = _resolve_gate_policy(ctx, pinned=pinned)
-    decision = decide_approval(packet, run_succeeded=run_succeeded, tier=ctx.authority_trust)
+    decision = decide_approval(
+        packet,
+        run_succeeded=run_succeeded,
+        tier=ctx.authority_trust,
+        accepted_verdict=_accepted_verdict(ctx, pinned=pinned),
+    )
     triage_tier = packet.triage.tier if packet.triage is not None else None
     reapproval = packet.triage.reapproval if packet.triage is not None else None
     if (
@@ -951,8 +964,8 @@ def build_run_packet(
     if invalid_diff:
         run_health_findings.append(
             make_finding(
-                tool="diff-parser",
-                rule_id="unparseable-diff-paths",
+                tool=DIFF_PARSER_TOOL,
+                rule_id=UNPARSEABLE_DIFF_RULE_ID,
                 category="Data Integrity & Atomicity",
                 severity="Major",
                 confidence="certain",
@@ -991,13 +1004,12 @@ def build_run_packet(
         analyzers=analyzers_evidence,
         run_metrics=run_metrics,
     )
+    gate_succeeded, gate_suffix = _gate_run_inputs(packet, run_succeeded)
     finalized = _finalize_packet_with_gate(
         packet,
         ctx=ctx,
-        run_succeeded=run_succeeded and not orphaned_hits and not invalid_diff,
-        decision_reason_suffix=(
-            "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphaned_hits)
-        ),
+        run_succeeded=gate_succeeded,
+        decision_reason_suffix=gate_suffix,
     )
     from mergecraft.merge_attention.compose import attach_merge_attention_to_packet
 
@@ -1086,6 +1098,49 @@ def _provider_for_model_evidence(
     return "unknown"
 
 
+def _accepted_verdict(ctx: ToolContext, *, pinned: bool = False) -> AcceptedVerdict | None:
+    """Return the verdict this run accepted for the reviewed commit, else ``None``.
+
+    An acceptance is a terminal submission that is unconflicted, belongs to the
+    live model-chain attempt, was recorded under a review mode, and was accepted
+    by a run whose terminal-verdict protocol is ``enforce``. Anything else is
+    not an approval this run may carry: the gate caps the conclusion at
+    ``neutral`` rather than inferring consent.
+    """
+    from mergecraft.agents.gates import AcceptedVerdict
+    from mergecraft.mcp.verdict import verdict_satisfies_attempt
+    from mergecraft.run_outcome import is_review_mode
+
+    state = ctx.tool_state
+    submission = state.terminal_submission
+    if submission is None or state.terminal_submission_conflict:
+        return None
+    if not verdict_satisfies_attempt(submission, current_attempt_id=state.attempt_id):
+        return None
+    if not is_review_mode(state.selected_mode):
+        return None
+    if _gate_settings(ctx, pinned=pinned).gates.terminal_verdict != "enforce":
+        return None
+    return AcceptedVerdict(verdict=submission.verdict, commit_sha=submission.reviewed_sha)
+
+
+def _gate_settings(ctx: ToolContext, *, pinned: bool = False) -> RepoSettings:
+    """Return the repo settings every gate input reads.
+
+    ``pinned`` uses the snapshotted value without re-checking disk (fail-closed
+    assembly paths); otherwise the live run-scope snapshot is read.
+    """
+    from mergecraft.config import default_settings
+    from mergecraft.config.settings_snapshot import (
+        pinned_repo_settings_from_context,
+        repo_settings_from_context,
+    )
+
+    if pinned:
+        return pinned_repo_settings_from_context(ctx) or default_settings()
+    return repo_settings_from_context(ctx)
+
+
 def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
     """Return the gate mode (``shadow`` / ``enforce``) for this run.
 
@@ -1097,36 +1152,14 @@ def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
     When ``pinned`` is true, use the snapshotted value without re-checking
     disk — for fail-closed assembly paths that must not throw on config drift.
     """
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
-
-    if pinned:
-        settings = pinned_repo_settings_from_context(ctx)
-        if settings is not None:
-            return settings.gates.gate_action
-        return default_settings().gates.gate_action
-    return repo_settings_from_context(ctx).gates.gate_action
+    return _gate_settings(ctx, pinned=pinned).gates.gate_action
 
 
 def _resolve_gate_policy(ctx: ToolContext, *, pinned: bool = False) -> GateActionPolicy:
     """Merge repo ``gates.override`` onto the default gate-action policy."""
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
     from mergecraft.evidence.gate_policy import resolve_effective_gate_policies
 
-    if pinned:
-        settings = pinned_repo_settings_from_context(ctx)
-        if settings is None:
-            settings = default_settings()
-    else:
-        settings = repo_settings_from_context(ctx)
-    return resolve_effective_gate_policies(settings.gates.override)
+    return resolve_effective_gate_policies(_gate_settings(ctx, pinned=pinned).gates.override)
 
 
 def _shadow_run_id(ctx: ToolContext) -> str:
@@ -1211,6 +1244,32 @@ def _open_ledger_reason(orphans: list[str]) -> str | None:
     return f"analyzer disposition ledger open ({len(orphans)} orphaned hit(s)) — inconclusive"
 
 
+def _has_unparseable_diff_row(packet: MergeEvidencePacket) -> bool:
+    """True when the packet's run-health rows record an unparseable review diff."""
+    health = packet.run_health
+    if health is None:
+        return False
+    return any(
+        finding.tool == DIFF_PARSER_TOOL and finding.rule_id == UNPARSEABLE_DIFF_RULE_ID
+        for finding in health.findings
+    )
+
+
+def _gate_run_inputs(packet: MergeEvidencePacket, run_succeeded: bool) -> tuple[bool, str | None]:
+    """Return the gate's ``run_succeeded`` input and reason suffix from stored facts.
+
+    Both stored facts that make a run inconclusive are re-read from the packet:
+    the analyzer disposition ledger's orphaned hits (#941) and the run-health row
+    an unparseable diff records. Reading them here — rather than passing
+    assembly-time locals — is what makes a cached re-finalisation reach the same
+    verdict the first assembly would.
+    """
+    orphans = _orphaned_hit_ids(packet)
+    invalid_diff = _has_unparseable_diff_row(packet)
+    suffix = "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphans)
+    return run_succeeded and not orphans and not invalid_diff, suffix
+
+
 def resolve_prepared_run_packet(
     ctx: ToolContext,
     *,
@@ -1237,14 +1296,14 @@ def resolve_prepared_run_packet(
         if shell is not cached:
             ctx.tool_state.prepared_run_packet = shell
         # A re-finalization must reach the same verdict the first assembly would:
-        # the cached shell already names an open ledger's orphans, so the
-        # correction below cannot live only on the assembly path (#941).
-        orphans = _orphaned_hit_ids(shell)
+        # both stored facts — the open ledger's orphans and the run-health row an
+        # unparseable diff records — are re-read from the cached shell here (#941).
+        gate_succeeded, gate_suffix = _gate_run_inputs(shell, run_succeeded)
         return _finalize_packet_with_gate(
             shell,
             ctx=ctx,
-            run_succeeded=run_succeeded and not orphans,
-            decision_reason_suffix=_open_ledger_reason(orphans),
+            run_succeeded=gate_succeeded,
+            decision_reason_suffix=gate_suffix,
         )
     packet = prepare_run_packet(
         ctx,

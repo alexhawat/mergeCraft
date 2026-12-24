@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 HEAD_SHA = "abc123"
 PR_NUMBER = 7
+_BIND_CONTEXT = object()
+"""Sentinel: bind the accepted verdict to the context's own checkout SHA."""
 
 # A full-PR diff whose single hunk covers lines 1-60 of ``src/app.py`` on the
 # RIGHT side, so any finding on that file at those lines anchors inline.
@@ -255,6 +257,62 @@ async def submit_verdict(
     return result
 
 
+def record_accepted(
+    ctx: ToolContext,
+    verdict: Literal["approve", "request_changes"] = "approve",
+    *,
+    reviewed_sha: str | object | None = _BIND_CONTEXT,
+    attempt_id: int | None = None,
+    conflict: bool = False,
+) -> Any:
+    """Record an accepted terminal verdict on ``ctx`` exactly as the MCP tool does.
+
+    A context with no selected mode is put in ``Review`` first, matching the
+    modeless adoption ``submit_review_verdict`` performs. By default the verdict
+    is bound to the context's checkout SHA — the commit the tool binds, ``None``
+    when nothing is bound. Pass an explicit ``reviewed_sha`` to pin a different
+    binding. ``reviewed_sha`` is written
+    through ``setattr`` only when the field exists on ``TerminalSubmission``, so
+    this helper also runs at revisions before the reviewed-commit binding
+    shipped.
+
+    Args:
+        ctx: The run's tool context.
+        verdict: The accepted verdict to record.
+        reviewed_sha: The commit the verdict is bound to; the context's checkout
+            SHA by default, ``None`` binds nothing.
+        attempt_id: The model-chain attempt that recorded it; defaults to the
+            run's current attempt.
+        conflict: Whether to mark the submission as conflicting.
+
+    Returns:
+        The recorded ``TerminalSubmission``.
+    """
+    from mergecraft.mcp.tool_state import TerminalSubmission, primary_repo_state
+
+    state = ctx.tool_state
+    if state.selected_mode is None:
+        state.selected_mode = "Review"
+    if reviewed_sha is _BIND_CONTEXT:
+        bound = primary_repo_state(state).checkout_sha
+    else:
+        bound = reviewed_sha
+    submission = TerminalSubmission(
+        id=f"accepted-{verdict}",
+        verdict=verdict,
+        summary=f"Accepted {verdict} for the reviewed commit.",
+        findings=[],
+        payload_hash=f"accepted-{verdict}-payload",
+        submitted_at="2026-01-01T00:00:00Z",
+        attempt_id=state.attempt_id if attempt_id is None else attempt_id,
+    )
+    if hasattr(submission, "reviewed_sha"):
+        submission.reviewed_sha = bound
+    state.terminal_submission = submission
+    state.terminal_submission_conflict = conflict
+    return submission
+
+
 def submission_fingerprints(ctx: ToolContext) -> set[str]:
     """Fingerprints of the recorded terminal submission's findings."""
     submission = ctx.tool_state.terminal_submission
@@ -285,6 +343,7 @@ __all__ = [
     "finding",
     "inline_fingerprints",
     "publication_ctx",
+    "record_accepted",
     "review_thread",
     "run_ctx_for",
     "submission_fingerprints",
