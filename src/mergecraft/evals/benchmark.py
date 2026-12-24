@@ -67,7 +67,7 @@ _CORPUS_ID_PREFIX: Final[tuple[tuple[str, str], ...]] = (
 
 # `decide_approval()`'s closed verdict vocabulary, split by direction. A
 # decision outside `_BLOCK_LIKE_DECISIONS` is treated as wave-through — see
-# `https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
+# `docs/dev/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
 # why this can't be derived from the decision string alone for "neutral".
 _BLOCK_LIKE_DECISIONS: Final[frozenset[str]] = frozenset(
     {
@@ -335,7 +335,7 @@ class DetectionMetrics(BaseModel):
     """Live finding-location metrics for one provider/model (B3, N5).
 
     The join `run_structural_replay()`'s own docstring named as a future
-    path: corpus case → `review` findings → `score_findings()` →
+    path: corpus case → `diff-review` findings → `score_findings()` →
     folded here. Optional on `BenchmarkResultSet` — see `skipped_reason`
     for why a run may carry neither `detection` nor a fabricated one.
     """

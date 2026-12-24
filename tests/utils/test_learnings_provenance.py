@@ -7,7 +7,7 @@ Issue: https://github.com/alexhawat/mergeCraft/issues/74
 W6 will land the provenance record type, the quarantine + staging flow
 in `src/mergecraft/utils/learnings.py`, the opt-in auto-promote flag in
 `RepoSettings`, the seed-time fence reuse from W4, and the influence
-influence listing implementation. This file
+listing CLI subcommand (`mergecraft learnings influence`). This file
 pins the public contract that security-trust W6 landed. Stale
 ``xfail(strict=False)`` markers were promoted in open-issues-sweep
 2026-08-19b W6 (#276).
@@ -42,9 +42,10 @@ suite collecting when a symbol is absent.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -554,6 +555,80 @@ async def test_approved_learnings_are_fenced_at_seed_time(
 
 
 # ── W5.7 — influence listing names seeded entries (D11). ──────────────────
+
+
+def test_influence_listing_names_seeded_entries(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """D11: surface which learning entries were seeded into a given
+    review. W6 will ship a CLI subcommand
+    (``mergecraft learnings influence``) that reads the current
+    `.mergecraft/learnings.md` and lists the active (seeded) entries
+    by their provenance record.
+
+    The test pins the CLI's surface: the subcommand exists, takes a
+    repo path (default ``.``), and emits a JSON / human-readable list
+    naming at least the entry heading and the originating run id.
+    """
+    _require_learnings()
+    workspace = tmp_path / "runner-workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
+
+    # Seed a workspace `.mergecraft/learnings.md` with one approved
+    # entry that has a provenance record. The active section is the
+    # list the influence listing surfaces.
+    active_entry_heading = "Review memory"
+    seed = (
+        f"# Learnings\n\n## Build\n- keep this\n\n"
+        f"<!-- provenance: run_id=1234567890 pr_number=42 author=alice "
+        f"tier=trusted timestamp=2026-08-08T10:00:00Z -->\n"
+        f"## {active_entry_heading}\n- reviewer noticed this rule during the run\n"
+    )
+    learn_path = workspace / ".mergecraft" / "learnings.md"
+    learn_path.parent.mkdir(parents=True, exist_ok=True)
+    learn_path.write_text(seed, encoding="utf-8")
+
+    # The CLI subcommand must exist. Imported lazily so the suite
+    # still collects when the symbol is absent; the xfail marker
+    # above keeps the case visible.
+    from typer.testing import CliRunner
+
+    from mergecraft.cli import app as _cli_app
+
+    runner = CliRunner()
+    result = runner.invoke(
+        _cli_app.app,
+        ["learnings", "influence", "--repo", str(workspace)],
+    )
+    assert result.exit_code == 0, (
+        f"mergecraft learnings influence failed: exit={result.exit_code} "
+        f"stdout={result.stdout!r} stderr={result.stderr!r}"
+    )
+
+    out = result.stdout
+    # The listing must name the heading. JSON output is the
+    # audit-friendly path; the test accepts either JSON or a
+    # human-readable listing.
+    is_json = out.lstrip().startswith("[")
+    payload: Any = None
+    if is_json:
+        try:
+            payload = json.loads(out)
+        except json.JSONDecodeError:
+            payload = None
+    assert not is_json or payload is not None, (
+        f"influence listing emitted JSON but it did not parse: {out!r}"
+    )
+    listing_text = json.dumps(payload) if is_json else out
+    assert active_entry_heading in listing_text, (
+        f"influence listing missing the active entry heading {active_entry_heading!r}.\n"
+        f"Listing:\n{out}"
+    )
+    assert "1234567890" in listing_text, (
+        f"influence listing missing the originating run id.\nListing:\n{out}"
+    )
 
 
 # ── W5.8 — provenance module is collectable. ──────────────────────────────

@@ -1,7 +1,7 @@
 """W4.1 — ``mergecraft.requirements`` production wiring pins (#352 / W6).
 
 Library mapping lives in ``requirements/criteria.py``. This file pins ingest,
-nonce fencing, requirement states, review-path wiring, and the D14 rule that
+nonce fencing, requirement states, CLI inspect/explain, and the D14 rule that
 policy may require evidence without a second ``decide_approval``.
 """
 
@@ -9,14 +9,26 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
+from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.support.dead_package_wiring import (
     SRC_ROOT,
+    cli_cmd_path,
     production_importers,
     production_invoked_names,
     root_callback_source,
 )
+from typer.testing import CliRunner
+
+from mergecraft.cli.app import app
+from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
+
+runner = CliRunner()
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 REQUIREMENT_STATES = frozenset(
     {
@@ -29,8 +41,23 @@ REQUIREMENT_STATES = frozenset(
 )
 
 
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text)
+
+
+def _invoke(*argv: str) -> Any:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV)
+
+
+def _require_requirements() -> None:
+    """Fail until ``requirements`` is registered (avoids XPASS on Typer usage)."""
+    result = _invoke("requirements", "--help")
+    if result.exit_code != CLI_SUCCESS_EXIT_CODE:
+        pytest.fail("mergecraft requirements is not registered yet")
+
+
 def test_requirements_has_a_review_or_cli_production_call_site() -> None:
-    """W6 — the review path imports ``mergecraft.requirements``."""
+    """W6 — review path or CLI imports ``mergecraft.requirements``."""
     importers = production_importers("requirements")
     assert importers, "expected a production import of mergecraft.requirements"
     assert any(
@@ -38,6 +65,39 @@ def test_requirements_has_a_review_or_cli_production_call_site() -> None:
         or path == "main.py"
         for path in importers
     )
+
+
+def test_requirements_cli_is_a_new_cmd_module() -> None:
+    """D10 — inspect/explain live in ``cli/requirements_cmd.py``."""
+    path = cli_cmd_path("requirements")
+    assert path is not None, "expected src/mergecraft/cli/requirements_cmd.py"
+    source = path.read_text(encoding="utf-8")
+    assert "inspect" in source
+    assert "explain" in source
+
+
+def test_help_all_lists_requirements() -> None:
+    """Happy: ``--help-all`` advertises the requirements command group."""
+    result = _invoke("--help-all")
+    help_text = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "requirements" in help_text
+
+
+def test_requirements_inspect_help_is_registered() -> None:
+    """Happy: ``mergecraft requirements inspect --help`` exists."""
+    result = _invoke("requirements", "inspect", "--help")
+    help_text = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "inspect" in help_text
+
+
+def test_requirements_explain_help_is_registered() -> None:
+    """Happy: ``mergecraft requirements explain --help`` exists."""
+    result = _invoke("requirements", "explain", "--help")
+    help_text = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "explain" in help_text
 
 
 def test_ingest_fences_external_requirement_text_with_nonce() -> None:
@@ -85,6 +145,23 @@ def test_ingest_accepts_named_requirement_sources(source: str) -> None:
     names = set(inspect.signature(ingest).parameters)
     source_ok = source in names or any("source" in name for name in names)
     assert source_ok, f"ingest contract does not admit source {source!r}"
+
+
+def test_inspect_cli_lists_states(tmp_path: Path) -> None:
+    """Happy: ``requirements inspect`` reports requirement states."""
+    (tmp_path / "SPEC.md").write_text("## Acceptance criteria\n\n- [ ] login works\n")
+    result = _invoke("requirements", "inspect", "--repo-root", str(tmp_path))
+    output = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, output
+    assert any(state.replace("_", " ") in output or state in output for state in REQUIREMENT_STATES)
+
+
+def test_explain_unknown_requirement_id_is_an_error() -> None:
+    """Error: ``requirements explain`` on a missing id is not a silent success."""
+    _require_requirements()
+    result = _invoke("requirements", "explain", "REQ-DOES-NOT-EXIST")
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code != CLI_SUCCESS_EXIT_CODE, combined
 
 
 def test_decide_approval_is_the_only_approval_gate() -> None:

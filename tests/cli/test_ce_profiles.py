@@ -8,19 +8,32 @@ Additive CLI only — new ``cli/profile_cmd.py``; no root-callback edits.
 from __future__ import annotations
 
 import pytest
+from tests.support.cc_batch import invoke, plain, require_registered
 from tests.support.ce_batch import (
     CE_PROFILE_NAMES,
     d10_root_callback_owns_globals,
     require_callable,
     require_module,
 )
-from tests.support.dead_package_wiring import root_callback_source
+from tests.support.dead_package_wiring import CLI_DIR, root_callback_source
 
+from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE, CLI_USAGE_EXIT_CODE
 from mergecraft.cli.profiles import parse_profile_name, resolve_profile
 from mergecraft.run_outcome import RunOutcome
 from mergecraft.utils.run_bounds import BudgetExhausted, budget_exhaustion_outcome
 
 _PROFILES_MODULE = "mergecraft.cli.profiles"
+
+
+def test_profile_recommend_is_registered_and_requires_risk() -> None:
+    """W23 — ``profile recommend`` exists; missing ``--risk`` is usage (exit 2)."""
+    help_result = invoke("profile", "recommend", "--help")
+    help_text = plain(help_result.stdout + help_result.stderr)
+    assert help_result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "risk" in help_text.casefold()
+
+    result = invoke("profile", "recommend")
+    assert result.exit_code == CLI_USAGE_EXIT_CODE, plain(result.stdout + result.stderr)
 
 
 def test_profile_token_cost_and_tool_budgets_remain_out_of_scope() -> None:
@@ -135,6 +148,40 @@ def test_cli_profile_overrides_policy() -> None:
     chosen = resolve(risk="high", cli_name="standard", policy_name="security")
     name = getattr(chosen, "name", chosen)
     assert name == "standard"
+
+
+def test_profile_cli_is_a_new_cmd_module() -> None:
+    """Happy: additive ``cli/profile_cmd.py`` (D10), not a root-callback fold-in."""
+    path = CLI_DIR / "profile_cmd.py"
+    assert path.is_file()
+    source = path.read_text(encoding="utf-8")
+    assert "recommend" in source
+    result = invoke("profile", "recommend", "--risk", "trivial")
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, result.output
+    assert result.output.strip() == "fast"
+
+
+def test_help_all_lists_profile() -> None:
+    """Functional: ``--help-all`` lists the ``profile`` command."""
+    result = invoke("--help-all")
+    help_text = plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "profile" in help_text
+
+
+def test_profile_recommend_help_is_registered() -> None:
+    """Functional: ``profile recommend`` help is registered."""
+    result = require_registered("profile", "recommend", "--help", label="profile recommend")
+    help_text = plain(result.stdout + result.stderr)
+    assert "risk" in help_text.casefold()
+
+
+def test_profile_recommend_emits_auto_selected_name() -> None:
+    """Functional: ``profile recommend --risk high`` prints security."""
+    result = invoke("profile", "recommend", "--risk", "high")
+    output = plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, output
+    assert "security" in output
 
 
 def test_budget_exhaustion_is_partial_or_inconclusive_never_clean() -> None:

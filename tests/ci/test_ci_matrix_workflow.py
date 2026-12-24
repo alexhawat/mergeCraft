@@ -38,7 +38,7 @@ def test_the_matrix_covers_the_advertised_interpreters_macos_and_the_extras() ->
     extras = job(doc, "extras")
     setup = next(s for s in extras["steps"] if s.get("uses") == "./.github/actions/bootstrap")
     assert "agents" in setup["env"]["MERGECRAFT_UV_EXTRAS"]
-    assert "harbor" not in setup["env"]["MERGECRAFT_UV_EXTRAS"]
+    assert "harbor" in setup["env"]["MERGECRAFT_UV_EXTRAS"]
 
 
 def test_the_classifiers_the_package_advertises_are_the_ones_the_matrix_runs() -> None:

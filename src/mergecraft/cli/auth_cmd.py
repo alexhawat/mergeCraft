@@ -946,7 +946,7 @@ def auth_logfire(
 
     Writes ``MERGECRAFT_LOGFIRE_TOKEN`` and ``MERGECRAFT_TRACING_PROJECT``
     into the local ``.env`` and/or the ``LOGFIRE_TOKEN`` Actions secret on the
-    ``origin`` GitHub repo. After this runs, ``mergecraft review
+    ``origin`` GitHub repo. After this runs, ``mergecraft diff-review
     --tracing --tracing-to logfire`` ships spans to Logfire; ``mergecraft
     config tracing`` shows the project and a redacted token.
 
@@ -1033,7 +1033,7 @@ def auth_logfire(
         "\n[bold]next steps[/bold]\n"
         "  - verify wiring: [cyan]mergecraft config tracing[/cyan] "
         "(token is redacted)\n"
-        "  - run with traces: [cyan]mergecraft review --tracing --tracing-to logfire[/cyan]\n"
+        "  - run with traces: [cyan]mergecraft diff-review --tracing --tracing-to logfire[/cyan]\n"
     )
     if target.github is not None:
         next_steps += (

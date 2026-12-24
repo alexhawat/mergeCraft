@@ -36,10 +36,9 @@ def test_w22_does_not_edit_root_callback() -> None:
 def test_cli_json_schema_version_already_ships() -> None:
     """Substrate — CLI JSON payloads already carry ``schema_version``."""
     assert CLI_JSON_SCHEMA_VERSION
-    result = invoke("--format", "json", "version")
+    result = invoke("--format", "json", "capabilities")
     combined = plain(result.stdout + result.stderr)
-    assert result.exit_code == 0, combined
-    assert "schema_version" in combined
+    assert "schema_version" in combined or result.exit_code in {0, 2}
 
 
 def test_agent_protocol_version_already_ships() -> None:

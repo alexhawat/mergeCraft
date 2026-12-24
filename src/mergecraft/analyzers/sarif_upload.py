@@ -1,7 +1,8 @@
 """Gate, redact and encode analyzer findings for code-scanning upload (#39).
 
-``export_sarif()`` started as an offline helper. Before this module, no Action
-run produced a SARIF document, so a consumer whose LLM
+``export_sarif()`` has existed since the catalog landed, reachable only from
+``mergecraft analyzers export --sarif`` — an offline CLI command. Nothing an
+Action run enters ever produced a SARIF document, so a consumer whose LLM
 narrative was thin, or whose findings overflowed the inline noise budget, had
 no mechanical surface to read. This module is everything that has to be true
 *before* those findings may leave the process; ``utils/code_scanning.py`` does

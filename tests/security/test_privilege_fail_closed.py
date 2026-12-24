@@ -141,7 +141,7 @@ def test_non_root_returns_command_unwrapped(
 ) -> None:
     """D12 — outside the action image, ``wrap_agent_command`` is a no-op even
     if the rest of the boundary tools happen to exist (a developer running
-    ``mergecraft review`` on a workstation)."""
+    ``mergecraft diff-review`` on a workstation)."""
     # Arrange — non-root, but setpriv *is* available, so we know the function
     # short-circuited before reaching the wrap branch.
     monkeypatch.setattr(os, "getuid", lambda: 1000)

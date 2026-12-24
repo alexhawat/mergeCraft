@@ -83,8 +83,13 @@ your merge policy.
   [limits](#what-the-author-gate-does-and-does-not-establish)).
 - Adding a collaborator widens `same-repo` to anyone with write access.
 
-Inspect and configure `trust.agentSandbox` in `.mergecraft/config.yaml`; the
-accepted values are `never`, `merged-only`, `dispatch` and `same-repo`.
+Inspect and configure:
+
+```bash
+mergecraft trust show
+mergecraft trust set-agent-sandbox dispatch
+mergecraft trust set-agent-sandbox same-repo --i-understand-same-repo-sandbox
+```
 
 Upgrade the pinned Action image **before** writing `agentSandbox` in config —
 `TrustSettings` is `extra="forbid"`, so an unknown key against an older pin
@@ -177,8 +182,8 @@ authority/execution separation. Default `off` preserves today's posture byte-for
 `full` is an explicit operator opt-out of that separation for **their own**
 repository. It requires:
 
-- `trust.selfReview: full` in the committed `.mergecraft/config.yaml`
-- A warning at run start (`trust_policy.py`)
+- `mergecraft trust set-self-review full --i-understand-this-grants-approval-authority`
+- A warning at CLI write time and at run start (`trust_policy.py`)
 
 It must not appear as the happy-path recommendation in consumer docs.
 
@@ -215,9 +220,17 @@ Implementation:
 - `resolve_trust_policy()` reads `trust.selfReview` only from that snapshot.
 - A mismatch during the run fails closed (same primitive as other snapshot guards).
 
-Inspect the live posture from the resolved `trust.selfReview` setting in the
-committed `.mergecraft/config.yaml`; open a pull request against the default
-branch for changes that `pull_request_target` must see.
+Inspect the live posture:
+
+```bash
+mergecraft trust show              # effective policy + resolution source + hash
+mergecraft trust set-self-review analyzers   # writes committed config (patches comments)
+mergecraft trust set-self-review full --i-understand-this-grants-approval-authority --gh-apply
+# --gh-apply opens a default-branch PR so pull_request_target sees the change
+# a second --gh-apply reuses the same branch/PR instead of failing on 422
+```
+
+`--cwd` selects every target — both the `.mergecraft/` path and git resolution.
 
 ## A PR's own analyzer config never applies to its own review
 
@@ -287,6 +300,7 @@ covered each Codex run. Read more: [SECURITY.md — agent credential broker](../
 
 - [Workflows — security model](workflows.md#security-model)
 - [Threat model — trust knob boundary](THREAT-MODEL.md#operator-trust-knob)
+- [CLI — `mergecraft trust`](cli.md)
 - [Glossary — trust tier](glossary.md#trust-tier)
 
 ### Same-repository pull requests in forks

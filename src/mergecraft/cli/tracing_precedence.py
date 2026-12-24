@@ -8,7 +8,7 @@ Issue #56 specifies the precedence order:
 4. Default (off)
 
 This module exposes a small helper :func:`resolve_tracing_settings` that the
-CLI commands use to compute the resolved tracing state. ``review``
+CLI commands use to compute the resolved tracing state. ``diff-review``
 flags (``--tracing``, ``--no-tracing``, ``--tracing-to``, ``--trace-dir``,
 ``--logfire-token``, ``--otel-endpoint``, ``--tracing-content``,
 ``--tracing-export-untrusted-content``) take precedence over the
@@ -86,7 +86,7 @@ def _load_yaml_tracing(config_path: str | None, *, root: Path | None = None) -> 
 
 
 def _resolve_cli_layer(args: list[str]) -> dict[str, Any]:
-    """Layer 1 — CLI flags on the ``review`` command."""
+    """Layer 1 — CLI flags on the ``diff-review`` command."""
     out: dict[str, Any] = {}
     if _flag_present(args, "--tracing"):
         out["enabled"] = True

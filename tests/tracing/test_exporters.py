@@ -116,7 +116,7 @@ def test_jsonl_sink_redacts_on_write_and_on_read(
 
     Write direction: ``RedactingSink`` strips the secret before a byte
     reaches disk (``sinks.py`` D7 — redaction runs once, before fan-out).
-    Read direction: re-applying ``redact_attrs`` to a stored trace
+    Read direction: ``mergecraft traces show`` re-applies ``redact_attrs``
     when rendering a read-back event (``cli/tracing_cmd.py:240``) as a
     defense-in-depth pass — this is asserted directly against a raw
     (unredacted) line so the read-side pass is pinned independently of

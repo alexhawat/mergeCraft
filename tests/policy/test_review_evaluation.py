@@ -159,10 +159,17 @@ def _base_repo_with_policy(
 # ---------------------------------------------------------------------------
 
 
-def test_no_rules_file_produces_no_rows(
+def test_no_rules_file_produces_no_rows_and_loads_no_shipped_packs(
     tmp_path: Path,
 ) -> None:
-    """A repository without ``rules.yaml`` reviews with no policy rows at all."""
+    """A repository without ``rules.yaml`` reviews with no policy rows at all.
+
+    The shipped packs are authoring material for ``mergecraft policy``; loading
+    them in review would block every pull request that touches ``src/**``
+    (they assume a content detector the lifecycle does not have).
+    """
+    from mergecraft.policy.packs import load_shipped_pack_rules
+
     root = tmp_path / "repo"
     (root / "src" / "mergecraft").mkdir(parents=True)
     (root / "src" / "mergecraft" / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -170,6 +177,15 @@ def test_no_rules_file_produces_no_rows(
     snapshot = _load(root)
     assert list(snapshot.rules) == []
     assert snapshot.load_error is None
+
+    # Non-vacuity: a shipped pack rule really would have fired on this path.
+    shipped = load_shipped_pack_rules()
+    assert shipped, "the shipped example packs must still exist as authoring material"
+    assert any(
+        item.enforcement == "blocking" and (item.scope is None or item.scope.path == "src/**")
+        for item in shipped
+    )
+
     assert _evaluate(snapshot, ["src/mergecraft/app.py"]) == []
 
 

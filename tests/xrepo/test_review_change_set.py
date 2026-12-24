@@ -150,7 +150,7 @@ def test_unchanged_surfaces_are_not_reported_as_changed(tmp_path: Path) -> None:
 
 
 def test_explicit_producer_keeps_whole_index_semantics(tmp_path: Path) -> None:
-    """Guard — an explicit ``--producer`` is an operator assertion.
+    """Guard — ``mergecraft xrepo explain --producer`` is an operator assertion.
 
     The grant is left to default (every manifest entry) so this pins the
     producer semantics, not the grant matching that TB5 changes.

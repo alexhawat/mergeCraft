@@ -44,12 +44,27 @@ if TYPE_CHECKING:
 #: (or emit JSON unconditionally) and have no option of their own to inject.
 ROOT_FORMAT_COMMANDS: frozenset[tuple[str, ...]] = frozenset(
     {
+        ("ask",),
+        ("capabilities",),
+        ("describe",),
+        ("diff-review",),
+        ("evidence", "show"),
+        ("evidence", "verify"),
         ("findings", "_by_review_id"),
         ("findings", "brief"),
         ("findings", "brief-schema"),
         ("findings", "export"),
         ("findings", "ledger"),
+        ("health", "run"),
+        ("profile", "recommend"),
+        ("replay",),
+        ("requirements", "explain"),
+        ("requirements", "inspect"),
         ("review",),
+        ("run", "diff"),
+        ("run", "inspect"),
+        ("watch",),
+        ("xrepo", "explain"),
     }
 )
 

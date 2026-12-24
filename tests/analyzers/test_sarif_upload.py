@@ -1,7 +1,7 @@
 """#39 — optional SARIF upload to GitHub code scanning (Batch D, W7).
 
 `export_sarif()` has existed since the catalog landed, and exactly one caller
-reaches it: the offline SARIF export helper. No
+reaches it: `mergecraft analyzers export --sarif`, an offline CLI command. No
 Action run has ever produced a SARIF document, so a consumer whose LLM summary
 is thin — or whose findings overflowed the inline noise budget — has no
 mechanical surface to read at all. #39 asks for one.

@@ -266,7 +266,7 @@ def _doctor_checks(
             jev_env or jev_cfg,
             "TYPESAFE_API_KEY set"
             if jev_env
-            else ("jev configured" if jev_cfg else "enable jev in .mergecraft/config.yaml"),
+            else ("jev configured" if jev_cfg else "run mergecraft jev enable"),
         )
     )
 

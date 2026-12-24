@@ -17,7 +17,7 @@ are prepared from those public commits independently of the private repositories
 ## Coverage matrix
 
 "Analyzer tools" counts catalog entries that declare the language
-(the shipped analyzer manifest catalog is the live source). "Golden corpus case" is a case under
+(`mergecraft analyzers list` is the live source). "Golden corpus case" is a case under
 `evals/cases/golden/`. "Planted-defect fixture" counts dedicated example repositories. Their branch
 and PR inventory was checked on 2026-11-30. The separate public fixtures
 include PHP, Swift and Lua. The final column counts the public PR sourcing table.

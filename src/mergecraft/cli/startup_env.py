@@ -79,7 +79,7 @@ def startup_local_target(app: typer.Typer, args: list[str]) -> Path | None:
         for arg in args
     ):
         return None
-    from mergecraft.utils.source_resolve import is_remote_source
+    from mergecraft.utils.source_resolve import _is_remote_source
 
     command: _click.Command | None = get_command(app)
     remaining = list(args)
@@ -104,9 +104,9 @@ def startup_local_target(app: typer.Typer, args: list[str]) -> Path | None:
                     and context.get_parameter_source(name) is ParameterSource.COMMANDLINE
                 ):
                     target = value.expanduser().resolve()
-            if command.name == "review":
+            if command.name in {"review", "diff-review"}:
                 repo = context.params.get("repo")
-                if isinstance(repo, str) and not is_remote_source(repo):
+                if isinstance(repo, str) and not _is_remote_source(repo):
                     target = Path(repo.strip()).expanduser().resolve()
             remaining = context.args
         if not isinstance(command, TyperGroup) or not remaining:

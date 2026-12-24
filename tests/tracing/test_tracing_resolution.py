@@ -165,7 +165,7 @@ def test_no_tracing_env_yields_disabled(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_diff_review_forwards_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``review`` CLI tokens resolve to an enabled logfire sink entry.
+    """``diff-review`` CLI tokens resolve to an enabled logfire sink entry.
 
     Unit-level: mirrors how ``diff_review_cmd`` builds ``tracing_cli`` and
     ``run_offline_diff_review`` forwards it. The resolver honors the tokens

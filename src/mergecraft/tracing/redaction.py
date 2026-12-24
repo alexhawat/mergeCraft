@@ -154,8 +154,8 @@ def redact_cli_argv(argv: list[str]) -> str:
         str: A single space-joined, redacted command line.
 
     Examples:
-        >>> redact_cli_argv(["mergecraft", "review", "--api-key", "sk-abc123"])
-        'mergecraft review --api-key <redacted>'
+        >>> redact_cli_argv(["mergecraft", "diff-review", "--api-key", "sk-abc123"])
+        'mergecraft diff-review --api-key <redacted>'
     """
     if not argv:
         return ""

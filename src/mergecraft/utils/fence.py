@@ -4,7 +4,7 @@ Port of `.claude/skills/github-issue-triage/scripts/envelope.py`. Renders
 the per-run fence around any text the model should treat as data, not
 instructions — PR title, PR body, review comments, issue comments,
 commit messages, patch headers, and the `extra` block on the offline
-review path.
+diff-review path.
 
 Fence shape:
 

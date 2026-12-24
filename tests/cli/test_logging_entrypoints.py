@@ -1,7 +1,7 @@
 """Every CLI entrypoint leaves one log patcher that redacts and carries context.
 
 The root callback is the single logging hook shared by ``review``,
-``mcp serve`` and ``gha``. After it runs, a record must carry
+``diff-review``, ``mcp serve`` and ``gha``. After it runs, a record must carry
 the bound run-correlation fields *and* have secret-shaped values removed from
 its message. These tests drive the real callback for each entrypoint (through
 ``--help`` so no command body executes) and then observe a locally captured
@@ -26,6 +26,7 @@ runner = CliRunner()
 
 _ENTRYPOINTS = [
     pytest.param(["review", "--help"], id="review"),
+    pytest.param(["diff-review", "--help"], id="diff-review"),
     pytest.param(["mcp", "serve", "--help"], id="mcp-serve"),
     pytest.param(["gha", "--help"], id="gha"),
 ]

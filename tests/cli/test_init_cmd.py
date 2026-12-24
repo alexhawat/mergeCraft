@@ -236,24 +236,6 @@ def test_scaffolded_workflow_pin_matches_defaults_yaml(
     )
 
 
-def test_init_scaffolds_agent_sandbox_default_with_tier_comment(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """init writes agentSandbox at dispatch with inline tier documentation."""
-    _init_git_repo(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, ["init", "--force"])
-    assert result.exit_code == 0, result.stdout + result.stderr
-    raw = (tmp_path / ".mergecraft" / "config.yaml").read_text(encoding="utf-8")
-    data = yaml.safe_load(raw)
-    assert isinstance(data, dict)
-    trust = data.get("trust")
-    assert isinstance(trust, dict)
-    assert trust.get("agentSandbox") == "dispatch"
-    assert re.search(r"never|merged-only|dispatch|same-repo", raw, re.IGNORECASE)
-    assert "fork" in raw.lower()
-
-
 def test_init_seeds_builtin_provider_registry(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """Init must register built-in provider rows once for registry-backed runtime."""
     _init_git_repo(tmp_path)

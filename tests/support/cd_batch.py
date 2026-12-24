@@ -13,6 +13,7 @@ from tests.support.dead_package_wiring import root_callback_source
 EGRESS_MODULE = "mergecraft.security.egress"
 ADVERSARIAL_CORPORA_MODULE = "mergecraft.evals.adversarial_corpora"
 RECOVERY_MODULE = "mergecraft.reliability.recovery"
+BUNDLE_MODULE = "mergecraft.reliability.diagnostic_bundle"
 
 ADVERSARIAL_CORPUS_KINDS = frozenset(
     {
@@ -68,6 +69,7 @@ def d10_root_callback_owns_globals() -> str:
 __all__ = [
     "ADVERSARIAL_CORPORA_MODULE",
     "ADVERSARIAL_CORPUS_KINDS",
+    "BUNDLE_MODULE",
     "CLEANUP_FAILURE_MODES",
     "EGRESS_MODULE",
     "ISSUE_140_GATE_METRICS",

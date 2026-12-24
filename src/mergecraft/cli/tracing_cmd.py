@@ -1,14 +1,20 @@
-"""``mergecraft config tracing`` command.
+"""``mergecraft config tracing`` and ``mergecraft traces`` commands (W8.4 / W7.4 / W7.6).
 
-``mergecraft config tracing`` renders the resolved tracing settings with the
-logfire token redacted. The operator can verify wiring without leaking the
-secret into terminal scrollback.
+The two commands ship in Batch D:
 
-The command relies on :func:`mergecraft.cli.tracing_precedence.resolve_tracing_settings`
-to honour the CLI / env / config / default precedence.
+- ``mergecraft config tracing`` — render the resolved tracing settings with
+  the logfire token redacted (D5). The operator can verify wiring without
+  leaking the secret into terminal scrollback.
+- ``mergecraft traces show <run-id>`` (or ``traces <run-id>``) — read back local JSONL traces for the
+  given run id. Reuses :func:`mergecraft.tracing.read_jsonl_events` so the
+  read path is one line.
+
+Both commands rely on :func:`mergecraft.cli.tracing_precedence.resolve_tracing_settings`
+to honour the CLI / env / config / default precedence (W7.6).
 
 Exports:
     config_app -- ``mergecraft config`` Typer group with the ``tracing`` subcommand.
+    app -- ``mergecraft traces`` Typer group (``show <run-id>``; a bare ``<run-id>`` is a synonym).
     render_resolved -- plain-text helper used by ``config tracing``.
 """
 
@@ -24,14 +30,51 @@ from rich.table import Table
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.tracing_gh_visibility import detect_github_action_tracing
 from mergecraft.cli.tracing_precedence import resolve_tracing_settings, tracing_config_sources
-from mergecraft.cli.typer_group import mergecraft_typer
+from mergecraft.cli.typer_group import MergecraftTyperGroup, mergecraft_typer
 from mergecraft.config.env import ConfigLocatorEnv
 from mergecraft.config.env.tracing import TracingEnv
+from mergecraft.tracing.redaction import redact_attrs
+from mergecraft.tracing.sinks import read_jsonl_events
 
 if TYPE_CHECKING:
     from rich.console import Console
+    from typer import _click
 
     from mergecraft.config.layered import ConfigSources
+
+
+class _TracesGroup(MergecraftTyperGroup):
+    """``traces`` group that routes a bare run id to the ``show`` subcommand.
+
+    A positional argument on the group callback would swallow the subcommand
+    name (``traces show X`` parsed ``show`` as the run id), so the synonym is
+    resolved here instead: when the first token is not a subcommand or a
+    help flag, ``show`` is inserted in front of the arguments.
+    """
+
+    def parse_args(self, ctx: _click.Context, args: list[str]) -> list[str]:
+        """Insert ``show`` before *args* unless they already name a subcommand.
+
+        Args:
+            ctx (_click.Context): The group's parse context.
+            args (list[str]): Raw arguments after ``traces``.
+
+        Returns:
+            list[str]: The remaining arguments, as Click's group parser returns them.
+        """
+        if args and args[0] not in self.commands and args[0] not in ctx.help_option_names:
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+app = mergecraft_typer(
+    cls=_TracesGroup,
+    help=(
+        "Read back local JSONL traces: mergecraft traces show RUN_ID "
+        "(mergecraft traces RUN_ID is a synonym)."
+    ),
+    no_args_is_help=True,
+)
 
 
 _TOKEN_REDACTED_MARKER = "***"
@@ -226,6 +269,64 @@ def config_tracing(
 
 
 # ---------------------------------------------------------------------------
+# ``mergecraft traces <run-id>`` (Typer group with the positional arg)
+# ---------------------------------------------------------------------------
+
+
+@app.command("show")
+def traces_show(
+    run_id: str = typer.Argument(..., help="Run id to read back (the TraceEvent.session_id)."),
+    trace_dir: Path | None = typer.Option(
+        None,
+        "--trace-dir",
+        help="Override $MERGECRAFT_TRACE_DIR for this invocation.",
+    ),
+) -> None:
+    """Read back the local JSONL traces for the given run id (re-redacts on render)."""
+    target_dir = trace_dir
+    if target_dir is None:
+        env_dir = TracingEnv().trace_dir
+        if env_dir:
+            target_dir = Path(env_dir)
+    if target_dir is None:
+        target_dir = Path(".mergecraft/traces/")
+
+    if not target_dir.exists():
+        console.print(f"[yellow]No traces found under {target_dir}[/yellow]")
+        return
+
+    matched = 0
+    table = Table(title=f"mergecraft traces {run_id}", show_header=True, header_style="bold")
+    table.add_column("kind", style="cyan")
+    table.add_column("span_id")
+    table.add_column("duration_ms")
+
+    for jsonl_path in sorted(target_dir.glob("*.jsonl")):
+        for event in read_jsonl_events(jsonl_path):
+            if event.get("session_id") != run_id:
+                continue
+            redact_attrs(event.get("attrs", {}))
+            matched += 1
+            duration_ns = max(0, event.get("ts_end_ns", 0) - event.get("ts_start_ns", 0))
+            table.add_row(
+                str(event.get("kind", "")),
+                str(event.get("span_id", "")),
+                str(duration_ns // 1_000_000),
+            )
+
+    if matched == 0:
+        console.print(f"[yellow]No spans found for run id {run_id} under {target_dir}[/yellow]")
+        return
+
+    console.print(table)
+
+
+@app.callback()
+def traces_callback() -> None:
+    """Keep ``traces`` a group so ``show`` stays a named subcommand."""
+
+
+# ---------------------------------------------------------------------------
 # Render helper — used by the ``config tracing`` command and the unit tests.
 # ---------------------------------------------------------------------------
 
@@ -278,7 +379,10 @@ def render_resolved(resolved: dict[str, Any], *, sources: ConfigSources | None =
 
 
 __all__ = [
+    "app",
     "config_app",
     "config_tracing",
     "render_resolved",
+    "traces_callback",
+    "traces_show",
 ]

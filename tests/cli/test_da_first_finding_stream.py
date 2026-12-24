@@ -143,7 +143,7 @@ def test_review_help_documents_resume() -> None:
 
 
 def test_review_help_documents_result_cache_beyond_cache_typer() -> None:
-    """Happy: review has a result cache for offline runs (CC4)."""
+    """Happy: review has a result cache distinct from the ``mergecraft cache`` typer (CC4)."""
     result = runner.invoke(app, ["review", "--help"], env=_DUMB_ENV)
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text

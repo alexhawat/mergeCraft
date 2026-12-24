@@ -5,7 +5,7 @@ A :class:`TraceEvent` is one typed span — ``mergecraft.run``, ``agent.attempt`
 The shape mirrors the W1.3 contract: required fields are typed, ``attrs`` is
 free-form, ``parent_span_id`` may be null for root spans.
 
-Every span emitted by a single ``mergecraft review`` run shares one
+Every span emitted by a single ``mergecraft diff-review`` run shares one
 ``trace_id`` — the Logfire / OpenTelemetry trace identifier that groups every
 span in one run under a single trace. ``session_id`` remains the per-process
 correlation id (the W4 batch-B session correlation) and ``turn_id`` is the

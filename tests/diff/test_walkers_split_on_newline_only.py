@@ -58,6 +58,7 @@ def test_every_walker_sees_the_files_parse_diff_sees(separator: str) -> None:
 @pytest.mark.parametrize("separator", _SEPARATORS, ids=lambda c: f"U+{ord(c):04X}")
 def test_diff_line_counters_count_lines_git_wrote(separator: str) -> None:
     from mergecraft.analyzers.baseline_suppression import _changed_line_count
+    from mergecraft.cli.describe_cmd import _line_counts
     from mergecraft.evidence.run_packet import _diff_stats
 
     diff = (
@@ -70,5 +71,6 @@ def test_diff_line_counters_count_lines_git_wrote(separator: str) -> None:
     )
 
     assert _changed_line_count(diff) == 2
+    assert _line_counts(diff) == (1, 1)
     stats = _diff_stats(diff)
     assert (stats["lines_added"], stats["lines_deleted"]) == (1, 1)

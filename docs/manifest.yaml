@@ -1,5 +1,5 @@
 # Consumer and contributor documentation inventory for mergeCraft.
-# Generated and process-document exclusions: docs/artifacts/ is intentionally excluded. New test plans belong in .ignorelocal/test-plans/.
+# Per-wave working trees (docs/dev/test-plans/, docs/artifacts/) are intentionally excluded.
 pages:
   - path: README.md
     audience: consumer
@@ -25,17 +25,17 @@ pages:
     generator: null
     purpose: Curated documentation map for LLM agents (llms.txt convention).
 
+  - path: llms-full.txt
+    audience: consumer
+    template: generated-ref
+    generator: llms-full
+    purpose: Concatenated LLM bundle of core consumer and contributor docs (generated).
+
   - path: docs/README.md
     audience: contributor
     template: contributor
     generator: index
     purpose: Generated map of every manifest row with audience and purpose.
-
-  - path: docs/config-reference.md
-    audience: consumer
-    template: generated-ref
-    generator: reference-docs
-    purpose: Repository configuration keys, types, defaults and descriptions.
 
   - path: docs/cli.md
     audience: consumer
@@ -53,7 +53,13 @@ pages:
     audience: consumer
     template: consumer
     generator: null
-    purpose: "Experimental mergecraft friend: the local pipeline editor server, its page, and its security model."
+    purpose: "mergecraft friend: the local pipeline editor server, its page, and its security model."
+
+  - path: docs/verify-behavior.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: "mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout."
 
   - path: docs/action-reference.md
     audience: consumer
@@ -210,6 +216,36 @@ pages:
     template: contributor
     generator: null
     purpose: How to add or change a catalog analyzer and keep make catalog-check green.
+
+  - path: docs/dev/python-version-floor.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
+
+  - path: docs/dev/provider-harness.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways.
+
+  - path: docs/dev/live-captures-and-campaign.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Operator runbook for live fixture captures and the published detection campaign.
+
+  - path: docs/dev/self-review.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
+
+  - path: docs/dev/verify-behavior-provenance.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Which GitHub issue asked for each verify-behavior input and report field.
 
   - path: docs/assets/README.md
     audience: satellite
@@ -378,57 +414,3 @@ pages:
     template: consumer
     generator: null
     purpose: Copy-paste prompts that let a coding agent install mergeCraft and learn to use it.
-
-  - path: docs/live-captures-and-campaign.md
-    audience: maintainer
-    template: contributor
-    generator: null
-    purpose: Operator runbook for live fixture captures and the published detection campaign.
-
-  - path: docs/local-analyzers.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Repo-native analyzer tooling — installed binaries, skip reasons, and generated pin copies.
-
-  - path: docs/python-version-floor.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
-
-  - path: docs/self-review.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
-
-  - path: docs/test-honesty.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Test-suite honesty rules, baseline entries, and the pruning workflow.
-
-  - path: docs/coverage-shards.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Plan record for isolated coverage shards and the complete-data gate.
-
-  - path: docs/coverage-baseline.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Attributable coverage floor baseline and its provenance.
-
-  - path: docs/coverage-issue.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "Filed coverage-metric defect record for issue #824."
-
-  - path: docs/split-review-rollout.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "Split review rollout evaluation, pending decision record, stages and recovery."

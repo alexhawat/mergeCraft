@@ -75,11 +75,8 @@ def _offline_review_outcome(
     success: bool,
     outcome: RunOutcome | None,
     findings: Sequence[Finding],
-    dry_run: bool = False,
-) -> str | None:
+) -> str:
     """Match CLI offline review outcome semantics (honest when findings exist)."""
-    if dry_run:
-        return None
     base = outcome if outcome is not None else RunOutcome.passed if success else RunOutcome.failed
     if base is RunOutcome.passed and findings and cli_exit_code_for_review(base, findings) != 0:
         return RunOutcome.failed.value
@@ -209,17 +206,12 @@ def review_change_tool(ctx: ToolContext) -> ToolSpec:
                 return {"error": result.error or "review_change failed"}
 
             findings = parse_offline_review_findings(result)
-            if dry_run or result.dry_run:
+            if dry_run:
                 finding_rows = finding_json_records(findings)
                 return {
                     "review_id": review_id,
                     "dry_run": True,
-                    "outcome": _offline_review_outcome(
-                        success=result.success,
-                        outcome=result.outcome,
-                        findings=findings,
-                        dry_run=True,
-                    ),
+                    "outcome": RunOutcome.inconclusive.value,
                     "findings": finding_rows,
                     "summary": (
                         "Dry run: diff materialized and review prompt built; "
@@ -390,8 +382,8 @@ def explain_finding_tool(ctx: ToolContext) -> ToolSpec:
         name="explain_finding",
         tool_class=ToolClass.REVIEW_READ,
         description=(
-            "Explain one finding with its evidence packet and verifier state. "
-            "Do not use for whole-change summaries."
+            "Explain one finding using the same payload shape as `mergecraft explain`. "
+            "Do not use for whole-change summaries — call without a finding id on the CLI."
         ),
         input_schema={
             **_OBJECT_SCHEMA,

@@ -1,4 +1,4 @@
-"""Resolve a local unified diff for offline ``mergecraft review``."""
+"""Resolve a local unified diff for offline ``mergecraft diff-review``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from mergecraft.diff import DiffFile, diff_lines, parse_diff, reveal_hidden_text
+from mergecraft.diff import DiffFile, diff_lines, parse_diff
 from mergecraft.diff.quoting import unquote_git_path_bytes
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
@@ -41,42 +41,21 @@ def _run_git(
     timeout_s: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Offline git seam used by the diff helpers (patchable in unit tests)."""
-    return run_offline_git(_with_submodules(args), cwd=cwd, timeout_s=timeout_s)
+    return run_offline_git(args, cwd=cwd, timeout_s=timeout_s)
 
 
-def _with_submodules(args: list[str]) -> list[str]:
-    """Keep submodule changes in a diff, whatever the tree's ``.gitmodules`` says."""
-    if args[:1] != ["diff"]:
-        return args
-    return ["diff", "--ignore-submodules=none", *args[1:]]
-
-
-def detect_default_base(
-    cwd: Path,
-    *,
-    git_dir: Path | None = None,
-    include_upstream: bool = True,
-) -> str:
+def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
     """Pick a sensible merge-base ref for offline review."""
     _ = git_dir  # reserved for worktree callers; git discovers metadata from ``cwd``.
-    # Prefer the remote's announced default branch, then (for ordinary reviews) upstream.
-    default = _run_git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], cwd=cwd)
-    if default.returncode == 0:
-        ref = default.stdout.strip()
-        if ref and (
-            _run_git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=cwd).returncode
-            == 0
-        ):
+    # Prefer upstream of current branch when set.
+    upstream = _run_git(
+        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+        cwd=cwd,
+    )
+    if upstream.returncode == 0:
+        ref = upstream.stdout.strip()
+        if ref:
             return ref
-    if include_upstream:
-        upstream = _run_git(
-            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-            cwd=cwd,
-        )
-        if upstream.returncode == 0:
-            ref = upstream.stdout.strip()
-            if ref:
-                return ref
 
     for name in _DEFAULT_BASES:
         for candidate in (f"origin/{name}", name):
@@ -88,9 +67,8 @@ def detect_default_base(
     parent = _run_git(["rev-parse", "--verify", "HEAD^"], cwd=cwd)
     if parent.returncode == 0:
         return "HEAD^"
-    tried = "upstream, " if include_upstream else ""
     msg = (
-        f"could not detect a base branch (tried {tried}origin/main|master|develop, HEAD^). "
+        "could not detect a base branch (tried upstream, origin/main|master|develop, HEAD^). "
         "pass --base explicitly."
     )
     raise RuntimeError(msg)
@@ -223,25 +201,7 @@ def withhold_new_credential_files(
 
 def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
     """Run git and keep its output as bytes (path listings need not be UTF-8)."""
-    return run_offline_git_bytes(_with_submodules(args), cwd=cwd)
-
-
-def _reveal(text: str, args: list[str], *, cwd: Path) -> tuple[str, tuple[str, ...]]:
-    """Restore changes the reviewed tree's attributes hid from ``git diff *args*``.
-
-    Returns the diff and one ``file without readable text not reviewed: <path>``
-    line per changed file that still shows no line.
-    """
-
-    def render(pathspecs: list[str]) -> str:
-        result = _run_git_raw(["diff", "--text", *args, "--", *pathspecs], cwd=cwd)
-        if result.returncode != 0:
-            msg = f"git diff --text failed: {os.fsdecode(result.stderr).strip()}"
-            raise RuntimeError(msg)
-        return result.stdout.decode("utf-8", "replace")
-
-    revealed, unreadable = reveal_hidden_text(text, render)
-    return revealed, tuple(f"file without readable text not reviewed: {rel}" for rel in unreadable)
+    return run_offline_git_bytes(args, cwd=cwd)
 
 
 def _undecodable_notice(raw: bytes) -> str:
@@ -321,11 +281,9 @@ def git_merge_base_diff_with_limitations(
     if result.returncode != 0:
         msg = f"failed to compute diff against {base!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    text, unreadable = _reveal(result.stdout, ["--merge-base", "--end-of-options", base], cwd=cwd)
-    text, withheld = withhold_new_credential_files(
-        text, cwd=cwd, base_commit=_merge_base_of(cwd, base, "HEAD")
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_merge_base_of(cwd, base, "HEAD")
     )
-    return text, withheld + unreadable
 
 
 def git_ref_diff(
@@ -367,13 +325,9 @@ def git_ref_diff_with_limitations(
             "Fetch sufficient shared history before retrying; endpoint comparison is not equivalent."
         )
         raise RuntimeError(msg)
-    text, unreadable = _reveal(
-        result.stdout, ["--end-of-options", f"{resolved_base}...{head}"], cwd=cwd
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_merge_base_of(cwd, resolved_base, head)
     )
-    text, withheld = withhold_new_credential_files(
-        text, cwd=cwd, base_commit=_merge_base_of(cwd, resolved_base, head)
-    )
-    return text, withheld + unreadable
 
 
 def git_staged_diff(*, cwd: Path) -> str:
@@ -392,9 +346,7 @@ def git_staged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ...]
     if result.returncode != 0:
         msg = f"failed to compute staged diff: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    text, unreadable = _reveal(result.stdout, ["--cached"], cwd=cwd)
-    text, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=_head_commit(cwd))
-    return text, withheld + unreadable
+    return withhold_new_credential_files(result.stdout, cwd=cwd, base_commit=_head_commit(cwd))
 
 
 def _nul_paths(data: bytes) -> list[str]:
@@ -473,7 +425,7 @@ def _discover_untracked_additions(
                 logger.info("skipped non-UTF-8 untracked file in unstaged diff: {}", rel)
                 limitations.append(f"non-UTF-8 file not reviewed: {rel}")
                 continue
-            patch = _run_git(["diff", "--text", "--no-index", "--", "/dev/null", rel], cwd=cwd)
+            patch = _run_git(["diff", "--no-index", "--", "/dev/null", rel], cwd=cwd)
             if patch.returncode not in (0, 1):
                 msg = f"failed to compute untracked diff for {rel!r}: {patch.stderr.strip()}"
                 raise RuntimeError(msg)
@@ -495,12 +447,11 @@ def git_unstaged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ..
         raise RuntimeError(msg)
     # The index is what ``git diff`` compares against, but a credential file
     # staged and then edited is still new relative to ``HEAD``.
-    revealed, unreadable = _reveal(result.stdout, [], cwd=cwd)
     tracked_text, withheld = withhold_new_credential_files(
-        revealed, cwd=cwd, base_commit=_head_commit(cwd)
+        result.stdout, cwd=cwd, base_commit=_head_commit(cwd)
     )
     untracked_text, limitations = _discover_untracked_additions(cwd)
-    return tracked_text + untracked_text, withheld + unreadable + limitations
+    return tracked_text + untracked_text, withheld + limitations
 
 
 def _git_names(args: list[str], *, cwd: Path, what: str) -> set[str]:
@@ -554,23 +505,19 @@ def git_uncommitted_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str,
     if result.returncode != 0:
         msg = f"failed to compute uncommitted diff: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    text, unreadable = _reveal(result.stdout, ["--no-renames", base], cwd=cwd)
+    text = result.stdout
     if from_index:
         literal = [f":(literal){rel}" for rel in from_index]
         kept = _run_git(["diff", "--no-renames", "--cached", base, "--", *literal], cwd=cwd)
         if kept.returncode != 0:
             msg = f"failed to compute staged diff: {kept.stderr.strip()}"
             raise RuntimeError(msg)
-        kept_text, kept_unreadable = _reveal(
-            kept.stdout, ["--no-renames", "--cached", base], cwd=cwd
-        )
-        text += kept_text
-        unreadable += kept_unreadable
+        text += kept.stdout
     text, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=head_commit)
     # A path the index deletes can reappear untracked (a rename put back);
     # its staged patch already stands for it.
     untracked_text, limitations = _discover_untracked_additions(cwd, skip=frozenset(from_index))
-    return text + untracked_text, withheld + unreadable + limitations
+    return text + untracked_text, withheld + limitations
 
 
 def _range_base_commit(cwd: Path, range_spec: str) -> str | None:
@@ -601,11 +548,9 @@ def git_range_diff_with_limitations(*, cwd: Path, range_spec: str) -> tuple[str,
     if result.returncode != 0:
         msg = f"failed to compute diff for range {range_spec!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    text, unreadable = _reveal(result.stdout, ["--end-of-options", range_spec], cwd=cwd)
-    text, withheld = withhold_new_credential_files(
-        text, cwd=cwd, base_commit=_range_base_commit(cwd, range_spec)
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_range_base_commit(cwd, range_spec)
     )
-    return text, withheld + unreadable
 
 
 def refuse_non_diff_text(text: str, *, source: str) -> None:
@@ -678,9 +623,6 @@ def materialize_diff(
     # Normalize trailing newline for stable line counts.
     if text and not text.endswith("\n"):
         text = f"{text}\n"
-    from mergecraft.diff.hidden_text import pointer_limitations
-
-    coverage_limitations += pointer_limitations(text)
     path.write_text(text, encoding="utf-8")
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()

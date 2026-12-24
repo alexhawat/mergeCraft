@@ -1,6 +1,6 @@
-# Local pipeline editor (experimental `mergecraft friend`)
+# Local pipeline editor (`mergecraft friend`)
 
-The experimental `mergecraft friend` starts a small web page on your machine that shows the
+`mergecraft friend` starts a small web page on your machine that shows the
 review pipeline in the current checkout, reports what is wrong with it, and
 saves a corrected configuration through the same writer the CLI uses. It is a
 local, single-user tool: it binds `127.0.0.1` and never reaches another host.
@@ -11,11 +11,11 @@ described in [Hosted by my-ci](#hosted-by-my-ci).
 ## Start and stop
 
 ```bash
-# experimental command
 mergecraft friend
 ```
 
-The experimental command prints one address and opens it in your browser:
+The command prints one address and opens it in your browser:
+
 ```text
 mergecraft friend listening on http://127.0.0.1:<port>/#token=<token>
 ```
@@ -29,7 +29,7 @@ directory.
 |--------|---------|
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
-| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; its git root is opened, and the directory must be inside a git checkout. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; it must be inside a git checkout. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
 | `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 
@@ -38,27 +38,7 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
-Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
-
-Cancelling a key prompt leaves your draft and undo history intact. Storing a
-key refreshes the names available to the editor. Saving settings acknowledges
-only the submitted changes. Later edits and changes for the other destination
-remain in the draft. A base pull request takes effect after it merges.
-
-Open a field’s **About** disclosure for its options, destination and available
-limits. Escape returns focus to the disclosure. Rejected settings stay visible
-beside their errors. Correct them before saving. For example, a timeout above
-the displayed maximum can be lowered without losing other draft edits.
-
-Filter models by provider or search the full ID. Filtering leaves the chain
-unchanged. Enter a supported `provider/model` under **Other model** for an
-unlisted ID. The base configuration only accepts registered models. Register
-those with the experimental `mergecraft model add` command first. For my-ci slots, review the credential
-name when changing providers. Moving a slot keeps its own credential name.
-
-Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.
-
-The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
+`mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a
 Unix socket. The process is given documents and returns documents. It holds no
@@ -75,7 +55,7 @@ write. It is not a second way to run the laptop editor.
 | `--print-contract` | With `--hosted` and nothing else, print the editor contract number and exit `0`. |
 
 This release speaks editor contract `2`. A host that speaks another number must
-not use the process, and the experimental `mergecraft friend --hosted --print-contract` prints
+not use the process, and `mergecraft friend --hosted --print-contract` prints
 `2` so a build can check it. Contract 2 adds the reviewer shape described under
 [What the page shows](#the-page-inside-the-frame), the `preview` and `try`
 messages, and the `catalog` and `plan` compute routes. A host still pinned to
@@ -152,28 +132,13 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
-- a graph with wrapping cards. Select a card with Enter or a click. F2,
-  right-click or a second click opens its editing controls. **Back to graph**
-  returns focus. Use **Find** for a card or model. Drag an agent vertically or
-  use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
-  spacing. Moving a card never changes execution order. To make B run after
-  A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
-  the target must come earlier in the roster. **Duplicate after** inserts a
-  dependent reviewer with the same model and credential names. **Insert
-  reviewer** uses new settings. Either insertion takes one Undo. The inspector
-  appears below the graph on small screens;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
-  state of its key. A separate verifier appears once after the reviewers.
-  Fallbacks come from the matching effective model chain. Changing a draft or
-  pull request clears the old preview. No preview calls a model or queues a
-  review. The editor cannot estimate cost or usage from a model name. my-ci
-  stores no list of changed paths, so path decisions stay pending until the
-  run sees the diff. **Run the
+  state of its key — without a model call. my-ci stores no list of changed
+  paths, so the panel says that the plan is not narrowed by path. **Run the
   saved pipeline on this pull request** asks the host to start the review and
   links the run it names; it is disabled with "save first: my-ci runs the saved
-  pipeline" while the draft has unsaved changes. A blocked or skipped
-  review cannot be retried from the preview. The page never starts a review
+  pipeline" while the draft has unsaved changes. The page never starts a review
   itself;
 - the free-tier warning on the review-and-save page when a first-level
   reviewer's first slot is a model the catalog marks free tier: the diff, the
@@ -185,8 +150,7 @@ What the page shows:
   the draft and are checked by `effective`, base-config items go through
   `compute edit`;
 - the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. Reset either group separately
-  and use Undo on the pipeline page to restore it. The my-ci group takes effect at
+  changes handed to the host as a pull request. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes
   effect after the pull request merges, because my-ci reads the base branch.
   The page draws its own YAML diff and never sends it; a group with no change is
@@ -211,7 +175,7 @@ host that sets neither follows the operating system. `app.css`, `index.html`,
 `routes.js` and `extensions.js` are unchanged by hosted mode.
 
 The hosted security model is in
-[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-experimental-mergecraft-friend---hosted).
+[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-mergecraft-friend---hosted).
 
 ## What the page shows
 
@@ -491,7 +455,7 @@ nothing.
 
 ## Connecting to my-ci
 
-The experimental `mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
+`mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
 installation with an agent token. The address must be `https://`, or `http://`
 on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
 fragment or path. The token comes from `MERGECRAFT_MY_CI_TOKEN`, or from a
@@ -508,11 +472,6 @@ my-ci's stored reviewers, with my-ci's forced settings locked and their reasons.
 The graph is computed from my-ci's own `effective` answer, so the page never
 re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
 driven over the loopback routes instead of the frame.
-
-Switching between the pipeline and its change summary keeps the current
-repository draft in memory. An invalid setting stays beside its explanation.
-Choose **Review unresolved my-ci settings** to correct it before saving either
-group. Pull request preview and retry are available in the dashboard only.
 
 Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
 API with one request and a revision check; a stale revision keeps the draft and

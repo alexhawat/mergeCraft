@@ -92,15 +92,18 @@ config keys, exit codes, and failure modes.
 1. Fetch the skill:
      git clone --depth 1 https://github.com/alexhawat/mergeCraft /tmp/mergecraft-src
 
-2. Copy the shared generated [harness](glossary.md#harness) package at
-   skills/shared/mergecraft/SKILL.md (listed in skills/harnesses.yaml) to the
-   path your agent reads. OpenCode and Hermes have harness-specific packages
-   built at release: download mergecraft-skill-opencode.tar.gz or
-   mergecraft-skill-hermes.tar.gz from the latest release. Examples:
+2. Copy the generated [harness](glossary.md#harness) package for your agent from
+   skills/<harness>/mergecraft/ (listed in skills/harnesses.yaml) to the path
+   your agent reads. Examples:
 
-     skills/shared/mergecraft/SKILL.md -> Cursor, Grok Bot (user skill; not .agents/skills/),
-                                          Codex CLI, Gemini CLI, OpenClaw,
-                                          Claude Code, GitHub Copilot
+     skills/cursor/mergecraft/     -> Cursor
+     skills/grok-bot/mergecraft/   -> Grok Bot (user skill; not .agents/skills/)
+     skills/opencode/mergecraft/   -> OpenCode
+     skills/codex/mergecraft/      -> Codex CLI
+     skills/gemini-cli/mergecraft/ -> Gemini CLI
+     skills/openclaw/mergecraft/   -> OpenClaw
+     skills/hermes/mergecraft/     -> Hermes Agent
+     skills/copilot/mergecraft/    -> GitHub Copilot
 
    Almost every agent shares one install destination -- the Agent Skills
    standard path:
@@ -145,7 +148,7 @@ mergeCraft up in this repo. Install the CLI with uv (uv fetches its own Python �
 do not install Python), run `mergecraft init`, wire .mergecraft/config.yaml, and
 open a PR with the workflow. Print the `mergecraft provider auth <provider> --scope github` command for
 me to run myself — never touch credentials. Then copy
-skills/shared/mergecraft/SKILL.md into .agents/skills/mergecraft/ so you keep the
+skills/cursor/mergecraft/ into .agents/skills/mergecraft/ so you keep the
 knowledge.
 ```
 
@@ -161,7 +164,7 @@ mergeCraft source tree), wire .mergecraft/config.yaml, and open a PR with the
 workflow. Print the `mergecraft provider auth <provider> --scope github` command for me to run myself —
 never touch credentials. After I confirm the secret is stored, run
 `mergecraft doctor` as needed. Install the generated skill from
-skills/shared/mergecraft/SKILL.md as a Grok Bot user skill (Settings → Plugins → Yours;
+skills/grok-bot/mergecraft/ as a Grok Bot user skill (Settings → Plugins → Yours;
 enable it for this Bot) so you keep the knowledge.
 ```
 
@@ -190,9 +193,8 @@ harness. Install with uv, run `mergecraft init`, then set in
 Read docs/authentication.md and tell me exactly which
 MERGECRAFT_CUSTOM_PROVIDER_BASE_URL / MERGECRAFT_CUSTOM_PROVIDER_API_KEY pair
 to set as GitHub secrets for my endpoint. Do not handle the key yourself.
-Download mergecraft-skill-opencode.tar.gz from the latest release and extract it
-into .opencode/skills/, then run
-the experimental `mergecraft opencode install` to add the /mergecraft/* commands, the
+Copy skills/opencode/mergecraft/ into .opencode/skills/mergecraft/, then run
+`mergecraft opencode install` to add the /mergecraft/* commands, the
 mergecraft/reviewer subagent, the plugin, and the mcp.servers.mergecraft block.
 Open a PR.
 ```
@@ -218,14 +220,13 @@ mergeCraft up in this repo. Install the CLI with uv (uv fetches its own Python �
 do not install Python), run `mergecraft init`, wire .mergecraft/config.yaml, and
 open a PR with the workflow. Print the `mergecraft provider auth <provider> --scope github` command for
 me to run myself — never touch credentials. Then copy
-skills/shared/mergecraft/SKILL.md into .github/skills/mergecraft/ so Copilot keeps the
+skills/copilot/mergecraft/ into .github/skills/mergecraft/ so Copilot keeps the
 knowledge.
 ```
 
-**Any other autonomous shell agent** — OpenClaw uses the shared package
-`skills/shared/mergecraft/SKILL.md`; Hermes has the release-only package
-`mergecraft-skill-hermes.tar.gz`; for agents with no package, give them the
-machine-readable entry point and let them plan:
+**Any other autonomous shell agent** — OpenClaw and Hermes have generated packages
+under `skills/openclaw/mergecraft/` and `skills/hermes/mergecraft/`; for agents with
+no package, give them the machine-readable entry point and let them plan:
 
 ```text
 Read https://raw.githubusercontent.com/alexhawat/mergeCraft/main/llms.txt —
@@ -244,7 +245,7 @@ Constraints:
     not screen-scraping, if you want to consume review results.
   - Exit codes are contractual: 0 pass, 10 findings, 11 blocking, 12 failed,
     20 inconclusive, 30 config error, 40 provider/infra, 50 timeout, 2 usage,
-    1 failed verification (`opencode doctor --strict`).
+    1 failed verification (`audit verify`, `verify-behavior`).
     See docs/EXIT-CODES.md.
 
 Produce a plan, execute it, then open a PR and report the escalation you need.
@@ -268,7 +269,7 @@ Everything else — install, scaffold, config, commit, PR — is unattended.
 |---|---|
 | [`AGENTS-mergecraft.md`](../AGENTS-mergecraft.md) | Cross-vendor setup + contribution guidance for Codex, Cursor, Grok Bot, OpenCode, Gemini CLI and Copilot |
 | [`skills/mergecraft/SKILL.md`](../skills/mergecraft/SKILL.md) | Agent-Skills package: setup checklist, CLI map, config keys, troubleshooting |
-| [`llms.txt`](../llms.txt) · [`llms-full.txt` (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest) | Curated doc map, and the full corpus as a release asset |
+| [`llms.txt`](../llms.txt) · [`llms-full.txt`](../llms-full.txt) | Curated doc map, and the full corpus in one file |
 | [`.claude-plugin/`](../.claude-plugin/plugin.json) · [`commands/`](../commands/) | Claude plugin manifest and `/mergecraft-setup` · `/mergecraft-review` |
 | `mergecraft review --agent` | Versioned JSONL event stream (`run_started` · `phase` · `finding` · `verdict` · `run_finished`) for orchestrators |
 | `mergecraft review --json out.json` | Structured findings on disk |
@@ -278,7 +279,7 @@ Everything else — install, scaffold, config, commit, PR — is unattended.
 | [`docs/mcp.md`](mcp.md) | **Public MCP install** — six review-only tools over stdio for Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode |
 | [`docs/agents-sdk.md`](agents-sdk.md) | **OpenAI Agents SDK** optional extra — embed `review_agent` as a review step (`pip install mergecraft-action[agents]`) |
 | [`docs/opencode.md`](opencode.md) · [`integrations/opencode/`](../integrations/opencode/) | OpenCode integration — `/mergecraft/*` commands, read-only reviewer subagent, V2 MCP wiring, JEV + Logfire |
-| experimental `mergecraft mcp serve` | The reviewer's **in-run** MCP tool surface at `/mcp/reviewer`, Bearer-authenticated (not the public stdio profile) |
+| `mergecraft mcp serve` | The reviewer's **in-run** MCP tool surface at `/mcp/reviewer`, Bearer-authenticated (not the public stdio profile) |
 
 > **Reviewing *with* an agent, locally:** `mergecraft review` works offline on a
 > local diff, worktree, or cloned repo — no GitHub Action required.

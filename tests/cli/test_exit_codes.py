@@ -1,7 +1,7 @@
 """CC1 — CLI exit codes for review outcomes (`.ignorelocal/02-cli-sources-trust-wave-plan.md`).
 
 Pins the closed ``RunOutcome`` taxonomy → distinct process exit codes on the
-``review`` verb. Authoring wave: **CC1.1** (RED).
+``review`` / ``diff-review`` verbs. Authoring wave: **CC1.1** (RED).
 Implementation: **CC1.2**.
 """
 

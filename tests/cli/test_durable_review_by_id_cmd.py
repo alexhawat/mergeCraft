@@ -22,6 +22,7 @@ from tests.review.support_durable_review import (
     sample_trace_events,
     seed_completed_review,
 )
+from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
@@ -202,6 +203,81 @@ def test_findings_by_review_id_returns_stored_findings_without_rerun(
     assert findings[0]["fingerprint"] == sample_fingerprint()
 
 
+def test_explain_with_review_id_and_short_finding_id_resolves_packet(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Happy — ``mergecraft explain <review-id> MC-…`` resolves in review context."""
+    review_id = sample_review_id()
+    short_id = sample_short_finding_id()
+    seed_completed_review(tmp_path, review_id=review_id)
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["explain", review_id, short_id, "--repo-root", str(tmp_path), "--format", "json"],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, combined
+    payload = json.loads(result.stdout)
+    assert payload.get("review_id") == review_id
+    assert payload.get("finding_id") == short_id
+    packet = payload.get("packet")
+    assert isinstance(packet, dict)
+    assert packet.get("finding_id") == sample_fingerprint()
+
+
+def test_explain_short_id_with_review_context_flag_resolves_packet(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Happy — ``mergecraft explain MC-… --review-id`` resolves without rerun."""
+    review_id = sample_review_id()
+    short_id = sample_short_finding_id()
+    seed_completed_review(tmp_path, review_id=review_id)
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        [
+            "explain",
+            short_id,
+            "--review-id",
+            review_id,
+            "--repo-root",
+            str(tmp_path),
+            "--format",
+            "json",
+        ],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, combined
+    payload = json.loads(result.stdout)
+    assert payload.get("review_id") == review_id
+    assert payload.get("finding_id") == short_id
+
+
+def test_replay_by_review_id_uses_stored_artifacts_without_rerun(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Happy — ``mergecraft replay <review-id>`` replays stored trace rows."""
+    review_id = sample_review_id()
+    seed_completed_review(tmp_path, review_id=review_id)
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["--format", "json", "replay", review_id, "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, combined
+    payload = json.loads(result.stdout)
+    assert payload.get("run_id") == review_id
+    assert payload.get("replayed") is True
+    assert payload.get("event_count", 0) >= 1
+
+
 def test_unknown_review_id_is_fail_closed_for_findings(tmp_path: Path) -> None:
     """Error — unknown review ids exit non-zero with a readable message."""
     result = runner.invoke(
@@ -242,6 +318,89 @@ def test_findings_lookup_does_not_invoke_review_agent(
     assert calls == []
 
 
+def test_explain_with_review_id_fails_closed_when_finding_missing_in_review(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Error — review-scoped explain does not fall back to global evidence."""
+    review_id = sample_review_id()
+    seed_completed_review(tmp_path, review_id=review_id)
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["explain", review_id, "MC-deadbeef", "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_USAGE_EXIT_CODE, combined
+    assert "unknown finding id" in combined.casefold()
+
+
+def test_replay_unknown_review_id_fails_closed_without_global_fallback(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Error — explicit replay ids without co-located traces do not scan global traces."""
+    review_id = "review-missing-replay-453"
+    _guard_against_review_rerun(monkeypatch)
+    trace_calls: list[object] = []
+
+    def _boom(*args: object, **kwargs: object) -> list[dict[str, object]]:
+        trace_calls.append((args, kwargs))
+        msg = "global trace fallback must not run for explicit review id"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("mergecraft.cli.replay_cmd.load_trace_jsonl_events", _boom)
+    result = runner.invoke(
+        app,
+        ["replay", review_id, "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_USAGE_EXIT_CODE, combined
+    assert "unknown review run" in combined.casefold()
+    assert trace_calls == []
+
+
+def test_explain_single_arg_hex_review_id_steers_to_two_arg_form(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Error — a stored uuid hex review id alone steers to two-arg explain, not unknown finding."""
+    review_id = "b1c2d3e4f5a6789012345678abcdef90"
+    seed_completed_review(tmp_path, review_id=review_id)
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["explain", review_id, "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    combined = compact_cli_text(result.stdout + result.stderr)
+    assert result.exit_code == CLI_USAGE_EXIT_CODE, combined
+    assert "stored review id" in combined.casefold()
+    assert "explain <review-id> <finding-id>" in combined
+    assert "unknown finding id" not in combined.casefold()
+
+
+def test_replay_review_without_trace_distinguishes_from_unknown_review_id(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Error — replay names a stored review missing trace.jsonl with a distinct message."""
+    review_id = sample_review_id()
+    seed_completed_review(tmp_path, review_id=review_id, trace_events=[])
+    _guard_against_review_rerun(monkeypatch)
+    result = runner.invoke(
+        app,
+        ["replay", review_id, "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_USAGE_EXIT_CODE, combined
+    assert "no stored trace.jsonl" in combined.casefold()
+    assert "unknown review run" not in combined.casefold()
+
+
 def test_findings_subcommand_typo_surfaces_typer_error_not_unknown_review_id(
     tmp_path: Path,
 ) -> None:
@@ -255,6 +414,54 @@ def test_findings_subcommand_typo_surfaces_typer_error_not_unknown_review_id(
     assert result.exit_code == CLI_USAGE_EXIT_CODE, combined
     assert "no such command" in combined.casefold()
     assert "unknown review" not in combined.casefold()
+
+
+def test_review_persists_trace_from_custom_trace_dir_for_replay(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Regression — ``--trace-dir`` traces are persisted for ``replay <review-id>``."""
+    review_id = sample_review_id()
+    custom_trace_dir = tmp_path / "custom-traces"
+    custom_trace_dir.mkdir(parents=True)
+    trace_events = sample_trace_events(review_id=review_id)
+    (custom_trace_dir / "2026-08-24.jsonl").write_text(
+        "\n".join(json.dumps(event) for event in trace_events) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MERGECRAFT_REVIEW_ID", review_id)
+    _install_fake_review(monkeypatch)
+    patch = tmp_path / "change.diff"
+    patch.write_text(_SAMPLE_PATCH, encoding="utf-8")
+    result = runner.invoke(
+        app,
+        [
+            "--format",
+            "json",
+            "review",
+            "--diff",
+            str(patch),
+            "--cwd",
+            str(tmp_path),
+            "--trace-dir",
+            str(custom_trace_dir),
+        ],
+        env={**_DUMB_ENV, "MERGECRAFT_REVIEW_ID": review_id},
+    )
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, combined
+    _guard_against_review_rerun(monkeypatch)
+    replay = runner.invoke(
+        app,
+        ["--format", "json", "replay", review_id, "--repo-root", str(tmp_path)],
+        env=_DUMB_ENV,
+    )
+    replay_combined = _plain(replay.stdout + replay.stderr)
+    assert replay.exit_code == CLI_SUCCESS_EXIT_CODE, replay_combined
+    payload = json.loads(replay.stdout)
+    assert payload.get("run_id") == review_id
+    assert payload.get("replayed") is True
+    assert payload.get("event_count", 0) >= 1
 
 
 def test_review_with_unsafe_review_id_still_succeeds_and_persists_safely(

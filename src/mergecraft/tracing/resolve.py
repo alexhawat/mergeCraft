@@ -131,14 +131,14 @@ def resolve_active_tracing(
     """Resolve the env/CLI/YAML/default precedence into a live ``TracingSettings``.
 
     The returned object is what ``sink_factory`` / ``claim_sink`` consume, so
-    every entry point (the CLI ``review`` command, the agent stream
+    every entry point (the CLI ``diff-review`` command, the agent stream
     tracers, and ``get_tracer_from_settings``) honors ``.env`` tokens and
     ``--tracing-to`` flags instead of reading YAML alone. ``enabled`` is taken
     from the resolved dict (so ``MERGECRAFT_TRACING`` and ``--tracing`` drive
     it), and the sinks are built from the same dict.
 
     Args:
-        cli_args (list[str] | None): ``review`` CLI tokens, highest
+        cli_args (list[str] | None): ``diff-review`` CLI tokens, highest
             precedence. ``None`` disables the CLI layer.
         env (dict[str, str] | None): Environment to resolve against; defaults
             to ``os.environ`` (so ``MERGECRAFT_*`` vars are picked up).

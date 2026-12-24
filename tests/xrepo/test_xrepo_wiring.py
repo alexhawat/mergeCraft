@@ -2,14 +2,18 @@
 
 Library linked-repo / contract / blast-radius tests already exist. This file
 pins review-path wiring, SHA-pinned linked repos, the authorization boundary,
-and a multi-service producer/consumer fixture.
+``mergecraft xrepo explain``, and a multi-service producer/consumer fixture.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from typing import Any
 
+import pytest
 from tests.support.dead_package_wiring import (
+    cli_cmd_path,
     production_importers,
     production_invoked_names,
 )
@@ -20,6 +24,29 @@ from tests.xrepo.support import (
     write_cross_repo_consumer_fixture,
     write_linked_repos_manifest,
 )
+from typer.testing import CliRunner
+
+from mergecraft.cli.app import app
+from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
+
+runner = CliRunner()
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
+
+
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text)
+
+
+def _invoke(*argv: str) -> Any:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV)
+
+
+def _require_xrepo() -> None:
+    """Fail until ``xrepo`` is registered (avoids XPASS on Typer usage)."""
+    result = _invoke("xrepo", "--help")
+    if result.exit_code != CLI_SUCCESS_EXIT_CODE:
+        pytest.fail("mergecraft xrepo is not registered yet")
 
 
 def test_xrepo_has_a_review_or_cli_production_call_site() -> None:
@@ -30,6 +57,30 @@ def test_xrepo_has_a_review_or_cli_production_call_site() -> None:
         path.startswith(("cli/", "modes/", "mcp/", "action/", "agents/")) or path == "main.py"
         for path in importers
     )
+
+
+def test_xrepo_cli_is_a_new_cmd_module() -> None:
+    """D10 — ``xrepo explain`` lives in ``cli/xrepo_cmd.py``."""
+    path = cli_cmd_path("xrepo")
+    assert path is not None, "expected src/mergecraft/cli/xrepo_cmd.py"
+    source = path.read_text(encoding="utf-8")
+    assert "explain" in source
+
+
+def test_help_all_lists_xrepo() -> None:
+    """Happy: ``--help-all`` advertises ``xrepo`` (experimental)."""
+    result = _invoke("--help-all")
+    help_text = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "xrepo" in help_text
+
+
+def test_xrepo_explain_help_is_registered() -> None:
+    """Happy: ``mergecraft xrepo explain --help`` exists."""
+    result = _invoke("xrepo", "explain", "--help")
+    help_text = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
+    assert "explain" in help_text
 
 
 def test_review_path_uses_sha_pinned_linked_repos() -> None:
@@ -48,10 +99,16 @@ def test_unauthorized_linked_repo_is_blocked_on_the_review_path() -> None:
     assert issubclass(LinkedRepoAccessError, PermissionError)
 
 
+def test_explain_unknown_finding_id_is_an_error() -> None:
+    """Error: ``xrepo explain`` on a missing finding id is not success."""
+    _require_xrepo()
+    result = _invoke("xrepo", "explain", "XR-DOES-NOT-EXIST")
+    combined = _plain(result.stdout + result.stderr)
+    assert result.exit_code != CLI_SUCCESS_EXIT_CODE, combined
+
+
 def test_multi_service_fixture_reports_producer_consumer_breakage(tmp_path: Path) -> None:
     """#353 — realistic multi-service fixture: producer contract break hits consumer."""
-    from mergecraft.xrepo.review import review_linked_repos
-
     contracts_root = tmp_path / "api-contracts"
     consumer_root = tmp_path / "web-client"
     primary = tmp_path / "primary"
@@ -79,14 +136,18 @@ def test_multi_service_fixture_reports_producer_consumer_breakage(tmp_path: Path
     git_init_repo(primary)
     git_commit_all(primary)
 
-    review = review_linked_repos(repo_root=primary, producer="acme/api-contracts")
-    assert review.findings
-    joined = " ".join(
-        f"{finding.impact.repo} {finding.impact.changed_contract.path}"
-        for finding in review.findings
+    result = _invoke(
+        "xrepo",
+        "explain",
+        "--repo-root",
+        str(primary),
+        "--producer",
+        "acme/api-contracts",
     )
-    assert "web-client" in joined or "consumer" in joined
-    assert "openapi" in joined or "contract" in joined or "break" in joined
+    output = _plain(result.stdout + result.stderr).casefold()
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, output
+    assert "web-client" in output or "consumer" in output
+    assert "openapi" in output or "contract" in output or "break" in output
 
 
 def test_pr_manifest_cannot_authorize_an_ungranted_sibling(tmp_path: Path) -> None:

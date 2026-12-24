@@ -6,7 +6,6 @@ The roster lives in `.mergecraft/config.yaml`; GitHub Actions auth wiring stays
 in `.github/workflows/mergecraft.yml`.
 
 ```bash
-# experimental commands: agent, agent-local
 mergecraft agent assign-model reviewer p0 opencode-go/deepseek-v4.1-flash  # register + roster + workflow (one command)
 mergecraft agent assign-model reviewer p0 tokenhub/hy3       # exact slot, idempotent
 mergecraft agent assign-model reviewer p1 openai/gpt-codex   # backup
@@ -21,7 +20,7 @@ mergecraft provider status --github   # also check repo secret presence
 
 Full command reference: [`docs/cli.md`](cli.md).
 
-The same edits are available without the command line: the experimental `mergecraft friend` draws
+The same edits are available without the command line: `mergecraft friend` draws
 the roster as a graph and edits it with the same rules (see
 [`docs/friend.md`](friend.md) § Editing the roster).
 
@@ -129,8 +128,8 @@ level. `agent show <name>` prints the effective model and limits for one agent.
 
 | Surface | Writes | Read in CI? |
 |---------|--------|-------------|
-| experimental `mergecraft agent …` | `.mergecraft/config.yaml` (committed) | Yes |
-| experimental `mergecraft agent-local …` | `.mergecraft/config.local.yaml` (gitignored) | **No** |
+| `mergecraft agent …` | `.mergecraft/config.yaml` (committed) | Yes |
+| `mergecraft agent-local …` | `.mergecraft/config.local.yaml` (gitignored) | **No** |
 
 Local overrides merge over the committed file for CLI runs only. CI and the
 GitHub Action read the committed roster from the run-scope settings snapshot.
