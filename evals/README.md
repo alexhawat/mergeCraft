@@ -456,8 +456,9 @@ The rescore runs without credentials. It checks the two-rater label receipt (and
 the approved protocol and context digests, common evaluation pins, the model
 and case sets, and the recomputed scores against each run's hashed raw findings.
 Each run receipt binds the protocol, context hashes, run number, and model to
-its result and records the cases with one observed dispatch. A missing, partial
-or failed run makes the comparison ineligible. Its recorded
+its result and records the cases with one observed dispatch. A run is saved
+after each review and can be resumed. One that is still missing, partial or
+failed makes the comparison ineligible. Its recorded
 case failures remain available in the individual result sets and journals.
 
 The summary also reports two verdict-based rates. **Unsafe-approval rate** is
@@ -539,9 +540,11 @@ output is never a result.
    `detection-summarize`; keep the raw outputs. The run seals the label sets
    and the resolution in `<campaign dir>/seals.json` before its first review
    and logs every attempt in `<campaign dir>/attempts.jsonl`.
-8. An incomplete run makes the comparison ineligible: move the run directory
-   aside, keep `seals.json` and `attempts.jsonl`, and re-run with
-   `DISCARD_REASON="…"`; never edit recorded results or the attempt log.
+8. An incomplete run makes the comparison ineligible: continue it with
+   `RESUME=1`, which repeats only the reviews that failed or never ran. To start
+   over, move the run directory aside, keep `seals.json` and `attempts.jsonl`,
+   and re-run with `DISCARD_REASON="…"`; never edit recorded results or the
+   attempt log.
 9. Keep the sealed inputs under `evals/campaigns/<id>/` and copy the run
    outputs unchanged into `evals/results/campaigns/<id>/`; render `report.md`
    with `make -C evals quality-report`, and confirm

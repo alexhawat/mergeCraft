@@ -28,7 +28,7 @@ test:
 	cd .. && $(UV) run --no-sync python -m pytest -p tests.support.hermetic evals/tests -p no:cacheprovider -q
 
 detection-run:
-	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",) $(if $(SYNTHETIC_REVIEW),--synthetic-review,)
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",) $(if $(RESUME),--resume,) $(if $(SYNTHETIC_REVIEW),--synthetic-review,)
 
 campaign-dry-run:
 	cd .. && $(UV) run --no-sync python -m evals.campaign_dry_run "$(OUT)"

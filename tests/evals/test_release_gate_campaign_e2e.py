@@ -151,7 +151,8 @@ def test_a_discarded_run_is_logged_and_the_rerun_passes_the_gate(
     campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
     flaky = next(case for case in _issues(campaign) if case.endswith("003"))
     _fake_review(monkeypatch, campaign, failing={flaky})
-    run_campaign(campaign.protocol_path, campaign.results_dir)
+    with pytest.raises(ValueError, match="6 reviews failed; resume the campaign"):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
     with pytest.raises(ValueError, match="partial or failed"):
         summarize_campaign(campaign.protocol_path, campaign.results_dir)
 
@@ -179,3 +180,204 @@ def test_a_discarded_run_is_logged_and_the_rerun_passes_the_gate(
     shutil.rmtree(campaign.results_dir)
     with pytest.raises(ValueError, match="exceed max_attempts_per_case"):
         run_campaign(campaign.protocol_path, campaign.results_dir, discard_reason="once more")
+
+
+def _reviewed(campaign: SyntheticCampaign) -> dict[tuple[str, int, str], list[str | None]]:
+    history = attempt_history(read_attempt_log(campaign.root / "attempts.jsonl"))
+    return {key: [attempt.outcome for attempt in attempts] for key, attempts in history.items()}
+
+
+def test_resume_repeats_only_the_failed_reviews_and_passes_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    flaky = next(case for case in _issues(campaign) if case.endswith("003"))
+    _fake_review(monkeypatch, campaign, failing={flaky})
+    with pytest.raises(ValueError, match="6 reviews failed; resume the campaign"):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+    records = {
+        path: path.read_bytes() for path in campaign.results_dir.glob("raw-findings/*/*.json")
+    }
+    assert len(records) == 2 * 3 * 7
+
+    _fake_review(monkeypatch, campaign, failing=set())
+    run_campaign(campaign.protocol_path, campaign.results_dir, resume=True)
+    _summarise(campaign)
+    check = check_published_detection(
+        campaign.root, minimum_clean_cases=4, minimum_defective_cases=4
+    )
+
+    assert check.passed, check.reason
+    assert all(path.read_bytes() == content for path, content in records.items())
+    assert {
+        key[2]: outcomes for key, outcomes in _reviewed(campaign).items() if len(outcomes) > 1
+    } == {flaky: ["failed", "completed"]}
+    summary = json.loads(campaign.summary_path.read_text(encoding="utf-8"))
+    assert [row["discarded_attempts"] for row in summary["providers"]] == [3, 3]
+    assert [row["completed_reviews"] for row in summary["providers"]] == [3 * 8, 3 * 8]
+    spend = [row["known_spend_usd"] for row in summary["providers"]]
+    assert spend == pytest.approx([0.01 * (3 * 8 + 3)] * 2), "failed attempts cost money too"
+    receipt = json.loads(next(campaign.results_dir.glob("repeat-*.receipt.json")).read_bytes())
+    assert receipt["superseded_costs"] == [0.01], "a repeated review's first cost still counts"
+
+
+def test_resume_of_a_finished_campaign_reviews_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set())
+    run_campaign(campaign.protocol_path, campaign.results_dir)
+    before = {path: path.read_bytes() for path in campaign.root.rglob("*") if path.is_file()}
+
+    run_campaign(
+        campaign.protocol_path, campaign.results_dir, resume=True, discard_reason="try again"
+    )
+
+    assert {
+        path: path.read_bytes() for path in campaign.root.rglob("*") if path.is_file()
+    } == before
+
+
+def test_an_interrupted_campaign_keeps_its_reviews_and_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mergecraft.offline_review
+
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set())
+    review = mergecraft.offline_review.run_offline_diff_review
+    calls = 0
+
+    async def stopped(**kwargs: Any) -> OfflineReviewResult:
+        nonlocal calls
+        calls += 1
+        if calls == 12:
+            raise KeyboardInterrupt
+        return await review(**kwargs)
+
+    monkeypatch.setattr(mergecraft.offline_review, "run_offline_diff_review", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+    with pytest.raises(ValueError, match="already exists; resume it"):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+
+    run_campaign(campaign.protocol_path, campaign.results_dir, resume=True)
+    _summarise(campaign)
+    check = check_published_detection(
+        campaign.root, minimum_clean_cases=4, minimum_defective_cases=4
+    )
+
+    assert check.passed, check.reason
+    assert calls == 2 * 3 * 8 + 1, "only the review that was cut off ran twice"
+    assert sorted(map(len, _reviewed(campaign).values()))[-2:] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("moves", "repeated"), [(0, 0), (1, 0), (-1, 1)], ids=["both-wait", "receipt-waits", "half"]
+)
+def test_a_stop_while_saving_does_not_block_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moves: int, repeated: int
+) -> None:
+    """Stop inside the fifth save: before or between its two moves, or half written."""
+    import evals.repeated_detection as runner
+
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set())
+    finish = runner._finish_save
+    saves = 0
+
+    def stopped(path: Path) -> None:
+        nonlocal saves
+        saves += 1
+        if saves == 5:
+            waiting, receipt = runner._next_paths(path)
+            if moves == 1:
+                waiting.replace(path)
+            if moves == -1:
+                receipt.unlink()
+            raise KeyboardInterrupt
+        finish(path)
+
+    monkeypatch.setattr(runner, "_finish_save", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+    monkeypatch.setattr(runner, "_finish_save", finish)
+
+    run_campaign(
+        campaign.protocol_path,
+        campaign.results_dir,
+        resume=True,
+        discard_reason="stopped before the result was saved",
+    )
+    _summarise(campaign)
+    check = check_published_detection(
+        campaign.root, minimum_clean_cases=4, minimum_defective_cases=4
+    )
+
+    assert check.passed, check.reason
+    attempts = sum(len(outcomes) for outcomes in _reviewed(campaign).values())
+    assert attempts == 2 * 3 * 8 + repeated
+    assert not list(campaign.results_dir.glob("*.next"))
+
+
+def test_a_run_stops_after_three_different_cases_fail_in_a_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set(_issues(campaign)))
+    with pytest.raises(ValueError, match="3 different cases failed in a row"):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+    assert len(_reviewed(campaign)) == 3
+
+    _fake_review(monkeypatch, campaign, failing=set())
+    run_campaign(campaign.protocol_path, campaign.results_dir, resume=True)
+    assert sum(len(outcomes) for outcomes in _reviewed(campaign).values()) == 2 * 3 * 8 + 3
+
+
+def test_resume_refuses_a_case_that_used_every_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    flaky = next(case for case in _issues(campaign) if case.endswith("003"))
+    _fake_review(monkeypatch, campaign, failing={flaky})
+    ceiling = json.loads(campaign.manifest_path.read_bytes())["max_attempts_per_case"]
+    for attempt in range(ceiling):
+        with pytest.raises(ValueError, match="6 reviews failed"):
+            run_campaign(campaign.protocol_path, campaign.results_dir, resume=attempt > 0)
+
+    with pytest.raises(ValueError, match=f"{flaky} would exceed max_attempts_per_case"):
+        run_campaign(campaign.protocol_path, campaign.results_dir, resume=True)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("commit", "resume from the commit it was recorded on"),
+        ("result", "does not match this campaign"),
+        ("receipt", "missing its result set or receipt"),
+        ("log", "attempt log does not cover the saved reviews"),
+        ("both", "needs a reason"),
+    ],
+)
+def test_resume_refuses_a_saved_run_that_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, message: str
+) -> None:
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set())
+    run_campaign(campaign.protocol_path, campaign.results_dir)
+    result = campaign.results_dir / "repeat-001-anthropic.json"
+    receipt = result.with_suffix(".receipt.json")
+    if change == "commit":
+        monkeypatch.setattr("mergecraft.evals.benchmark.VERIFIER_RUBRIC_VERSION", "other")
+    elif change == "result":
+        result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    elif change == "receipt":
+        receipt.unlink()
+    elif change == "log":
+        (campaign.root / "attempts.jsonl").unlink()
+    else:
+        result.unlink()
+        receipt.unlink()
+
+    with pytest.raises(ValueError, match=message):
+        run_campaign(campaign.protocol_path, campaign.results_dir, resume=True)

@@ -492,11 +492,30 @@ starts with `unavailable`, `not-a-pull-request`, `duplicate` or
 `labelling-impossible` (for example
 `labelling-impossible: documentation-only change`).
 
-If a run fails or is incomplete, move its run directory aside, keep
-`seals.json` and `attempts.jsonl`, and re-run with a written reason:
+If a run fails or is stopped, continue it in the same results directory, from
+the same mergeCraft commit. Every review is saved as soon as it ends:
 
 ```bash
-make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="provider outage"
+make -C evals detection-run PROTOCOL=… RESULTS=… RESUME=1
+```
+
+Only cases without a kept review run again, those with the fewest attempts
+first. A kept review is never repeated, so a result cannot be re-rolled. Each
+failed attempt stays in `attempts.jsonl` with its reason, counts towards
+`max_attempts_per_case` and is reported as a discarded attempt; its reported
+cost still counts towards the spend ceiling. The run stops after three different
+cases fail in a row, so an outage does not use up the attempts of every case:
+fix the cause, then resume.
+
+If the stop fell between the end of a review and its saving, the resume asks for
+a `DISCARD_REASON` for that one review.
+
+To start over instead, move the run directory aside, keep `seals.json` and
+`attempts.jsonl`, and give a written reason. This repeats every review and uses
+one more attempt of each case:
+
+```bash
+make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="wrong model version"
 ```
 
 A disagreement settled after the seals were written goes in one addendum file

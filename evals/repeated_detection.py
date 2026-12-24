@@ -17,6 +17,10 @@ The campaign directory is the parent of the results directory. Before the
 first review attempt the run records the label seals there (``seals.json``),
 and it appends every attempt to the attempt log (``attempts.jsonl``) before the
 review starts and again when it ends. Both are published with the runs.
+
+A run saves its result set after every review, so a stopped or partly failed
+campaign continues with ``--resume``: only cases without a kept review run
+again, and a kept review is never repeated.
 """
 
 from __future__ import annotations
@@ -36,11 +40,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.config import load_repo_settings
+from mergecraft.evals.adjudication import calibration_status
 from mergecraft.evals.artifacts import resolve_verified as _resolve_verified
 from mergecraft.evals.benchmark import (
     BenchmarkResultSet,
     DetectionCase,
     run_structural_replay,
+    summarize_latencies,
     write_result_set,
 )
 from mergecraft.evals.campaign import (
@@ -86,7 +92,12 @@ from mergecraft.evals.publication import (
     _validate_common_protocol,
     validate_campaign_artifacts,
 )
-from mergecraft.evals.scoring import load_baseline_issues, load_reported_findings
+from mergecraft.evals.scoring import (
+    fold_score_reports,
+    load_baseline_issues,
+    load_reported_findings,
+    score_findings,
+)
 from mergecraft.evidence.packet import MergeEvidencePacket
 from mergecraft.run_outcome import RunOutcome
 from mergecraft.tracing.sinks import read_jsonl_events
@@ -95,14 +106,20 @@ from mergecraft.utils.atomic_write import write_text_atomically
 from mergecraft.utils.run_bounds import round_budget_multiplier
 
 if TYPE_CHECKING:
+    from mergecraft.evals.benchmark import DetectionCaseResult, DetectionMetrics, VersionPins
     from mergecraft.evals.campaign import AttemptKey, AttemptOutcome, AttemptRecord
     from mergecraft.evals.judge_calibration import JudgeCalibrationReport
     from mergecraft.evals.live_run import ReviewFn
     from mergecraft.evals.publication import CampaignCase
+    from mergecraft.evals.scoring import ScoreReport
 
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 SEALS_FILENAME = "seals.json"
 ATTEMPT_LOG_FILENAME = "attempts.jsonl"
+#: How many different cases may fail in a row before the campaign stops: an
+#: outage or an expired sign-in would otherwise use up an attempt of every case.
+MAX_CONSECUTIVE_FAILURES = 3
+_INTERRUPTED = "interrupted: the campaign stopped before this review ended"
 RecordedCost = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
@@ -135,6 +152,8 @@ class _RunReceipt(BaseModel):
     single_attempt_cases: list[str]
     recorded_costs: dict[str, RecordedCost]
     case_attempts: dict[str, int] = Field(default_factory=dict)
+    #: Reported cost of attempts a later attempt of the same case replaced.
+    superseded_costs: list[RecordedCost] = Field(default_factory=list)
 
 
 @dataclass
@@ -470,35 +489,219 @@ def _sealed(campaign: _Campaign, campaign_dir: Path) -> LabelSeals | None:
     return seals
 
 
+@dataclass
+class _Run:
+    """One provider run: its place in the schedule and what it has kept so far."""
+
+    model: str
+    repetition: int
+    path: Path
+    result: BenchmarkResultSet | None = None
+    receipt: _RunReceipt | None = None
+
+    @property
+    def rows(self) -> dict[str, DetectionCaseResult]:
+        """The kept review of each case that has one."""
+        detection = self.result.detection if self.result is not None else None
+        return {row.case_id: row for row in detection.case_results} if detection else {}
+
+    @property
+    def errors(self) -> dict[str, str]:
+        """Why each case without a kept review failed."""
+        detection = self.result.detection if self.result is not None else None
+        return dict(detection.failed_case_errors) if detection else {}
+
+
+def _schedule(campaign: _Campaign, results_dir: Path) -> list[_Run]:
+    """Every provider run in execution order."""
+    return [
+        _Run(model, repetition, _result_path(results_dir, repetition, model.split("/", 1)[0]))
+        for repetition in range(1, campaign.protocol.repetitions + 1)
+        for model in campaign.manifest.models
+    ]
+
+
+def _comparable_pins(pins: VersionPins) -> dict[str, Any]:
+    """The pins that must not change while one campaign runs."""
+    return pins.model_dump(exclude={"recorded_at"})
+
+
+def _next_paths(path: Path) -> tuple[Path, Path]:
+    """Where a run's next result set and receipt wait until both are written."""
+    return path.with_suffix(".json.next"), path.with_suffix(".receipt.json.next")
+
+
+def _finish_save(path: Path) -> None:
+    """Put a run's waiting result set and receipt in place, also after an interruption.
+
+    The waiting receipt is written last, so its presence means both are whole. A
+    result set waiting alone belongs to a save that never finished.
+    """
+    next_result, next_receipt = _next_paths(path)
+    if next_receipt.exists():
+        if next_result.exists():
+            next_result.replace(path)
+        next_receipt.replace(path.with_suffix(".receipt.json"))
+    else:
+        next_result.unlink(missing_ok=True)
+
+
+def _load_saved_run(run: _Run, campaign: _Campaign, pins: VersionPins, results_dir: Path) -> None:
+    """Load what an interrupted or partial run saved, refusing anything that drifted."""
+    _finish_save(run.path)
+    receipt_path = run.path.with_suffix(".receipt.json")
+    if not run.path.exists() and not receipt_path.exists():
+        return
+    if not run.path.is_file() or not receipt_path.is_file():
+        raise ValueError(f"{run.path.name}: the saved run is missing its result set or receipt")
+    data = run.path.read_bytes()
+    result = BenchmarkResultSet.model_validate_json(data)
+    receipt = _RunReceipt.model_validate_json(receipt_path.read_bytes())
+    if (
+        receipt.protocol_sha256 != campaign.protocol_sha256
+        or receipt.result_sha256 != hashlib.sha256(data).hexdigest()
+        or receipt.repetition != run.repetition
+        or receipt.model != run.model
+        or receipt.context_sha256 != campaign.protocol.context_sha256
+        or result.detection is None
+        or result.detection.model != run.model
+    ):
+        raise ValueError(f"{run.path.name}: the saved run does not match this campaign")
+    if _comparable_pins(result.pins) != _comparable_pins(pins):
+        raise ValueError(
+            f"{run.path.name}: the checkout changed since this run started; "
+            "resume from the commit it was recorded on"
+        )
+    raw_dir = Path(result.detection.raw_findings_dir).resolve()
+    if raw_dir.parent != results_dir / "raw-findings":
+        raise ValueError(f"{run.path.name}: the saved run keeps its raw findings elsewhere")
+    known = {case.case_id for case in campaign.cases}
+    rows = {row.case_id for row in result.detection.case_results}
+    if not rows <= known or not set(result.detection.failed_case_ids) <= known - rows:
+        raise ValueError(f"{run.path.name}: the saved run names cases outside this campaign")
+    run.result, run.receipt = result, receipt
+
+
+def _replaced_attempts(
+    runs: list[_Run],
+    history: dict[AttemptKey, list[AttemptRecord]],
+    discard_reason: str | None,
+    *,
+    resume: bool,
+) -> dict[AttemptKey, str]:
+    """Name the logged attempts this run replaces, each with its reason.
+
+    A kept review is not one of them, so it cannot be repeated. A review that
+    ended without a kept result needs the operator's reason, unless the run
+    itself recorded why it did not count (over its time or cost bound). A
+    review cut off by a stop has no result anyone could have seen.
+    """
+    replaced: dict[AttemptKey, str] = {}
+    by_run = {(run.model, run.repetition): run for run in runs}
+    stated = (discard_reason or "").strip()
+    for key, attempts in sorted(history.items()):
+        model, repetition, case_id = key
+        run = by_run.get((model, repetition))
+        if run is None:
+            raise ValueError(f"the attempt log names a run outside the campaign: {model}")
+        last = attempts[-1]
+        if case_id in run.rows:
+            kept = run.receipt.case_attempts.get(case_id) if run.receipt else None
+            if last.outcome != "completed" or kept != last.attempt:
+                raise ValueError(
+                    f"{case_id}: the kept review of {model} run {repetition} is not its last "
+                    "logged attempt"
+                )
+        elif last.outcome not in ("failed", "discarded"):
+            recorded = run.errors.get(case_id, "")
+            if last.outcome is None and resume:
+                recorded = _INTERRUPTED
+            reason = recorded or stated
+            if not reason:
+                raise ValueError(
+                    "the attempt log holds earlier attempts; re-running discards them and "
+                    "needs a reason"
+                )
+            replaced[key] = reason
+    return replaced
+
+
 def _attempt_plan(
-    campaign: _Campaign, campaign_dir: Path, discard_reason: str | None
-) -> tuple[dict[AttemptKey, list[AttemptRecord]], dict[AttemptKey, int]]:
-    """Read the attempt log and number the attempt each case gets in this run."""
-    path = campaign_dir / ATTEMPT_LOG_FILENAME
-    history = attempt_history(read_attempt_log(path)) if path.exists() else {}
+    campaign: _Campaign, runs: list[_Run], history: dict[AttemptKey, list[AttemptRecord]]
+) -> dict[AttemptKey, int]:
+    """Number the next attempt of every case that has no kept review yet."""
     ceiling = campaign.manifest.max_attempts_per_case
     assert ceiling is not None
-    open_attempts = [
-        key
-        for key, attempts in history.items()
-        if attempts[-1].outcome not in ("failed", "discarded")
-    ]
-    if open_attempts and not (discard_reason or "").strip():
-        raise ValueError(
-            "the attempt log holds earlier attempts; re-running discards them and needs a reason"
-        )
     planned: dict[AttemptKey, int] = {}
-    for repetition in range(1, campaign.protocol.repetitions + 1):
-        for model in campaign.manifest.models:
-            for case in campaign.cases:
-                key = (model, repetition, case.case_id)
-                planned[key] = len(history.get(key, [])) + 1
-                if planned[key] > ceiling:
-                    raise ValueError(
-                        f"{case.case_id} would exceed max_attempts_per_case ({ceiling}) "
-                        f"for {model} run {repetition}"
-                    )
-    return history, planned
+    for run in runs:
+        for case in campaign.cases:
+            if case.case_id in run.rows:
+                continue
+            key = (run.model, run.repetition, case.case_id)
+            planned[key] = len(history.get(key, [])) + 1
+            if planned[key] > ceiling:
+                raise ValueError(
+                    f"{case.case_id} would exceed max_attempts_per_case ({ceiling}) "
+                    f"for {run.model} run {run.repetition}"
+                )
+    return planned
+
+
+def _merge_detection(
+    campaign: _Campaign, saved: DetectionMetrics | None, new: DetectionMetrics
+) -> DetectionMetrics:
+    """Fold the newest reviews into a run and recompute its totals from the records."""
+    touched = {row.case_id for row in new.case_results} | set(new.failed_case_ids)
+    rows = {row.case_id: row for row in new.case_results}
+    errors = dict(new.failed_case_errors)
+    if saved is not None:
+        rows |= {row.case_id: row for row in saved.case_results if row.case_id not in touched}
+        errors |= {
+            key: text for key, text in saved.failed_case_errors.items() if key not in touched
+        }
+    reports: list[ScoreReport] = []
+    provenances: list[str] = []
+    elapsed_ms: list[float] = []
+    ordered: list[DetectionCaseResult] = []
+    for case in campaign.cases:
+        issues = load_baseline_issues(json.loads(case.baseline_path.read_bytes()))
+        provenances.extend(issue.provenance for issue in issues)
+        row = rows.get(case.case_id)
+        if row is None:
+            continue
+        execution = row.execution_receipt
+        assert execution is not None
+        raw = Path(execution.raw_findings_path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != execution.raw_findings_sha256:
+            raise ValueError(f"case {row.case_id} raw findings hash drift")
+        reports.append(
+            score_findings(
+                issues,
+                load_reported_findings(json.loads(raw)),
+                slack=campaign.manifest.scoring_line_slack,
+                closed_world=case.closed_world,
+                required_provenance="independent",
+            )
+        )
+        elapsed_ms.append(execution.elapsed_seconds * 1000.0)
+        ordered.append(row)
+    costs = [row.execution_receipt.cost_usd for row in ordered if row.execution_receipt is not None]
+    known = [cost for cost in costs if cost is not None]
+    return new.model_copy(
+        update={
+            "cases_run": len(ordered),
+            "cases_failed": len(errors),
+            "failed_case_ids": sorted(errors),
+            "failed_case_errors": dict(sorted(errors.items())),
+            "case_results": ordered,
+            "latency": summarize_latencies(elapsed_ms) if elapsed_ms else None,
+            "total_cost_usd": (
+                math.fsum(known) if known and len(known) == len(costs) and not errors else None
+            ),
+            "aggregate": fold_score_reports(reports),
+            "calibration": calibration_status(provenances, required="independent"),
+        }
+    )
 
 
 def _logged_review(
@@ -552,8 +755,9 @@ def run_campaign(
     *,
     discard_reason: str | None = None,
     synthetic_review: bool = False,
+    resume: bool = False,
 ) -> None:
-    """Run the exact recorded schedule in a new results directory.
+    """Run the exact recorded schedule, or continue one that stopped.
 
     The label seals are recorded in the campaign directory (the parent of
     ``results_dir``) before the first attempt, and every attempt is appended to
@@ -561,9 +765,15 @@ def run_campaign(
     earlier attempts are marked discarded with ``discard_reason``, and no case
     may exceed the manifest's ``max_attempts_per_case``.
 
+    Each review is saved as soon as it ends. With ``resume`` the campaign
+    continues in ``results_dir``: every kept review stays as it is, and only
+    cases without one run, those with the fewest attempts first. The run stops
+    after ``MAX_CONSECUTIVE_FAILURES`` different cases failed in a row.
+
     Args:
         protocol_path (Path): Approved protocol document pinning the inputs.
-        results_dir (Path): A new directory for raw findings and result sets.
+        results_dir (Path): A new directory for raw findings and result sets,
+            or with ``resume`` the one the campaign already has.
         discard_reason (str | None): Why earlier attempts in the log are
             discarded; required when the log holds an attempt not yet failed or
             discarded.
@@ -571,9 +781,11 @@ def run_campaign(
             instead of the offline provider review. Accepted only when the
             protocol is marked synthetic and the campaign id and every case id
             start with ``synthetic-``.
+        resume (bool): Continue the campaign saved in ``results_dir``.
 
     Raises:
-        ValueError: If evidence, credentials, budgets, or execution pins do not qualify.
+        ValueError: If evidence, credentials, budgets, or execution pins do not
+            qualify, the saved runs do not match, or the run stopped early.
 
     Examples:
         >>> run_campaign(Path("missing.json"), Path("new-results"))
@@ -598,17 +810,38 @@ def run_campaign(
 
     results_dir = results_dir.resolve()
     campaign_dir = results_dir.parent
+    if resume and not results_dir.is_dir():
+        raise ValueError("there is no saved campaign to resume in the results directory")
+    if not resume and results_dir.exists():
+        raise ValueError(
+            "the results directory already exists; resume it, or move it aside to start over"
+        )
     seals = _sealed(campaign, campaign_dir)
-    history, planned = _attempt_plan(campaign, campaign_dir, discard_reason)
-    results_dir.mkdir(parents=True)
+    if resume and seals is None:
+        raise ValueError("the saved campaign has no label seals")
+    pins = template.pins.model_copy(
+        update={
+            "corpus_commit": manifest.corpus_commit,
+            "line_slack": manifest.scoring_line_slack,
+            "working_tree_clean": True if synthetic_review else template.pins.working_tree_clean,
+        }
+    )
+    runs = _schedule(campaign, results_dir)
+    if resume:
+        for run in runs:
+            _load_saved_run(run, campaign, pins, results_dir)
     log_path = campaign_dir / ATTEMPT_LOG_FILENAME
+    history = attempt_history(read_attempt_log(log_path)) if log_path.exists() else {}
+    if any(run.rows.keys() - {key[2] for key in history} for run in runs):
+        raise ValueError("the attempt log does not cover the saved reviews")
+    replaced = _replaced_attempts(runs, history, discard_reason, resume=resume)
+    planned = _attempt_plan(campaign, runs, history)
+    results_dir.mkdir(parents=True, exist_ok=resume)
     if seals is None:
         seals = seal_labels(manifest, manifest_root=campaign.manifest_path.parent, sealed_at=_now())
         write_text_atomically(campaign_dir / SEALS_FILENAME, seals.model_dump_json(indent=2) + "\n")
-    for (model, repetition, case_id), attempts in sorted(history.items()):
-        last = attempts[-1]
-        if last.outcome in ("failed", "discarded"):
-            continue
+    for (model, repetition, case_id), reason in replaced.items():
+        last = history[(model, repetition, case_id)][-1]
         append_attempt_event(
             log_path,
             CampaignAttemptEvent(
@@ -619,7 +852,7 @@ def run_campaign(
                 event="discard" if last.outcome == "completed" else "end",
                 at=_now(),
                 outcome=None if last.outcome == "completed" else "discarded",
-                reason=(discard_reason or "").strip(),
+                reason=reason,
             ),
         )
     budget = ReviewBudget(
@@ -627,71 +860,131 @@ def run_campaign(
         per_review_token_limit=manifest.per_review_token_limit,
         per_review_cost_budget_usd=manifest.per_review_cost_budget_usd,
     )
-    spend = _Spend(manifest.total_campaign_spend_ceiling_usd)
-    for repetition in range(1, campaign.protocol.repetitions + 1):
-        for model in manifest.models:
-            if spend.exhausted:
-                raise ValueError("reported campaign spend ceiling reached before all runs")
-            provider = model.split("/", 1)[0]
-            pins = template.pins.model_copy(
-                update={
-                    "corpus_commit": manifest.corpus_commit,
-                    "recorded_at": datetime.now(UTC),
-                    "line_slack": manifest.scoring_line_slack,
-                    "working_tree_clean": (
-                        True if synthetic_review else template.pins.working_tree_clean
-                    ),
-                }
+    spend = _Spend(
+        manifest.total_campaign_spend_ceiling_usd,
+        known_usd=math.fsum(
+            cost
+            for run in runs
+            if run.receipt is not None
+            for cost in (*run.receipt.recorded_costs.values(), *run.receipt.superseded_costs)
+        ),
+    )
+    # Stable, so the first pass keeps the recorded schedule and repeats come last.
+    waiting = sorted(
+        ((run, case) for run in runs for case in campaign.cases if case.case_id not in run.rows),
+        key=lambda item: planned[(item[0].model, item[0].repetition, item[1].case_id)],
+    )
+    failed_in_a_row: set[str] = set()
+    for run, case in waiting:
+        if spend.exhausted:
+            raise ValueError("reported campaign spend ceiling reached before all runs")
+        if len(failed_in_a_row) >= MAX_CONSECUTIVE_FAILURES:
+            raise ValueError(
+                f"{len(failed_in_a_row)} different cases failed in a row; fix the cause, "
+                "then resume the campaign"
             )
-            observations = _ReviewObservations()
-            kept: dict[str, int] = {}
-            if synthetic_review:
-                from evals.synthetic_campaign import stub_review_fn
-
-                review_source: ReviewFn = stub_review_fn(observations.single_attempt_cases.append)
-            else:
-                review_source = _review_fn(model, budget, campaign, spend, observations)
-            detection = run_live_detection(
-                campaign.cases,
-                provider=provider,
-                model=model,
-                review_fn=_logged_review(
-                    review_source,
-                    log_path=log_path,
-                    model=model,
-                    repetition=repetition,
-                    planned=planned,
-                    kept=kept,
-                ),
-                results_dir=results_dir,
-                slack=manifest.scoring_line_slack,
-                immutable_model_pin=model,
-                budget=budget,
-            )
-            result = template.model_copy(
-                update={
-                    "pins": pins,
-                    "detection": detection,
-                    "synthetic": campaign.protocol.synthetic,
-                }
-            )
-            path = _result_path(results_dir, repetition, provider)
-            write_result_set(
-                result, results_dir=results_dir, filename=path.name, update_latest=False
-            )
-            receipt = _RunReceipt(
-                protocol_sha256=campaign.protocol_sha256,
-                result_sha256=_sha256(path),
-                repetition=repetition,
-                model=model,
-                context_sha256=campaign.protocol.context_sha256,
-                single_attempt_cases=observations.single_attempt_cases,
-                recorded_costs=observations.recorded_costs,
-                case_attempts=kept,
-            )
-            write_text_atomically(path.with_suffix(".receipt.json"), receipt.model_dump_json())
+        _review_case(
+            case,
+            run,
+            campaign=campaign,
+            results_dir=results_dir,
+            log_path=log_path,
+            planned=planned,
+            template=template.model_copy(
+                update={"pins": pins, "synthetic": campaign.protocol.synthetic}
+            ),
+            budget=budget,
+            spend=spend,
+            synthetic_review=synthetic_review,
+        )
+        if case.case_id in run.rows:
+            failed_in_a_row.clear()
+        else:
+            failed_in_a_row.add(case.case_id)
     if spend.known_usd > spend.ceiling_usd:
         raise ValueError("reported campaign spend exceeded the approved ceiling")
+    missing = sum(len(campaign.cases) - len(run.rows) for run in runs)
+    if missing:
+        raise ValueError(f"{missing} reviews failed; resume the campaign to repeat only those")
+
+
+def _review_case(
+    case: DetectionCase,
+    run: _Run,
+    *,
+    campaign: _Campaign,
+    results_dir: Path,
+    log_path: Path,
+    planned: dict[AttemptKey, int],
+    template: BenchmarkResultSet,
+    budget: ReviewBudget,
+    spend: _Spend,
+    synthetic_review: bool,
+) -> None:
+    """Review one case and save the run's result set and receipt with it folded in."""
+    observations = _ReviewObservations()
+    kept: dict[str, int] = {}
+    if synthetic_review:
+        from evals.synthetic_campaign import stub_review_fn
+
+        review_source: ReviewFn = stub_review_fn(observations.single_attempt_cases.append)
+    else:
+        review_source = _review_fn(run.model, budget, campaign, spend, observations)
+    saved = run.result.detection if run.result is not None else None
+    recorded_at = run.result.pins.recorded_at if run.result is not None else _now()
+    detection = run_live_detection(
+        [case],
+        provider=run.model.split("/", 1)[0],
+        model=run.model,
+        review_fn=_logged_review(
+            review_source,
+            log_path=log_path,
+            model=run.model,
+            repetition=run.repetition,
+            planned=planned,
+            kept=kept,
+        ),
+        results_dir=results_dir,
+        slack=campaign.manifest.scoring_line_slack,
+        immutable_model_pin=run.model,
+        budget=budget,
+        raw_dir=Path(saved.raw_findings_dir) if saved is not None else None,
+    )
+    result = template.model_copy(
+        update={
+            "pins": template.pins.model_copy(update={"recorded_at": recorded_at}),
+            "detection": _merge_detection(campaign, saved, detection),
+        }
+    )
+    earlier = run.receipt
+    costs = dict(earlier.recorded_costs) if earlier else {}
+    superseded = list(earlier.superseded_costs) if earlier else []
+    if case.case_id in costs:
+        superseded.append(costs.pop(case.case_id))
+    attempts = dict(earlier.case_attempts) if earlier else {}
+    dispatched = set(earlier.single_attempt_cases) if earlier else set()
+    scored = not detection.failed_case_ids
+    receipt = _RunReceipt(
+        protocol_sha256=campaign.protocol_sha256,
+        result_sha256="0" * 64,
+        repetition=run.repetition,
+        model=run.model,
+        context_sha256=campaign.protocol.context_sha256,
+        single_attempt_cases=sorted(
+            dispatched | (set(observations.single_attempt_cases) if scored else set())
+        ),
+        recorded_costs=costs | observations.recorded_costs,
+        case_attempts=attempts | (kept if scored else {}),
+        superseded_costs=superseded,
+    )
+    next_result, next_receipt = _next_paths(run.path)
+    write_result_set(
+        result, results_dir=results_dir, filename=next_result.name, update_latest=False
+    )
+    receipt = receipt.model_copy(update={"result_sha256": _sha256(next_result)})
+    write_text_atomically(next_receipt, receipt.model_dump_json())
+    _finish_save(run.path)
+    run.result, run.receipt = result, receipt
 
 
 def _summarize_provider(
@@ -738,7 +1031,13 @@ def _summarize_provider(
                     cost_usd=receipt.cost_usd,
                 )
             )
-        records.append(RunRecords(rows=rows, recorded_costs=recorded_costs))
+        records.append(
+            RunRecords(
+                rows=rows,
+                recorded_costs=recorded_costs,
+                superseded_costs=run_receipt.superseded_costs,
+            )
+        )
     return provider_metrics(model, records)
 
 
@@ -949,6 +1248,11 @@ def _main() -> None:
         help="run: why the attempts already in the attempt log are discarded.",
     )
     parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="run: continue the saved campaign; only cases without a kept review run.",
+    )
+    parser.add_argument(
         "--synthetic-review",
         action="store_true",
         help="run: use the deterministic synthetic stub review (synthetic campaigns only).",
@@ -976,6 +1280,7 @@ def _main() -> None:
                 args.results_dir,
                 discard_reason=args.discard_reason,
                 synthetic_review=bool(args.synthetic_review),
+                resume=bool(args.resume),
             )
         elif args.command == "seal-addendum":
             if args.addendum is None:
