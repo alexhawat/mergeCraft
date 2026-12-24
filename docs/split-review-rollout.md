@@ -96,7 +96,23 @@ reason, counted in single-run attrition and marked `unpaired_single_incomplete`;
 never treated as a miss or as approval. Incomplete results in the split arms are not
 accepted.
 
-Scoring uses the labeled suite's deterministic locality matching. The paired severe
+Each boundary case describes one severe defect. Its severity comes from the
+ground truth, so a correct diagnosis labeled Minor still counts for recall.
+The scorer accepts a location on the changed contract or its consumer within
+the configured line slack and the file's postimage. For unchanged readers,
+the consumer is the recorded reader, never the migration registry.
+
+One finding must name the interaction. The scorer matches at least one whole,
+case-insensitive token from each case-specific group in `diagnosis_terms` in
+the same message. Inline identifiers count. Fenced code, indented excerpts,
+quotes and separate evidence fields do not supply a diagnosis. This deterministic
+proxy can miss paraphrases or misread negation. Audit disputed matches before
+drawing conclusions. Keep the labels and term groups out of reviewer inputs.
+Two findings on opposite sides can earn only one hit. Other findings count
+toward reported false positives. Changes to a fixture require fresh observations
+against its new base and head. Never reuse results from an older migration pair.
+
+The paired severe
 recall difference is the full split's recall minus the single review's recall over the
 paired observations, with a 95% interval from a deterministic change-cluster bootstrap:
 the 40 independent change clusters are resampled together with their three repetitions,

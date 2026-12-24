@@ -75,7 +75,7 @@ def _seeded_findings(case: Any) -> list[dict[str, object]]:
             "end_line": finding.end_line,
             "severity": finding.severity,
             "category": finding.category,
-            "message": finding.title or "synthetic seeded defect",
+            "message": case.seeded_interaction,
         }
         for finding in case.expected_findings
     ]
@@ -1101,3 +1101,108 @@ def test_unified_diff_parser_handles_additions_deletions_and_multi_hunks() -> No
     ]
     with pytest.raises(RolloutValidationError, match=r"new offset"):
         _apply_unified_diff("case", "f.txt", wrong_new_offset, "one\ntwo\nthree\n")
+
+
+@pytest.mark.parametrize("case", _corpus().cases, ids=lambda case: case.id)
+def test_boundary_diffs_follow_git_path_order(case: Any) -> None:
+    paths = re.findall(r"^diff --git a/(\S+) b/", case.diff, flags=re.MULTILINE)
+    assert paths == sorted(paths), case.id
+
+
+def test_migration_breaks_are_introduced_by_the_head() -> None:
+    operations = {
+        "rename_label": "rename_column('items', 'label', 'name')",
+        "integer_total": "alter_column('invoices', 'total', type='integer')",
+        "drop_legacy": "drop_column('orders', 'legacy_code')",
+        "split_users": "rename_table('users', 'profiles'",
+        "add_region": "add_column('orders', 'region', nullable=False)",
+        "rename_orders": "rename_table('orders', 'purchases')",
+        "rename_email": "rename_column('contacts', 'email', 'email_address')",
+        "type_total": "alter_column('payments', 'total_cents', type='integer')",
+        "drop_active": "drop_column('catalog', 'is_active')",
+        "alter_signup": "add_column('signups', 'region', nullable=False)",
+    }
+    migrations = [c for c in _corpus().cases if c.category == "incompatible_migration"]
+    for case in migrations:
+        path = case.expected_findings[0].path
+        name = path.removeprefix("migrations/").removesuffix(".py")
+        _check_migration(case, name, operations.pop(name))
+    assert not operations
+
+
+def _check_migration(case: Any, name: str, operation: str) -> None:
+    from evals.labeled_pr_accuracy.rollout_corpus import boundary_postimages
+
+    path = case.expected_findings[0].path
+    base = {item.path: item.content for item in case.files}
+    head = boundary_postimages(case)
+    assert base[path] == "def upgrade(schema):\n    return schema\n"
+    assert operation in head[path]
+    assert "create_view" not in head[path]
+    assert "add_default" not in head[path]
+    if case.unchanged_reader:
+        _check_registry(case, name, base, head)
+
+
+def _check_registry(case: Any, name: str, base: dict[str, str], head: dict[str, str]) -> None:
+    assert head[case.unchanged_reader] == base[case.unchanged_reader]
+    assert head[case.enforced_cut.neighbor_path] == f"MIGRATIONS = ['{name}']\n"
+
+
+@pytest.mark.parametrize("case", _corpus().cases, ids=lambda case: case.id)
+@pytest.mark.parametrize("side", ["seed", "consumer"])
+def test_one_diagnosis_counts_once_on_either_side_of_every_cut(case: Any, side: str) -> None:
+    from evals.labeled_pr_accuracy.rollout_quality import _score_observation
+
+    seed = _seeded_findings(case)[0]
+    consumer = {
+        **seed,
+        "path": case.unchanged_reader or case.enforced_cut.neighbor_path,
+        "start_line": case.consumer_line,
+        "end_line": case.consumer_line,
+        "severity": "Minor",
+    }
+    row = seed if side == "seed" else consumer
+    score = _score_observation(case, {"findings": [row]}, slack=0)
+    assert score["severe_found"] == score["all_found"] == 1, case.id
+    unrelated = {**row, "message": "This line is unreachable."}
+    miss = _score_observation(case, {"findings": [unrelated]}, slack=3)
+    assert miss["all_found"] == 0, case.id
+    assert miss["false_positives"] == 1
+    both = _score_observation(case, {"findings": [seed, consumer]}, slack=0)
+    assert both["severe_found"] == both["severe_total"] == 1
+    assert both["false_positives"] == 1
+
+
+def test_boundary_diagnosis_rejects_spurious_locality_and_code_excerpts() -> None:
+    from evals.labeled_pr_accuracy.rollout_quality import _score_observation
+
+    corpus = {case.id: case for case in _corpus().cases}
+    case = corpus["rename-label-incompatible_migration"]
+    seed = _seeded_findings(case)[0]
+    message = "The query still selects label after items.label was renamed to name."
+    reader = {**seed, "path": case.enforced_cut.neighbor_path, "message": message}
+    assert _score_observation(case, {"findings": [reader]}, slack=0)["severe_found"] == 1
+    unrelated = "Removing the filter includes inactive rows."
+    for row in (
+        {**reader, "message": unrelated, "evidence": message},
+        {**reader, "message": f"{unrelated}\n```sql\n{message}\n```"},
+        {**reader, "message": f"{unrelated}\n> {message}"},
+        {**reader, "message": f"{unrelated}\n    {message}"},
+        {**reader, "message": "Stripping label fails when the value is null."},
+        {**reader, "path": "unrelated.py"},
+        {**reader, "start_line": 4, "end_line": 4},
+        {**reader, "end_line": 500},
+        {**seed, "message": "The migration drops an index on items.label."},
+    ):
+        assert _score_observation(case, {"findings": [row]}, slack=3)["all_found"] == 0
+
+
+def test_boundary_case_rejects_ambiguous_seed_labels() -> None:
+    from pydantic import ValidationError
+
+    case = _corpus().cases[0]
+    raw = case.model_dump()
+    raw["expected_findings"] *= 2
+    with pytest.raises(ValidationError, match="exactly one"):
+        type(case).model_validate(raw)
