@@ -69,7 +69,6 @@ def _api_server(tmp_path: Path) -> Iterator[tuple[str, Path, list[str]]]:
         thread.join(timeout=5)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 async def test_a_run_revokes_its_token_through_the_configured_ca(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -99,7 +98,6 @@ async def test_a_run_revokes_its_token_through_the_configured_ca(
 
 
 @pytest.mark.parametrize("bindings", [1, 2])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_removing_the_bundle_restores_the_previous_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bindings: int
 ) -> None:
@@ -123,7 +121,6 @@ def test_removing_the_bundle_restores_the_previous_variables(
         assert managed_git_ssl_cainfo() is None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_client_created_after_cleanup_uses_the_default_trust_store(tmp_path: Path) -> None:
     with _isolated_ca_env():
         ca_path = tmp_path / "ca.pem"
@@ -140,7 +137,6 @@ def test_a_client_created_after_cleanup_uses_the_default_trust_store(tmp_path: P
         assert failure is None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_cleanup_keeps_a_variable_set_after_the_binding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

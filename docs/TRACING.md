@@ -964,7 +964,9 @@ bundle with the default CAs for Python and git (`SSL_CERT_FILE`,
 `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`); `NODE_EXTRA_CA_CERTS` keeps the
 configured file alone because Node adds it to its own trust store. The bundle
 lives in a protected directory the dropped-UID agent can read but cannot
-modify, outside the agent-writable run directory, and is removed with the run.
+modify, outside the agent-writable run directory, and is removed with the run,
+after the run's tokens are revoked. Removing it gives those variables back the
+values they had before.
 When no such directory exists on a privileged run, or the bundle cannot be
 written, the run ends as a configuration error and the CA is not bound.
 Existing Node CA and the already-supported uppercase proxy variables are

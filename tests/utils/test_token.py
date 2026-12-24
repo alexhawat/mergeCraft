@@ -325,7 +325,6 @@ async def test_revoke_installation_token_logs_http_failures_at_warning(
     assert "ghs_secret_value" not in messages[0]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 async def test_a_failed_revocation_is_named_in_the_step_summary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
