@@ -179,7 +179,6 @@ exclude = [
     "src/mergecraft/utils/agent_resolve.py",
     "src/mergecraft/utils/git_ref.py",
     "src/mergecraft/utils/path_globs.py",
-    "src/mergecraft/utils/risk_bands.py",
 ]
 artifacts = [
     "src/mergecraft/skills/**/*.md",
