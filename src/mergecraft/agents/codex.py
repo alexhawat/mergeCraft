@@ -584,7 +584,7 @@ def _codex_mcp_tool_preamble() -> str:
         f"subagent uses `[mcp_servers.{MERGECRAFT_VERIFIER_MCP_NAME}]` at "
         f"``{MCP_VERIFIER_ENDPOINT}``. Tool names are "
         f"prefixed: e.g. `{MERGECRAFT_MCP_NAME}_checkout_pr`, "
-        f"`{MERGECRAFT_MCP_NAME}_create_pull_request_review`, "
+        f"`{MERGECRAFT_MCP_NAME}_submit_review_verdict`, "
         f"`{MERGECRAFT_MCP_NAME}_get_check_suite_logs`.\n\n"
         "Do **not** install, request, enable, or wait for any GitHub plugin / "
         "GitHub integration — those are unrelated to mergeCraft and will never "
