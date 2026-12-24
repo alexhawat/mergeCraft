@@ -1,8 +1,8 @@
 """Per-run budgets, external-operation timeouts, and large-input degradation.
 
 A single resolved :class:`RunBounds` object is threaded from settings through
-the offline review and Action orchestrators. Token usage is advisory; cost
-and tool-call exhaustion map to ``RunOutcome.inconclusive``.
+the offline review and Action orchestrators. Budget exhaustion maps to
+``RunOutcome.inconclusive`` — never a partial approval.
 """
 
 from __future__ import annotations
@@ -24,8 +24,7 @@ if TYPE_CHECKING:
 
 BudgetKind = Literal["token", "cost", "tool_call"]
 
-DEFAULT_RUN_TIMEOUT_S: Final[float] = 3600.0
-_DEFAULT_RUN_TIMEOUT_S = DEFAULT_RUN_TIMEOUT_S
+_DEFAULT_RUN_TIMEOUT_S: Final[float] = 3600.0
 _DEFAULT_CONTEXT_RETRIEVAL_TIMEOUT_S: Final[float] = 30.0
 _DEFAULT_EXTERNAL_OPERATION_TIMEOUT_S: Final[float] = 600.0
 _DEFAULT_CACHE_MAX_BYTES: Final[int] = 512 * 1024 * 1024
@@ -62,7 +61,7 @@ class RunBounds:
 
     @property
     def token_ceiling(self) -> int:
-        """Advisory token ceiling: target plus configured tolerance band."""
+        """Hard token ceiling: target plus configured tolerance band."""
         if self.token_budget_tolerance <= 0.0:
             return self.token_budget
         return int(self.token_budget * (1.0 + self.token_budget_tolerance))
@@ -87,36 +86,6 @@ class BudgetExhausted(RuntimeError):
 
 
 @dataclass(slots=True)
-class StreamCharges:
-    """What one dispatch's stream already charged to the run's :class:`BudgetTracker`.
-
-    A streaming driver charges each step as it arrives and reports its whole
-    usage again when it finishes. The final charge subtracts these totals so the
-    run pays once. They belong to one dispatch: reviewers run concurrently on one
-    tracker, and another reviewer's streamed steps must not reduce this charge.
-
-    The input/output split of those same steps is kept beside the totals. A
-    dispatch that times out or raises never reports its final usage, and the
-    split is what lets its observed partial usage still be listed once (#1588).
-
-    Attributes:
-        tokens: Tokens charged step by step.
-        cost_usd: Cost charged step by step, in USD.
-        input_tokens: Input tokens the streamed steps reported.
-        output_tokens: Output tokens the streamed steps reported.
-        cache_read_tokens: Cached input tokens the streamed steps reported.
-        cache_write_tokens: Cache-write input tokens the streamed steps reported.
-    """
-
-    tokens: int = 0
-    cost_usd: float = 0.0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-
-
-@dataclass(slots=True)
 class BudgetTracker:
     """Mutable per-run budget consumption against resolved :class:`RunBounds`.
 
@@ -137,14 +106,7 @@ class BudgetTracker:
     phase_totals: Counter[str] = field(default_factory=Counter)
     _over_target_warned: bool = field(default=False, repr=False)
 
-    def record_tokens_stream_increment(self, count: int, *, phase: str | None = None) -> None:
-        """Enforce the advisory ceiling on one streaming provider increment.
-
-        Streaming reviewers report usage per step. This path fails closed
-        before the increment is accepted when a single step or the remaining
-        ceiling would be exceeded. Final aggregate accounting stays advisory via
-        ``record_tokens``.
-        """
+    def record_tokens(self, count: int, *, phase: str | None = None) -> None:
         if count <= 0:
             return
         phase_key = phase or "unattributed"
@@ -153,22 +115,11 @@ class BudgetTracker:
         tolerance = self.bounds.token_budget_tolerance
 
         if tolerance <= 0.0:
-            remaining = ceiling - self.tokens_used
-            if count > ceiling:
-                msg = (
-                    f"token budget exhausted by single increment ({count} > ceiling {ceiling}; "
-                    f"target {target}, tolerance {tolerance})"
-                )
-                self._raise(BudgetExhausted("token", msg))
-            if count > remaining:
-                msg = (
-                    "token budget exhausted by single increment "
-                    f"({count} > remaining ceiling {remaining}; used {self.tokens_used}, "
-                    f"target {target}, ceiling {ceiling}, tolerance {tolerance})"
-                )
-                self._raise(BudgetExhausted("token", msg))
             self.tokens_used += count
             self.phase_totals[phase_key] += count
+            if self.tokens_used > target:
+                msg = f"token budget exhausted ({self.tokens_used} > {target})"
+                self._raise(BudgetExhausted("token", msg))
             return
 
         remaining = ceiling - self.tokens_used
@@ -179,7 +130,9 @@ class BudgetTracker:
             )
             self._raise(BudgetExhausted("token", msg))
 
-        if count > remaining:
+        prior_used = self.tokens_used
+        charge = count
+        if charge > remaining:
             msg = (
                 "token budget exhausted by single increment "
                 f"({count} > remaining ceiling {remaining}; used {self.tokens_used}, "
@@ -187,9 +140,8 @@ class BudgetTracker:
             )
             self._raise(BudgetExhausted("token", msg))
 
-        prior_used = self.tokens_used
-        self.tokens_used += count
-        self.phase_totals[phase_key] += count
+        self.tokens_used += charge
+        self.phase_totals[phase_key] += charge
 
         if prior_used <= target < self.tokens_used:
             self.over_target = True
@@ -204,41 +156,12 @@ class BudgetTracker:
         elif self.tokens_used > target:
             self.over_target = True
 
-    def record_tokens(self, count: int, *, phase: str | None = None) -> None:
-        """Record all reported tokens and warn once when the target is exceeded.
-
-        Usage can arrive as one aggregate after a reviewer completes. Crossing
-        either edge of the advisory band must not invalidate its verdict or
-        prevent cost accounting. Cost and tool-call limits remain enforced.
-
-        Args:
-            count: Reported token increment; nonpositive values are ignored.
-            phase: Optional phase label for the usage breakdown.
-
-        Returns:
-            None. Updates usage totals and the over-target warning state.
-
-        Examples:
-            >>> tracker = BudgetTracker(resolve_run_bounds(env={}))
-            >>> tracker.record_tokens(25, phase="reviewer_dispatch")
-            >>> tracker.tokens_used
-            25
-        """
-        if count <= 0:
-            return
-        self.tokens_used += count
-        self.phase_totals[phase or "unattributed"] += count
-        if self.tokens_used > self.bounds.token_budget:
-            self.over_target = True
-            if not self._over_target_warned:
-                self._over_target_warned = True
-                logger.warning(
-                    "token budget over target ({} > target {}; advisory ceiling {}); "
-                    "usage is advisory and does not invalidate the review",
-                    self.tokens_used,
-                    self.bounds.token_budget,
-                    self.bounds.token_ceiling,
-                )
+        if self.tokens_used > ceiling:
+            msg = (
+                f"token budget exhausted ({self.tokens_used} > ceiling {ceiling}; "
+                f"target {target}, tolerance {tolerance})"
+            )
+            self._raise(BudgetExhausted("token", msg))
 
     def record_cost(self, amount: float) -> None:
         if amount <= 0:
@@ -272,13 +195,8 @@ def record_agent_usage(
     usage: AgentUsage | None,
     *,
     phase: str | None = None,
-    streamed: StreamCharges | None = None,
 ) -> None:
-    """Charge resolved agent usage against the per-run budget tracker.
-
-    ``streamed`` is what this same dispatch already charged step by step; only
-    the remainder is charged here. ``None`` charges the whole usage.
-    """
+    """Charge resolved agent usage against the per-run budget tracker."""
     if tracker is None or usage is None:
         return
     # ``AgentUsage.input_tokens`` already folds disjoint Anthropic cache reads
@@ -286,14 +204,9 @@ def record_agent_usage(
     # ``cache_write_tokens`` are observability fields only — adding them again
     # here double-counts OpenAI-style cached input against the run budget.
     token_total = usage.input_tokens + usage.output_tokens
-    charges = streamed or StreamCharges()
-    token_delta = token_total - charges.tokens
-    if token_delta > 0:
-        tracker.record_tokens(token_delta, phase=phase)
+    tracker.record_tokens(token_total, phase=phase)
     if usage.cost_usd is not None:
-        cost_delta = usage.cost_usd - charges.cost_usd
-        if cost_delta > 0:
-            tracker.record_cost(cost_delta)
+        tracker.record_cost(usage.cost_usd)
 
 
 def round_budget_multiplier(
@@ -344,7 +257,7 @@ def resolve_run_bounds(
         context_timeout = float(cfg.context_retrieval_timeout_s)
     run_timeout = env_bounds.run_timeout_s
     if run_timeout is None:
-        run_timeout = DEFAULT_RUN_TIMEOUT_S
+        run_timeout = _DEFAULT_RUN_TIMEOUT_S
     external_timeout = env_bounds.external_operation_timeout_s
     if external_timeout is None:
         external_timeout = _DEFAULT_EXTERNAL_OPERATION_TIMEOUT_S
@@ -356,7 +269,7 @@ def resolve_run_bounds(
     )
 
     # ``cost_budget_usd`` scales with the round multiplier when ``roundBudgets`` is
-    # enabled — operators who need a flat cost cap should set ``roundBudgets: {multipliers: [1.0]}``.
+    # enabled — operators who need a flat cost cap should set ``roundBudgets: false``.
     return RunBounds(
         token_budget=_scale_budget_int(token_budget, multiplier),
         cost_budget_usd=cost_budget * multiplier,
@@ -385,27 +298,6 @@ def _usage_token_totals(usage_entries: list[Any]) -> tuple[int, int]:
     return input_total, output_total
 
 
-def _input_label(input_total: int, usage_entries: list[Any]) -> str:
-    label = f"{input_total:,} input"
-    cached = written = 0
-    for row in usage_entries:
-        read = getattr(row, "cache_read_tokens", None) or 0
-        write = getattr(row, "cache_write_tokens", None) or 0
-        if min(read, write) < 0 or read + write > (getattr(row, "input_tokens", 0) or 0):
-            logger.warning("inconsistent input cache counters; displaying total input")
-            return label
-        cached += read
-        written += write
-    if not (cached or written):
-        return label
-    parts = [f"{input_total - cached - written:,} fresh"]
-    if cached:
-        parts.append(f"{cached:,} cached")
-    if written:
-        parts.append(f"{written:,} cache write")
-    return f"{label} ({' + '.join(parts)})"
-
-
 def format_token_budget_summary(
     tracker: BudgetTracker,
     *,
@@ -429,12 +321,14 @@ def format_token_budget_summary(
         used = f"{tracker.tokens_used:,} used"
     else:
         input_total, output_total = _usage_token_totals(usage_entries)
-        label = _input_label(input_total, usage_entries)
         context_extra = tracker.tokens_used - (input_total + output_total)
         if context_extra > 0:
-            used = f"{label} / {output_total:,} output / {context_extra:,} context expansion used"
+            used = (
+                f"{input_total:,} input / {output_total:,} output / "
+                f"{context_extra:,} context expansion used"
+            )
         else:
-            used = f"{label} / {output_total:,} output used"
+            used = f"{input_total:,} input / {output_total:,} output used"
     parts = [
         f"{used} (target {bounds.token_budget:,}, ceiling {bounds.token_ceiling:,})",
     ]
@@ -467,7 +361,7 @@ def token_summary_from_usage(
     if not usage_entries:
         return None
     input_total, output_total = _usage_token_totals(usage_entries)
-    return f"{_input_label(input_total, usage_entries)} / {output_total:,} output"
+    return f"{input_total:,} input / {output_total:,} output"
 
 
 def enumerate_unbounded_external_operations() -> list[str]:
@@ -520,20 +414,15 @@ def outcome_with_scope_reduction(
 
 
 def _diff_file_blocks(diff_text: str) -> list[tuple[str, str]]:
-    from mergecraft.diff import diff_lines
-    from mergecraft.utils.diff_paths import post_image_path_from_header
-
     blocks: list[tuple[str, str]] = []
     current_path: str | None = None
     current_lines: list[str] = []
-    for line in diff_lines(diff_text, keepends=True):
+    for line in diff_text.splitlines(keepends=True):
         if line.startswith("diff --git "):
             if current_path is not None:
                 blocks.append((current_path, "".join(current_lines)))
-            current_path = post_image_path_from_header(line)
-            if current_path is None:
-                parts = line.split()
-                current_path = parts[3].removeprefix("b/") if len(parts) >= 4 else "unknown"
+            parts = line.split()
+            current_path = parts[3].removeprefix("b/") if len(parts) >= 4 else "unknown"
             current_lines = [line]
             continue
         if current_path is not None:
@@ -587,14 +476,12 @@ def apply_diff_line_budget(
 
 
 __all__ = [
-    "DEFAULT_RUN_TIMEOUT_S",
     "EXTERNAL_OPERATION_TIMEOUTS",
     "BudgetExhausted",
     "BudgetKind",
     "BudgetTracker",
     "RunBounds",
     "ScopeReduction",
-    "StreamCharges",
     "apply_diff_line_budget",
     "budget_exhaustion_outcome",
     "enumerate_unbounded_external_operations",

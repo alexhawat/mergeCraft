@@ -1,4 +1,4 @@
-"""Read-only Git inspection and bounded fetch tools."""
+"""Git MCP tools: git, git_fetch, push_branch, push_tags, delete_branch, commit_changes."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,9 +25,7 @@ from mergecraft.mcp.git_guards import (
     _SUBCOMMAND_OWNS_DASH_C,
     _SUBCOMMAND_SHORT_FLAGS,
     _SYMBOLIC_REFS,
-    _credential_path_message,
     _is_config_flag,
-    _is_denied_credential_path,
     _reject_branch_writes,
     _reject_config_flags,
     _reject_config_invocation,
@@ -42,41 +41,20 @@ from mergecraft.mcp.git_guards import (
     reject_if_leading_dash,
     reject_special_ref,
     resolve_grep_long_option,
-    validate_fetch_refspec,
     validate_tag_name,
 )
-from mergecraft.mcp.git_options import NormalizedArgs, normalize_git_args
 from mergecraft.mcp.shared import (
     ToolClass,
     ToolRefusedError,
-    bind_local_review_git_mode,
     execute,
+    repository_mutation_class_for_push,
     tool,
 )
-from mergecraft.mcp.tool_state import primary_repo_state, require_repo_state
-from mergecraft.utils.blocking import run_blocking
-from mergecraft.utils.git_hardening import (
-    absolute_git_dir,
-    hardened_git_command,
-    local_review_git_enabled,
-    offline_filter_config_pairs,
-    read_remote_origin_url,
-)
-from mergecraft.utils.git_process import run_git_process
-from mergecraft.utils.git_setup import run_export_directory
-from mergecraft.utils.path_confinement import (
-    checkout_identity_paths,
-    is_denied_credential_path,
-    resolve_tool_path,
-)
-from mergecraft.utils.workspace import registered_safe_directories
+from mergecraft.mcp.tool_state import primary_repo_state
+from mergecraft.utils.git_hardening import git_argv, git_authenticated_argv, read_remote_origin_url
 
 if TYPE_CHECKING:
-    import subprocess
-    from collections.abc import Sequence
-
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 __all__ = [
     "_BAD_REF_CHARS",
@@ -123,150 +101,32 @@ def _confine_to_repo_root(value: str, flag: str, base: str) -> Path:
         raise ToolRefusedError(msg) from exc
 
 
-def _checkout_refusal(flag: str, value: str) -> ToolRefusedError:
-    return ToolRefusedError(
-        f"Blocked: '{flag}' '{value}' must name a registered checkout "
-        "(its root or its own git directory)"
-    )
-
-
-def _names_registered_checkout(
-    path: Path, *, work_trees: set[Path], git_dirs: set[Path], safe_roots: list[str]
-) -> bool:
-    """Whether running git in *path* selects one of the registered checkouts.
-
-    A registered root or git dir matches outright. A subdirectory of a
-    registered root matches only when git's own discovery from it lands on
-    that checkout's git dir, so a nested repository inside the tree does not.
-    """
-    if path in work_trees or path in git_dirs:
-        return True
-    if not any(_is_within(path, root) for root in work_trees):
-        return False
-    discovered = absolute_git_dir(str(path), safe_directories=safe_roots)
-    return discovered is not None and discovered in git_dirs
-
-
-def _is_within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
-
-
-def _validate_path_confinement(
-    global_opts: list[str], cwd: str, *, checkout_roots: Sequence[str] = ()
-) -> None:
-    """Bind -C / --git-dir / --work-tree in *global_opts* to a registered checkout.
-
-    ``-C`` must land in a registered checkout root, or in a directory of it
-    from which git discovers that same checkout; ``--git-dir`` must be a
-    registered checkout's own git directory and ``--work-tree`` a registered
-    checkout root. Being inside the workspace is not enough: the selected
-    repository's config is honoured, so it has to be one this run registered.
+def _validate_path_confinement(global_opts: list[str], cwd: str) -> None:
+    """Confine -C / --git-dir / --work-tree in *global_opts* to an allowed root.
 
     git applies successive ``-C`` options **cumulatively** and resolves each
     relative to the previous one, so the walk carries the accumulated directory
     forward rather than validating every value against the starting cwd — which
     would accept a pair whose combined effect escapes.
     """
-    if not global_opts:
-        return
-    roots = [root for root in (*checkout_roots, cwd) if root]
-    work_trees, git_dirs = checkout_identity_paths(roots)
     current = cwd
     idx = 0
     while idx < len(global_opts):
         tok = global_opts[idx]
-        if tok.startswith(("--git-dir=", "--work-tree=")):
-            flag, _, value = tok.partition("=")
-            idx += 1
-        elif tok in {"-C", "--git-dir", "--work-tree"} and idx + 1 < len(global_opts):
-            flag, value = tok, global_opts[idx + 1]
+        if tok == "-C":
+            if idx + 1 < len(global_opts):
+                current = str(_confine_to_repo_root(global_opts[idx + 1], "-C", current))
             idx += 2
+        elif tok in {"--git-dir", "--work-tree"}:
+            if idx + 1 < len(global_opts):
+                _confine_to_repo_root(global_opts[idx + 1], tok, current)
+            idx += 2
+        elif tok.startswith(("--git-dir=", "--work-tree=")):
+            flag, _, value = tok.partition("=")
+            _confine_to_repo_root(value, flag, current)
+            idx += 1
         else:
             idx += 1
-            continue
-        if flag == "-C":
-            target = _confine_to_repo_root(value, "-C", current)
-            if not _names_registered_checkout(
-                target, work_trees=work_trees, git_dirs=git_dirs, safe_roots=roots
-            ):
-                raise _checkout_refusal(flag, value)
-            current = str(target)
-            continue
-        resolved = resolve_tool_path(value, base=current)
-        allowed = git_dirs if flag == "--git-dir" else work_trees
-        if resolved is None or resolved not in allowed:
-            raise _checkout_refusal(flag, value)
-
-
-def _validate_ls_remote_operand(
-    normalized: NormalizedArgs,
-    cwd: str,
-    *,
-    tmpdir: str,
-    checkout_roots: Sequence[str] = (),
-) -> None:
-    """Keep ``ls-remote`` to ``origin`` or a registered checkout.
-
-    The repository operand is the first parsed operand (or, after a real ``--``,
-    the first token that ends option parsing). No repository operand, ``origin``,
-    or a local path / ``file://`` URL that resolves to a registered checkout
-    (root or git dir) is accepted; any other remote or path is refused.
-    """
-    candidates = (*normalized.operands, *normalized.paths)
-    repository = candidates[0] if candidates else None
-    if repository is None or repository == "origin":
-        return
-    value = repository[len("file://") :] if repository.startswith("file://") else repository
-    refusal = ToolRefusedError(
-        f"Blocked: 'ls-remote {repository}' — only 'origin' or a registered checkout "
-        "may be queried through this tool"
-    )
-    if "://" in value or not value:
-        raise refusal
-    roots = [root for root in (*checkout_roots, cwd) if root]
-    if is_denied_credential_path(value, cwd=cwd, tmpdir=tmpdir, checkout_roots=roots):
-        raise refusal
-    resolved = resolve_tool_path(value, base=cwd)
-    work_trees, git_dirs = checkout_identity_paths(roots)
-    if resolved is None or (resolved not in work_trees and resolved not in git_dirs):
-        raise refusal
-
-
-def _validate_option_values(
-    command: str,
-    normalized: NormalizedArgs,
-    cwd: str,
-    *,
-    tmpdir: str,
-    checkout_roots: Sequence[str] = (),
-) -> None:
-    """Refuse refused options and check every path-valued option's value.
-
-    The parse has already resolved each token to the option the guards mean, so
-    a value glued to a short letter, bundled behind other flags, written with
-    ``=`` or hidden behind an abbreviation reaches the same confinement and
-    credential rules an operand after ``--`` gets.
-    """
-    for option in normalized.options:
-        value_class = option.spec.value_class
-        if value_class == "refused":
-            raise ToolRefusedError(
-                f"Blocked: 'git {command} {option.spelling}' ({option.name}) {option.spec.reason}."
-            )
-        if value_class not in {"path", "range_path"} or option.value is None:
-            continue
-        value = option.value
-        if value_class == "range_path":
-            _, _, value = value.rpartition(":")
-        if not value:
-            continue
-        _confine_to_repo_root(value, option.name, cwd)
-        if _is_denied_credential_path(value, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots):
-            raise ToolRefusedError(_credential_path_message(value))
 
 
 def _validate_positional_path_confinement(args: list[str], cwd: str) -> None:
@@ -335,17 +195,7 @@ _AUTH_FAILURE_HINT = (
 )
 
 _SHOW_REV_PATH_RE = re.compile(r"^([^:]+):(.+)$")
-# A historical file is returned as a bounded head plus the path of the saved
-# full body. Five lines was too little to act on: run 78b122af spent 162 git
-# calls re-querying context the saved file already held (#1474).
-_GIT_SHOW_PREVIEW_LINES = 120
-_GIT_SHOW_PREVIEW_CHARS = 12_000
-_GIT_OUTPUT_PREVIEW_LINES = 40
-
-
-def _export_dir(ctx: ToolContext) -> Path:
-    """Where this run saves git output for the agent's file-read tool (#1474)."""
-    return run_export_directory(ctx.tmpdir)
+_GIT_SHOW_PREVIEW_LINES = 5
 
 
 def _parse_show_rev_path(args: list[str]) -> tuple[str, str] | None:
@@ -371,89 +221,32 @@ def _git_show_cache_identity(
     a ref moving between lookup and execution cannot poison its cache entry.
     Multi-object and option-bearing shows retain Git's ordinary semantics.
     """
-    if len(args) != 1 or "\n" in args[0] or "\r" in args[0]:
+    if len(args) != 1:
         return None
-    identity = (
-        _run_git(
-            [*global_opts, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
-            cwd=cwd,
-            input_text=args[0] + "\n",
-        )
-        .strip()
-        .split()
-    )
-    if len(identity) != 2:
+    object_id = _run_git(
+        [*global_opts, "rev-parse", "--verify", "--end-of-options", args[0]], cwd=cwd
+    ).strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", object_id):
         return None
-    object_id, kind = identity
-    if kind != "blob" or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", object_id):
+    kind = _run_git([*global_opts, "cat-file", "-t", object_id], cwd=cwd).strip()
+    if kind != "blob":
         return None
     key = json.dumps([str(Path(cwd).resolve()), global_opts, args, object_id])
     return key, object_id
 
 
-def _git_show_output_path(export_dir: Path, identity: str) -> str:
+def _git_show_output_path(temp: str, identity: str) -> str:
     digest = hashlib.sha256(identity.encode()).hexdigest()[:16]
-    return str(export_dir / f"git-show-{digest}.txt")
+    return str(Path(temp) / f"git-show-{digest}.txt")
 
 
-def _bounded_preview(text: str, *, max_lines: int, saved_to: str) -> tuple[str, int, bool]:
-    """Head of ``text`` within the line and character bounds, and whether it was cut.
-
-    Only the returned preview is bounded; the file at ``saved_to`` always holds
-    the whole text. A cut preview ends by naming that file and the line count,
-    so the agent reads the rest with one native read instead of re-querying.
-    """
+def _git_show_preview(output_path: str) -> str:
+    text = Path(output_path).read_text(encoding="utf-8")
     lines = text.splitlines()
-    shown: list[str] = []
-    used = 0
-    clipped = False
-    for line in lines[:max_lines]:
-        used += len(line) + 1
-        if shown and used > _GIT_SHOW_PREVIEW_CHARS:
-            break
-        # A single line can exceed the bound on its own (minified JSON/JS).
-        clipped = clipped or len(line) > _GIT_SHOW_PREVIEW_CHARS
-        shown.append(line[:_GIT_SHOW_PREVIEW_CHARS])
-    truncated = clipped or len(shown) < len(lines)
-    preview = "\n".join(shown)
-    if truncated:
-        cut = f", long lines cut at {_GIT_SHOW_PREVIEW_CHARS} characters" if clipped else ""
-        preview = (
-            f"{preview}\n... [truncated: lines 1-{len(shown)} of {len(lines)} shown{cut}; "
-            f"the full body is saved to {saved_to} — read it with your file-read "
-            "tool (offset/limit) instead of re-running git] ..."
-        )
-    return preview, len(lines), truncated
-
-
-def _shown_whole_lines(text: str, preview_lines: int) -> int:
-    """Count the leading lines of ``text``, as Git counts them, the preview holds whole."""
-    pieces = text.splitlines(keepends=True)[:preview_lines]
-    whole = 0
-    for piece in pieces:
-        if len(piece.rstrip("\r\n")) > _GIT_SHOW_PREVIEW_CHARS:
-            break
-        whole += piece.count("\n")
-    return whole
-
-
-def _git_show_result(output_path: str) -> dict[str, Any]:
-    # Keep carriage returns: Git counts lines by "\n" alone.
-    text = Path(output_path).read_bytes().decode("utf-8")
-    preview, total, truncated = _bounded_preview(
-        text, max_lines=_GIT_SHOW_PREVIEW_LINES, saved_to=output_path
-    )
-    result: dict[str, Any] = {
-        "output": preview,
-        "outputPath": output_path,
-        "totalLines": total,
-        "truncated": truncated,
-    }
-    if truncated:
-        # The preview's last line names the cut; every line before it is content.
-        shown = preview.rsplit("\n... [truncated: ", maxsplit=1)[0]
-        result["shownLines"] = [1, _shown_whole_lines(text, shown.count("\n") + 1)]
-    return result
+    preview = "\n".join(lines[:_GIT_SHOW_PREVIEW_LINES])
+    if len(lines) > _GIT_SHOW_PREVIEW_LINES:
+        preview = f"{preview}\n... [truncated; full body saved to {output_path}] ..."
+    return preview
 
 
 # Grep context the tool passes through. Past this, grep is being used to read
@@ -490,11 +283,6 @@ def _grep_segments(head: list[str]) -> tuple[list[tuple[bool, list[str]]], bool]
     if any; a positional segment is one token. The flag reports whether an
     option followed a positional: git grep stops option parsing at the pattern,
     so ``grep 'def x' -A 4`` exits 128.
-
-    This is grep's own normaliser, not a second option table: the authorisation
-    decision (which option a token is, and whether its value may be read) is
-    ``normalize_git_args``, and this only groups the tokens it already let
-    through so a misplaced option can be moved and oversized context dropped.
     """
     segments: list[tuple[bool, list[str]]] = []
     seen_positional = misplaced = False
@@ -675,77 +463,27 @@ class _GitCommandError(RuntimeError):
         self.stderr = result.stderr or ""
 
 
-MAX_GIT_OUTPUT_BYTES = 20 * 1024 * 1024
-
-
-def _env_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
-    """Return the numbered config pairs an authenticated env carries."""
-    if not env or not env.get("GIT_CONFIG_COUNT"):
-        return ()
-    try:
-        count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    except ValueError:
-        return ()
-    pairs: list[tuple[str, str]] = []
-    for index in range(max(0, count)):
-        key = env.get(f"GIT_CONFIG_KEY_{index}")
-        value = env.get(f"GIT_CONFIG_VALUE_{index}")
-        if key is not None and value is not None:
-            pairs.append((key, value))
-    return tuple(pairs)
-
-
 def _run_git(
     args: list[str],
     *,
     cwd: str,
     env: dict[str, str] | None = None,
     remote_url: str | None = None,
-    input_text: str | None = None,
-    local_review: bool | None = None,
 ) -> str:
-    # Every spawn runs on the hardened tier: no system/global config, inert
-    # helper programs, and the registered checkouts restated as safe.directory.
-    # Local `mergecraft review` additionally neutralizes attribute filters;
-    # the hosted Action keeps its exact original behavior.
-    if local_review is None:
-        local_review = local_review_git_enabled()
-    safe_dirs = (cwd, *registered_safe_directories())
-    if not local_review:
-        if env is not None and env.get("GIT_CONFIG_COUNT"):
-            resolved_remote = remote_url or _origin_remote_url(cwd)
-            argv, child_env = hardened_git_command(
-                args,
-                env=env,
-                keep_config_pairs=True,
-                safe_directories=safe_dirs,
-                remote_url=resolved_remote,
-            )
-        else:
-            argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
+    resolved_env = env or os.environ.copy()
+    if env is not None and env.get("GIT_CONFIG_COUNT"):
+        resolved_remote = remote_url or _origin_remote_url(cwd)
+        argv = git_authenticated_argv(args, remote_url=resolved_remote)
     else:
-        filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
-        env_pairs = _env_config_pairs(env)
-        if env_pairs:
-            resolved_remote = remote_url or _origin_remote_url(cwd)
-            argv, child_env = hardened_git_command(
-                args,
-                env=env,
-                safe_directories=safe_dirs,
-                remote_url=resolved_remote,
-                config_pairs=(*filter_pairs, *env_pairs),
-            )
-        else:
-            argv, child_env = hardened_git_command(
-                args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
-            )
-    result = run_git_process(
+        argv = git_argv(args)
+    result = subprocess.run(
         argv,
         cwd=cwd,
-        env=child_env,
-        output_limit=MAX_GIT_OUTPUT_BYTES,
+        env=resolved_env,
+        capture_output=True,
+        text=True,
         timeout=600,
-        input_text=input_text,
+        check=False,
     )
     if result.returncode != 0:
         raise _GitCommandError(args, result)
@@ -873,14 +611,8 @@ def _extract_global_opts(
 
 
 def _validate_git_invocation(
-    command: str,
-    args: list[str],
-    global_opts: list[str],
-    cwd: str,
-    *,
-    tmpdir: str = "",
-    checkout_roots: Sequence[str] = (),
-) -> NormalizedArgs:
+    command: str, args: list[str], global_opts: list[str], cwd: str, *, tmpdir: str = ""
+) -> None:
     """Run every guard a normalized git invocation must pass, in order.
 
     The order is the contract, which is why it lives in one function rather than
@@ -889,15 +621,6 @@ def _validate_git_invocation(
     precedes the allowlist so a rejected verb names its dedicated tool instead
     of producing a generic "invalid subcommand", and path confinement runs last
     because it needs the cwd git will actually run in.
-
-    The invocation is parsed once, after the guards that refuse a raw token on
-    its spelling and before the guards that read a value, so every value is
-    checked in the option git will actually resolve it to and no guard has to
-    re-scan raw tokens for a value (the raw scans before it stay as a second
-    layer).
-
-    Returns:
-        The one parse of the invocation, whose ``argv`` the tool runs.
 
     Raises:
         ToolRefusedError: on every refusal — the verb redirect, the read-only
@@ -942,44 +665,19 @@ def _validate_git_invocation(
     _reject_content_filter_exec(global_opts)
     _reject_content_filter_exec(args)
     _reject_file_writing_flags(command, args)
-    # Parse once, then check what the parse resolved: an option's value class is
-    # only knowable after the verb's own table has resolved the spelling.
-    parsed = normalize_git_args(command, args)
-    _validate_option_values(command, parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
-    _reject_credential_path_operands(args, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
-    if command == "ls-remote":
-        _validate_ls_remote_operand(parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
+    _reject_credential_path_operands(args, cwd=cwd, tmpdir=tmpdir)
     _validate_positional_path_confinement(args, cwd)
-    # Bind -C / --git-dir / --work-tree to a registered checkout, with relative
-    # values resolved against the cwd git will run in (#257 / D7).
-    _validate_path_confinement(global_opts, cwd, checkout_roots=checkout_roots)
-    return parsed
+    # Confine -C / --git-dir / --work-tree to an allowed workspace root, with
+    # relative values resolved against the cwd git will run in (#257 / D7).
+    _validate_path_confinement(global_opts, cwd)
 
 
-def _repo_dir_for(ctx: ToolContext, repo: object) -> str:
-    """Working directory for the optional ``repo`` argument of the read-only ``git`` tool.
-
-    ``repo`` is ``name`` (same owner as the run) or ``owner/name`` and must be a
-    checkout already registered in ``tool_state`` (primary, or via
-    ``checkout_repo``); omitted means the primary checkout. An unknown repo is an
-    error, never a silent fall-back to the primary checkout (#1258).
-    """
-    if repo is None or repo == "":
-        return primary_repo_state(ctx.tool_state).dir
-    if not isinstance(repo, str):
-        msg = "repo must be a string"
-        raise ValueError(msg)
-    owner, _, name = repo.strip().rpartition("/")
-    state = require_repo_state(ctx.tool_state, owner or ctx.repo.owner, name)
-    return state.dir
-
-
-def git_tool(ctx: ToolContext) -> ToolSpec:
+def git_tool(ctx: ToolContext):
     # Only immutable revision/path resolutions are reusable. Symbolic refs must
     # still be resolved each time because they can move outside this tool.
     immutable_show_ids: dict[str, tuple[str, str]] = {}
 
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+    async def _run(params: dict[str, Any]):
         command = str(params["command"]).strip()
         args = list(params.get("args") or [])
         # Deliberate tolerance for agent callers: the reviewing agent is often
@@ -1007,22 +705,9 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
             # Agent redundantly repeated the subcommand as the first arg; honor
             # the call rather than rejecting it.
             args.pop(0)
-        cwd = _repo_dir_for(ctx, params.get("repo"))
+        cwd = primary_repo_state(ctx.tool_state).dir
         tmpdir = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
-        checkout_roots = [state.dir for state in ctx.tool_state.repos.values()]
-        # Run exactly what the guards resolved: the parsed argv names the option
-        # each guard checked, with its original value binding, so git cannot
-        # resolve a different option than the one the checks applied to.
-        normalized = await run_blocking(
-            _validate_git_invocation,
-            command,
-            args,
-            global_opts,
-            cwd,
-            tmpdir=tmpdir,
-            checkout_roots=checkout_roots,
-        )
-        args = list(normalized.argv)
+        _validate_git_invocation(command, args, global_opts, cwd, tmpdir=tmpdir)
         show_target = _parse_show_rev_path(args) if command == "show" else None
         cache_key: str | None = None
         run_args = args
@@ -1035,9 +720,7 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
             identity = immutable_show_ids.get(lookup) if immutable else None
             if identity is None:
                 try:
-                    identity = await run_blocking(
-                        _git_show_cache_identity, cwd=cwd, global_opts=global_opts, args=args
-                    )
+                    identity = _git_show_cache_identity(cwd=cwd, global_opts=global_opts, args=args)
                 except RuntimeError:
                     # Let git show report its own path/ref diagnostic. A cache
                     # optimization must not replace the command's semantics.
@@ -1049,7 +732,11 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                 run_args = [object_id]
                 cached_path = ctx.tool_state.git_show_cache.get(cache_key)
                 if cached_path and Path(cached_path).is_file():
-                    return {**_git_show_result(cached_path), "cached": True}
+                    return {
+                        "output": _git_show_preview(cached_path),
+                        "outputPath": cached_path,
+                        "cached": True,
+                    }
         context_dropped = False
         matched = True
         merge_base_found = True
@@ -1057,39 +744,32 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
             args, context_dropped = _normalize_grep_args(args)
         try:
             if command == "grep":
-                output, matched = await run_blocking(
-                    _run_grep, [*global_opts, command, *args], cwd=cwd
-                )
+                output, matched = _run_grep([*global_opts, command, *args], cwd=cwd)
             elif command == "merge-base":
-                output, merge_base_found = await run_blocking(
-                    _run_merge_base, [*global_opts, command, *args], cwd=cwd
-                )
+                output, merge_base_found = _run_merge_base([*global_opts, command, *args], cwd=cwd)
             else:
-                output = await run_blocking(
-                    _run_git,
-                    [*global_opts, command, *run_args],
-                    cwd=cwd,
-                )
+                output = _run_git([*global_opts, command, *run_args], cwd=cwd)
         except RuntimeError as err:
             raise RuntimeError(redact_secrets(str(err))) from err
         if show_target is not None:
-            path = _git_show_output_path(_export_dir(ctx), cache_key or uuid.uuid4().hex)
+            temp = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
+            path = _git_show_output_path(temp, cache_key or uuid.uuid4().hex)
             Path(path).write_text(output, encoding="utf-8")
             if cache_key is not None:
                 ctx.tool_state.git_show_cache[cache_key] = path
-            return _git_show_result(path)
+            return {
+                "output": _git_show_preview(path),
+                "outputPath": path,
+            }
         result: dict[str, Any] = {"output": output}
         if len(output) > 50_000:
-            path = str(_export_dir(ctx) / f"git-{command}-{uuid.uuid4().hex[:8]}.txt")
+            temp = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
+            path = str(Path(temp) / f"git-{command}-{uuid.uuid4().hex[:8]}.txt")
             Path(path).write_text(output, encoding="utf-8")
-            preview, total, _ = _bounded_preview(
-                output, max_lines=_GIT_OUTPUT_PREVIEW_LINES, saved_to=path
-            )
+            preview = "\n".join(output.splitlines()[:40])
             result = {
-                "output": preview,
+                "output": (f"{preview}\n\n... [output truncated; full body saved to {path}] ..."),
                 "outputPath": path,
-                "totalLines": total,
-                "truncated": True,
             }
         if context_dropped:
             result["note"] = _GREP_CONTEXT_NOTE
@@ -1105,105 +785,252 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                 result["noMergeBase"] = True
         return result
 
-    spec = tool(
+    return tool(
         name="git",
         tool_class=ToolClass.REPOSITORY_READ,
         description=(
             "Run a git subcommand. `command` is the subcommand ONLY. "
-            "Use git_fetch to read remote refs; repository writes are not available."
+            "For push/fetch use push_branch / git_fetch."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
                 "args": {"type": "array", "items": {"type": "string"}},
-                "repo": {
-                    "type": "string",
-                    "description": (
-                        "Registered checkout to run in: `name` or `owner/name`. "
-                        "Defaults to the primary repo."
-                    ),
-                },
+                "repo": {"type": "string"},
             },
             "required": ["command"],
             "additionalProperties": False,
         },
         execute=execute(_run, "git"),
-        timeout_ms=120_000,
     )
-    return bind_local_review_git_mode(spec, enabled=ctx.local_review)
 
 
-def _fetch_count(params: dict[str, Any], key: str) -> int | None:
-    """Return ``params[key]`` as a positive integer, or ``None`` when unset.
-
-    Raises:
-        ToolRefusedError: When the value is not a whole number of at least 1.
-    """
-    value = params.get(key)
-    if value is None:
-        return None
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        msg = f"Blocked: `{key}` must be a whole number of at least 1, got {value!r}."
-        raise ToolRefusedError(msg)
-    return value
-
-
-def _is_shallow_repository(cwd: str) -> bool:
-    """Report whether the repository at *cwd* is already a shallow clone."""
-    out = _run_git(["rev-parse", "--is-shallow-repository"], cwd=cwd)
-    return out.strip() == "true"
-
-
-def git_fetch_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, bool | str]:
+def git_fetch_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         cwd = primary_repo_state(ctx.tool_state).dir
         refspec = params.get("refspec")
         args = ["fetch", "--no-tags"]
-        depth = _fetch_count(params, "depth")
-        deepen = _fetch_count(params, "deepen")
-        if depth is not None:
-            if not _is_shallow_repository(cwd):
-                msg = (
-                    "Blocked: `depth` would truncate the history of a full clone; "
-                    "it is only accepted on a repository that is already shallow. "
-                    "Use `deepen` to fetch more history, or omit `depth`."
-                )
-                raise ToolRefusedError(msg)
-            args.extend(["--depth", str(depth)])
-        if deepen is not None:
-            args.extend(["--deepen", str(deepen)])
+        if params.get("depth"):
+            args.extend(["--depth", str(params["depth"])])
+        if params.get("deepen"):
+            args.extend(["--deepen", str(params["deepen"])])
         args.append("origin")
         if refspec:
-            args.append(validate_fetch_refspec(str(refspec)))
+            reject_special_ref(str(refspec).split(":")[0], "refspec")
+            args.append(str(refspec))
         trusted = primary_repo_state(ctx.tool_state).push_url
-        output = await run_blocking(
-            _run_authenticated_git, args, cwd=cwd, token=ctx.git_token, trusted_remote_url=trusted
+        output = _run_authenticated_git(
+            args, cwd=cwd, token=ctx.git_token, trusted_remote_url=trusted
         )
         return {"success": True, "output": output}
 
-    spec = tool(
+    return tool(
         name="git_fetch",
         tool_class=ToolClass.REPOSITORY_READ,
-        description=(
-            "Fetch from the remote (handles authentication). `refspec` names one "
-            "branch on origin, optionally stored as `<branch>:refs/remotes/origin/<branch>`."
-        ),
+        description="Fetch from the remote (handles authentication).",
         input_schema={
             "type": "object",
             "properties": {
                 "refspec": {"type": "string"},
-                "depth": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Only accepted when the repository is already shallow.",
-                },
-                "deepen": {"type": "integer", "minimum": 1},
+                "depth": {"type": "number"},
+                "deepen": {"type": "number"},
+                "repo": {"type": "string"},
             },
             "additionalProperties": False,
         },
         execute=execute(_run, "git_fetch"),
     )
-    return bind_local_review_git_mode(spec, enabled=ctx.local_review)
+
+
+def _require_push_allowed(
+    ctx: ToolContext,
+    *,
+    branch: str | None,
+    action: str,
+) -> None:
+    """Enforce ``push`` disabled / restricted-default-branch policy (W2 / Final)."""
+    if ctx.payload.push == "disabled":
+        msg = "push is disabled for this run"
+        raise ToolRefusedError(msg)
+    state = primary_repo_state(ctx.tool_state)
+    if (
+        ctx.payload.push == "restricted"
+        and branch
+        and state.default_branch
+        and branch == state.default_branch
+    ):
+        verb = {
+            "push": "push to",
+            "delete": "delete",
+            "update": "update",
+            "tag": "push tags affecting",
+        }.get(action, "mutate")
+        msg = (
+            f"Push blocked: cannot {verb} default branch "
+            f"'{state.default_branch}' in restricted mode"
+        )
+        raise ToolRefusedError(msg)
+
+
+def push_branch_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        cwd = primary_repo_state(ctx.tool_state).dir
+        branch = params.get("branchName")
+        if not branch:
+            branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd).strip()
+        reject_special_ref(str(branch), "branch")
+        _require_push_allowed(ctx, branch=str(branch), action="push")
+        force = bool(params.get("force", False))
+        args = ["push", "origin", str(branch)]
+        if force:
+            args.insert(1, "--force-with-lease")
+        trusted = primary_repo_state(ctx.tool_state).push_url
+        output = _run_authenticated_git(
+            args, cwd=cwd, token=ctx.git_token, trusted_remote_url=trusted
+        )
+        logger.info("pushed branch {}", branch)
+        return {"success": True, "branch": branch, "output": output}
+
+    repo_class = repository_mutation_class_for_push(ctx.payload.push)
+    return tool(
+        name="push_branch",
+        tool_class=repo_class,
+        mutates=True,
+        description="Push a branch to the remote (handles authentication).",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "branchName": {"type": "string"},
+                "force": {"type": "boolean"},
+                "repo": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+        execute=execute(_run, "push_branch"),
+    )
+
+
+def push_tags_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        _require_push_allowed(ctx, branch=None, action="tag")
+        cwd = primary_repo_state(ctx.tool_state).dir
+        tags = list(params.get("tags") or [])
+        if not tags:
+            msg = "tags array is required"
+            raise ValueError(msg)
+        for tag in tags:
+            validate_tag_name(str(tag))
+        refspecs = [f"refs/tags/{tag}" for tag in tags]
+        trusted = primary_repo_state(ctx.tool_state).push_url
+        output = _run_authenticated_git(
+            ["push", "origin", *refspecs],
+            cwd=cwd,
+            token=ctx.git_token,
+            trusted_remote_url=trusted,
+        )
+        return {"success": True, "tags": tags, "output": output}
+
+    repo_class = repository_mutation_class_for_push(ctx.payload.push)
+    return tool(
+        name="push_tags",
+        tool_class=repo_class,
+        mutates=True,
+        description="Push one or more tags to the remote.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "repo": {"type": "string"},
+            },
+            "required": ["tags"],
+            "additionalProperties": False,
+        },
+        execute=execute(_run, "push_tags"),
+    )
+
+
+def delete_branch_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        branch = str(params["branchName"])
+        reject_special_ref(branch, "branch")
+        cwd = primary_repo_state(ctx.tool_state).dir
+        remote = bool(params.get("remote", False))
+        if remote:
+            _require_push_allowed(ctx, branch=branch, action="delete")
+            trusted = primary_repo_state(ctx.tool_state).push_url
+            output = _run_authenticated_git(
+                ["push", "origin", "--delete", branch],
+                cwd=cwd,
+                token=ctx.git_token,
+                trusted_remote_url=trusted,
+            )
+        else:
+            output = _run_git(["branch", "-D", branch], cwd=cwd)
+        return {"success": True, "branch": branch, "remote": remote, "output": output}
+
+    repo_class = repository_mutation_class_for_push(ctx.payload.push)
+    return tool(
+        name="delete_branch",
+        tool_class=repo_class,
+        mutates=True,
+        description="Delete a local or remote branch.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "branchName": {"type": "string"},
+                "remote": {"type": "boolean"},
+                "repo": {"type": "string"},
+            },
+            "required": ["branchName"],
+            "additionalProperties": False,
+        },
+        execute=execute(_run, "delete_branch"),
+    )
+
+
+def commit_changes_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        message = str(params["message"])
+        cwd = primary_repo_state(ctx.tool_state).dir
+        branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd).strip()
+        # Local commit is always allowed; push policy gates only the remote ref
+        # update (W4.2 — same local-vs-remote split as ``delete_branch``).
+        status = _run_git(["status", "--porcelain"], cwd=cwd)
+        if not status.strip():
+            return {
+                "success": True,
+                "skipped": True,
+                "pushed": False,
+                "reason": "nothing to commit",
+            }
+        _run_git(["add", "-A"], cwd=cwd)
+        _run_git(["commit", "-m", message], cwd=cwd)
+        sha = _run_git(["rev-parse", "HEAD"], cwd=cwd).strip()
+        # The commit is local either way — the push policy decides nothing about
+        # the response, it only records why no remote update was attempted.
+        try:
+            _require_push_allowed(ctx, branch=branch, action="update")
+        except ToolRefusedError as err:
+            logger.info("API ref update skipped (push policy): {}", err)
+        return {"success": True, "sha": sha, "branch": branch, "message": message, "pushed": False}
+
+    repo_class = repository_mutation_class_for_push(ctx.payload.push)
+    return tool(
+        name="commit_changes",
+        tool_class=repo_class,
+        mutates=True,
+        description=(
+            "Commit working-tree changes as a local commit (no push, no remote ref update)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "repo": {"type": "string"},
+            },
+            "required": ["message"],
+            "additionalProperties": False,
+        },
+        execute=execute(_run, "commit_changes"),
+    )

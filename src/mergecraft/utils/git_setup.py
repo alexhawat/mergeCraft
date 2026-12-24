@@ -35,8 +35,6 @@ _created_paths: set[str] = set()
 _run_owned_dirs: set[str] = set()
 _temp_dir: str | None = None
 _atexit_registered = False
-_cleanup_at_exit: dict[str, tuple[str, ...]] = {}
-_cleanup_registered = False
 
 
 def _is_under_forbidden_temp(path: Path) -> bool:
@@ -202,67 +200,10 @@ def register_run_owned_directory(path: str) -> None:
 
     Only such a directory may be opened to a reviewing agent wholesale: an
     operator-chosen or shared directory can hold credentials and other runs'
-    files. Unlike :func:`register_created_path`, this does not schedule a wipe;
-    :func:`schedule_directory_cleanup` removes a review's directory at exit.
+    files. Unlike :func:`register_created_path`, this does not schedule a wipe,
+    so a review's output directory survives the run.
     """
     _run_owned_dirs.add(str(Path(path).resolve()))
-
-
-def _remove_scheduled_directories() -> None:
-    """``atexit`` hook: remove every directory :func:`schedule_directory_cleanup` queued.
-
-    Entries named in that call's ``keep`` survive, with the directory holding them.
-    """
-    while _cleanup_at_exit:
-        target, keep = _cleanup_at_exit.popitem()
-        if not os.path.lexists(target):
-            continue
-        root = Path(target)
-        kept = [root / name for name in keep if os.path.lexists(root / name)]
-        if not kept:
-            shutil.rmtree(target, onerror=_warn_rmtree_error)
-            continue
-        for child in root.iterdir():
-            if child.name in keep:
-                continue
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child, onerror=_warn_rmtree_error)
-            else:
-                try:
-                    child.unlink()
-                except OSError as exc:
-                    if not _is_already_absent(exc, str(child)):
-                        logger.warning("» could not remove {}: {}", child, _describe_exc(exc))
-        logger.info("» kept review artifact(s): {}", ", ".join(str(path) for path in kept))
-
-
-def schedule_directory_cleanup(path: str, *, keep: tuple[str, ...] = ()) -> bool:
-    """Remove a run-owned review directory at process exit, unless ``MERGECRAFT_KEEP_TMP`` is set.
-
-    The removal waits for exit because the caller still reads and prints paths
-    inside the directory (the materialized diff, the evidence packet) after the
-    review returns. Any non-empty ``MERGECRAFT_KEEP_TMP`` keeps all of it.
-
-    Args:
-        path (str): A directory this run created with ``mkdtemp``.
-        keep (tuple[str, ...]): Top-level entry names that hold durable
-            artifacts (the evidence directory, the Jev shadow log). When any of
-            them exists at exit, only the other entries are removed.
-
-    Returns:
-        bool: ``True`` when the removal was scheduled, ``False`` when kept.
-    """
-    from mergecraft.config.env import PathsEnv
-
-    global _cleanup_registered
-    if PathsEnv().keep_tmp:
-        logger.info("» MERGECRAFT_KEEP_TMP is set; keeping {}", path)
-        return False
-    _cleanup_at_exit[str(Path(path).resolve())] = tuple(keep)
-    if not _cleanup_registered:
-        atexit.register(_remove_scheduled_directories)
-        _cleanup_registered = True
-    return True
 
 
 def is_run_owned_directory(path: str) -> bool:
@@ -271,60 +212,6 @@ def is_run_owned_directory(path: str) -> bool:
         return str(Path(path).resolve()) in _run_owned_dirs
     except OSError:
         return False
-
-
-_agent_export_dirs: dict[str, str] = {}
-
-
-def _hand_private_dir_to_agent(path: str) -> None:
-    """Give a root-created ``0o700`` directory to the dropped-UID agent, still ``0o700``."""
-    if os.getuid() != 0:
-        return
-    try:
-        import pwd
-
-        from mergecraft.utils.privilege import agent_user_name
-
-        pw = pwd.getpwnam(agent_user_name())
-    except (ImportError, KeyError):  # fmt: skip
-        return
-    with contextlib.suppress(OSError):
-        os.chown(path, pw.pw_uid, pw.pw_gid)
-
-
-def agent_export_directory(temp: str) -> Path:
-    """The private directory under ``temp`` where tools save output for the agent to read.
-
-    A tool result that is too large to return inline (a historical file from
-    ``git show``, an oversized ``git`` output) is saved here and the agent is
-    pointed at the file. ``temp`` itself may be operator-chosen or shared, so it
-    is never opened to the agent wholesale (#1474); this child is a fresh
-    ``mkdtemp`` — never a pre-existing directory or symlink — and is registered
-    as run-owned, so a harness can grant exactly it. One directory per ``temp``
-    per process; it is removed at exit unless ``MERGECRAFT_KEEP_TMP`` is set.
-    """
-    import tempfile
-
-    key = str(Path(temp).resolve())
-    existing = _agent_export_dirs.get(key)
-    if existing and Path(existing).is_dir() and not Path(existing).is_symlink():
-        return Path(existing)
-    Path(key).mkdir(parents=True, exist_ok=True)
-    created = tempfile.mkdtemp(prefix="git-read-", dir=key)
-    _hand_private_dir_to_agent(created)
-    register_run_owned_directory(created)
-    schedule_directory_cleanup(created)
-    _agent_export_dirs[key] = created
-    return Path(created)
-
-
-def run_export_directory(tmpdir: str) -> Path:
-    """:func:`agent_export_directory` under the temp root the MCP tools write to.
-
-    The tools and the harness permission rules both resolve it here, so the path
-    a tool hands the agent is always the path the harness granted.
-    """
-    return agent_export_directory(os.environ.get("MERGECRAFT_TEMP_DIR") or tmpdir)
 
 
 def create_temp_directory() -> str:
@@ -567,12 +454,6 @@ def write_askpass_script(tmpdir: str, token: str) -> str:
     rejects with ``remote: invalid credentials``. Emit the documented pair
     instead: username ``x-access-token``, password ``<token>``.
     """
-    # The token becomes shell text, so reject anything that could end the
-    # quoted word or add a line; never echo the token in the error (#1260).
-    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in token):
-        msg = "git token contains control characters; refusing to write askpass script"
-        raise ValueError(msg)
-    quoted_token = "'" + token.replace("'", "'\\''") + "'"
     path = Path(tmpdir) / "credentials"
     path.mkdir(mode=0o700, exist_ok=True)
     path.chmod(0o700)
@@ -587,7 +468,7 @@ def write_askpass_script(tmpdir: str, token: str) -> str:
         "# generated by mergecraft — do not commit\n"
         'case "$1" in\n'
         f"  Username*) echo '{GIT_AUTH_USERNAME}' ;;\n"
-        f"  *) printf '%s\\n' {quoted_token} ;;\n"
+        f'  *) echo "{token}" ;;\n'
         "esac\n",
         encoding="utf-8",
     )

@@ -91,7 +91,8 @@ def test_resolved_source_controls_snapshot_manifest_and_history(
         storage = caller
 
         def acquire(source: ReviewSource, *, dest: Path) -> AcquiredSource:
-            assert remote != "url-credentials" or "synthetic-query-credential" in source.url
+            if remote == "url-credentials":
+                assert "synthetic-query-credential" in source.url
             shutil.copytree(target, dest, dirs_exist_ok=True)
             return AcquiredSource(path=dest, workspace_root=dest)
 
@@ -111,18 +112,17 @@ def test_resolved_source_controls_snapshot_manifest_and_history(
     assert completed.manifest["config_hash"] == hashlib.sha256(target_config.encode()).hexdigest()
     other = target if remote else caller
     assert not (other / ".mergecraft" / "reviews").exists()
-    assert not remote or (seen[0] != caller and seen[0] != target)
     if remote:
+        assert seen[0] != caller
+        assert seen[0] != target
         shutil.rmtree(seen[0])
 
 
 def test_userinfo_is_rejected_before_acquisition(tmp_path: Path) -> None:
     destination = tmp_path / "not-created"
-    # Assemble synthetic userinfo so scanners do not mistake this rejection probe for a secret.
-    userinfo = "user:synthetic-password"
     with pytest.raises(CloneUrlError, match="embedded credentials"):
         acquire(
-            ReviewSource(url=f"https://{userinfo}@github.com/example/reviewed.git"),
+            ReviewSource(url="https://user:synthetic-password@github.com/example/reviewed.git"),
             dest=destination,
         )
     assert not destination.exists()

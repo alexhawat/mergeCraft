@@ -2,28 +2,13 @@
 
 from __future__ import annotations
 
-from mergecraft.analyzers.scope import parse_diff_scope
-from mergecraft.diff import parse_diff, split_diff_git_paths
+from mergecraft.analyzers.scope import (
+    parse_diff_scope,
+    split_diff_git_paths,
+    unquote_git_path,
+)
 
 _HEADER = "diff --git "
-
-
-def post_image_path_from_header(line: str) -> str | None:
-    """Return the post-image path of one ``diff --git`` header line.
-
-    Handles unquoted paths containing spaces and quoted (C-style escaped)
-    paths. Returns ``None`` when the header is not a ``diff --git`` line or
-    its paths are ambiguous (an unquoted rename whose names contain `` b/``);
-    callers then fall back to their own heuristic.
-
-    Examples:
-        >>> post_image_path_from_header("diff --git a/my file.txt b/my file.txt")
-        'my file.txt'
-    """
-    if not line.startswith(_HEADER):
-        return None
-    pair = split_diff_git_paths(line[len(_HEADER) :].rstrip("\r\n"))
-    return pair[1] if pair is not None else None
 
 
 def paths_from_diff_headers(diff_text: str) -> set[str]:
@@ -51,12 +36,51 @@ def paths_from_diff_headers(diff_text: str) -> set[str]:
         ['x.py', 'y.py']
     """
     found: set[str] = set()
-    for section in parse_diff(diff_text).files:
-        if not section.paths:
-            header = section.text.split("\n", 1)[0]
+    header: str | None = None
+    pair: tuple[str, str] | None = None
+    images: dict[str, str] = {}
+    in_hunk = False
+
+    def finish_entry() -> None:
+        if header is None:
+            return
+        # Extended rename/copy metadata and ---/+++ headers are authoritative
+        # when an unquoted path itself contains the header separator " b/".
+        resolved = (images["old"], images["new"]) if len(images) == 2 else pair
+        if resolved is None:
             msg = f"could not parse changed paths from diff header: {header}"
             raise ValueError(msg)
-        found.update(section.paths)
+        found.update(path for path in resolved if path and path != "/dev/null")
+
+    for line in diff_text.splitlines():
+        if line.startswith(_HEADER):
+            finish_entry()
+            header = line
+            pair = split_diff_git_paths(line[len(_HEADER) :])
+            images = {}
+            in_hunk = False
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif header is not None and not in_hunk:
+            for prefix, image, diff_prefix in (
+                ("rename from ", "old", ""),
+                ("rename to ", "new", ""),
+                ("copy from ", "old", ""),
+                ("copy to ", "new", ""),
+                ("--- ", "old", "a/"),
+                ("+++ ", "new", "b/"),
+            ):
+                if line.startswith(prefix):
+                    token = line[len(prefix) :]
+                    # Git separates a space-bearing ---/+++ path from an
+                    # optional timestamp with a tab. Tabs in names are quoted.
+                    if diff_prefix:
+                        token = token.split("\t", 1)[0]
+                    decoded = unquote_git_path(token)
+                    if decoded is not None:
+                        images[image] = decoded.removeprefix(diff_prefix)
+                    break
+    finish_entry()
     return found
 
 
@@ -91,4 +115,4 @@ def changed_paths_from_diff(diff_text: str) -> list[str]:
     return sorted(paths)
 
 
-__all__ = ["changed_paths_from_diff", "paths_from_diff_headers", "post_image_path_from_header"]
+__all__ = ["changed_paths_from_diff", "paths_from_diff_headers"]

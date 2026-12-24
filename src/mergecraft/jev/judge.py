@@ -52,7 +52,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from mergecraft.config.settings import RepoSettings
     from mergecraft.evidence.packet import MergeEvidencePacket
     from mergecraft.jev.client import AsyncJevClient
 
@@ -103,9 +102,6 @@ class ClaimJudgeResult(BaseModel):
     scope: Literal["run"] = "run"
     blocking: bool = False
     skipped: bool = False
-    # True when a mid-battery skip left some claims unjudged; ``findings`` then
-    # holds the attestations collected before the skip (#1254).
-    partial: bool = False
     reason: str | None = None
     pin: JevJudgePin = Field(default_factory=JevJudgePin)
     findings: list[Finding] = Field(default_factory=list)
@@ -147,7 +143,6 @@ async def judge_finding_evidence(
     cited_section: str,
     client: AsyncJevClient,
     trust_tier: str = "untrusted",
-    settings: RepoSettings | None = None,
 ) -> EvidenceJudgeResult:
     """Run ``evidence/v1`` over one finding (T12 citation-check).
 
@@ -192,7 +187,6 @@ async def judge_finding_evidence(
     relation_floor = confidence_floor(
         stakes="read_only",
         threshold_key="evidence/v1.relation",
-        settings=settings,
     )
     if route_choice(
         choice=relation,
@@ -202,7 +196,6 @@ async def judge_finding_evidence(
     ):
         attestations.append(
             _attest(
-                settings=settings,
                 rule_id="jev-evidence-unsupported",
                 message=(f"Finding is not supported by the cited code (relation={relation})"),
                 path=finding.path,
@@ -227,7 +220,6 @@ async def judge_prose_claims(
     findings: Sequence[Finding],
     client: AsyncJevClient,
     trust_tier: str = "untrusted",
-    settings: RepoSettings | None = None,
 ) -> ClaimJudgeResult:
     """Run ``claim/v1`` once per extracted prose claim (D12, plan 21 D6 1/3/4).
 
@@ -263,15 +255,11 @@ async def judge_prose_claims(
             questions=build_system_one_questions(pack),
         )
         if result.skipped or result.response is None:
-            # Keep attestations already collected for earlier claims: a skip on
-            # claim N must not erase real evidence from claims 1..N-1 (#1254).
             return ClaimJudgeResult(
                 pack_id=pack.pack_id,
                 skipped=True,
-                partial=bool(backed),
                 reason=result.reason,
                 pin=pin,
-                findings=attestations,
             )
         response = result.response
         backed_by_row = _noul(response, "backed_by_row")
@@ -285,7 +273,6 @@ async def judge_prose_claims(
         ):
             attestations.append(
                 _attest(
-                    settings=settings,
                     rule_id="jev-claim-unbacked-blocker",
                     message="Blocking prose is not backed by a findings-table row",
                     path="",
@@ -295,7 +282,6 @@ async def judge_prose_claims(
         if route_noul(noul=contradicts_verdict, floor=_ACT_FLOOR):
             attestations.append(
                 _attest(
-                    settings=settings,
                     rule_id="jev-claim-verdict-mismatch",
                     message="Prose claim is inconsistent with the stated terminal verdict",
                     path="",
@@ -308,7 +294,6 @@ async def judge_prose_claims(
     ):
         attestations.append(
             _attest(
-                settings=settings,
                 rule_id="jev-claim-verdict-mismatch",
                 message="Review body names more than one terminal verdict",
                 path="",
@@ -334,7 +319,6 @@ async def run_parallel_judge(
     review_body: str,
     client: AsyncJevClient,
     trust_tier: str = "untrusted",
-    settings: RepoSettings | None = None,
 ) -> ParallelJudgeResult:
     """Run the Jev judge beside the verifier. Never replaces ``should_verify``.
 
@@ -352,15 +336,11 @@ async def run_parallel_judge(
         cited = finding.evidence[0] if finding.evidence else ""
         evidence_results.append(
             await judge_finding_evidence(
-                finding,
-                cited_section=cited,
-                client=client,
-                trust_tier=trust_tier,
-                settings=settings,
+                finding, cited_section=cited, client=client, trust_tier=trust_tier
             )
         )
     claims = await judge_prose_claims(
-        review_body, findings=findings, client=client, trust_tier=trust_tier, settings=settings
+        review_body, findings=findings, client=client, trust_tier=trust_tier
     )
     attestations = [row for item in evidence_results for row in item.findings]
     attestations.extend(claims.findings)
@@ -498,16 +478,9 @@ def _noul(response: SystemOneResponse, name: str) -> float:
     return 0.0
 
 
-def _attest(
-    *,
-    rule_id: str,
-    message: str,
-    path: str,
-    confidence: float,
-    settings: RepoSettings | None = None,
-) -> Finding:
+def _attest(*, rule_id: str, message: str, path: str, confidence: float) -> Finding:
     try:
-        ordinal = bucket_confidence(confidence, settings=settings)
+        ordinal = bucket_confidence(confidence)
     except JevError:
         ordinal = "possible"
     return make_finding(
