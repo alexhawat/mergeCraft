@@ -1,8 +1,0 @@
-{
-  "message": "Unprocessable Entity",
-  "errors": [
-    "Line could not be resolved"
-  ],
-  "documentation_url": "<redacted>",
-  "status": "422"
-}
