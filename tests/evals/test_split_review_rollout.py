@@ -700,14 +700,23 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     ledger = REPO_ROOT / "evals/labeled_pr_accuracy/split_sizing_2026-12-24.csv"
     with ledger.open(encoding="utf-8") as handle:
         parts = list(csv.DictReader(handle))
+    dense = ledger.with_name("split_sizing_dense_2026-12-24.csv")
+    with dense.open(encoding="utf-8") as handle:
+        targeted = list(csv.DictReader(handle))
+    assert len(targeted) == 37
+    assert len({part["source"] for part in targeted}) == 13
+    assert len({part["part_digest"] for part in targeted}) == len(targeted)
+    assert all(55 <= int(part["hunks"]) <= 160 for part in targeted)
+    assert all(0 < int(part["diff_lines"]) <= 2914 for part in targeted)
+    parts.extend(targeted)
     assert len({part["sha256"] for part in parts}) == len(parts)
     assert len({(part["source"], part["part"]) for part in parts}) == len(parts)
     eligible = [part for part in parts if part["status"] != "excluded"]
-    assert len(eligible) == row["measured_parts"] == 200
-    assert sum(part["status"] == "completed" for part in eligible) == row["completed_parts"] == 197
+    assert len(eligible) == row["measured_parts"] == 237
+    assert sum(part["status"] == "completed" for part in eligible) == row["completed_parts"] == 234
     assert max(int(part["hunks"]) for part in eligible) == row["max_part_hunks"]
     assert max(int(part["diff_lines"]) for part in eligible) == row["max_part_diff_lines"]
-    assert row["lower_bound"] == pytest.approx(wilson_lower_bound(197, 200))
+    assert row["lower_bound"] == pytest.approx(wilson_lower_bound(234, 237))
     assert record["quality"]["present"] is False
     assert record["stages"]["promotions"]["eligible"] is False
     assert record["stages"]["pull_requests"]["eligible"] is False

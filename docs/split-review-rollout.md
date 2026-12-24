@@ -9,9 +9,9 @@ results yet. Synthetic fixtures exercise only the evaluator.
 
 ## Primary reviewer sizing
 
-On 2026-12-24 the primary reviewer completed 197 of 200 eligible parts. The
+In the first sample the primary reviewer completed 197 of 200 eligible parts. The
 one-sided 95% Wilson lower bound was 96.31%, above the 90% requirement.
-The reducer selected limits of 54 changed hunks and 2,914 diff lines per part.
+The original limits were 54 changed hunks and 2,914 diff lines per part.
 These are separate observed maxima. The bound describes the pooled sample.
 It does not establish a completion rate for parts at both limits or for each PR.
 
@@ -29,6 +29,34 @@ before reduction (run 51468398686 part 7 and run 51468980523 part 5).
 Both were reported as failed runs rather than structured infrastructure errors.
 The ledger keeps both exclusions. Use the archived packets with the reducer
 to regenerate the row. The ledger alone cannot prove coverage.
+
+### Targeted follow-up on 2026-12-24
+
+The primary reviewer completed 37 of 37 [additional parts](../evals/labeled_pr_accuracy/split_sizing_dense_2026-12-24.csv)
+from 13 historical PRs. Before running the reviewer, we selected parts with
+55–160 changed hunks and at most 2,914 diff lines. The observed range was
+55–136 hunks. The drafts replayed historical file contents on isolated
+branches. We omitted workflow and configuration changes to keep the trusted
+review environment fixed. The ledger reports the included and original file
+counts and the actual hosted partition sizes.
+
+The combined sample has 234 completions in 237 eligible observations. Its
+one-sided 95% Wilson lower bound is 96.88%. The reducer now selects
+**136 hunks and 2,914 diff lines** per part. The targeted sample alone has
+a lower bound of 93.19%. Parts from the same PR can share failure modes.
+These estimates describe the sample and do not guarantee success on a new PR.
+
+The previous 54-hunk limit ruled out all three large promotion replays.
+With the updated row, offline planning produces the following cuts on the
+original filtered diffs. The run counts include one integration pass.
+
+| PR | Changed hunks | Parts | Largest hunk count | Largest line count | Runs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #1774 | 613 | 11 | 129 | 2,761 | 12 |
+| #1834 | 624 | 14 | 103 | 2,856 | 15 |
+| #1799 | 1,355 | 18 | 133 | 2,488 | 19 |
+
+These plans do not establish review quality or authorize automatic execution.
 
 ## Paired boundary corpus
 
