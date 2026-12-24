@@ -915,8 +915,9 @@ def _session_event_handler(
                     status = data.get("statusCode")
                     retryable = data.get("isRetryable")
                 else:
-                    # OpenCode 2.6.4: error carries message and status directly.
-                    message = detail.get("message") or detail
+                    # OpenCode 2.6.4: error carries message and status directly;
+                    # keep a legacy non-dict ``data`` string as the message.
+                    message = detail.get("message") or data or detail
                 if status is None:
                     status = detail.get("statusCode")
                 if status is None:
