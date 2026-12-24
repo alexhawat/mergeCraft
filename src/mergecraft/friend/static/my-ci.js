@@ -5,6 +5,7 @@
  * page's handlers; this module decides nothing about validity.
  */
 
+import { addModelField, modelPicker } from "./model-picker.js";
 import { fieldModels, renderForm } from "./forms.js";
 import { applySettingsOperation, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
 import { element } from "./widgets.js";
@@ -61,38 +62,6 @@ function textInput(label, value, onInput) {
   input.addEventListener("change", () => onInput(input.value));
   fieldLabel.appendChild(input);
   wrapper.appendChild(fieldLabel);
-  return wrapper;
-}
-
-function modelControl(slot, index, agent, state, handlers) {
-  const models = (state.catalog && state.catalog.models) || [];
-  if (!models.length) {
-    return textInput("Model", slot.model, (value) =>
-      handlers.setSlot(agent.name, index, { ...slot, model: value }),
-    );
-  }
-  const wrapper = element("div", "field");
-  const label = element("label", "field-label", "Model");
-  const select = element("select");
-  select.setAttribute("aria-label", "Model");
-  const slugs = models.map((model) => model.slug);
-  if (!slugs.includes(slot.model)) {
-    slugs.unshift(slot.model);
-  }
-  for (const slug of slugs) {
-    const option = element("option", null, slug);
-    option.value = slug;
-    if (slug === slot.model) {
-      option.setAttribute("selected", "selected");
-    }
-    select.appendChild(option);
-  }
-  select.value = slot.model;
-  select.addEventListener("change", () =>
-    handlers.setSlot(agent.name, index, { ...slot, model: select.value }),
-  );
-  label.appendChild(select);
-  wrapper.appendChild(label);
   return wrapper;
 }
 
@@ -175,14 +144,9 @@ function slotRow(slot, index, agent, state, handlers) {
   row.appendChild(textInput("Label", slot.label, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, label: value }),
   ));
-  row.appendChild(modelControl(slot, index, agent, state, handlers));
-  if (state.catalog && (state.catalog.models || []).length) {
-    row.appendChild(textInput("Other model", "", (value) => {
-      if (value.trim()) {
-        handlers.setSlot(agent.name, index, { ...slot, model: value.trim() });
-      }
-    }));
-  }
+  row.appendChild(modelPicker(state.catalog, slot.model, (model) =>
+    handlers.setSlot(agent.name, index, { ...slot, model }),
+  ));
   row.appendChild(textInput("Credential", slot.credential, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, credential: value }),
   ));
@@ -216,10 +180,14 @@ function slotRow(slot, index, agent, state, handlers) {
   return row;
 }
 
-function backupForm(name, index, handlers) {
+function backupForm(name, index, handlers, catalog) {
   const form = element("div", "card add-slot");
   const fields = {};
   for (const label of ["Label", "Model", "Credential"]) {
+    if (label === "Model") {
+      fields.Model = addModelField(form, catalog);
+      continue;
+    }
     const wrapper = element("label", "field-label", label);
     const input = element("input");
     input.type = "text";
@@ -236,6 +204,7 @@ function backupForm(name, index, handlers) {
       model: fields.Model.value.trim(),
       credential: fields.Credential.value.trim(),
     };
+    if (fields.Model.reportValidity?.() === false) return;
     if (!slot.label || !slot.model || !slot.credential) {
       return;
     }
@@ -288,7 +257,7 @@ function backupForm(name, index, handlers) {
   section.appendChild(addBackup);
 
   if (state.addingBackup === agent.name) {
-    section.appendChild(backupForm(agent.name, chain.length, handlers));
+    section.appendChild(backupForm(agent.name, chain.length, handlers, state.catalog));
   }
 
   const earlier = element("button", "small", "Move earlier");
@@ -370,24 +339,27 @@ export function renderMyCiPanel(container, state, handlers) {
     .then((answer) => {
       // A refused value stays in its field with the reason beside it; the draft does
       // not hold it.
-      const rejected = state.rejectedSetting;
-      const shown = rejected
-        ? applySettingsOperation(state.draft.settings, {
-            kind: "settings.set",
-            path: rejected.path,
-            value: rejected.value,
-          })
-        : state.draft.settings;
+      const edits = Array.from(state.settingEdits?.values() || []);
+      const shown = edits.reduce(
+        (settings, { path, value }) =>
+          applySettingsOperation(settings, { kind: "settings.set", path, value }),
+        state.draft.settings,
+      );
       const models = fieldModels(answer.schema || { properties: {} }, shown, "");
       renderForm(form, models, {
-        issues: rejected
-          ? [{ severity: "error", code: "not-applied", path: rejected.path, message: rejected.message }]
-          : [],
+        destination: "my-ci settings",
+        issues: edits.filter((edit) => edit.message).map(({ path, message }) => ({
+          severity: "error", code: "not-applied", path, message,
+        })),
         optionLabel,
         onChange: (path, value) => handlers.setSetting(path, value),
         onUnset: (path) => handlers.setSetting(path, null),
         onYaml: () => Promise.resolve(),
       });
+      if (state.focusInvalidSetting) {
+        state.focusInvalidSetting = false;
+        form.querySelector('[aria-invalid="true"]')?.focus?.();
+      }
     })
     .catch((error) => {
       form.replaceChildren(element("p", "error", error.message));

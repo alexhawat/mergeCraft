@@ -477,6 +477,23 @@ a.toolbar-item:hover {
   margin-bottom: 0.35rem;
 }
 
+.model-picker {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.model-picker .field-label,
+.model-picker select,
+.model-picker input {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+
 .chain-row .mono {
   flex-basis: 100%;
   font-size: 0.85rem;

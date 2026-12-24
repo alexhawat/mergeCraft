@@ -643,6 +643,10 @@ test("after a base pull request the save page no longer offers the base group", 
 test("applying a template replaces the pipeline and is logged for a later reload", async () => {
   const running = await start();
   try {
+    const original = running.page.sent("effective").at(-1).payload.pipeline;
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
+    allElements(running.dom.app).find((el) => textOf(el) === "Templates").fire("click");
+    await flush();
     const template = allElements(running.dom.app).find(
       (element) => element.getAttribute("aria-label") === "Starter template",
     );
@@ -684,6 +688,9 @@ test("applying a template replaces the pipeline and is logged for a later reload
       ["OPENAI_API_KEY", "TEAM_B_API_KEY"],
     );
     assert.deepEqual(running.page.sent("effective").at(-1).payload.settings, SETTINGS);
+    allElements(running.dom.app).find((el) => textOf(el) === "Undo").fire("click");
+    await flush();
+    assert.deepEqual(running.page.sent("effective").at(-1).payload.pipeline, original);
   } finally {
     running.done();
   }
@@ -692,6 +699,9 @@ test("applying a template replaces the pipeline and is logged for a later reload
 test("an applied template survives a base save", async () => {
   const running = await start();
   try {
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
+    allElements(running.dom.app).find((el) => textOf(el) === "Templates").fire("click");
+    await flush();
     const template = allElements(running.dom.app).find(
       (element) => element.getAttribute("aria-label") === "Starter template",
     );
@@ -1040,7 +1050,134 @@ test("a refused setting keeps the typed value with the reason beside the field",
     assert.equal(field().querySelector("input").value, "3001");
     assert.ok(textOf(field()).includes(message), textOf(field()));
     assert.ok(textOf(field()).includes("The draft keeps 600."), textOf(field()));
-    assert.deepEqual(dirtyFlags(running.page), []);
+    assert.deepEqual(dirtyFlags(running.page), [true], "navigation must protect rejected input");
+  } finally {
+    running.done();
+  }
+});
+
+test("only the latest preview selection can supply a plan or expose a retry", async () => {
+  const running = await start({
+    state: {
+      plan: { levels: [], verifier: { ...VERIFIER_ROW, runs: "decided-at-run-time" } },
+      answers: {
+        preview: (payload) => ({
+          ...previewAnswer(payload),
+          pulls: [PULL, { ...PULL, number: 8, title: "Later change" }],
+        }),
+      },
+    },
+  });
+  const { page, dom } = running;
+  const pull = () => control(dom.app, "Pull request");
+  try {
+    await goToSave(running);
+    page.withhold();
+    pull().value = "7";
+    pull().fire("change");
+    const first = page.sent("preview").at(-1);
+    page.resume();
+    pull().value = "8";
+    pull().fire("change");
+    await flush();
+    page.deliver({
+      data: {
+        friend: 1, id: first.id, ok: true,
+        payload: { ...previewAnswer({ pull: 7 }), skip: { code: "review-off", message: "old choice" } },
+      },
+    });
+    await flush();
+    assert.equal(pull().value, "8");
+    assert.equal(computeMessages(page, "plan").length, 1);
+    const text = textOf(dom.app);
+    assert.ok(!text.includes("old choice"), text);
+    assert.equal(text.split("verifier · anthropic").length, 2);
+    assert.match(text, /decided-at-run-time/);
+    assert.match(text, /estimates unavailable/i);
+    assert.equal(page.sent("try").length, 0);
+    pull().value = "";
+    pull().fire("change");
+    await flush();
+    assert.equal(dom.app.querySelector(".plan-levels"), null);
+    assert.equal(page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("preview distinguishes unknown paths from a blocked or empty plan", async () => {
+  const skip = { code: "skip-paths-undetermined", message: "Wait for the diff" };
+  const running = await start({
+    state: {
+      plan: { levels: [[{ ...VERIFIER_ROW, agent: "security" }]], verifier: null },
+      answers: { preview: (payload) => ({ ...previewAnswer(payload), skip }) },
+    },
+  });
+  try {
+    await goToSave(running);
+    const select = control(running.dom.app, "Pull request");
+    select.value = "7";
+    select.fire("change");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.match(text, /Wait for the diff/);
+    assert.doesNotMatch(text, /would not start/);
+    running.page.location.hash = "#/pipeline";
+    await flush();
+    await makeEdits(running);
+    await goToSave(running);
+    assert.equal(running.dom.app.querySelector(".plan-levels"), null);
+    assert.equal(running.page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a missing credential keeps the runner's blocker even without reviewer rows", async () => {
+  const skip = { code: "no-review-credential", message: "Add a provider credential" };
+  const running = await start({
+    state: {
+      plan: { levels: [], verifier: null },
+      answers: { preview: (payload) => ({ ...previewAnswer(payload), skip }) },
+    },
+  });
+  try {
+    await goToSave(running);
+    const select = control(running.dom.app, "Pull request");
+    select.value = "7";
+    select.fire("change");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.match(text, /Add a provider credential/);
+    assert.doesNotMatch(text, /names a reviewer, so there is no order/);
+    assert.equal(running.page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("resetting a single destination preserves the other group and Undo restores both", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const { app } = running.dom;
+    buttonByText(app, "Reset base edits").fire("click");
+    await flush();
+    assert.equal(buttonByText(app, "Open a pull request"), undefined);
+    assert.ok(buttonByText(app, "Save in my-ci"));
+    running.page.location.hash = "#/pipeline";
+    await flush();
+    buttonByText(app, "Undo").fire("click");
+    await flush();
+    await goToSave(running);
+    assert.ok(buttonByText(app, "Open a pull request"));
+    buttonByText(app, "Reset settings and reviewers").fire("click");
+    await flush();
+    assert.ok(buttonByText(app, "Open a pull request"));
+    assert.equal(buttonByText(app, "Save in my-ci"), undefined);
+    assert.equal(running.page.sent("save-base").length, 0);
+    assert.equal(running.page.sent("save-my-ci").length, 0);
   } finally {
     running.done();
   }
@@ -1075,6 +1212,29 @@ test("a preview without a reviewer says so", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("names a reviewer, so there is no order"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("cancelling guided setup neither edits the roster nor prompts for keys", async () => {
+  const running = await start();
+  try {
+    const click = async (label) => {
+      allElements(running.dom.app).find((el) => textOf(el) === label).fire("click");
+      await flush();
+    };
+    const before = running.page.sent("effective").length;
+    await click("Templates");
+    const select = allElements(running.dom.app).find((el) => el.getAttribute("aria-label") === "Starter template");
+    select.value = "two-reviewers";
+    select.fire("change");
+    await flush();
+    await click("Cancel setup");
+    assert.equal(running.page.sent("effective").length, before);
+    assert.equal(running.page.sent("set-key").length, 0);
+    assert.equal(running.page.sent("save-my-ci").length, 0);
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
   } finally {
     running.done();
   }
@@ -1117,3 +1277,146 @@ test("two replies to an earlier save leave the newer edit dirty", async () => {
     running.done();
   }
 });
+
+test("settings help, invalid draft blocking and stale timeout refusals", async () => {
+  const state = {
+    properties: {
+      timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 },
+      failureThreshold: { type: "string", enum: ["minor", "major"] },
+    },
+  };
+  const running = await start({ state });
+  const { page, dom } = running;
+  try {
+    await makeEdits(running);
+    dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const timeout = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+    const help = dom.app.querySelector('[data-field="failureThreshold"]').querySelector("details");
+    assert.ok(textOf(help).includes("Minor, major and critical findings fail the review."));
+    help.open = true;
+    help.fire("keydown", { key: "Escape" });
+    assert.equal(help.open, false);
+
+    const change = (value) => {
+      timeout().value = value;
+      timeout().fire("change");
+    };
+    state.parseRefusal = { code: "invalid", message: "Must be at most 3000 seconds" };
+    change("3060");
+    await flush();
+    assert.equal(timeout().getAttribute("aria-invalid"), "true");
+    await goToSave(running);
+    assert.equal(saveButton(dom.app, "save in my-ci").disabled, true);
+    page.location.hash = "#/pipeline";
+    await flush();
+    assert.equal(timeout().value, "3060");
+    page.withhold();
+    change("3070");
+    await flush();
+    const pending = computeMessages(page, "stage-parse").at(-1);
+    page.resume();
+    state.parseRefusal = null;
+    change("3000");
+    await flush();
+    page.deliver({ data: { friend: 1, id: pending.id, ok: false,
+      error: { code: "invalid", message: "Stale rejection" } } });
+    await flush();
+    assert.equal(timeout().value, "3000");
+    assert.ok(!textOf(dom.app).includes("Stale rejection"));
+    await goToSave(running);
+    assert.ok(!saveButton(dom.app, "save in my-ci").disabled);
+  } finally {
+    running.done();
+  }
+});
+
+for (const pending of [false, true]) {
+  const phase = pending ? "pending" : "rejected";
+  test(`an acknowledged save preserves a newer ${phase} setting`, async () => {
+    const state = {
+      properties: { timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 } },
+      parseRefusal: { code: "invalid", message: "Must be at most 3000 seconds" },
+    };
+    const running = await start({
+      state,
+      load: (_payload, count) => ({
+        ...answersFor().load(),
+        revision: count > 1 ? "rev-2" : "rev-1",
+      }),
+    });
+    const { page, dom } = running;
+    try {
+      await makeEdits(running);
+      await goToSave(running);
+      page.withhold();
+      saveButton(dom.app, "my-ci").fire("click");
+      await flush();
+      const save = page.sent("save-my-ci").at(-1);
+      page.resume();
+      page.location.hash = "#/pipeline";
+      await flush();
+      dom.app.querySelector('[data-node="my-ci"]').fire("click");
+      await flush();
+      const field = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      if (pending) page.withhold();
+      field().value = "3060";
+      field().fire("change");
+      await flush();
+      const parse = computeMessages(page, "stage-parse").at(-1);
+      page.resume();
+      page.deliver({ data: { friend: 1, id: save.id, ok: true, payload: { revision: "rev-2" } } });
+      await flush();
+      assert.equal(field().value, "3060");
+      if (pending) {
+        page.deliver({ data: { friend: 1, id: parse.id, ok: false, error: state.parseRefusal } });
+        await flush();
+      }
+      assert.equal(field().getAttribute("aria-invalid"), "true");
+      assert.ok(textOf(dom.app).includes(state.parseRefusal.message));
+      await goToSave(running);
+      assert.equal(saveButton(dom.app, "pull request").disabled, true);
+    } finally {
+      running.done();
+    }
+  });
+}
+
+for (const pending of [true, false]) {
+  test("reset discards " + (pending ? "pending" : "rejected") + " settings without replay", async () => {
+    const running = await start({ state: {
+      properties: { timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 } },
+      parseRefusal: { code: "invalid", message: "Above maximum" },
+    } });
+    const { page, dom } = running;
+    try {
+      if (pending) await makeEdits(running);
+      dom.app.querySelector('[data-node="my-ci"]').fire("click");
+      await flush();
+      const field = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      if (pending) page.withhold();
+      field().value = pending ? "777" : "3060";
+      field().fire("change");
+      await flush();
+      const parse = computeMessages(page, "stage-parse").at(-1);
+      page.resume();
+      await goToSave(running);
+      assert.ok(buttonByText(dom.app, "Review unresolved my-ci settings"));
+      buttonByText(dom.app, "Reset settings and reviewers").fire("click");
+      await flush();
+      if (pending) {
+        page.deliver({ data: { friend: 1, id: parse.id, ok: true, payload: {} } });
+        await flush();
+        assert.equal(buttonByText(dom.app, "Open a pull request").disabled, false);
+      } else {
+        assert.equal(dirtyFlags(page).at(-1), false);
+      }
+      assert.equal(buttonByText(dom.app, "Review unresolved my-ci settings"), undefined);
+      page.location.hash = "#/pipeline";
+      await flush();
+      assert.equal(field().value, "600");
+    } finally {
+      running.done();
+    }
+  });
+}

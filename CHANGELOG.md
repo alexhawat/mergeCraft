@@ -124,6 +124,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arguments and reports pass (exit 0), a leaked marker (exit 1) or an inconclusive run
   (exit 2) without printing a key or a raw log.
 
+- Hosted templates and lens creation open on demand with a roster preview and missing-model checks.
+
+- The hosted review editor now wraps long model and missing-key text, keeps
+  arrows attached as cards grow, and supports keyboard navigation, visual
+  spacing and undoable reviewer insertion alongside the graph.
+
+- The hosted analyzer library filters the packaged catalog and edits individual overrides.
+
 ### Changed
 
 - `test` and `main` accept merge commits only: the committed ruleset expectation for
@@ -207,6 +215,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
 
 ### Fixed
+
+- A late hosted preview can no longer replace the selected pull request’s
+  plan. The preview distinguishes unknown paths from blocked reviews and the
+  save page can reset each destination independently.
 
 - The editor refuses YAML documents whose aliases expand past the size limit or
   that reference themselves, returning a 422 fixed message on every loader and
