@@ -176,8 +176,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
   every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
   request identifiers plus organisation and project ids with placeholders and counts. The
-  operator runbook documents the capture commands and the corpus's remaining limits; Codex and
-  OpenCode recordings still require the operator's live keys.
+  operator runbook documents the capture commands and the corpus's remaining limits. The corpus
+  now holds Codex 0.179.0 and OpenCode 2.6.4 recordings of a normal run, a refused key and a cut
+  stream; neither CLI reports an unknown model at exit 0.
 - `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
   the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
   product's isolation, apart from the operator's config, plugins and stored sign-ins.
