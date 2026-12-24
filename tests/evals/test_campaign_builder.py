@@ -176,7 +176,7 @@ def repository(tmp_path: Path) -> FakeRepository:
 def test_an_untouched_pull_request_is_clean_however_it_landed(
     repository: FakeRepository, tmp_path: Path, how: str
 ) -> None:
-    commits = [{"a.py": repository.body("a")}]
+    commits: list[dict[str, str | None]] = [{"a.py": repository.body("a")}]
     if how != "squash":
         commits.append({"b.py": repository.body("b")})
     base = repository._git("rev-parse", "HEAD")
@@ -198,8 +198,9 @@ def test_an_untouched_pull_request_is_clean_however_it_landed(
 def test_a_bug_fix_that_replaces_its_lines_makes_a_pull_request_defective(
     repository: FakeRepository, tmp_path: Path, how: str
 ) -> None:
-    second = {"b.py": repository.body("b")}
-    commits = [{"a.py": repository.body("a")}, *([] if how == "squash" else [second])]
+    commits: list[dict[str, str | None]] = [{"a.py": repository.body("a")}]
+    if how != "squash":
+        commits.append({"b.py": repository.body("b")})
     culprit = repository.pull(*commits, how=how)
     other = repository.pull({"other.py": repository.body("other")})
     fixed = repository.body("a").replace("a_3 = 3", "a_3 = 4")
