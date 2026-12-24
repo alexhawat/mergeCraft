@@ -50,6 +50,7 @@ def _covered(tmp_path: Path, command: str) -> int:
         "head -n 200 --lines=5 {}",
         "head -n 200 -c 9 {}",
         "sed -n -e 1q -e 1,200p {}",
+        "sed -n -e 1,200p -e 3q {}",
         "sed -n 1,200p -f script {}",
         "sed -n 1,200p other.py {}",
     ],

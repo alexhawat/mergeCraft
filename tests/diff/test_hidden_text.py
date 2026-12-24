@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from mergecraft.diff import reveal_hidden_text
@@ -156,3 +159,14 @@ def test_a_file_too_large_to_render_is_a_gap_unless_its_format_is_binary(
     path: str, gaps: tuple[str, ...]
 ) -> None:
     assert reveal_hidden_text(_binary(path), _refuse) == (_binary(path), gaps)
+
+
+def test_the_documented_opaque_types_are_the_ones_applied() -> None:
+    from mergecraft.diff.hidden_text import _OPAQUE_SUFFIXES
+
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "docs" / "REVIEW-CHECKS.md").read_text(encoding="utf-8")
+    table = text.partition("| Kind | Types |\n")[2].partition("\n\n")[0]
+    documented = set(re.findall(r"`(\.[a-z0-9]+)`", table))
+
+    assert documented == _OPAQUE_SUFFIXES
