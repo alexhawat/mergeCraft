@@ -10,7 +10,6 @@ import { createBridge } from "./bridge.js";
 import {
   absentControls,
   applyPipelineOperation,
-  applySettingsOperation,
   checkReply,
   createRefresher,
   hideAfterRefusal,
@@ -18,6 +17,7 @@ import {
   pipelinesEqual,
   toShape2,
 } from "./hosted-model.js";
+import { validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
 import { element, notice } from "./widgets.js";
@@ -291,34 +291,8 @@ function commitPipeline(operation) {
   }
 }
 
-async function setSetting(path, value) {
-  const operation = { kind: "settings.set", path, value };
-  const entry = { path, value };
-  state.settingEdits.set(path, entry);
-  sendDirty();
-  // A correction supersedes this attempt. Concurrent edits to other fields
-  // require validating the combined document before committing it.
-  while (state.settingEdits.get(path) === entry) {
-    const settings = draftNow().settings;
-    const candidate = applySettingsOperation(settings, operation);
-    try {
-      await bridge.request("compute", {
-        name: "stage-parse",
-        body: { stage: "my-ci", text: JSON.stringify(candidate) },
-      });
-      if (state.settingEdits.get(path) !== entry) return;
-      if (settings !== draftNow().settings) continue;
-      state.settingEdits.delete(path);
-      commit({ settings: candidate }, [operation]);
-    } catch (error) {
-      if (state.settingEdits.get(path) !== entry) return;
-      if (settings !== draftNow().settings) continue;
-      const kept = JSON.stringify(settings[path] ?? null);
-      entry.message = `${error.message}. The draft keeps ${kept}.`;
-      await draw();
-      return;
-    }
-  }
+function setSetting(path, value) {
+  return validateSetting({ state, host: bridge, commit, draw, sendDirty }, path, value);
 }
 
 function setStageValue(path, value, unset) {

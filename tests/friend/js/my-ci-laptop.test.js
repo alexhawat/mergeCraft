@@ -235,3 +235,105 @@ test("keyLink refuses a tab that is not the my-ci origin", () => {
   assert.equal(keyLink("javascript:alert(1)", REPO), null);
   assert.equal(keyLink("", REPO), null);
 });
+
+test("laptop validation survives save navigation, preserves newer edits and hides unavailable preview", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { installDom, textOf, allElements } = await import("./dom-stub.js");
+  const { flush } = await import("./fake-host.js");
+  const { render } = await import("../../../src/mergecraft/friend/static/pages/my-ci.js");
+  installDom();
+  const address = "#/my-ci/o/r";
+  globalThis.window = { location: { hash: address } };
+  const fixture = (kind) => JSON.parse(readFileSync(
+    new URL(`../hosted/contract/compute/view-shape-two.${kind}.json`, import.meta.url), "utf8",
+  )).body;
+  const { pipeline, effective } = fixture("request");
+  const calls = [];
+  let refuseFirst;
+  const api = async (path, { body } = {}) => {
+    calls.push({ path, body });
+    if (path === "/api/my-ci") return { state: "ok", writable: true };
+    if (path === "/api/my-ci/repos") return [{ repo: REPO, mode: "run" }];
+    if (path.endsWith("/o/r")) return { ...LOAD, pipeline };
+    if (path.endsWith("/effective")) return effective;
+    if (path.endsWith("/check")) return { issues: [], document: {} };
+    if (path.endsWith("/view")) return fixture("answer");
+    if (path.endsWith("/edit")) return { configText: LOAD.baseText + "# analyzer change", issues: [] };
+    if (path.endsWith("/route")) return { base: [], myCi: [], refused: [] };
+    if (path.endsWith("/stage-schema")) {
+      const properties = body.id === "my-ci"
+        ? { timeoutSeconds: { type: "integer", maximum: 3000 } }
+        : { analyzers: { type: "object", properties: {}, "x-analyzers": [
+          { id: "actionlint", category: "CI", default: false, files: ["*.yml"] },
+        ] } };
+      return { schema: { type: "object", properties } };
+    }
+    if (path.endsWith("/stage-parse")) {
+      const timeout = JSON.parse(body.text).timeoutSeconds;
+      if (timeout === 3060) return new Promise((resolve, reject) => { refuseFirst = reject; });
+      if (timeout > 3000) throw new Error("Maximum is 3000");
+      return {};
+    }
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const args = { api, session: { workspaces: [{ repo: REPO, id: "local", baseCommit: COMMIT }] } };
+  try {
+    let shell = await render(args);
+    const select = async (id) => {
+      shell.querySelector(`[data-node="${id}"]`).fire("click");
+      await flush();
+    };
+    const field = () => shell.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+    const change = async (value) => {
+      field().value = value;
+      field().fire("change");
+      await flush();
+    };
+    const navigate = async (hash) => {
+      window.location.hash = hash;
+      shell = await render({ ...args, previous: shell });
+      await flush();
+    };
+    await select("reviewer");
+    const required = shell.querySelector('[aria-label="Required"]');
+    required.checked = false;
+    required.fire("change");
+    await flush();
+    const effectiveCalls = () => calls.filter(({ path }) => path.endsWith("/effective"));
+    assert.equal(effectiveCalls().at(-1).body.pipeline[0].required, false);
+    await select("analyzers");
+    assert.ok(textOf(shell).includes("Analyzer library"), textOf(shell));
+    shell.querySelector('[aria-label="actionlint On"]').fire("click");
+    await flush();
+    const edit = calls.find(({ path }) => path.endsWith("/edit"));
+    assert.deepEqual(edit.body.operations, [{
+      kind: "stage.set", path: "analyzers.overrides.actionlint.enabled", value: true,
+    }]);
+    await select("my-ci");
+    await change("3060");
+    await change("2500");
+    refuseFirst(new Error("Late refusal"));
+    await flush();
+    assert.equal(field().value, "2500");
+    assert.ok(!textOf(shell).includes("Late refusal"));
+    await change("3100");
+    assert.equal(field().value, "3100");
+    assert.equal(field().getAttribute("aria-invalid"), "true");
+    await navigate(address + "?save");
+    assert.ok(!textOf(shell).includes("Preview"));
+    const buttons = () => allElements(shell).filter((node) => node.tagName === "BUTTON");
+    assert.equal(buttons().find((node) => textOf(node).startsWith("Save in my-ci")).disabled, true);
+    assert.equal(buttons().find((node) => textOf(node).startsWith("Open a pull request")).disabled, true);
+    buttons().find((node) => textOf(node) === "Review unresolved my-ci settings").fire("click");
+    assert.equal(window.location.hash, address);
+    await navigate(address);
+    assert.equal(field().value, "3100");
+    await change("3000");
+    await navigate(address + "?save");
+    assert.ok(!buttons().find((node) => textOf(node).startsWith("Save in my-ci")).disabled);
+    assert.equal(calls.filter(({ path }) => path.endsWith("/o/r")).length, 1);
+    assert.ok(!calls.some(({ path }) => /\/(preview|try|review)$/.test(path)));
+  } finally {
+    delete globalThis.window;
+  }
+});

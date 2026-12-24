@@ -8,11 +8,12 @@
 
 import {
   applyPipelineOperation,
-  applySettingsOperation,
   checkReply,
   createRefresher,
   ownerOf,
 } from "../hosted-model.js";
+import { stageApi } from "../bridge.js";
+import { validateSetting } from "../setting-editor.js";
 import { matchRoute } from "../router.js";
 import { createStore } from "../store.js";
 import { element, notice } from "../widgets.js";
@@ -24,6 +25,9 @@ import {
 import { render as renderPipeline } from "./hosted-pipeline.js";
 import { render as renderSave } from "./hosted-save.js";
 
+// Only the currently mounted shell can resume the same repository's save
+// or edit view. A new page or API session always starts from a fresh load.
+const mounted = new WeakMap();
 const ROUTES = [{ path: "/my-ci/:owner/:name" }];
 const THEMES = ["light", "dark"];
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
@@ -64,7 +68,8 @@ export function myCiSaveHref(owner, name) {
  * Take one `load` answer as the new baseline and draft. Reload is the only
  * caller that applies a fresh load; a stale refusal must not.
  */
-export function applyLoadState(state, load) {
+export function applyLoadState(state, load, { preserveEdits = false } = {}) {
+  if (!preserveEdits) state.settingEdits?.clear();
   state.base = load.base;
   state.revision = load.revision;
   state.secretNames = load.secretNames;
@@ -104,12 +109,18 @@ export function staleState(state, fresh) {
 /**
  * Render the page for one my-ci repository and return its element.
  */
-export async function render({ api, session, reload }) {
+export async function render({ api, session, previous }) {
   const route = routeFromHash();
   if (!route) {
     return notice("Unknown page.");
   }
   const repo = `${route.owner}/${route.name}`;
+  const active = mounted.get(previous);
+  if (active?.repo === repo && active.api === api && active.route.save !== route.save) {
+    active.route.save = route.save;
+    await active.draw();
+    return previous;
+  }
   const shell = element("section", "hosted-shell");
   const header = element("header", "card page-head");
   header.appendChild(drawText("h1", "repo-name", repo));
@@ -176,6 +187,9 @@ export async function render({ api, session, reload }) {
     addingReviewer: false,
     addingBackup: null,
     lastDirty: false,
+    settingEdits: new Map(),
+    analyzerFilters: {},
+    absent: { preview: true, try: true },
     message: null,
     banner: null,
     needsReload: false,
@@ -208,7 +222,7 @@ export async function render({ api, session, reload }) {
   const draftNow = () => state.store.current();
   const refresh = createRefresher(() => reloadView());
   const sendDirty = () => {
-    const dirty = state.store.isDirty();
+    const dirty = state.store.isDirty() || state.settingEdits.size > 0;
     if (dirty === state.lastDirty) {
       return;
     }
@@ -216,23 +230,25 @@ export async function render({ api, session, reload }) {
     host.request("dirty", { dirty }).catch(() => {});
   };
 
-  function applyLoad(load) {
+  function applyLoad(load, options) {
     const previous = state.base;
-    applyLoadState(state, load);
+    applyLoadState(state, load, options);
     if (previous && previous.commit !== load.base.commit) {
       state.banner = "The default branch has moved since this page read it";
     }
   }
 
+  let renderId = 0;
   async function draw() {
+    const id = ++renderId;
     const headerNode = problemHeader();
     shell.replaceChildren(headerNode, content);
     const page = route.save ? renderSave : renderPipeline;
     try {
       const node = await page(state, context);
-      content.replaceChildren(node);
+      if (id === renderId) content.replaceChildren(node);
     } catch (error) {
-      content.replaceChildren(notice(error.message));
+      if (id === renderId) content.replaceChildren(notice(error.message));
     }
   }
 
@@ -340,29 +356,7 @@ export async function render({ api, session, reload }) {
   }
 
   function setSetting(path, value) {
-    const draft = draftNow();
-    let candidate;
-    try {
-      candidate = applySettingsOperation(draft.settings, {
-        kind: "settings.set",
-        path,
-        value,
-      });
-    } catch (error) {
-      state.message = error.message;
-      draw().catch(() => {});
-      return;
-    }
-    host
-      .request("compute", {
-        name: "stage-parse",
-        body: { stage: "my-ci", text: JSON.stringify(candidate) },
-      })
-      .then(() => commit({ settings: candidate }, [{ kind: "settings.set", path, value }]))
-      .catch(async (error) => {
-        state.message = error.message;
-        await draw();
-      });
+    return validateSetting({ state, host, commit, draw, sendDirty }, path, value);
   }
 
   function setStageValue(path, value, unset) {
@@ -407,7 +401,7 @@ export async function render({ api, session, reload }) {
     const origins = (state.effective && state.effective.origins) || { agents: {}, keys: {} };
     const baseOps = (log || []).filter((operation) => ownerOf(operation, origins) === "base");
     const load = checkReply("load", await host.request("load", {}));
-    applyLoad(load);
+    applyLoad(load, { preserveEdits: true });
     if (keep === "base" && baseOps.length) {
       try {
         const answer = await host.request("compute", {
@@ -428,7 +422,8 @@ export async function render({ api, session, reload }) {
   const context = {
     mode: "hosted",
     host,
-    api,
+    api: stageApi(host.request),
+    pipelineHref: myCiSaveHref(route.owner, route.name).split("?")[0],
     saveHref: myCiSaveHref(route.owner, route.name),
     readOnly: state.readOnly,
     reload: () => draw().catch(() => {}),
@@ -470,6 +465,9 @@ export async function render({ api, session, reload }) {
       state.convertTo = name;
       draw().catch(() => {});
     },
+    setReviewer: (index, key, value) => commitPipeline({
+      kind: "pipeline.set", reviewer: draftNow().pipeline[index]?.name, index, key, value,
+    }),
     setSetting,
     setStageValue,
     editBase,
@@ -492,7 +490,7 @@ export async function render({ api, session, reload }) {
         body: { configText: state.loadBaseText, operations },
       }),
     saveMyCi: async (summary) => {
-      if (state.readOnly) {
+      if (state.readOnly || state.settingEdits.size) {
         return;
       }
       const draft = draftNow();
@@ -513,7 +511,7 @@ export async function render({ api, session, reload }) {
       }
     },
     saveBase: async (summary) => {
-      if (state.readOnly) {
+      if (state.readOnly || state.settingEdits.size) {
         return;
       }
       const draft = draftNow();
@@ -544,6 +542,7 @@ export async function render({ api, session, reload }) {
       if (!state.store.undo()) {
         return;
       }
+      state.draft = draftNow();
       sendDirty();
       refresh().catch(() => {});
     },
@@ -551,6 +550,7 @@ export async function render({ api, session, reload }) {
       if (!state.store.redo()) {
         return;
       }
+      state.draft = draftNow();
       sendDirty();
       refresh().catch(() => {});
     },
@@ -594,5 +594,6 @@ export async function render({ api, session, reload }) {
     state.message = error.message;
   }
   await reloadView();
+  mounted.set(shell, { api, repo, route, draw });
   return shell;
 }

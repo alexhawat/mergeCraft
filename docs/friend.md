@@ -509,6 +509,11 @@ The graph is computed from my-ci's own `effective` answer, so the page never
 re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
 driven over the loopback routes instead of the frame.
 
+Switching between the pipeline and its change summary keeps the current
+repository draft in memory. An invalid setting stays beside its explanation.
+Choose **Review unresolved my-ci settings** to correct it before saving either
+group. Pull request preview and retry are available in the dashboard only.
+
 Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
 API with one request and a revision check; a stale revision keeps the draft and
 offers a reload. Changes to the base config (a lens, the verifier, a gate, an
