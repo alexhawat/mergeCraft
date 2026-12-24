@@ -178,6 +178,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request identifiers plus organisation and project ids with placeholders and counts. The
   operator runbook documents the capture commands and the corpus's remaining limits; Codex and
   OpenCode recordings still require the operator's live keys.
+- `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
+  the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
+  product's isolation, apart from the operator's config, plugins and stored sign-ins.
+  `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
 
 ### Removed
 
@@ -235,8 +239,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through a generated bundle in a protected root-owned directory outside the
   agent-writable run directory (the default CAs plus the configured
   certificate), while `NODE_EXTRA_CA_CERTS` keeps the configured file alone.
-  The bundle is removed with the run, and an unreadable CA file is a
-  configuration error.
+  The bundle is removed with the run, also in a process that creates no run
+  directory. An unreadable CA file, a bundle that cannot be written, or a
+  privileged run without a protected directory for it ends the run as a
+  configuration error; the CA is then not bound.
 - The evaluation methodology page and `mergecraft eval detection run --live` help now say live detection is not available in this build, matching the command's refusal.
 - Review coverage flags source files replaced by Git LFS pointers and patchless
   source renames whose content changed or could not be compared. Analyzer

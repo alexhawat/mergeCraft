@@ -965,5 +965,7 @@ bundle with the default CAs for Python and git (`SSL_CERT_FILE`,
 configured file alone because Node adds it to its own trust store. The bundle
 lives in a protected directory the dropped-UID agent can read but cannot
 modify, outside the agent-writable run directory, and is removed with the run.
+When no such directory exists on a privileged run, or the bundle cannot be
+written, the run ends as a configuration error and the CA is not bound.
 Existing Node CA and the already-supported uppercase proxy variables are
 forwarded into the restricted agent environment.

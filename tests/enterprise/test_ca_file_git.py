@@ -408,3 +408,102 @@ def test_a_permission_denied_ca_file_is_a_configuration_error(tmp_path: Path) ->
             unreadable.chmod(0o600)
 
         assert isinstance(caught, CustomCAError), repr(caught)
+
+
+def _bind_ca(ca_path: Path) -> None:
+    from mergecraft.enterprise.controls import EnterpriseSettings
+    from mergecraft.enterprise.runtime import bind_enterprise_from_settings
+
+    bind_enterprise_from_settings(EnterpriseSettings.model_validate({"caFile": str(ca_path)}))
+
+
+@pytest.mark.parametrize("parent_state", ["missing", "not-sticky", "not-root-owned"])
+def test_a_privileged_run_refuses_an_unprotected_bundle_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent_state: str
+) -> None:
+    """With a dropped-UID agent, no safe directory means no CA binding at all."""
+    from mergecraft.enterprise import runtime
+    from mergecraft.enterprise.certificates import CustomCAError
+
+    if os.geteuid() == 0 and parent_state == "not-root-owned":
+        pytest.skip("a directory this test creates as root is root-owned")
+    parent = tmp_path / "parent"
+    if parent_state != "missing":
+        parent.mkdir()
+        parent.chmod(0o1777 if parent_state == "not-root-owned" else 0o777)
+    with _isolated_ca_env():
+        ca_path = tmp_path / "ca.pem"
+        _mint_single_ca(ca_path)
+        monkeypatch.setattr(runtime, "_PROTECTED_PARENT", parent)
+        monkeypatch.setattr(runtime, "_is_privileged", lambda: True)
+        with pytest.raises(CustomCAError):
+            _bind_ca(ca_path)
+        assert "SSL_CERT_FILE" not in os.environ
+        assert "GIT_SSL_CAINFO" not in os.environ
+        leftovers = list(parent.iterdir()) if parent.exists() else []
+        assert leftovers == []
+
+
+def test_an_unprivileged_run_keeps_its_temp_directory_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a dropped UID nothing is handed over, so the fallback stays."""
+    from mergecraft.enterprise import runtime
+
+    with _isolated_ca_env():
+        ca_path = tmp_path / "ca.pem"
+        _mint_single_ca(ca_path)
+        monkeypatch.setattr(runtime, "_PROTECTED_PARENT", tmp_path / "missing")
+        monkeypatch.setattr(runtime, "_is_privileged", lambda: False)
+        _bind_ca(ca_path)
+        bundle = Path(os.environ["SSL_CERT_FILE"])
+        assert bundle.is_file()
+
+
+def test_a_bundle_that_cannot_be_written_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.enterprise import runtime
+    from mergecraft.enterprise.certificates import CustomCAError
+
+    def refuse(_parent: Path) -> Path:
+        raise PermissionError("read-only file system")
+
+    with _isolated_ca_env():
+        ca_path = tmp_path / "ca.pem"
+        _mint_single_ca(ca_path)
+        monkeypatch.setattr(runtime, "_create_bundle_dir", refuse)
+        with pytest.raises(CustomCAError):
+            _bind_ca(ca_path)
+        assert "SSL_CERT_FILE" not in os.environ
+
+
+def test_a_ca_error_ends_the_run_as_a_configuration_error() -> None:
+    from mergecraft.enterprise.certificates import CustomCAError
+    from mergecraft.main import RunOutcome, _classify_error_outcome
+
+    assert _classify_error_outcome(CustomCAError("unusable CA file")) is (
+        RunOutcome.configuration_error
+    )
+
+
+def test_the_bundle_is_removed_at_exit_without_a_run_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Binding a CA registers the exit cleanup itself."""
+    from mergecraft.utils import git_setup
+
+    registered: list[object] = []
+    with _isolated_ca_env():
+        ca_path = tmp_path / "ca.pem"
+        _mint_single_ca(ca_path)
+        monkeypatch.setattr(git_setup, "_atexit_registered", False)
+        monkeypatch.setattr(git_setup.atexit, "register", registered.append)
+        _bind_ca(ca_path)
+        bundle = Path(os.environ["SSL_CERT_FILE"])
+        assert git_setup.cleanup_temp_directory in registered
+
+        git_setup.cleanup_temp_directory()
+
+        assert not bundle.exists()
+        assert not bundle.parent.exists()

@@ -22,7 +22,7 @@ campaign result made without the live service is a fabricated record.
   `--allow-version-drift` is passed; the drift is recorded in the manifest's
   `notes`.
 - Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
+  `GEMINI_API_KEY`, `OPENCODE_API_KEY`. The script never reads a key from
   a file and never prints one. Codex 0.174 does not read `OPENAI_API_KEY` as
   its sign-in; it reads `CODEX_API_KEY` or an API key in `auth.json`. For each
   Codex scenario the script writes the key into an owner-only `auth.json` in a
@@ -33,7 +33,12 @@ campaign result made without the live service is a fabricated record.
   be removed is named on stderr, the run stops and exits non-zero: remove it
   by hand, it holds the key. Gemini runs with a
   temporary `HOME` and `--skip-trust`, as the product does, without which it
-  refuses to run headless in an untrusted directory.
+  refuses to run headless in an untrusted directory. OpenCode runs with an
+  empty temporary config and data directory, as the product isolates it, so
+  your own config, plugins and stored sign-ins take no part.
+- Optional: `CAPTURE_MODEL_OPENCODE` (`provider/model`, for example
+  `opencode-go/deepseek-v4.1-flash`), the model OpenCode runs with. Set it when
+  your key does not cover OpenCode's default model. The manifest records it.
 - Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
   `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
   rate-limited, for the `rate_limit` scenario.

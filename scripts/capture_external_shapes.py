@@ -21,7 +21,9 @@ Build or pull the Action image (it carries the pinned CLIs), then::
 Environment
 -----------
 ``ANTHROPIC_API_KEY``, ``OPENAI_API_KEY``, ``GEMINI_API_KEY`` and
-``OPENCODE_ZEN_API_KEY`` authenticate the provider CLIs.
+``OPENCODE_API_KEY`` authenticate the provider CLIs. ``CAPTURE_MODEL_OPENCODE``
+is optional: the model OpenCode runs with (``provider/model``), passed with
+``--model`` as the product passes its own; ``error_exit0`` keeps its unknown model.
 ``CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`` is optional and supplies a key that is
 already rate-limited. ``GH_TOKEN`` authenticates the GitHub calls against the
 operator's scratch repository.
@@ -33,7 +35,9 @@ variable. Codex 0.174 does not read ``OPENAI_API_KEY`` as its sign-in; it
 accepts ``CODEX_API_KEY`` in the environment or an API key in ``auth.json``, so
 it gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
 the key; Gemini gets an isolated ``HOME`` and, like the product, ``--skip-trust``,
-without which it refuses to run headless. Both homes
+without which it refuses to run headless. OpenCode gets the product's isolation
+environment (``opencode_isolation_env``) with an empty config and data directory,
+so the operator's config, plugins and stored sign-ins take no part. These homes
 are temporary directories removed when the scenario ends; a Codex home that
 cannot be removed (it holds the key) is reported on stderr and fails the run.
 
@@ -145,7 +149,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
-from mergecraft.agents import codex, gemini
+from mergecraft.agents import codex, gemini, opencode
 from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
 from mergecraft.security.private_files import write_private_file
 
@@ -326,8 +330,11 @@ KEY_ENV_BY_SOURCE: Final[dict[str, str]] = {
     "claude-code": "ANTHROPIC_API_KEY",
     "codex": "OPENAI_API_KEY",
     "gemini-cli": "GEMINI_API_KEY",
-    "opencode": "OPENCODE_ZEN_API_KEY",
+    "opencode": opencode.OPENCODE_API_KEY_ENV,
 }
+
+#: The model OpenCode runs with, when the operator's key does not cover the default.
+OPENCODE_MODEL_ENV: Final[str] = "CAPTURE_MODEL_OPENCODE"
 
 #: Run in this order: ``ok`` first, because it shows the CLI's setup works.
 PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
@@ -491,10 +498,14 @@ def _binary_version(binary: str, *, forbid_literals: Mapping[str, str]) -> str:
 
 
 def _with_scenario_args(source: str, argv: Sequence[str], scenario: str) -> list[str]:
-    """Add the ``error_exit0`` model provocation where the product passes its model."""
+    """Add the model arguments of ``scenario`` where the product passes its model."""
     tokens = list(argv)
+    model_args: list[str] = []
     if scenario == "error_exit0":
         model_args = list(MODEL_FLAG_BY_SOURCE[source])
+    elif source == "opencode" and (model := os.environ.get(OPENCODE_MODEL_ENV, "").strip()):
+        model_args = [MODEL_FLAG_BY_SOURCE[source][0], model]
+    if model_args:
         if source in {"codex", "opencode"} and tokens and tokens[-1] in {PROMPT_PLACEHOLDER, "-"}:
             tokens = [*tokens[:-1], *model_args, tokens[-1]]
         else:
@@ -958,13 +969,27 @@ def _remove_codex_home(root: Path) -> None:
         raise CaptureError("the temporary Codex home could not be removed")
 
 
+def _isolated_opencode_env(scratch: Path) -> dict[str, str]:
+    """The product's OpenCode isolation variables, over empty directories in ``scratch``."""
+    config_dir = scratch / "opencode-config"
+    data_home = scratch / "opencode-data"
+    for directory in (config_dir, data_home):
+        directory.mkdir(mode=0o700)
+    config_path = scratch / "opencode.json"
+    config_path.write_text("{}", encoding="utf-8")
+    return opencode.opencode_isolation_env(
+        config_path=config_path, config_dir=config_dir, data_home=data_home, config_json="{}"
+    )
+
+
 @contextlib.contextmanager
 def _prepared_environment(source: str, scenario: str, scratch: Path) -> Iterator[dict[str, str]]:
     """Yield the CLI's environment for ``scenario``, set up as the product sets it up.
 
     Each scenario gets its own key (``_scenario_key``). Codex reads it from an
     isolated ``CODEX_HOME``; the other CLIs read it from their key variable.
-    Gemini gets an isolated ``HOME``, as the product gives it. Every directory
+    Gemini gets an isolated ``HOME`` and OpenCode the product's isolation
+    environment, as the product gives them. Every directory
     is removed when the block exits, so no key outlives the run.
     """
     env = dict(os.environ)
@@ -979,6 +1004,9 @@ def _prepared_environment(source: str, scenario: str, scratch: Path) -> Iterator
         return
     if scenario in {"auth_error", "rate_limit"}:
         env[key_env] = key
+    if source == "opencode":
+        env.pop(opencode.OPENCODE_AUTH_ENV, None)
+        env.update(_isolated_opencode_env(scratch))
     if source in ISOLATED_HOME_ENV:
         home = scratch / "home"
         home.mkdir(mode=0o700)
