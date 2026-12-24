@@ -83,3 +83,12 @@ trust:
   agentSandbox: "same-repo"
 jev:
   enabled: true
+
+allowFallback: false
+modelFallbacks: {opencode-go/deepseek-v4.1-flash: []}
+tracing:
+  enabled: true
+  content: metadata
+  sinks:
+  - type: jsonl_file
+    path: /github/home/qp27-metadata
