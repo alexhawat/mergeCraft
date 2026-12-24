@@ -216,16 +216,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-<<<<<<< HEAD
 - Review rejects ignored input flags, uses the default branch for head comparisons,
   and excludes more new credential files. Dry runs report no verdict outcome and the
   CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid
   settings and broken workflows without printing rejected values.
-=======
 - A late hosted preview can no longer replace the selected pull request’s
   plan. The preview distinguishes unknown paths from blocked reviews and the
   save page can reset each destination independently.
->>>>>>> origin/test
 
 - The editor refuses YAML documents whose aliases expand past the size limit or
   that reference themselves, returning a 422 fixed message on every loader and
