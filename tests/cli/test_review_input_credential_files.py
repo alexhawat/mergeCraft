@@ -115,7 +115,6 @@ def test_untracked_credential_file_is_withheld(
     assert f"- {rel}" not in output
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_downloaded_credentials_are_withheld_and_named(tmp_path: Path, captured: _Captured) -> None:
     names = [
         ".claude/.credentials.json",

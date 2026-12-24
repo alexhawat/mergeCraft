@@ -97,8 +97,9 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 - `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too), and names
   ending in `.env` (`prod.env`, `app.env`);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `.htpasswd`, `credentials`,
-  `credentials.json`, `application_default_credentials.json`, `auth.json`,
+  `.pgpass`, `.my.cnf`, `.mylogin.cnf`, `rclone.conf`, `.dockercfg`, `.dev.vars`, `.htpasswd`, `credentials`,
+  `credentials.json`, `credentials.yml`, `credentials.yaml`, `credentials.csv`,
+  `secret.json`, `secret.yml`, `secret.yaml`, `application_default_credentials.json`, `auth.json`,
   `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
 - names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
   (`id_rsa_deploy` too), except those ending in `.pub`;
@@ -106,7 +107,7 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
   `.p8`, `.ppk`, `.pkcs12` or `.ovpn`;
 - `.docker/config.json`, `.aws/credentials`, `.kube/config`,
   `.cargo/credentials.toml`, `.m2/settings.xml`, `.azure/accessTokens.json`,
-  `.config/gh/hosts.yml`, and every file under an `.ssh` directory except
+  `.claude/.credentials.json`, `.config/gh/hosts.yml`, and every file under an `.ssh` directory except
   `*.pub` and `known_hosts`;
 - kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
   `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
@@ -119,7 +120,8 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
   `.cmd`, `.sql`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`,
   `.svelte`, `.xml`) stay review input, for example `kubeconfig.go`,
   `test_kubeconfig.py`, `kubeconfig_loader.ts` and `docs/kubeconfig.md`;
-- `service-account*.json`, `client_secret*.json`, and names starting with
+- `service-account*.json`, `service_account*.json`, `serviceAccountKey*.json`,
+  `client_secret*.json`, and names starting with
   `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
   `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
   `secrets.ini`);

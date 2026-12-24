@@ -307,7 +307,6 @@ STORED_CREDENTIAL_NAMES = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_stored_credential_names_are_credential_files(tmp_path: Path) -> None:
     missed = [
         spelling
