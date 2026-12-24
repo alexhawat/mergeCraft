@@ -101,6 +101,12 @@ def test_a_document_over_a_limit_is_refused_within_bounds(tmp_path: Path, text: 
     assert peak < 32 * _MIB
 
 
+def test_reading_stops_at_the_first_collection_past_the_limit() -> None:
+    """The rest of the document, here never closed, is not read at all."""
+    with pytest.raises(ConfigParseError, match="too deeply"):
+        safe_load_unique("[" * (_DEPTH + 1))
+
+
 def test_nesting_at_the_limit_still_loads() -> None:
     value = safe_load_unique(_nested(_DEPTH))
 
