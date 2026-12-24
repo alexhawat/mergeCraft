@@ -105,7 +105,6 @@ def _unread(ctx: ToolContext) -> list[tuple[int, int]]:
 
 @pytest.mark.parametrize("revision", ["origin/main", "HEAD^", "HEAD~1", "old-tag"])
 @pytest.mark.parametrize("bound", [True, False], ids=["checkout", "no-recorded-head"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_a_read_of_another_revision_covers_no_added_line(
     tmp_path: Path, revision: str, bound: bool
 ) -> None:
@@ -122,7 +121,6 @@ async def test_a_read_of_another_revision_covers_no_added_line(
 
 
 @pytest.mark.parametrize("revision", ["nowhere", "HEAD^{tree}"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_revision_that_names_no_commit_covers_nothing(tmp_path: Path, revision: str) -> None:
     ctx = _ctx(tmp_path)
 
@@ -160,7 +158,6 @@ async def test_a_whole_file_at_the_head_completes_the_coverage(tmp_path: Path) -
     assert state_fresh_approval_gap(ctx.tool_state) is None
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_head_is_judged_by_the_reviewed_commit(tmp_path: Path) -> None:
     """The checkout moved away from the reviewed commit, so ``HEAD`` is another file."""
     ctx = _ctx(tmp_path)
@@ -173,7 +170,6 @@ async def test_head_is_judged_by_the_reviewed_commit(tmp_path: Path) -> None:
     assert _unread(ctx) == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_a_nested_repository_has_its_own_head(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
     nested = _repo(ctx) / "nested"
@@ -198,7 +194,6 @@ async def test_a_nested_repository_has_its_own_head(tmp_path: Path) -> None:
     "objects",
     [("HEAD:big.py", "origin/main:big.py"), ("origin/main:big.py", "HEAD:big.py")],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_a_read_that_mixes_revisions_covers_nothing(
     tmp_path: Path, objects: tuple[str, str]
 ) -> None:
@@ -209,7 +204,6 @@ async def test_a_read_that_mixes_revisions_covers_nothing(
     assert _unread(ctx) == [(1, 100)]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_a_cut_read_of_several_objects_covers_nothing(tmp_path: Path) -> None:
     """The first lines are the commit's own text, not lines of the file."""
     ctx = _ctx(tmp_path, lines=300)
@@ -219,7 +213,6 @@ async def test_a_cut_read_of_several_objects_covers_nothing(tmp_path: Path) -> N
     assert _unread(ctx) == [(1, 300)]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_a_read_that_returned_an_error_covers_nothing(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
 
@@ -247,7 +240,6 @@ async def test_a_read_of_another_file_says_nothing_about_this_one(tmp_path: Path
         max_size=5,
     ),
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_sequence_of_base_reads_covers_a_change(
     tmp_path_factory: pytest.TempPathFactory, hunks: list[int], reads: list[str]
 ) -> None:
