@@ -264,6 +264,7 @@ def run_live_detection(
     required_provenance: IndependenceTier = "independent",
     immutable_model_pin: str | None = None,
     budget: ReviewBudget | None = None,
+    raw_dir: Path | None = None,
 ) -> DetectionMetrics:
     """Drive every case through ``review_fn``, score it, and fold the results.
 
@@ -289,6 +290,9 @@ def run_live_detection(
     failed, and once the campaign cost ceiling is reached the remaining cases
     are recorded as failed without running. Reported cost is recorded on each
     receipt (``cost_known``) and folded into ``total_cost_usd``.
+
+    ``raw_dir`` continues a run in the directory it already has instead of
+    opening a new one; the caller owns which cases still need a review.
     """
     # A timestamp alone collides for two runs of the same provider/model
     # within the same second (concurrent or rapid repeated invocations) —
@@ -299,7 +303,7 @@ def run_live_detection(
         f"{sanitize_run_id_component(provider)}-{sanitize_run_id_component(model)}"
         f"-{run_stamp}-{uuid.uuid4().hex[:8]}"
     )
-    raw_dir = results_dir / "raw-findings" / run_id
+    raw_dir = raw_dir or results_dir / "raw-findings" / run_id
     raw_dir.mkdir(parents=True, exist_ok=True)
 
     reports = []

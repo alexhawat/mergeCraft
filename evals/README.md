@@ -456,8 +456,9 @@ The rescore runs without credentials. It checks the two-rater label receipt (and
 the approved protocol and context digests, common evaluation pins, the model
 and case sets, and the recomputed scores against each run's hashed raw findings.
 Each run receipt binds the protocol, context hashes, run number, and model to
-its result and records the cases with one observed dispatch. A missing, partial
-or failed run makes the comparison ineligible. Its recorded
+its result and records the cases with one observed dispatch. A run is saved
+after each review and can be resumed. One that is still missing, partial or
+failed makes the comparison ineligible. Its recorded
 case failures remain available in the individual result sets and journals.
 
 The summary also reports two verdict-based rates. **Unsafe-approval rate** is
@@ -509,11 +510,11 @@ commands in order, and expects the gate's final synthetic refusal. It proves
 the tooling works end to end; it proves nothing about review quality and its
 output is never a result.
 
-1. Fix the repository pool, date window and sampling seed; run the candidate
-   query and record the query, pool and seed.
-2. Screen candidates and write an exclusion reason for each; check each
-   licence against the allow-list; fill the case list and run
-   `make -C evals campaign-cases-check CASES=… MANIFEST=…`.
+1. Fix the repository pool and date window in a rules file and run
+   `make -C evals campaign-build`. It records the query, pool and seed, checks
+   each licence against the allow-list and draws the cases.
+2. Leave out a drawn case only with `make -C evals campaign-exclude` and a
+   written reason. `campaign-cases-check CASES=… MANIFEST=…` checks the list.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
    alone and blind, without reviewer output; `adjudication-compare` lists the
    disagreements with the agreement before discussion. The two raters settle
@@ -521,14 +522,15 @@ output is never a result.
    `adjudication-freeze` writes the `1.1.0` receipt with the matching
    `label_status` and `make -C evals campaign-pin-receipt` pins its hash in the
    manifest and refreshes the protocol.
-4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
-   context digests with `make -C evals detection-context-sha256`; write the
-   manifest (`repetitions: 3`, `scoring: location`, two providers with
-   immutable pins) and the repeat protocol.
+4. `make -C evals campaign-build` builds each case's patch and `repo/` tree;
+   after labelling, `make -C evals campaign-manifest` writes each
+   `baseline.json`, the manifest (`repetitions: 3`, `scoring: location`, two
+   providers with immutable pins) and the repeat protocol with its context
+   digests. See [the runbook](../docs/live-captures-and-campaign.md#building-the-cases).
 5. Pilot on two non-campaign cases, record the reported cost per review, set
    `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
    ceiling approved. Pilot cases are not campaign cases.
-6. Record the draw in the manifest: fix `campaign_id` and each class's
+6. `campaign-build` records the draw. By hand: fix `campaign_id` and each class's
    population first, then let `make -C evals detection-draw POPULATION=…
    CAMPAIGN_ID=… SIZE=…` write the class's `samples` entry with the seed
    derived from the population and the campaign id; add the written
@@ -538,9 +540,11 @@ output is never a result.
    `detection-summarize`; keep the raw outputs. The run seals the label sets
    and the resolution in `<campaign dir>/seals.json` before its first review
    and logs every attempt in `<campaign dir>/attempts.jsonl`.
-8. An incomplete run makes the comparison ineligible: move the run directory
-   aside, keep `seals.json` and `attempts.jsonl`, and re-run with
-   `DISCARD_REASON="…"`; never edit recorded results or the attempt log.
+8. An incomplete run makes the comparison ineligible: continue it with
+   `RESUME=1`, which repeats only the reviews that failed or never ran. To start
+   over, move the run directory aside, keep `seals.json` and `attempts.jsonl`,
+   and re-run with `DISCARD_REASON="…"`; never edit recorded results or the
+   attempt log.
 9. Keep the sealed inputs under `evals/campaigns/<id>/` and copy the run
    outputs unchanged into `evals/results/campaigns/<id>/`; render `report.md`
    with `make -C evals quality-report`, and confirm

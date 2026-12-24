@@ -353,6 +353,70 @@ request body.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
   bar in [evals/release-criteria.md](../evals/release-criteria.md).
 
+### Building the cases
+
+`campaign-build` selects the candidates, draws the cases and writes them. The
+rules file fixes everything the operator decides:
+
+```json
+{
+  "campaign_id": "published-2027-01",
+  "repositories": ["<owner>/<repo>"],
+  "merged_from": "2025-07-01",
+  "merged_to": "2026-06-27",
+  "clean_cases": 36,
+  "defective_cases": 48
+}
+```
+
+```bash
+make -C evals campaign-build RULES=<rules.json> OUT=<inputs> CLONES=<clones>
+```
+
+It reads GitHub with the operator's `gh` login and keeps the clones for a
+second run. `OUT` must not exist: a campaign is drawn once. The rules are those
+of [the selection protocol](eval-methodology.md#case-selection-protocol), read
+as follows:
+
+- A pull request landed as a merge, a squash or a rebase whose line totals match
+  GitHub's record. Its base and head are commits of the default branch.
+- *Defective*: a later change reverted it, or a merged pull request that closes
+  an issue marked as a bug (its type or a label), opened after the merge,
+  replaced source lines, at least half of which `git blame` attributes to it.
+  Test files do not count. This is a mechanical guess: the raters decide, and a
+  case they call clean counts as clean. Draw more defective cases than the bar
+  needs.
+- *Clean*: after 180 days every source line it added is still there, with
+  nothing inserted between them. Any other pull request is not a candidate.
+- Each repository adds at most a quarter of a class to that class's population,
+  counted after the most exclusions a draw allows: 8 for 36 cases, 11 for 48.
+  Which ones follows from the SHA-256 of their URLs. A draw takes at most half
+  its population, so either size needs at least nine repositories that fill it.
+  Choose busy ones that mark their bug issues: a quiet repository often has no
+  defective candidate at all. A window of two years and a higher
+  `max_context_bytes` both add candidates.
+- A pull request is skipped when it changes a binary file, a link or a dotenv
+  file, or when its repository uses mergeCraft or is larger than
+  `max_context_bytes` (10 MB unless the rules say otherwise). Links, submodules
+  and dotenv files are left out of `repo/`.
+
+`OUT` then holds `cases/<id>/task.patch` and `repo/`, `cases.json`,
+`selection.json` (the rules, the queries, each default-branch commit and both
+populations) and `sheet.md`. The case ids are in mixed order and nothing printed
+names a case's class. `cases.json` and `selection.json` do, so a rater opens
+only `sheet.md` until both label files are finished.
+
+`campaign-exclude` leaves out a drawn case before the manifest exists, and
+`campaign-manifest` writes the answer keys, `manifest.json` and `protocol.json`
+from the settled `resolution.json`, before `adjudication-freeze`:
+
+```bash
+make -C evals campaign-exclude INPUTS=<inputs> CASE=case-001 \
+    REASON="labelling-impossible: the raters could not agree"
+make -C evals campaign-manifest INPUTS=<inputs> MODEL_A=<provider/model> \
+    MODEL_B=<provider/model> REVIEW_BUDGET_USD=0.50 CEILING_USD=252
+```
+
 ### Commands
 
 Inputs live in `evals/campaigns/<id>/`; results in
@@ -428,11 +492,30 @@ starts with `unavailable`, `not-a-pull-request`, `duplicate` or
 `labelling-impossible` (for example
 `labelling-impossible: documentation-only change`).
 
-If a run fails or is incomplete, move its run directory aside, keep
-`seals.json` and `attempts.jsonl`, and re-run with a written reason:
+If a run fails or is stopped, continue it in the same results directory, from
+the same mergeCraft commit. Every review is saved as soon as it ends:
 
 ```bash
-make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="provider outage"
+make -C evals detection-run PROTOCOL=… RESULTS=… RESUME=1
+```
+
+Only cases without a kept review run again, those with the fewest attempts
+first. A kept review is never repeated, so a result cannot be re-rolled. Each
+failed attempt stays in `attempts.jsonl` with its reason, counts towards
+`max_attempts_per_case` and is reported as a discarded attempt; its reported
+cost still counts towards the spend ceiling. The run stops after three different
+cases fail in a row, so an outage does not use up the attempts of every case:
+fix the cause, then resume.
+
+If the stop fell between the end of a review and its saving, the resume asks for
+a `DISCARD_REASON` for that one review.
+
+To start over instead, move the run directory aside, keep `seals.json` and
+`attempts.jsonl`, and give a written reason. This repeats every review and uses
+one more attempt of each case:
+
+```bash
+make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="wrong model version"
 ```
 
 A disagreement settled after the seals were written goes in one addendum file
@@ -453,11 +536,16 @@ it may only settle cases where the two sealed label sets differ.
 ### What to commit
 
 The sealed inputs under `evals/campaigns/<id>/` (manifest, protocol, cases,
-both label sets, the resolution and any sealed addendum) and everything under
+both label sets, the resolution and any sealed addendum), without the
+`cases/<case>/repo/` trees, and everything under
 `evals/results/campaigns/<id>/` exactly as written, including the attempt lines
 of discarded runs in `attempts.jsonl`. Never edit a recorded result, a seal
 or the attempt log; the gate recomputes the numbers and refuses any of these
 that do not match.
+
+The `repo/` trees are large. The gate does not read them, and each can be
+written again from its case's `base_sha`; the protocol pins its digest. Only the
+run and `detection-summarize` need them on disk.
 
 ## See also
 

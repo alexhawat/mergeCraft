@@ -51,6 +51,7 @@ from mergecraft.agents.shared import (
     apply_integrity_gate,
     capture_integrity_baseline,
     classify_provider_error_kind,
+    merge_agent_usage,
     provider_error_metadata,
     spawn_agent_cli,
     stderr_tail_for_error,
@@ -528,6 +529,47 @@ def _opencode_prompt_args(ctx: AgentRunContext, text: str) -> list[str]:
     return ["--file", str(prompt_path), "Follow the instructions in the attached file."]
 
 
+def _unstarted_split_review(ctx: AgentRunContext) -> bool:
+    """Recognize the workflow's explicit part request before any mode or tool call."""
+    state = ctx.tool_state
+    if (
+        state.selected_mode is not None
+        or state.tool_calls
+        or state.terminal_submission is not None
+        or state.terminal_submission_conflict
+        or state.last_terminal_rejection is not None
+        or state.final_summary_written
+    ):
+        return False
+    # Integration also carries a dispatch PR event but uses a different output
+    # contract. Never infer a review from a PR number or arbitrary prompt text alone.
+    payload = ctx.payload
+    if not isinstance(payload, dict):
+        return False
+    event = payload.get("event")
+    prompt = payload.get("prompt")
+    number = state.pr_number
+    if (
+        not isinstance(event, dict)
+        or event.get("trigger") != "workflow_dispatch"
+        or event.get("is_pr") is not True
+        or number is None
+        or event.get("issue_number") != number
+        or not isinstance(prompt, str)
+        or not re.match(
+            rf"Review part [1-9][0-9]* of [1-9][0-9]* of pull request #{number}\.", prompt
+        )
+    ):
+        return False
+    tracker = ctx.budget_tracker
+    return tracker is None or (
+        tracker.last_exhausted is None
+        and tracker.tokens_used < tracker.bounds.token_ceiling
+        and tracker.tool_calls < tracker.bounds.tool_call_budget
+        and tracker.cost_used < tracker.bounds.cost_budget_usd
+    )
+
+
 async def _run_v2(
     *, cli: str, ctx: AgentRunContext, env: dict[str, str], model: str | None
 ) -> AgentResult:
@@ -568,6 +610,19 @@ async def _run_v2(
                 error="opencode run reported no session id; the follow-up cannot resume it",
             )
         return await _turn(followup, session_id)
+
+    # The normal post-run loop can only nudge a selected review mode.
+    # A model that stopped before checkout needs the original task, not
+    # a request to submit a verdict about code it has not read.
+    if session.get("id") and _unstarted_split_review(ctx):
+        logger.info("split review stopped before checkout, resuming the same session once")
+        resumed = await resume(
+            "You stopped before starting the assigned split review. Call mergecraft_checkout_pr "
+            "first. Follow the original part boundaries and read requirements. After reviewing "
+            "the assigned lines, call submit_review_verdict. Stop after acceptance."
+        )
+        resumed.usage = merge_agent_usage(initial.usage, resumed.usage)
+        return await finalize_agent_result(ctx, resumed)
 
     result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
     return await finalize_agent_result(ctx, result)

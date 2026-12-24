@@ -793,3 +793,118 @@ def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: Mo
 
     assert result.success is False
     assert result.error == "opencode reported an error: model overloaded"
+
+
+def _split_payload() -> dict[str, Any]:
+    return {
+        "event": {"trigger": "workflow_dispatch", "issue_number": 42, "is_pr": True},
+        "prompt": "Review part 2 of 2 of pull request #42. First call the mergecraft MCP tool mergecraft_checkout_pr. Read lines 13-22.",
+    }
+
+
+@pytest.mark.parametrize("submits", [True, False])
+async def test_v2_resumes_a_split_review_that_never_started_once(
+    tmp_path: Path, monkeypatch: MonkeyPatch, submits: bool
+) -> None:
+    from mergecraft.agents.resolution.chain import is_incomplete_review_success
+    from mergecraft.agents.shared import AgentUsage
+
+    ctx = make_agent_run_context(tmp_path, resolved_model="opencode-go/deepseek-v4.1-flash")
+    ctx.payload = _split_payload()
+    ctx.tool_state.pr_number = 42
+    ctx.instructions = ResolvedInstructions(user=ctx.payload["prompt"])
+    calls: list[list[str]] = []
+
+    def turn(*, cmd: list[str], session: dict[str, str], **kwargs: Any) -> AgentResult:
+        calls.append(cmd)
+        session.setdefault("id", "ses_split")
+        if len(calls) == 2 and submits:
+            ctx.tool_state.selected_mode = "Review"
+            ctx.tool_state.terminal_submission = TerminalSubmission(
+                id="sub-42",
+                verdict="approve",
+                summary="No blockers in this part.",
+                findings=[],
+                payload_hash="abc",
+                submitted_at="2026-12-24T18:00:00+00:00",
+                attempt_id=ctx.tool_state.attempt_id,
+            )
+        return AgentResult(
+            success=True,
+            output="done",
+            usage=AgentUsage(
+                agent="opencode",
+                input_tokens=4912,
+                output_tokens=120,
+            ),
+        )
+
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", turn)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=ctx.resolved_model)
+    assert len(calls) == 2
+    assert calls[1][calls[1].index("--session") + 1] == "ses_split"
+    assert calls[1][calls[1].index("--model") + 1] == ctx.resolved_model
+    assert "checkout_pr" in calls[1][-1]
+    assert "submit_review_verdict" in calls[1][-1]
+    assert result.usage is not None
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (9824, 240)
+    assert result.terminal_submission_received is submits
+    assert is_incomplete_review_success(result, ctx.tool_state) is not submits
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "integration",
+        "wrong_pr",
+        "no_session",
+        "non_pr",
+        "other_trigger",
+        "tools",
+        "rejection",
+        "conflict",
+        "token_limit",
+        "tool_limit",
+        "cost_limit",
+        "build",
+    ],
+)
+async def test_v2_does_not_restart_other_tasks_or_spent_split_attempts(
+    tmp_path: Path, monkeypatch: MonkeyPatch, reason: str
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    payload = _split_payload()
+    ctx.payload = payload
+    state = ctx.tool_state
+    state.pr_number = 42
+    tracker = _ceiling_tracker()
+    ctx.budget_tracker = tracker
+    if reason == "integration":
+        payload["prompt"] = "Integrate the two part reports."
+    elif reason == "wrong_pr":
+        state.pr_number = 7
+    elif reason == "non_pr":
+        payload["event"]["is_pr"] = False
+    elif reason == "other_trigger":
+        payload["event"]["trigger"] = "issue_comment"
+    elif reason == "tools":
+        state.tool_calls.append(object())
+    elif reason == "rejection":
+        state.last_terminal_rejection = "scope_unavailable"
+    elif reason == "conflict":
+        state.terminal_submission_conflict = True
+    elif reason == "token_limit":
+        tracker.tokens_used = tracker.bounds.token_ceiling
+    elif reason == "tool_limit":
+        tracker.tool_calls = tracker.bounds.tool_call_budget
+    elif reason == "cost_limit":
+        tracker.cost_used = tracker.bounds.cost_budget_usd
+    elif reason == "build":
+        state.selected_mode = "Build"
+
+    calls: list[list[str]] = []
+    recorder = _streaming_recorder(calls, session_id="" if reason == "no_session" else "ses_split")
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", recorder)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=None)
+    assert len(calls) == 1
+    assert not result.terminal_submission_received

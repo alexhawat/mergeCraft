@@ -3,16 +3,16 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check campaign-dry-run campaign-pin-receipt adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
+.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-build campaign-exclude campaign-manifest campaign-cases-check campaign-dry-run campaign-pin-receipt adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
 LANGFUSE_BANK := evals/langfuse_bank
 STATS := evals/stats
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS)
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS)
 	@found=0; for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
 		[ -f "$$summary" ] || continue; \
 		found=1; \
@@ -28,7 +28,7 @@ test:
 	cd .. && $(UV) run --no-sync python -m pytest -p tests.support.hermetic evals/tests -p no:cacheprovider -q
 
 detection-run:
-	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",) $(if $(SYNTHETIC_REVIEW),--synthetic-review,)
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",) $(if $(RESUME),--resume,) $(if $(SYNTHETIC_REVIEW),--synthetic-review,)
 
 campaign-dry-run:
 	cd .. && $(UV) run --no-sync python -m evals.campaign_dry_run "$(OUT)"
@@ -44,6 +44,15 @@ detection-summarize:
 
 detection-context-sha256:
 	@cd .. && $(UV) run --no-sync python -m evals.repeated_detection context-sha256 "$(CONTEXT)"
+
+campaign-build:
+	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder build "$(RULES)" "$(OUT)" --clones "$(CLONES)"
+
+campaign-exclude:
+	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder exclude "$(INPUTS)" "$(CASE)" "$(REASON)"
+
+campaign-manifest:
+	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder manifest "$(INPUTS)" --model "$(MODEL_A)" --model "$(MODEL_B)" --review-budget-usd "$(REVIEW_BUDGET_USD)" --ceiling-usd "$(CEILING_USD)" $(if $(TIMEOUT_SECONDS),--timeout-seconds "$(TIMEOUT_SECONDS)",) $(if $(TOKEN_LIMIT),--token-limit "$(TOKEN_LIMIT)",)
 
 campaign-cases-check:
 	@cd .. && $(UV) run --no-sync python -m evals.campaign_cases validate "$(CASES)" $(if $(MANIFEST),--manifest "$(MANIFEST)",)
