@@ -7,13 +7,13 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal
-from urllib.parse import urlparse
+from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 JsLinterIntent = Literal["eslint", "biome", "oxlint"]
 
@@ -421,151 +421,8 @@ def find_repo_binary(repo_root: Path, binary: str) -> RepoToolResolution | None:
     return None
 
 
-NPM_REGISTRY_URL = "https://registry.npmjs.org/"
-_NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
-_NPM_ALLOWED_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL")
-_NPM_DEPENDENCY_FIELDS = (
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
-)
-_NPM_ALIAS_SPEC_RE = re.compile(
-    r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:@[^\s:/\\]+)?$"
-)
-
-
-def _npm_registry_url_ok(value: str) -> bool:
-    """Return whether ``value`` is an https URL under mergeCraft's npm registry."""
-    registry = urlparse(NPM_REGISTRY_URL)
-    parsed = urlparse(value)
-    return (
-        parsed.scheme.lower() == registry.scheme.lower()
-        and parsed.netloc.lower() == registry.netloc.lower()
-        and parsed.path.startswith(registry.path or "/")
-        and parsed.username is None
-        and parsed.password is None
-    )
-
-
-def _npm_dependency_spec_ok(spec: object) -> bool:
-    """Return whether a package.json dependency spec names only the registry."""
-    if not isinstance(spec, str):
-        return False
-    value = spec.strip()
-    if not value:
-        return False
-    if "://" in value:
-        return _npm_registry_url_ok(value)
-    if value.startswith("npm:"):
-        return bool(_NPM_ALIAS_SPEC_RE.match(value[4:]))
-    if any(char in value for char in (":", "/", "\\")):
-        return False
-    return not value.startswith(".")
-
-
-def _npm_override_specs_ok(node: object) -> bool:
-    """Return whether nested package.json ``overrides`` name only registry sources."""
-    if isinstance(node, str):
-        return _npm_dependency_spec_ok(node)
-    if isinstance(node, dict):
-        return all(_npm_override_specs_ok(value) for value in node.values())
-    return False
-
-
-def _npm_lockfile_source_value_ok(key: str, value: object) -> bool:
-    """Return whether a lockfile source field names only mergeCraft's registry."""
-    if key == "resolved":
-        return isinstance(value, str) and _npm_registry_url_ok(value)
-    if key in {"from", "version"} and isinstance(value, str):
-        if "://" in value:
-            return _npm_registry_url_ok(value)
-        lowered = value.lower()
-        return not lowered.startswith(
-            (
-                "git@",
-                "git+",
-                "git:",
-                "file:",
-                "link:",
-                "workspace:",
-                "github:",
-                "gitlab:",
-                "bitbucket:",
-                "http:",
-                "https:",
-            )
-        )
-    return True
-
-
-def _npm_lockfile_sources_ok(node: object) -> bool:
-    """Reject any lockfile dependency source outside mergeCraft's npm registry."""
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if not _npm_lockfile_source_value_ok(str(key), value):
-                return False
-            if not _npm_lockfile_sources_ok(value):
-                return False
-        return True
-    if isinstance(node, list):
-        return all(_npm_lockfile_sources_ok(item) for item in node)
-    return True
-
-
-def _npm_sources_are_registry_only(repo_root: Path) -> bool:
-    """Return whether package.json and every lockfile resolve only via the registry."""
-    payload = _package_json(repo_root)
-    for field in _NPM_DEPENDENCY_FIELDS:
-        deps = payload.get(field)
-        if deps is None:
-            continue
-        if not isinstance(deps, dict):
-            return False
-        if any(not _npm_dependency_spec_ok(spec) for spec in deps.values()):
-            return False
-    if "overrides" in payload and not _npm_override_specs_ok(payload["overrides"]):
-        return False
-    for lockfile_name in _NPM_LOCKFILES:
-        lockfile = repo_root / lockfile_name
-        if not lockfile.is_file():
-            continue
-        try:
-            data = json.loads(lockfile.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        if not _npm_lockfile_sources_ok(data):
-            return False
-    return True
-
-
-def _npm_install_environment(cache_dir: Path, home_dir: Path) -> dict[str, str]:
-    """Return the allow-listed child environment for the repo-native npm install."""
-    env = {
-        key: os.environ[key] for key in _NPM_ALLOWED_ENV_KEYS if key != "HOME" and key in os.environ
-    }
-    env["HOME"] = str(home_dir)
-    env["npm_config_cache"] = str(cache_dir)
-    return env
-
-
-def _npm_run_root() -> Path:
-    """Return the run's temporary directory, creating it when needed."""
-    raw = os.environ.get("MERGECRAFT_TEMP_DIR", "").strip()
-    root = Path(raw) if raw else Path(tempfile.gettempdir())
-    root.mkdir(parents=True, exist_ok=True)
-    return root
-
-
 def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
-    """Install Node deps when package.json declares a tool but node_modules is absent.
-
-    The install uses mergeCraft's fixed npm registry, empty user/global config
-    files under the run temp directory and an allow-listed environment. It runs
-    in a scratch directory holding only ``package.json`` and the lockfile (so a
-    checkout ``.npmrc`` cannot choose a scoped registry) and moves the resulting
-    ``node_modules`` into the checkout.
-    """
+    """Install Node deps when package.json declares a tool but node_modules is absent."""
     repo_root = repo_root.resolve()
     if not _dependency_mentions_tool(repo_root, tool) and not _script_mentions_tool(
         repo_root, tool
@@ -580,68 +437,27 @@ def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
         repo_root, tool
     ):
         return f"skipped {tool}: not declared in package.json"
-    if not _npm_sources_are_registry_only(repo_root):
-        return f"skipped {tool}: dependency source outside {NPM_REGISTRY_URL} cannot be installed"
     if shutil.which("npm") is None:
         return f"skipped {tool}: npm unavailable to install repo dependencies"
     logger.info("installing npm dependencies for repo-native {}", tool)
-    work: Path | None = None
     try:
-        try:
-            work = Path(tempfile.mkdtemp(prefix="npm-", dir=str(_npm_run_root())))
-            userconfig = work / "user.npmrc"
-            globalconfig = work / "global.npmrc"
-            userconfig.write_text("", encoding="utf-8")
-            globalconfig.write_text("", encoding="utf-8")
-            cache_dir = work / "cache"
-            cache_dir.mkdir()
-            install_dir = work / "install"
-            install_dir.mkdir()
-            package_json = repo_root / "package.json"
-            if package_json.is_file():
-                shutil.copy2(package_json, install_dir / "package.json")
-            for lockfile_name in _NPM_LOCKFILES:
-                lockfile = repo_root / lockfile_name
-                if lockfile.is_file():
-                    shutil.copy2(lockfile, install_dir / lockfile_name)
-            completed = subprocess.run(
-                [
-                    "npm",
-                    "install",
-                    "--ignore-scripts",
-                    "--no-audit",
-                    "--no-fund",
-                    "--registry",
-                    NPM_REGISTRY_URL,
-                    "--userconfig",
-                    str(userconfig),
-                    "--globalconfig",
-                    str(globalconfig),
-                ],
-                cwd=install_dir,
-                env=_npm_install_environment(cache_dir, install_dir),
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
-            )
-            if completed.returncode != 0:
-                detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-                tail = detail[-1] if detail else f"exit {completed.returncode}"
-                return f"skipped {tool}: npm install failed ({tail})"
-            source_node_modules = install_dir / "node_modules"
-            if source_node_modules.is_dir():
-                if node_modules.exists():
-                    shutil.rmtree(node_modules)
-                shutil.move(str(source_node_modules), str(node_modules))
-            if not bin_path.is_file() and not eslint_entry.is_file():
-                return f"skipped {tool}: {tool} binary missing after npm install"
-            return None
-        except OSError as exc:
-            return f"skipped {tool}: npm install failed ({exc})"
-    finally:
-        if work is not None:
-            shutil.rmtree(work, ignore_errors=True)
+        completed = subprocess.run(
+            ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except OSError as exc:
+        return f"skipped {tool}: npm install failed ({exc})"
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else f"exit {completed.returncode}"
+        return f"skipped {tool}: npm install failed ({tail})"
+    if not bin_path.is_file() and not eslint_entry.is_file():
+        return f"skipped {tool}: {tool} binary missing after npm install"
+    return None
 
 
 def _eslint_command_prefix(repo_root: Path) -> tuple[str, ...]:

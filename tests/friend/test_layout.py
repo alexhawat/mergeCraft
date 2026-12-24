@@ -271,27 +271,6 @@ def test_card_height_grows_with_chain_length(workspace: Any) -> None:
     assert long_height > short_height
 
 
-def test_a_card_is_tall_enough_for_every_line_it_says() -> None:
-    entry = {"slot": "p0", "slug": MODEL, "credential": "missing"}
-    agent = {
-        "name": "reviewer",
-        "role": "reviewer",
-        "level": 0,
-        "explicit": True,
-        "required": True,
-        "origin": "my-ci",
-        "modelChain": [entry],
-    }
-    view: dict[str, Any] = {"stages": [], "agents": [agent], "edges": []}
-    # role, model, required, my-ci, key missing
-    assert _layout(view)["nodes"]["reviewer"]["h"] == 36 + 20 * 5
-
-    issue = {"code": "provider-not-api-key", "path": "agents.reviewer.modelChain.0"}
-    other = {"code": "provider-not-api-key", "path": "agents.reviewer2.modelChain.0"}
-    view["issues"] = [issue, other]
-    assert _layout(view)["nodes"]["reviewer"]["h"] == 36 + 20 * 6
-
-
 def _flow_pairs(layout: dict[str, Any]) -> set[tuple[str, str]]:
     return {
         (str(path["from"]), str(path["to"])) for path in layout["paths"] if path["kind"] == "flow"

@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 import os
 import re
 import shutil
-import subprocess
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +16,6 @@ from loguru import logger
 
 from mergecraft.agents.cli_runner import CliHarnessSpec, run_cli_attempt
 from mergecraft.agents.codex_broker import (
-    CODEX_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
     active_broker_handle,
     add_broker_openai_config,
@@ -54,10 +50,7 @@ from mergecraft.agents.shared import (
     AgentResult,
     AgentRunContext,
     agent,
-    classify_provider_error_kind,
     payload_shell_mode,
-    provider_error_metadata,
-    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -73,8 +66,10 @@ from mergecraft.types import (
     MERGECRAFT_VERIFIER_MCP_NAME,
     format_mcp_tool_ref,
 )
-from mergecraft.utils.provider_failure import is_expired_subscription_credential
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.provider_failure import (
+    is_expired_subscription_credential,
+    is_retryable_cli_failure,
+)
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -104,13 +99,7 @@ CODEX_CREDENTIAL_EXPIRED_KIND = "reviewer_credential_expired"
 # re-exported here: :data:`CODEX_AUTH_EXPORT_ENV`.
 # A Codex ``config.toml`` is built as a nested mapping and rendered once; a
 # nested value is a table, a scalar is a key in the table that holds it.
-TomlTable: TypeAlias = dict[str, "str | int | bool | TomlTable"]
-
-# The Codex CLI version the reviewed-tree isolation was verified on. The
-# config keys that close project documents and skills are silently ignored by
-# older versions, so _run refuses a CLI older than this.
-CODEX_CLI_VERIFIED_VERSION = "0.174.0"
-_CLI_VERSION_TIMEOUT_S = 10
+TomlTable: TypeAlias = dict[str, "str | bool | TomlTable"]
 _BARE_TOML_KEY = re.compile(r"[A-Za-z0-9_-]+")
 CODEX_REVIEW_PERMISSION_PROFILE = "mergecraft-review"
 # D16 — env var name that carries the per-run MCP bearer token into the Codex
@@ -251,7 +240,7 @@ def _render_toml(table: TomlTable, path: tuple[str, ...] = ()) -> list[str]:
     ``tomli_w.dumps`` produces byte-identical output on the real config shape;
     this stays hand-rolled on dependency grounds, written up under "Deferred
     designs the review rounds declined" in
-    ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``docs/dev/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     scalars = {key: value for key, value in table.items() if not isinstance(value, dict)}
     tables = {key: value for key, value in table.items() if isinstance(value, dict)}
@@ -337,18 +326,11 @@ def _setup_codex_auth(
         return
     if raw:
         logger.warning(
-            "{} is set but not usable subscription JSON — falling back to an API key when present",
+            "{} is set but not usable subscription JSON — falling back to {} when present",
             CODEX_AUTH_ENV,
+            OPENAI_API_KEY_ENV,
         )
-    has_codex_api_key = bool(source.get(CODEX_API_KEY_ENV, "").strip())
-    has_openai_api_key = (
-        _has_openai_api_key()
-        if credential_env is None
-        else bool(source.get(OPENAI_API_KEY_ENV, "").strip())
-    )
-    if has_codex_api_key:
-        logger.info("using {} for Codex CLI authentication", CODEX_API_KEY_ENV)
-    elif has_openai_api_key:
+    if _has_openai_api_key():
         logger.info("using {} for Codex CLI authentication", OPENAI_API_KEY_ENV)
 
 
@@ -682,7 +664,7 @@ def user_namespace_failure_hint(
         if granting_tier is not None and granting_tier != configured_tier:
             tier_line += (
                 f"For this run, set trust.agentSandbox to {granting_tier!r} "
-                f"(trust.agentSandbox: {granting_tier}) to grant "
+                f"(mergecraft trust set-agent-sandbox {granting_tier}) to grant "
                 f"{CODEX_SANDBOX_ENV}={CODEX_SANDBOX_UNSANDBOXED}. "
             )
         elif granting_tier is None:
@@ -828,22 +810,6 @@ def _add_mcp_server_table(config: TomlTable, ctx: AgentRunContext) -> None:
     # these tools for the primary agent either.
 
 
-def codex_isolation_config() -> TomlTable:
-    """Config keys that keep Codex from loading project docs and repository skills."""
-    return {
-        # project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
-        # skills.include_instructions=false keeps repository skills out of the
-        # model context.
-        "project_doc_max_bytes": 0,
-        "skills": {"include_instructions": False},
-    }
-
-
-def render_codex_config(config: TomlTable) -> str:
-    """Render a Codex config table to TOML text with a trailing newline."""
-    return "\n".join(_render_toml(config)) + "\n"
-
-
 def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
@@ -884,20 +850,8 @@ def write_mcp_config(
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
-        # The reviewed tree is untrusted input: model_instructions_file is the
-        # key Codex 0.174 reads (experimental_instructions_file was renamed and
-        # ignored); codex_isolation_config stops project docs and skills.
-        "model_instructions_file": str(instructions_path),
+        "experimental_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
-        **codex_isolation_config(),
-        # Commands Codex starts must not inherit either broker credential.
-        "shell_environment_policy": {
-            "ignore_default_excludes": False,
-            "filters": {
-                CODEX_API_KEY_ENV: "exclude",
-                OPENAI_API_KEY_ENV: "exclude",
-            },
-        },
     }
     # W3 / #71 — Codex passthrough for OpenAI-compatible providers. No-op
     # when no ``MERGECRAFT_CUSTOM_PROVIDER_*`` env vars are set.
@@ -916,7 +870,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text(render_codex_config(config), encoding="utf-8")
+    config_path.write_text("\n".join(_render_toml(config)) + "\n", encoding="utf-8")
     return str(config_path)
 
 
@@ -946,13 +900,10 @@ def _build_env(ctx: AgentRunContext) -> dict[str, str]:
     if ctx.mcp_auth_token:
         extra[_CODEX_MCP_TOKEN_ENV] = ctx.mcp_auth_token
     if broker_active and handle is not None:
-        # D3 — throwaway bearer in CODEX_API_KEY, the variable Codex 0.174 sends
-        # as its sign-in. Extras overwrite filter reinjection; the live parent
-        # OPENAI_API_KEY is removed below so it never reaches the Codex process.
-        extra[CODEX_API_KEY_ENV] = handle.token
+        # D3 — throwaway bearer in OPENAI_API_KEY; extras overwrite reinjection
+        # in build_agent_env so the real parent key never reaches the agent.
+        extra[OPENAI_API_KEY_ENV] = handle.token
     env = build_agent_env("codex", extra, model=ctx.resolved_model)
-    if broker_active:
-        env.pop(OPENAI_API_KEY_ENV, None)
     _with_flat_codex_auth(env, model=ctx.resolved_model)
     if broker_active:
         # Respect the filtered child env: never restore denied parent variables.
@@ -1098,18 +1049,16 @@ def _run_codex_streaming(
             output = None
             usage = None
 
-        # D1: a provider error event fails the attempt whatever the exit code;
-        # the exit code is the second signal, used only when no event exists.
-        stream_error = accumulator.stream_error
-        if stream_error or returncode != 0:
+        if returncode != 0:
             # The provider's own event is the authoritative reason; stderr is the
             # fallback, because it routinely carries benign CLI chatter (#445).
+            stream_error = accumulator.stream_error
             error = (
-                stream_error or stderr_tail_for_error(stderr_text) or (f"codex exited {returncode}")
+                stream_error or stderr_tail_for_error(stderr_text) or f"codex exited {returncode}"
             )
-            if returncode != 0 and is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
-                # bwrap fails on the very first exec, so this is the difference between
-                # "the environment cannot run Codex" and "the reviewer errored" (#70).
+            # bwrap fails on the very first exec, so this is the difference between
+            # "the environment cannot run Codex" and "the reviewer errored" (#70).
+            if is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
                 decision = _resolve_agent_sandbox_decision(ctx)
                 hint = user_namespace_failure_hint(
                     configured_tier=decision.configured_tier if decision else None,
@@ -1156,8 +1105,11 @@ def _run_codex_streaming(
                     ),
                     prompt,
                 )
-            kind = classify_provider_error_kind(
-                f"{stream_error or ''}\n{stderr_text}", returncode=returncode
+            # Classify against the provider's message too — a stdout-only failure
+            # is invisible to a stderr-only classifier (#445, #446).
+            retryable = is_retryable_cli_failure(
+                returncode=returncode,
+                stderr=f"{stream_error or ''}\n{stderr_text}",
             )
             return with_prompt(
                 AgentResult(
@@ -1165,7 +1117,7 @@ def _run_codex_streaming(
                     output=output or None,
                     error=error,
                     usage=usage,
-                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                    metadata={"retryable": True} if retryable else {},
                 ),
                 prompt,
             )
@@ -1187,48 +1139,6 @@ def _run_codex_streaming(
     )
 
 
-@functools.lru_cache(maxsize=8)
-def _cli_version(cli: str) -> str | None:
-    """Return the version token from ``<cli> --version``, once per CLI path.
-
-    It runs in an empty directory with an empty ``HOME`` so no settings or
-    project files take part. ``None`` when it cannot be read or parsed.
-    """
-    with tempfile.TemporaryDirectory(prefix="mergecraft-codex-version-") as scratch:
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch}
-        try:
-            completed = subprocess.run(
-                [cli, "--version"],
-                cwd=scratch,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=_CLI_VERSION_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-    if completed.returncode != 0:
-        return None
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", f"{completed.stdout}\n{completed.stderr}")
-    return match.group(0) if match else None
-
-
-def _version_tuple(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
-
-
-def _version_refusal(cli: str) -> str | None:
-    """Refuse a CLI older than the version the isolation was verified on."""
-    version = _cli_version(cli)
-    if version is not None and _version_tuple(version) >= _version_tuple(
-        CODEX_CLI_VERIFIED_VERSION
-    ):
-        return None
-    found = version or "unknown"
-    return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
-
-
 async def _run(ctx: AgentRunContext) -> AgentResult:
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
@@ -1236,10 +1146,6 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
         cli = await _install(None)
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
-
-    refusal = _version_refusal(cli)
-    if refusal is not None:
-        return refused_result(refusal)
 
     credential_env = _resolved_parent_credentials(ctx)
     resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")

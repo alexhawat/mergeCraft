@@ -14,7 +14,6 @@ Exports:
         blank_sheet — Render one rater's blank labelling sheet.
         compare_labels — Build the written-resolution template.
         freeze_receipt — Write the publishable two-rater receipt.
-        pin_receipt — Pin a frozen receipt hash in the manifest and refresh the protocol.
 """
 
 from __future__ import annotations
@@ -33,10 +32,8 @@ from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
     LabelSet,
     compute_label_agreement,
-    label_status_for_resolver,
     load_label_receipt,
 )
-from mergecraft.utils.atomic_write import write_text_atomically
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,13 +48,9 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _json_text(payload: Mapping[str, Any]) -> str:
-    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
-
-
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(path, _json_text(payload))
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def blank_sheet(cases_path: Path, rater: str) -> str:
@@ -155,15 +148,6 @@ def freeze_receipt(
     agreement = compute_label_agreement(
         {first_set.rater: first, second_set.rater: second}, slack=slack
     )
-    resolution = _load_json(resolution_path)
-    unanimous = all(
-        first_set.cases[case_id] == second_set.cases[case_id] for case_id in first_set.cases
-    )
-    label_status = label_status_for_resolver(
-        resolution.get("resolved_by"),
-        [first_set.rater, second_set.rater],
-        unanimous=unanimous,
-    )
     root = manifest_path.parent.resolve()
 
     def relative(path: Path) -> str:
@@ -184,7 +168,7 @@ def freeze_receipt(
             }
             for case in manifest.cases
         },
-        "label_status": label_status,
+        "label_status": "independently_adjudicated",
         "raters": [first_set.rater, second_set.rater],
         "label_sets": {
             first_set.rater: {"path": relative(labels_a), "sha256": _sha256(labels_a)},
@@ -216,48 +200,10 @@ def freeze_receipt(
     return receipt
 
 
-def pin_receipt(manifest_path: Path, protocol_path: Path, receipt_path: Path) -> str:
-    """Pin the frozen receipt's path and hash in the manifest and refresh the protocol hash.
-
-    ``adjudication-freeze`` prints the receipt hash; a campaign only runs when
-    the manifest names that receipt and the protocol names the rewritten
-    manifest's hash. Returns the new manifest SHA-256.
-    """
-    if receipt_path.is_symlink() or not receipt_path.is_file():
-        raise ValueError(f"frozen receipt is missing: {receipt_path}")
-    root = manifest_path.parent.resolve()
-    receipt = receipt_path.resolve()
-    if not receipt.is_relative_to(root):
-        raise ValueError(f"frozen artifact must live under the manifest directory: {receipt_path}")
-    protocol = _load_json(protocol_path)
-    manifest_ref = protocol.get("campaign_manifest")
-    if (
-        not isinstance(manifest_ref, str)
-        or (protocol_path.parent / manifest_ref).resolve() != manifest_path.resolve()
-    ):
-        raise ValueError("the protocol does not name this manifest")
-    manifest = BenchmarkCampaignManifest.model_validate_json(manifest_path.read_bytes())
-    relative = receipt.relative_to(root).as_posix()
-    pinned = manifest.model_copy(
-        update={
-            "detection_label_receipt_path": relative,
-            "detection_label_receipt_sha256": _sha256(receipt),
-        }
-    )
-    load_label_receipt(pinned, manifest_root=root, slack=pinned.scoring_line_slack)
-    manifest_text = _json_text(json.loads(pinned.model_dump_json()))
-    manifest_sha = hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
-    protocol["campaign_sha256"] = manifest_sha
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomically(manifest_path, manifest_text)
-    write_text_atomically(protocol_path, _json_text(protocol))
-    return manifest_sha
-
-
 def _main(argv: list[str] | None = None) -> int:
-    """Expose blank/compare/freeze/pin-receipt as ``python -m evals.adjudication_pair``."""
+    """Expose blank/compare/freeze as ``python -m evals.adjudication_pair``."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("command", choices=["blank", "compare", "freeze", "pin-receipt"])
+    parser.add_argument("command", choices=["blank", "compare", "freeze"])
     parser.add_argument("paths", nargs="+", type=Path)
     parser.add_argument("--slack", type=int, default=3)
     args = parser.parse_args(argv)
@@ -276,13 +222,6 @@ def _main(argv: list[str] | None = None) -> int:
             resolution, agreement = compare_labels(labels_a, labels_b, slack=args.slack)
             _write_json(output, resolution)
             sys.stdout.write(json.dumps(agreement, sort_keys=True) + "\n")
-            return 0
-        if args.command == "pin-receipt":
-            if len(paths) != 3:
-                parser.error("pin-receipt expects MANIFEST PROTOCOL RECEIPT")
-            manifest_path, protocol_path, receipt_path = paths
-            manifest_sha = pin_receipt(manifest_path, protocol_path, receipt_path)
-            sys.stdout.write(json.dumps({"campaign_sha256": manifest_sha}, sort_keys=True) + "\n")
             return 0
         if len(paths) != 6:
             parser.error("freeze expects MANIFEST CASES LABELS_A LABELS_B RESOLUTION OUTPUT")

@@ -27,11 +27,6 @@ Kinds
     without ``index``). Hand-written; no capture shows it: both recorded
     anchor refusals use the string form. Kept for the defensive branch of
     ``parse_comment_422_index``.
-``review_422_thread_object_no_index``
-    An object-form 422 on the review thread anchor
-    (``field: pull_request_review_thread.line``) with no comment index.
-    Hand-written; not captured (reproduction p2 case S6 and GitHub's REST
-    documentation for create-a-review).
 ``review_422_approve_rejected``
     An object-form 422 on the ``event`` field. Hand-written; the recorded
     APPROVE refusal is ``review_422_own_pr_approve``'s string form.
@@ -40,10 +35,6 @@ Kinds
 ``secondary_rate_limit_403`` / ``rate_limit_429``
     Rate-limit refusals, with ``retry-after: 1`` so a test can assert the wait.
     Hand-written: not captured.
-``primary_rate_limit_403``
-    A primary rate-limit refusal (``x-ratelimit-remaining: 0``) carrying the
-    recorded ``review_created`` capture's rate-limit headers. Hand-written
-    body and documented limit: a primary limit is never provoked.
 ``permission_403`` / ``server_error_502``
     A permission refusal and a transient server error. Hand-written: not
     captured.
@@ -90,15 +81,6 @@ def _recorded_entry(scenario: str) -> GitHubErrorEntry:
     )
 
 
-def _primary_rate_limit_headers() -> dict[str, str]:
-    """Return the recorded ``review_created`` headers with remaining forced to 0."""
-    capture = load_capture("github-rest", "review_created")
-    raw_headers = capture.manifest.get("headers") or {}
-    headers = {str(name).lower(): str(value) for name, value in raw_headers.items()}
-    headers["x-ratelimit-remaining"] = "0"
-    return headers
-
-
 _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
     "review_422_unanchorable_strings": _recorded_entry("review_422_unanchorable"),
     "review_422_mixed": _recorded_entry("review_422_mixed"),
@@ -122,19 +104,6 @@ _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
         body={
             "message": "Validation Failed",
             "errors": [{"resource": "PullRequestReview", "field": "comments", "code": "invalid"}],
-        },
-    ),
-    "review_422_thread_object_no_index": GitHubErrorEntry(
-        status=422,
-        body={
-            "message": "Validation Failed",
-            "errors": [
-                {
-                    "resource": "PullRequestReview",
-                    "field": "pull_request_review_thread.line",
-                    "code": "invalid",
-                }
-            ],
         },
     ),
     "review_422_approve_rejected": GitHubErrorEntry(
@@ -176,11 +145,6 @@ _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
         status=429,
         body={"message": "API rate limit exceeded for installation."},
         headers={"retry-after": "1"},
-    ),
-    "primary_rate_limit_403": GitHubErrorEntry(
-        status=403,
-        body={"message": "API rate limit exceeded for installation."},
-        headers=_primary_rate_limit_headers(),
     ),
     "server_error_502": GitHubErrorEntry(
         status=502,

@@ -13,11 +13,7 @@ from loguru import logger
 
 from mergecraft.context.repo_paths import git_blob_sha
 from mergecraft.mcp.git_guards import reject_if_leading_dash
-from mergecraft.utils.git_hardening import (
-    git_argv,
-    local_review_git_enabled,
-    run_offline_git,
-)
+from mergecraft.utils.git_hardening import git_argv
 from mergecraft.xrepo.blast_radius import (
     ChangedContract,
     CrossRepoImpact,
@@ -273,15 +269,12 @@ def _require_head_matches_pin(repo_root: Path, commit_sha: str) -> None:
     if head != resolved_pin:
         msg = f"linked repo HEAD {head} does not match pinned {pin}"
         raise ValueError(msg)
-    if local_review_git_enabled():
-        dirty = run_offline_git(["status", "--porcelain", "--untracked-files=all"], cwd=repo_root)
-    else:
-        dirty = subprocess.run(
-            git_argv(["-C", str(repo_root), "status", "--porcelain", "--untracked-files=all"]),
-            capture_output=True,
-            check=False,
-            text=True,
-        )
+    dirty = subprocess.run(
+        git_argv(["-C", str(repo_root), "status", "--porcelain", "--untracked-files=all"]),
+        capture_output=True,
+        check=False,
+        text=True,
+    )
     if dirty.returncode != 0 or dirty.stdout.strip():
         msg = f"linked repo worktree is dirty at {repo_root}"
         raise ValueError(msg)

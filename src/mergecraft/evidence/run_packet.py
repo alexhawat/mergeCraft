@@ -17,7 +17,6 @@ Exports:
     prepare_run_packet: Assemble once with enforce-mode fail-closed fallback.
     resolve_prepared_run_packet: Return the cached packet snapshot (D7).
     emit_run_packet: Write a pre-assembled packet; never rebuilds.
-    refresh_packet_trajectory: Rewrite an emitted packet's trajectory from current state.
     resolve_evidence_dir: Resolve the run's evidence directory (shared policy).
     resolve_packet_path: Resolve the stable on-disk destination.
 """
@@ -67,6 +66,8 @@ if TYPE_CHECKING:
     from mergecraft.mcp.tool_state import RepoToolState, ToolState
     from mergecraft.modes import Mode
 
+TRIAGE_SKIP_REASON = "no LLM review ran (triage tier skip)"
+TRIAGE_LITE_REASON = "a lite review is one capped LLM call, not a full review (triage tier lite)"
 
 DIFF_PARSER_TOOL = "diff-parser"
 """The run-health row's tool for the review diff the parser could not read."""
@@ -393,11 +394,7 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     """
     run_state = state.analyzer_run
     rows = list(run_state.analyzers) if run_state is not None else []
-    from mergecraft.analyzers.pipeline import (
-        CatalogScanStatus,
-        catalog_scan_status,
-        incomplete_analyzers,
-    )
+    from mergecraft.analyzers.pipeline import CatalogScanStatus, catalog_scan_status
     from mergecraft.analyzers.registry import get_manifest
 
     checks: list[DeterministicCheck] = []
@@ -406,13 +403,6 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     elif not rows:
         return []
 
-    missing = incomplete_analyzers(rows)
-    if missing:
-        checks.append(
-            DeterministicCheck(
-                name="analyzers", status="incomplete", command=f"catalog ({', '.join(missing)})"
-            )
-        )
     for row in rows:
         try:
             command = " ".join(get_manifest(row.id).command)
@@ -630,16 +620,37 @@ def _finalize_packet_with_gate(
 
     gate_mode = _resolve_gate_mode(ctx, pinned=pinned)
     gate_policy = _resolve_gate_policy(ctx, pinned=pinned)
-    reapproval = packet.triage.reapproval if packet.triage is not None else None
     decision = decide_approval(
         packet,
         run_succeeded=run_succeeded,
         tier=ctx.authority_trust,
         accepted_verdict=_accepted_verdict(ctx, pinned=pinned),
-        carry_over=reapproval,
     )
     triage_tier = packet.triage.tier if packet.triage is not None else None
+    reapproval = packet.triage.reapproval if packet.triage is not None else None
     if (
+        triage_tier == "skip"
+        and reapproval is not None
+        and decision.verdict != "failure"
+        and run_succeeded
+        and ctx.authority_trust == "trusted"
+        and packet.reviewed_head_sha == reapproval.head_sha
+    ):
+        # A re-approval (#1284) reuses a trusted pass on a head whose only PR-authored
+        # change since is proven changelog prose. No new finding exists to attest to,
+        # so the verdict is the prior one, carried over and stated as such. A
+        # ``failure`` (any blocker) is never softened, and an untrusted, crashed or
+        # unbound run falls through to the skip clamp below.
+        decision = decision.model_copy(
+            update={
+                "verdict": "success",
+                "reason": (
+                    f"re-approved: the mergeCraft pass on {reapproval.prior_head_sha} "
+                    f"carries over ({reapproval.prior_url})"
+                ),
+            }
+        )
+    elif (
         triage_tier == "skip"
         and packet.triage is not None
         and packet.triage.recognizer == SAME_HEAD_RECOGNIZER
@@ -656,6 +667,16 @@ def _finalize_packet_with_gate(
                     f"changes requested on this head still stand ({prior}); push a commit "
                     "or dispatch a review to get a new one"
                 ),
+            }
+        )
+    elif triage_tier in {"skip", "lite"} and decision.verdict == "success":
+        # No full review ran (none at all for ``skip``, one capped call for ``lite``), so
+        # mergeCraft never grants approval for it; a human does. A ``failure`` is kept.
+        lead = TRIAGE_SKIP_REASON if triage_tier == "skip" else TRIAGE_LITE_REASON
+        decision = decision.model_copy(
+            update={
+                "verdict": "neutral",
+                "reason": f"{lead}; approval is left to a human",
             }
         )
     packet_with_decision = packet.model_copy(update={"decision": decision})
@@ -1538,34 +1559,6 @@ def emit_run_packet(
     return written
 
 
-def refresh_packet_trajectory(packet_path: str | Path | None, state: ToolState) -> None:
-    """Refresh an emitted packet's trajectory after a late orchestrator call.
-
-    Reloads the full packet through its model and writes it with the canonical
-    packet writer. Best-effort: a refresh failure never changes a run's outcome.
-    """
-    if not packet_path:
-        return
-    path = Path(packet_path)
-    if not path.is_file():
-        return
-    try:
-        from mergecraft.evidence.trajectory import build_trajectory_record
-
-        packet = MergeEvidencePacket.model_validate_json(path.read_text(encoding="utf-8"))
-        existing = packet.trajectory
-        if existing is None:
-            return
-        refreshed = build_trajectory_record(
-            state,
-            files_modified=existing.files_modified,
-            external_trace=existing.external_trace,
-        )
-        write_packet(packet.model_copy(update={"trajectory": refreshed}), output_path=path)
-    except Exception as exc:
-        logger.warning("evidence packet trajectory refresh failed: {}", exc)
-
-
 __all__ = [
     "PACKET_FILENAME",
     "build_run_packet",
@@ -1576,7 +1569,6 @@ __all__ = [
     "fix_proof_signal_for_context",
     "fix_proof_signal_for_state",
     "prepare_run_packet",
-    "refresh_packet_trajectory",
     "resolve_evidence_dir",
     "resolve_packet_path",
     "resolve_prepared_run_packet",

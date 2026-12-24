@@ -56,12 +56,10 @@ from mergecraft.mcp.tool_state import primary_repo_state
 from mergecraft.mcp.verdict import (
     REJECTION_REQUEST_CHANGES_NO_FINDINGS,
     ReviewPhase,
-    adopt_review_mode_for_accepted_verdict,
     after_terminal_submission_recorded,
     ensure_review_scope_for_terminal,
     record_validated_terminal_submission,
     recorded_submission_payload,
-    refuse_unread_verdict,
     revalidate_recorded_submission,
     validate_submission,
     validation_state_from_tool_context,
@@ -232,9 +230,7 @@ def create_pull_request_review_tool(ctx: ToolContext) -> ToolSpec:
         if ctx.tool_state.terminal_submission is None:
             submission_payload = _legacy_params_to_submission(params)
             if submission_payload is not None:
-                refuse_unread_verdict(ctx.tool_state)
                 recorded = record_validated_terminal_submission(ctx, submission_payload)
-                adopt_review_mode_for_accepted_verdict(ctx, "create_pull_request_review")
                 after_terminal_submission_recorded(ctx, recorded, replayed=False)
         else:
             reject_mismatched_publication(ctx.tool_state.terminal_submission, params)

@@ -49,7 +49,7 @@ _CLI_SECRET_FLAG = re.compile(
     r"^(?:--|[-/])?(?:token|api[-_]?key|secret|password|auth[-_]?token|access[-_]?token"
     r"|refresh[-_]?token|bearer[-_]?token|client[-_]?secret|private[-_]?key"
     r"|pat|passwd|logfire[-_]?token|LOGFIRE_TOKEN|MERGECRAFT_LOGFIRE_TOKEN|GITHUB_TOKEN|GH_TOKEN"
-    r"|ANTHROPIC_API_KEY|OPENAI_API_KEY|CODEX_API_KEY"
+    r"|ANTHROPIC_API_KEY|OPENAI_API_KEY"
     r"|GEMINI_API_KEY|CODEX_AUTH_JSON|OPENCODE_AUTH_JSON|OPENCODE_API_KEY|NOUS_API_KEY|TOKENHUB_API_KEY)$",
     re.IGNORECASE,
 )
@@ -154,8 +154,8 @@ def redact_cli_argv(argv: list[str]) -> str:
         str: A single space-joined, redacted command line.
 
     Examples:
-        >>> redact_cli_argv(["mergecraft", "review", "--api-key", "sk-abc123"])
-        'mergecraft review --api-key <redacted>'
+        >>> redact_cli_argv(["mergecraft", "diff-review", "--api-key", "sk-abc123"])
+        'mergecraft diff-review --api-key <redacted>'
     """
     if not argv:
         return ""

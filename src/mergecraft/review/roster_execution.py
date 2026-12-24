@@ -691,7 +691,6 @@ async def _dispatch_attempt(
             xrepo_learnings_file_path=tool_state.xrepo_learnings_file_path,
             xrepo_learnings_headings=settings.xrepo_learnings_headings,
             repo_root=repo_root,
-            local_review_cwd=Path(repo_root) if tool_context.local_review else None,
             trust_tier=str(tool_state.trust_tier or "untrusted"),
             review_mcp_names=list(tool_state.review_mcp_names),
             untrusted_paths=tool_state.pr_untrusted_instruction_paths,

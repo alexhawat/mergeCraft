@@ -248,17 +248,9 @@ def _build_pre_merge_summary(
         dispositions = ledger.row_summary()
         if dispositions:
             parts.append(dispositions)
-    missing = incomplete_analyzers(rows)
-    if missing:
-        parts.append(f"incomplete ({', '.join(missing)})")
     parts.extend(base_comparison_notes)
     parts.append(f"lock {lockfile_digest_value}")
     return "; ".join(parts)
-
-
-def incomplete_analyzers(rows: Sequence[AnalyzerStatusRow]) -> list[str]:
-    """List selected analyzers that supplied no verdict, including timeouts."""
-    return [row.id for row in rows if row.could_not_run or row.status == "tool-error"]
 
 
 def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
@@ -277,7 +269,7 @@ def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
         return CatalogScanStatus.UNAVAILABLE
     if state.findings:
         return CatalogScanStatus.FINDINGS
-    if incomplete_analyzers(state.analyzers):
+    if any(row.status == "tool-error" for row in state.analyzers):
         return CatalogScanStatus.INCOMPLETE
     return CatalogScanStatus.CLEAN
 
@@ -300,7 +292,6 @@ def _apply_baseline_suppression(
     ledger: DispositionLedger | None = None,
     analyzers_settings: AnalyzersSettings | None = None,
     base_comparison_notes: list[str] | None = None,
-    local_review: bool = False,
 ) -> list[Finding]:
     """Annotate ``introduced_by_pr`` and run base-vs-head suppression when eligible.
 
@@ -331,7 +322,6 @@ def _apply_baseline_suppression(
         offline=offline,
         allow_repo_binaries=allow_repo_binaries,
         analyzers_settings=analyzers_settings,
-        local_review=local_review,
     )
     for analyzer_id, exception_type in collection.failures:
         note = f"base comparison incomplete: {analyzer_id} ({exception_type})"
@@ -411,10 +401,8 @@ def run_analyzer_pipeline(
     settings_resolved_from: str | None = None,
     settings_detail: str | None = None,
     adapter_diff_text: str = "",
-    full_changed_paths: list[str] | None = None,
     learnings_text: str | None = None,
     memory_root: Path | None = None,
-    local_review: bool = False,
 ) -> AnalyzerRunState:
     """Run enabled analyzers end-to-end and return scoped, budgeted findings.
 
@@ -589,12 +577,7 @@ def run_analyzer_pipeline(
                 elif isinstance(result, (KeyError, OSError, ValueError)):
                     logger.info("analyzer {} unavailable: {}", manifest.id, result)
                     rows.append(
-                        AnalyzerStatusRow(
-                            id=manifest.id,
-                            status="unavailable",
-                            reason=str(result),
-                            could_not_run=True,
-                        )
+                        AnalyzerStatusRow(id=manifest.id, status="unavailable", reason=str(result))
                     )
                     run_attrs["analyzer.exit_code"] = 1
                     run_attrs["analyzer.findings_count"] = 0
@@ -610,7 +593,6 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="tool-error" if result.tool_error else "unavailable",
                                 reason=result.skip_reason,
-                                could_not_run=result.could_not_run,
                             )
                         )
                         run_attrs["analyzer.skipped"] = True
@@ -622,7 +604,6 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="failed" if result.findings else "passed",
                                 reason=result.pass_reason,
-                                could_not_run=result.could_not_run,
                                 finding_count=findings_count,
                             )
                         )
@@ -657,9 +638,6 @@ def run_analyzer_pipeline(
                 learnings_text=pinned_learnings,
                 scope=diff_scope,
                 ledger=ledger,
-                changed_paths=full_changed_paths
-                if full_changed_paths is not None
-                else changed_files,
             )
         else:
             scoped = suppress_withdrawn_findings(raw_findings, pinned_learnings, ledger=ledger)
@@ -696,7 +674,6 @@ def run_analyzer_pipeline(
             ledger=ledger,
             analyzers_settings=settings,
             base_comparison_notes=base_comparison_notes,
-            local_review=local_review,
         )
 
         # Analyzer path: dedupe only — rubric/causality stay on agent findings.

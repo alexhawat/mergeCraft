@@ -32,7 +32,6 @@ Everything here is pure. The MCP tools stay the I/O boundary.
 Exports:
     GateSubstitution: One audited gate outcome change, with its check run.
     check_run_to_finding: Normalise one GitHub check run into a Finding.
-    foreign_ci_finding: Non-blocking finding for a failed foreign run or check.
     ci_evidence_findings: Read back the run's recorded CI findings.
     ci_evidence_lines: Truncate + redact a log excerpt for a finding.
     declared_check_run: Resolve a gate to its declared check run (D10).
@@ -189,51 +188,6 @@ def _output_title(check_run: Mapping[str, Any]) -> str:
     return ""
 
 
-def _excerpt_location(excerpt: str) -> tuple[str, int]:
-    path = primary_failure_path(excerpt) if excerpt else "ci/pipeline"
-    line = failure_line(excerpt, path=path) if excerpt and path != "ci/pipeline" else 1
-    return path, line
-
-
-def foreign_ci_finding(
-    *,
-    name: str,
-    conclusion: str,
-    origin: str,
-    url: str | None = None,
-    excerpt: str = "",
-) -> Finding:
-    """Build the non-blocking finding for a failed foreign workflow run or check run.
-
-    ``origin`` names why the failure is not the repository's own workflow or a
-    required check of the base branch. The finding is ``Minor`` with
-    ``introduced_by_pr="false"`` so it informs without ever blocking.
-    """
-    path, line = _excerpt_location(excerpt)
-    message = (
-        f"CI check `{name}` concluded `{conclusion}` from a foreign origin "
-        f"({origin}); not a repository workflow or required context"
-    )
-    evidence = [f"origin: {origin}"]
-    if url:
-        evidence.append(url)
-    evidence.extend(ci_evidence_lines(excerpt))
-    return make_finding(
-        tool=CI_TOOL,
-        rule_id="check-run/foreign",
-        category=CI_CATEGORY,
-        severity=_UNBLAMED_SEVERITY,
-        confidence="likely",
-        message=message,
-        path=path,
-        start_line=line,
-        end_line=line,
-        source="ci",
-        evidence=evidence,
-        introduced_by_pr="false",
-    )
-
-
 def check_run_to_finding(
     check_run: Mapping[str, Any],
     *,
@@ -260,7 +214,8 @@ def check_run_to_finding(
 
     name = _check_run_name(check_run) or "unnamed check run"
     excerpt = log_excerpt or ""
-    path, line = _excerpt_location(excerpt)
+    path = primary_failure_path(excerpt) if excerpt else "ci/pipeline"
+    line = failure_line(excerpt, path=path) if excerpt and path != "ci/pipeline" else 1
 
     title = _output_title(check_run)
     gate_clause = f" (declared proof of gate `{gate}`)" if gate else ""
@@ -620,7 +575,6 @@ __all__ = [
     "ci_evidence_lines",
     "declared_check_run",
     "declared_gate_findings",
-    "foreign_ci_finding",
     "record_base_branch_runs",
     "record_ci_findings",
     "record_ci_ingest_metadata",

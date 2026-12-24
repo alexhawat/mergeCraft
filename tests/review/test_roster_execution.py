@@ -19,7 +19,6 @@ from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from tests.agents.conftest import make_agent_run_context
 from tests.cli.support_agent_roster import two_reviewer_config, write_config
-from tests.support.waiting import await_until
 
 
 class _FakeAgent:
@@ -59,7 +58,7 @@ async def test_run_pending_roster_reviewers_dispatches_secondary(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),
@@ -177,7 +176,7 @@ async def _dispatch_one_secondary(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),
@@ -283,6 +282,7 @@ async def test_a_timed_out_secondary_is_killed_not_abandoned(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1326 — the roster timeout kills the reviewer's CLI and refuses a later spawn."""
+    import asyncio
     import time
 
     spawned: list[Any] = []
@@ -296,13 +296,17 @@ async def test_a_timed_out_secondary_is_killed_not_abandoned(
     assert "timed out" in tool_state.reviewer_dispatch_errors["reviewer2"]
     assert len(spawned) == 1
     child = spawned[0]
-    assert await await_until(lambda: child.poll() is not None, timeout_s=5.0), (
-        "the timed-out reviewer's CLI is still running"
-    )
+    for _ in range(50):
+        if child.poll() is not None:
+            break
+        await asyncio.sleep(0.1)
+    assert child.poll() is not None, "the timed-out reviewer's CLI is still running"
     assert time.monotonic() - started < 10.0
-    assert await await_until(lambda: bool(refused), timeout_s=5.0), (
-        "a spawn after the timeout must be refused"
-    )
+    for _ in range(50):
+        if refused:
+            break
+        await asyncio.sleep(0.1)
+    assert refused, "a spawn after the timeout must be refused"
     assert len(spawned) == 1
 
 
@@ -418,144 +422,3 @@ async def test_required_roster_runs_after_primary_exceeds_token_target(
     assert "reviewer2" in {run.agent_id for run in state.reviewer_dispatch_runs}
     assert budget.tokens_used == 18
     assert budget.should_stop() is False
-
-
-@pytest.mark.asyncio
-async def test_extra_reviewer_local_review_status_never_runs_filter(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An extra roster reviewer's runtime status is filtered and from the reviewed repo."""
-    import subprocess
-
-    def git(*args: str) -> None:
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "user.name=Test",
-                *args,
-            ],
-            cwd=tmp_path,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-    git("init", "-q", "-b", "main")
-    (tmp_path / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
-    (tmp_path / "a.py").write_text("one\n\nthree\n", encoding="utf-8")
-    git("add", ".")
-    git("commit", "-q", "-m", "init")
-    marker = tmp_path / "filter-ran"
-    script = tmp_path / "filter.sh"
-    script.write_text(f"#!/bin/sh\necho ran >> {marker}\ncat\n", encoding="utf-8")
-    script.chmod(0o700)
-    for key in ("clean", "smudge"):
-        git("config", f"filter.f.{key}", str(script))
-    (tmp_path / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
-    write_config(tmp_path, two_reviewer_config())
-    marker.unlink(missing_ok=True)
-    monkeypatch.chdir(tmp_path)
-
-    captured: list[str] = []
-
-    class _CaptureAgent:
-        name = "opencode"
-
-        async def install(self) -> None:
-            return None
-
-        async def run(self, ctx: AgentRunContext) -> AgentResult:
-            captured.append(getattr(ctx.instructions, "full", "") or str(ctx.instructions))
-            record_reviewer_dispatch_run(
-                ctx.tool_state,
-                agent_id="reviewer2",
-                findings=[
-                    {"path": "a.py", "body": "from secondary", "severity": "Minor", "line": 1}
-                ],
-                model_slug=ctx.resolved_model,
-            )
-            return AgentResult(success=True, output="ok")
-
-    tool_state = init_tool_state(owner="local", name="demo", dir=str(tmp_path))
-    tool_context = ToolContext(
-        agent_id="opencode",
-        repo=RepoIdentity(owner="local", name="demo"),
-        payload=ResolvedPayload(event=PayloadEvent(trigger="unknown"), shell="disabled"),
-        github=GitHubClient(token=""),
-        github_installation_token="",
-        git_token="",
-        api_token="",
-        modes=[],
-        tool_state=tool_state,
-        mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
-        tmpdir=str(tmp_path / "scratch"),
-        trust_tier="trusted",
-        local_review=True,
-    )
-    settings = load_repo_settings(root=tmp_path)
-    base_ctx = make_agent_run_context(
-        tmp_path / "scratch", resolved_model="anthropic/claude-sonnet"
-    )
-    base_ctx = AgentRunContext(
-        payload=base_ctx.payload,
-        mcp_server_url=tool_context.mcp_server_url,
-        mcp_auth_token="",
-        tmpdir=str(tmp_path / "scratch"),
-        subagent_denied_tools=(),
-        instructions=base_ctx.instructions,
-        tool_state=tool_state,
-        api_token="",
-        resolved_model="anthropic/claude-sonnet",
-    )
-    monkeypatch.setattr(
-        "mergecraft.review.roster_execution.resolve_runtime_agent",
-        lambda **kwargs: _CaptureAgent(),
-    )
-    monkeypatch.setattr(
-        "mergecraft.review.roster_execution.credential_status_for_slug",
-        lambda *args, **kwargs: type("S", (), {"available": True})(),
-    )
-    monkeypatch.setattr(
-        "mergecraft.review.roster_execution.resolve_model",
-        lambda slug, respect_env_override=False: slug,
-    )
-
-    def _resolved(binding, **kwargs):
-        slug = binding.model_chain[0] if binding.model_chain else "mock/model"
-        return ResolvedAgentModel(
-            requested_model=slug,
-            executed_model=slug,
-            recorded_model=slug,
-            dispatched_model=slug,
-        )
-
-    monkeypatch.setattr("mergecraft.agents.registry.resolve_agent_model", _resolved)
-    monkeypatch.setattr(
-        "mergecraft.utils.instructions.format_mcp_tool_ref",
-        lambda _agent_id, tool_name: tool_name,
-    )
-    monkeypatch.setattr(
-        "mergecraft.review.roster_execution.subagent_denied_tool_names",
-        lambda *args, **kwargs: [],
-    )
-    monkeypatch.setattr(
-        "mergecraft.review.roster_execution.verifier_denied_tool_names",
-        lambda *args, **kwargs: [],
-    )
-
-    summary = await run_pending_roster_reviewers(
-        tool_context=tool_context,
-        base_run_ctx=base_ctx,
-        settings=settings,
-        payload={"event": {"trigger": "unknown"}},
-        repo_root=tmp_path,
-        per_reviewer_timeout_s=30.0,
-    )
-
-    assert summary.hard_error is None
-    assert captured
-    assert not marker.exists(), "extra reviewer runtime status ran the configured git filter"
-    assert '"git_status": "M a.py' in captured[0]

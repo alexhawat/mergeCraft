@@ -14,7 +14,7 @@ from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from mergecraft.redaction_structured import redact_structured_value
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
 # The key may carry a prefix (``DB_PASSWORD``, ``GITHUB_TOKEN``,
 # ``aws_secret_access_key``): the credential word only has to start a segment,
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret|token|password"
-    r"""|passwd|credential)\s*[:=]\s*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
+    r"|passwd|credential)\s*[:=]\s*"
     r"""(?:"(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|"""
     r"(?P<unquoted>[^\s'\"]{8,}))",
     re.I,
@@ -30,77 +30,13 @@ _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
 # A password is redacted whatever its length: ``password: hunter2`` falls under
 # the 8-character floor the other credential words keep.
 _PASSWORD_ASSIGNMENT_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
+    r"(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*"
     r"""(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|"""
     r"(?P<unquoted>[^\s'\"]+))",
     re.I,
 )
 _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
     {_ASSIGNMENT_SECRET_PATTERN, _PASSWORD_ASSIGNMENT_PATTERN}
-)
-
-# A shell word is a run of unquoted pieces (backslash plus the next character is
-# part of the word, including escaped spaces and quotes) and quoted segments,
-# which shell joins into one value. Possessive quantifiers keep long inputs
-# linear, and a pure quoted value keeps its quotes in the redacted output.
-_SHELL_WORD_LOOSE_ATOM = r"""(?:['"]|[^\s'"\\]|\\[\s\S]|\\(?=\s|$))"""
-_SHELL_QUOTED_SEGMENT = r"""(?:'(?:\\[\s\S]|[^'\\])*+'|"(?:\\[\s\S]|[^"\\])*+")"""
-_SHELL_WORD = rf"""(?:{_SHELL_QUOTED_SEGMENT}|{_SHELL_WORD_LOOSE_ATOM})++"""
-_SHELL_WORD_BOUNDARY = r"(?=$|\s|[;&|<>()])"
-
-# ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
-# keeps the option and user name; only the password half is replaced. A quoted
-# value keeps its quotes, joined shell-word pieces are redacted as one value,
-# and escaped characters stay part of the shell word. The option must start a
-# shell token, so a URL path like ``/foo-user:latest`` is untouched.
-_CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w./-])"
-    r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
-    rf"(?P<value>{_SHELL_WORD})"
-)
-# ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
-# the value is the password itself.
-_CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
-    r"(?:"
-    rf"""(?P<quote>['"])(?P<quoted_password>(?:\\[\s\S]|(?!(?P=quote))[^\\])++)(?P=quote){_SHELL_WORD_BOUNDARY}"""
-    rf"""|(?P<password>{_SHELL_WORD})"""
-    r")"
-)
-# ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
-# A password may contain a quote when the URL is not wrapped in quotes, but a
-# quoted URL stops at its closing quote, so compact JSON fields cannot merge.
-_URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9+.-])(?<!["'])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>[^\s:@/?#]*):"""
-    r"""(?P<password>(?:\\[\s\S]|[^\s@/?#"'\\]|["'](?![,:\]\}]))++)@"""
-)
-_URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: Pattern[str] = re.compile(
-    r"""(?<=")(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#"])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#"])++)@"""
-)
-_URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
-    r"""(?<=')(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#'])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#'])++)@"""
-)
-# The two user names git remotes use; a URL userinfo value that is one of these
-# stays readable, and the whole URL stays outside the entropy pass.
-_KEPT_URL_USERS: frozenset[str] = frozenset({"git", "x-access-token"})
-_KEPT_URL_USERINFO_RE: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://(?:"""
-    + "|".join(re.escape(user) for user in sorted(_KEPT_URL_USERS))
-    + r""")@"""
-)
-_AUTHORIZATION_BASIC_PATTERN: Pattern[str] = re.compile(
-    r"""(?i)(?P<prefix>["']?\b(?:proxy-)?authorization["']?[ \t]*:[ \t]*["']?basic[ \t]+["']?)"""
-    r"""(?P<value>[^\s'"<>]+)"""
-)
-# A lone user value before ``@`` in a URL is redacted whatever its entropy,
-# except the two user names that git remotes use.
-_LONE_URL_USERINFO_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>[^\s:@/?#"'<>]+)@"""
-    r"""(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)"""
 )
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
@@ -117,13 +53,6 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
     # Slack incoming webhooks: the whole path after ``/services/`` is the credential.
     re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
-    _CLI_USERINFO_PASSWORD_PATTERN,
-    _CLI_PASSWORD_FLAG_PATTERN,
-    _AUTHORIZATION_BASIC_PATTERN,
-    _URL_USERINFO_PASSWORD_PATTERN,
-    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
-    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
-    _LONE_URL_USERINFO_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
     _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
@@ -212,17 +141,6 @@ _MAX_STRUCTURAL_TOKEN_CHARS = 512
 # never a structural id; ``pkg:pypi/requests@2.31.0`` has one.
 _VERSION_AT_RE = re.compile(r"@(?:v?[0-9]|sha256:)")
 _USERINFO_SHAPE_RE = re.compile(r"(?:^|//)[^/@\s]*:[^/@\s]*@")
-_SCP_REMOTE_RE = re.compile(
-    r"^[A-Za-z0-9._-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
-    r":[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
-)
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$")
-_URI_WITHOUT_PASSWORD_RE = re.compile(
-    r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9.-]+"
-    r"(?::\d{1,5})?(?:/[\w./~%+-]*)?$"
-)
-_URL_SCHEME_ASSIGNMENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=[A-Za-z][A-Za-z0-9+.-]*$")
-_CLI_OPTION_TOKEN_RE = re.compile(r"^--[a-z][a-z0-9-]*=$")
 # macOS per-user temp roots (``/private/var/folders/2p/<hash>/T``): the hash
 # segment is random by construction, and ``$TMPDIR`` checkouts live under it.
 _MACOS_TEMP_ROOT_RE = re.compile(
@@ -594,35 +512,9 @@ def _is_benign_image_tag(tag: str) -> bool:
     return _looks_like_version_token(tag) or _is_ordinary_path_segment(tag)
 
 
-def _is_benign_email(token: str) -> bool:
-    """An ordinary email address is public metadata, not credential material."""
-    if _EMAIL_RE.fullmatch(token) is None:
-        return False
-    local = token.split("@", 1)[0]
-    if len(local) > 32:
-        return False
-    return all(_is_word_part(part) for part in re.split(r"[._%+-]+", local) if part)
-
-
-def _is_benign_scp_remote(token: str) -> bool:
-    """``git@host:org/repo.git`` is a git remote, not a credential."""
-    return _SCP_REMOTE_RE.fullmatch(token) is not None
-
-
-def _is_benign_uri_without_password(token: str) -> bool:
-    """A URI whose userinfo has no password (``ssh://git@host:22/x``)."""
-    return _URI_WITHOUT_PASSWORD_RE.fullmatch(token) is not None
-
-
 def _is_exempt_public_token(token: str) -> bool:
-    """Public build metadata kept verbatim: paths, remotes, emails, URIs, images and versions."""
+    """Public build metadata kept verbatim: paths, image references and versions."""
     if _looks_like_repo_path_token(token):
-        return True
-    if (
-        _is_benign_scp_remote(token)
-        or _is_benign_email(token)
-        or _is_benign_uri_without_password(token)
-    ):
         return True
     # An image reference and a version string both contain a dot, and the
     # entropy token alphabet has none: only the whole-token check can see them.
@@ -689,7 +581,6 @@ def _exempt_spans(text: str) -> list[tuple[int, int]]:
     if "/var/folders/" in text:
         spans.extend(match.span() for match in _MACOS_TEMP_ROOT_RE.finditer(text))
     if "://" in text:
-        spans.extend(match.span() for match in _KEPT_URL_USERINFO_RE.finditer(text))
         spans.extend(
             match.span()
             for match in _HTTP_LINK_RE.finditer(text)
@@ -738,10 +629,6 @@ def _entropy_redact(text: str) -> str:
     def replacer(match: re.Match[str]) -> str:
         token = match.group(0)
         if token in _KNOWN_SAFE_LITERALS:
-            return token
-        if _CLI_OPTION_TOKEN_RE.match(token):
-            return token
-        if text.startswith("://", match.end()) and _URL_SCHEME_ASSIGNMENT_RE.match(token):
             return token
         if "/" in token:
             # The entropy alphabet excludes dots, so inspect a bounded filename
@@ -796,453 +683,12 @@ def _redact_bearer(match: re.Match[str]) -> str:
     return match.group("scheme") + REDACTION_SENTINEL
 
 
-_ShellChar = tuple[str, int, int]
-_ShellComponent = tuple[str, int, int, tuple[_ShellChar, ...]]
-
-
-def _shell_word_components(raw: str) -> list[_ShellComponent]:
-    """Split a shell word into quoted and unquoted components with raw spans."""
-    components: list[_ShellComponent] = []
-    i = 0
-    length = len(raw)
-    while i < length:
-        char = raw[i]
-        if char in "'\"":
-            start = i
-            i += 1
-            chars: list[_ShellChar] = []
-            closed = False
-            while i < length:
-                current = raw[i]
-                if current == "\\":
-                    if i + 1 < length:
-                        chars.append((raw[i + 1], i, i + 2))
-                        i += 2
-                        continue
-                    chars.append(("\\", i, i + 1))
-                    i += 1
-                    continue
-                if current == char:
-                    i += 1
-                    closed = True
-                    break
-                chars.append((current, i, i + 1))
-                i += 1
-            if closed:
-                components.append((char, start, i, tuple(chars)))
-                continue
-            components.append(("u", start, start + 1, ((char, start, start + 1),)))
-            i = start + 1
-            continue
-        start = i
-        chars = []
-        while i < length and raw[i] not in "'\"":
-            current = raw[i]
-            if current == "\\":
-                if i + 1 < length:
-                    chars.append((raw[i + 1], i, i + 2))
-                    i += 2
-                else:
-                    chars.append(("\\", i, i + 1))
-                    i += 1
-            else:
-                chars.append((current, i, i + 1))
-                i += 1
-        components.append(("u", start, i, tuple(chars)))
-    return components
-
-
-def _redact_cli_userinfo_value(value: str) -> str:
-    """Redact the password half of a shell userinfo word, keeping its quoting."""
-    if not value or REDACTION_SENTINEL in value:
-        return value
-    components = _shell_word_components(value)
-    colon: tuple[int, int, int] | None = None
-    for component_index, (_kind, _start, _end, chars) in enumerate(components):
-        for char_index, (char, raw_start, _raw_end) in enumerate(chars):
-            if char == ":":
-                colon = (component_index, char_index, raw_start)
-                break
-        if colon is not None:
-            break
-    if colon is None:
-        return value
-    component_index, char_index, colon_start = colon
-    kind, component_start, component_end, chars = components[component_index]
-    password_has_characters = bool(chars[char_index + 1 :]) or any(
-        later_chars for _kind, _start, _end, later_chars in components[component_index + 1 :]
-    )
-    if not password_has_characters:
-        return value
-    if kind != "u":
-        if char_index > 0:
-            return f"{value[:colon_start]}:{REDACTION_SENTINEL}{kind}"
-        return f"{value[:component_start]}:{REDACTION_SENTINEL}"
-    user_raw = value[:colon_start]
-    if chars[char_index + 1 :]:
-        return f"{user_raw}:{REDACTION_SENTINEL}"
-    after = components[component_index + 1 :]
-    if (
-        len(after) == 1
-        and after[0][0] != "u"
-        and after[0][1] == component_end
-        and after[0][2] == len(value)
-    ):
-        quote = after[0][0]
-        return f"{user_raw}:{quote}{REDACTION_SENTINEL}{quote}"
-    return f"{user_raw}:{REDACTION_SENTINEL}"
-
-
-def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
-    return f"{match.group('prefix')}{_redact_cli_userinfo_value(match.group('value'))}"
-
-
-def _redact_cli_flag_password(match: re.Match[str]) -> str:
-    quote = match.group("quote")
-    if quote:
-        return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
-    raw_password = match.group("password")
-    if raw_password and all(
-        not chars for _kind, _start, _end, chars in _shell_word_components(raw_password)
-    ):
-        return match.group(0)
-    return f"{match.group('prefix')}{REDACTION_SENTINEL}"
-
-
-def _redact_url_userinfo_password(match: re.Match[str]) -> str:
-    return f"{match.group('scheme')}{match.group('user')}:{REDACTION_SENTINEL}@"
-
-
-def _redact_authorization_basic(match: re.Match[str]) -> str:
-    return f"{match.group('prefix')}{REDACTION_SENTINEL}"
-
-
-def _redact_option_token(raw: str) -> str:
-    """Redact one option value token, keeping a matching outer quote pair."""
-    if REDACTION_SENTINEL in raw:
-        return raw
-    if len(raw) >= 2 and raw[0] in "'\"" and raw[-1] == raw[0]:
-        return f"{raw[0]}{REDACTION_SENTINEL}{raw[0]}"
-    return REDACTION_SENTINEL
-
-
-def _redact_lone_url_userinfo(match: re.Match[str]) -> str:
-    if match.group("user") in _KEPT_URL_USERS:
-        return match.group(0)
-    return f"{match.group('scheme')}{REDACTION_SENTINEL}@{match.group('host')}"
-
-
-_PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
-    _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
-    _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
-    _AUTHORIZATION_BASIC_PATTERN: _redact_authorization_basic,
-    _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
-    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
-    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
-    _LONE_URL_USERINFO_PATTERN: _redact_lone_url_userinfo,
-}
-
-_ShellToken = tuple[str, str, int, int]
-_CONTROL_OPERATORS: frozenset[str] = frozenset({";", "&", "&&", "||", "|", "|&", "(", ")"})
-# command -> (required subcommand tokens, password flag, value may be separated)
-_COMMAND_RULES: dict[str, tuple[tuple[str, ...], str, bool]] = {
-    "docker": (("login",), "-p", True),
-    "podman": (("login",), "-p", True),
-    "helm": (("registry", "login"), "-p", True),
-    "az": (("login",), "-p", True),
-    "sshpass": ((), "-p", True),
-    "mongosh": ((), "-p", True),
-    "mysql": ((), "-p", False),
-    "mysqldump": ((), "-p", False),
-    "mariadb": ((), "-p", False),
-    "redis-cli": ((), "-a", True),
-    "smbclient": ((), "-U", True),
-}
-_COMMAND_NAMES: frozenset[str] = frozenset({"curl", *_COMMAND_RULES})
-_COMMAND_MENTION_RE: Pattern[str] = re.compile(
-    r"(?<![\w.-])(?:" + "|".join(sorted(_COMMAND_NAMES)) + r")\b"
-)
-_ENV_ASSIGNMENT_RE: Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-
-
-def _shell_tokens(line: str) -> list[_ShellToken]:
-    """Tokenize one shell line into words and operators with source spans."""
-    tokens: list[_ShellToken] = []
-    index = 0
-    length = len(line)
-    while index < length:
-        char = line[index]
-        if char.isspace():
-            index += 1
-            continue
-        if char in ";&|()<>":
-            start = index
-            index += 1
-            while index < length and line[index] in ";&|<>":
-                index += 1
-            tokens.append(("op", line[start:index], start, index))
-            continue
-        start = index
-        while index < length:
-            char = line[index]
-            if char.isspace() or char in ";&|()<>":
-                break
-            if char == "\\":
-                index += 2 if index + 1 < length else 1
-                continue
-            if char in "'\"":
-                quote = char
-                index += 1
-                while index < length:
-                    if line[index] == "\\" and quote == '"':
-                        index += 2
-                        continue
-                    if line[index] == quote:
-                        index += 1
-                        break
-                    index += 1
-                continue
-            index += 1
-        if index == start:
-            index += 1
-        tokens.append(("word", line[start:index], start, index))
-    return tokens
-
-
-def _split_segments(tokens: list[_ShellToken]) -> list[tuple[list[_ShellToken], str | None]]:
-    segments: list[tuple[list[_ShellToken], str | None]] = []
-    current: list[_ShellToken] = []
-    before_op: str | None = None
-    for token in tokens:
-        if token[0] == "op" and token[1] in _CONTROL_OPERATORS:
-            if current:
-                segments.append((current, before_op))
-                current = []
-            before_op = token[1]
-        else:
-            current.append(token)
-    if current:
-        segments.append((current, before_op))
-    return segments
-
-
-def _shell_spelling(text: str) -> str:
-    """Compare shell words after quote removal, retaining raw tokens for edits."""
-    if "'" not in text and '"' not in text and "\\" not in text:
-        return text
-    return "".join(char for _, _, _, chars in _shell_word_components(text) for char, _, _ in chars)
-
-
-def _add_password_suffix(
-    token: _ShellToken, offset: int, edits: list[tuple[int, int, str]]
-) -> None:
-    """Map a password offset in the decoded word to the original source."""
-    _, text, start, end = token
-    for kind, _, _, chars in _shell_word_components(text):
-        if offset < len(chars):
-            # Replace through the end of the word, including any joined pieces.
-            # Close the quote that was active when the password began.
-            closing = "" if kind == "u" else kind
-            edits.append((start + chars[offset][1], end, REDACTION_SENTINEL + closing))
-            return
-        offset -= len(chars)
-
-
-def _command_candidates(words: list[_ShellToken], names: frozenset[str]) -> list[tuple[int, str]]:
-    return [
-        (index, name)
-        for index, word in enumerate(words)
-        if _ENV_ASSIGNMENT_RE.match(spelling := _shell_spelling(word[1])) is None
-        and (name := spelling.rsplit("/", 1)[-1]) in names
-    ]
-
-
-def _add_flag_edits(
-    args: list[_ShellToken],
-    edits: list[tuple[int, int, str]],
-    *,
-    flag: str,
-    allow_separate: bool,
-) -> None:
-    for index, token in enumerate(args):
-        spelling = _shell_spelling(token[1])
-        if not spelling.startswith(flag):
-            continue
-        if len(spelling) > len(flag):
-            _add_password_suffix(token, len(flag), edits)
-        elif allow_separate and index + 1 < len(args):
-            following = args[index + 1]
-            if not following[1].startswith("-"):
-                _add_password_suffix(following, 0, edits)
-
-
-def _add_curl_edits(
-    args: list[_ShellToken],
-    edits: list[tuple[int, int, str]],
-) -> None:
-    for index, token in enumerate(args):
-        spelling = _shell_spelling(token[1])
-        bundle = re.match(r"-[a-zA-Z0-9]*?[uU]", spelling)
-        if bundle is None:
-            continue
-        value_start = bundle.end()
-        if value_start == len(spelling):
-            if index + 1 >= len(args):
-                continue
-            token = args[index + 1]
-            spelling = _shell_spelling(token[1])
-            value_start = 0
-        colon = spelling.find(":", value_start)
-        if colon >= 0:
-            _add_password_suffix(token, colon + 1, edits)
-
-
-def _add_echo_or_printf_edits(
-    base: str,
-    command_index: int,
-    words: list[_ShellToken],
-    edits: list[tuple[int, int, str]],
-) -> None:
-    args = words[command_index + 1 :]
-    if base == "echo":
-        for _kind, text, start, end in args:
-            if text.startswith("-") and len(text) > 1:
-                continue
-            edits.append((start, end, _redact_option_token(text)))
-        return
-    if not args:
-        return
-    first = args[0][1]
-    start_index = 0 if "%" not in first and not first.startswith("-") else 1
-    for _kind, text, start, end in args[start_index:]:
-        if text.startswith("-") and len(text) > 1:
-            continue
-        edits.append((start, end, _redact_option_token(text)))
-
-
-def _has_subcommand(texts: list[str], required: tuple[str, ...]) -> bool:
-    if not required:
-        return True
-    width = len(required)
-    return any(
-        tuple(texts[index : index + width]) == required for index in range(len(texts) - width + 1)
-    )
-
-
-def _command_segment_edits(
-    tokens: list[_ShellToken],
-    edits: list[tuple[int, int, str]],
-) -> bool:
-    words = [token for token in tokens if token[0] == "word"]
-    candidates = _command_candidates(words, _COMMAND_NAMES)
-    if not candidates:
-        return False
-    command_index, base = candidates[-1]
-    args = words[command_index + 1 :]
-    texts = [_shell_spelling(token[1]) for token in args]
-    if base == "curl":
-        _add_curl_edits(args, edits)
-        return False
-    rule = _COMMAND_RULES.get(base)
-    if rule is None:
-        return False
-    required, flag, allow_separate = rule
-    if not _has_subcommand(texts, required):
-        return False
-    _add_flag_edits(args, edits, flag=flag, allow_separate=allow_separate)
-    return base in {"docker", "podman"} and "--password-stdin" in texts
-
-
-def _redact_command_line(line: str) -> str:
-    # Only odd backslash runs can contain a newline inside a logical line.
-    # Shell continuations disappear before word splitting. Map token offsets
-    # back to the original so untouched text retains its physical line breaks.
-    original = line
-    offsets: list[int] = []
-    if "\\\n" in line or "\\\r\n" in line:
-        offsets = [m.start() for m in re.finditer(r"\\\r?\n|.", line) if len(m[0]) == 1]
-        line = "".join(original[i] for i in offsets)
-    tokens = _shell_tokens(line)
-    if not tokens:
-        return original
-    segments = _split_segments(tokens)
-    edits: list[tuple[int, int, str]] = []
-    for index, (segment_tokens, before_op) in enumerate(segments):
-        password_stdin = _command_segment_edits(segment_tokens, edits)
-        if not password_stdin:
-            continue
-        for token_index, token in enumerate(segment_tokens[:-1]):
-            if token[0] == "op" and token[1] == "<<<":
-                later = segment_tokens[token_index + 1]
-                if later[0] == "word":
-                    edits.append((later[2], later[3], _redact_option_token(later[1])))
-        if index > 0 and before_op in {"|", "|&"}:
-            prev_tokens, _prev_op = segments[index - 1]
-            prev_words = [token for token in prev_tokens if token[0] == "word"]
-            for prev_index, prev_base in reversed(
-                _command_candidates(prev_words, frozenset({"echo", "printf"}))
-            ):
-                _add_echo_or_printf_edits(prev_base, prev_index, prev_words, edits)
-                break
-    if not edits:
-        return original
-    edits.sort(key=lambda edit: edit[0])
-    parts: list[str] = []
-    cursor = 0
-    for start, end, replacement in edits:
-        if start < cursor:
-            continue
-        if offsets:
-            left, right = offsets[start], offsets[end - 1] + 1
-            parts.append(original[offsets[cursor - 1] + 1 if cursor else 0 : left])
-            replacement += "".join(re.findall(r"\\\r?\n", original[left:right]))
-        else:
-            parts.append(line[cursor:start])
-        parts.append(replacement)
-        cursor = end
-    parts.append(original[offsets[cursor - 1] + 1 :] if offsets and cursor else original[cursor:])
-    return "".join(parts)
-
-
-def _logical_lines(text: str) -> Iterable[str]:
-    """Consume escaped pairs before recognizing a backslash-newline."""
-    start = 0
-    for match in re.finditer(r"\\\\|\\\r?\n|\n", text):
-        if match[0] == "\n":
-            yield text[start : match.end()]
-            start = match.end()
-    if start < len(text):
-        yield text[start:]
-
-
-def _redact_command_credentials(text: str) -> str:
-    """Redact command-aware password options and piped stdin passwords linearly."""
-    parts: list[str] = []
-    for line in _logical_lines(text):
-        if _COMMAND_MENTION_RE.search(line) is None and not (
-            "-" in line and ("'" in line or '"' in line or "\\" in line)
-        ):
-            parts.append(line)
-            continue
-        if line.endswith("\n"):
-            parts.append(_redact_command_line(line[:-1]))
-            parts.append("\n")
-        else:
-            parts.append(_redact_command_line(line))
-    return "".join(parts)
-
-
 def _pattern_redact(text: str) -> str:
     redacted = text
     for pattern in _SECRET_PATTERNS:
-        custom = _PATTERN_REDACTORS.get(pattern)
-        if custom is not None:
-            redacted = pattern.sub(custom, redacted)
-            continue
         replacement = _redact_assignment if pattern in _ASSIGNMENT_PATTERNS else REDACTION_SENTINEL
         redacted = pattern.sub(replacement, redacted)
-    redacted = _BEARER_TOKEN_PATTERN.sub(_redact_bearer, redacted)
-    return _redact_command_credentials(redacted)
+    return _BEARER_TOKEN_PATTERN.sub(_redact_bearer, redacted)
 
 
 def _maybe_redact_entire_string(text: str, redacted: str) -> str:

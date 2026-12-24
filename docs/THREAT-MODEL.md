@@ -24,17 +24,14 @@ product is not a control.
 
 | Control | Enforced by | Test |
 |---------|-------------|------|
-| SSRF guard on external retrieval (loopback, IPv6 loopback, link-local / cloud metadata, private, shared address space `100.64.0.0/10`, reserved, non-global and multicast addresses, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
-| Reviewer CLIs load no instructions, settings, hooks or skills from the reviewed tree: Claude Code runs with `--setting-sources user --strict-mcp-config`; Codex config sets `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file` and keeps `.codex/` in the untrusted project layer; OpenCode sets `OPENCODE_DISABLE_PROJECT_CONFIG=1` with an empty `OPENCODE_CONFIG_DIR`; a Codex CLI older than 0.174.0 is refused; `scripts/isolation_canary.py` runs the planted-file canary for all three | `mergecraft.agents.claude:_claude_isolation_flags`, `mergecraft.agents.codex:write_mcp_config`, `mergecraft.agents.codex:_version_refusal` | `tests/agents/test_reviewer_cli_isolation.py::test_claude_argv_switches_off_project_settings_and_extra_mcp`, `tests/agents/test_reviewer_cli_isolation.py::test_codex_config_disables_project_documents_and_project_skills`, `tests/agents/test_reviewer_cli_isolation.py::test_codex_older_cli_version_is_refused`, `tests/scripts/test_isolation_canary.py::test_clean_fake_run_exits_0_without_printing_a_key_or_raw_log` |
-| Cursor Cloud is refused for pull-request runs on every trust tier, and whenever the pull-request binding or trust tier cannot be determined, before a cloud client is created. It starts from the base repository rather than the reviewed diff and cannot reach mergeCraft's tools; runs without a pull request are unchanged | `mergecraft.agents.cursor:_pull_request_refusal` | `tests/agents/test_cursor_pull_request_refusal.py::test_cursor_refuses_bound_pull_request_on_every_tier` |
+| SSRF guard on external retrieval (loopback, IPv6 loopback, link-local / cloud metadata, private, reserved and multicast ranges, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
 | Analyzer downloads connect only to the addresses the SSRF check validated | `mergecraft.security.egress:pinned_http_transport` (used by `analyzers/provision.py`) | `tests/security/test_egress_pinned_failover.py::test_first_address_unreachable_falls_over_to_the_second` |
 | Analyzer network isolation: an untrusted-tier analyzer that declares a network allowlist runs only when a filtered-egress backend can be set up; otherwise it does not run (a named skip, or an `unavailable` row) | `mergecraft.analyzers.sandbox:analyzer_egress_skip_reason`, `mergecraft.analyzers.sandbox:build_analyzer_sandbox_argv_for_run` | `tests/analyzers/test_analyzer_egress_policy.py` |
 | Untrusted-tier analyzers run only inside a pid/net/mount namespace with the source read-only and capabilities dropped; on a root orchestrator the userspace egress bridge is refused, so allowlisted network analyzers (`osv-scanner`, `trivy`) do not run on untrusted PRs in the root Action container | `mergecraft.analyzers.sandbox:build_analyzer_sandbox_argv_for_run` | `tests/analyzers/test_sandbox.py::test_root_orchestrator_refuses_the_userspace_egress_bridge` |
 | Untrusted-tier analyzers use only mergeCraft's managed binaries; nothing under the checkout is probed or executed | `mergecraft.analyzers.resolve:resolve_analyzer` | `tests/analyzers/test_untrusted_scanner_config.py::test_untrusted_resolution_never_probes_the_tree` |
 | Untrusted-tier scanners take configuration only from bundled files or the base revision; a PR that changes a scanner config, ignore or plugin file produces a `scanner-config-changed` finding | `mergecraft.analyzers.execution:scanner_config_change_findings` | `tests/analyzers/test_untrusted_scanner_config.py::test_scanner_config_changes_become_findings` |
-| Secrets are redacted from analyzer output before it becomes a finding, including CLI credential options (`curl -u`/`--user`/`--proxy-user` and bundled flags ending in `u`/`U`, command-aware password flags for `mysql`/`mysqldump`/`mariadb`, `docker`/`podman`/`helm registry`/`az` login, `sshpass`, `redis-cli`, `mongosh` and `smbclient`, piped `docker login --password-stdin`, `Authorization: Basic` and `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo (`scheme://user:password@host` and lone user values, with `git` and `x-access-token` kept), even when a shell word joins quoted and unquoted pieces or carries backslash-escaped characters, and when a URL password contains quotes; ordinary options such as `mkdir -p`, `docker run -p`, `cp -p`, `ssh -p`, `git@host` and `mysql -p` stay readable | `mergecraft.analyzers.redact:redact_analyzer_output` (called from `analyzers/run.py`) | `tests/analyzers/test_redact_entropy.py`, `tests/analyzers/test_redact_cli_and_url_credentials.py`, `tests/analyzers/test_redact_command_options.py` |
+| Secrets are redacted from analyzer output before it becomes a finding | `mergecraft.analyzers.redact:redact_analyzer_output` (called from `analyzers/run.py`) | `tests/analyzers/test_redact_entropy.py` |
 | Findings are redacted again before SARIF upload | `mergecraft.analyzers.sarif_upload:redact_findings_for_upload` | `tests/analyzers/test_sarif_upload.py` |
-| The repo-native npm install uses mergeCraft's fixed registry, empty user/global config files in the run temp directory and an allow-listed environment (no runner tokens or `npm_config_*`); it runs in a scratch directory holding only `package.json` and the lockfile, then moves `node_modules` into the checkout, and skips installs whose package manifest or lockfile names a dependency source outside that registry | `mergecraft.analyzers.detect:_ensure_npm_dependencies` | `tests/analyzers/test_npm_install_environment.py` |
 | Log lines pass the redactor; it keeps directory-only paths, container image references and bounded version strings as benign shapes | `mergecraft.analyzers.redact:install_loguru_redaction_filter` (installs `redact_log_message`) | `tests/analyzers/test_redact_directory_paths.py`, `tests/analyzers/test_redact_image_refs_and_versions.py` |
 | A `credentialEnv` name cannot name a runner credential, a mergeCraft input or a non-secret passthrough | `mergecraft.config.settings:validate_credential_env` | `tests/config/test_credential_env_settings.py::test_runner_and_action_names_are_refused` |
 | A variable named by `credentialEnv` never reaches a model CLI, the trusted setup script, or any child built through `filter_env`/`build_agent_env`; only the active position's provider variable carries a key, for that attempt | `mergecraft.utils.secrets:filter_env`, `mergecraft.utils.secrets:bound_credential_env_scope` and `mergecraft.utils.secrets:env_without_bound_credential_names` (with `mergecraft.agents.resolution.credentials:slot_credential`) | `tests/security/test_slot_credential_hygiene.py::test_bound_variable_name_is_absent_from_child_environments_even_when_allowlisted` |
@@ -62,9 +59,9 @@ Anything that does not satisfy every condition of a shape keeps the entropy
 rule, so a credential pasted into a path segment, an image tag or a version's
 build part is still redacted.
 
-## Local editor (experimental `mergecraft friend`)
+## Local editor (`mergecraft friend`)
 
-The experimental `mergecraft friend` is a local, single-user page. The controls below hold for
+`mergecraft friend` is a local, single-user page. The controls below hold for
 every request; the test column names the test that fails if a control stops
 holding.
 
@@ -86,9 +83,9 @@ holding.
 | A pasted provider key is stored, echoed or logged by the editor | The key lives only in the request model as a `SecretStr`; the one route that accepts it hands it to `gh secret set` on stdin or to the `.env` writer and writes nothing else, logs nothing and returns names only; the field is cleared before the request | `mergecraft.friend.api.credentials:put_credential`, `mergecraft.cli.auth_cmd:set_gh_secret` | `tests/friend/test_secret_hygiene.py::test_the_value_is_in_no_response_body`, `::test_the_value_is_in_no_log_record`, `::test_the_value_is_only_in_subprocess_input`, `::test_no_file_written_by_the_editor_holds_the_value` |
 | A commented configuration is rewritten | The save goes through `save_config_dict`, which keeps comments outside the changed top-level keys and refuses to rewrite `trust` in a commented file; the preview runs the same writer on a copy | `mergecraft.friend.document:preview`, `mergecraft.friend.document:save` | `tests/friend/test_document_check.py::test_trust_change_on_commented_file_is_an_error`, `tests/friend/test_pipeline_routes.py::test_put_changes_one_key_and_keeps_every_other_line` |
 
-## Hosted editor (experimental `mergecraft friend --hosted`)
+## Hosted editor (`mergecraft friend --hosted`)
 
-The experimental `mergecraft friend --hosted` serves one Unix socket for a host such as my-ci,
+`mergecraft friend --hosted` serves one Unix socket for a host such as my-ci,
 which frames the same editor page in a sandboxed frame. The process holds no
 repository, no credential and no state between requests; my-ci owns identity,
 the repository and every write.
@@ -109,11 +106,6 @@ the repository and every write.
 | A message from another window, another origin or the wrong shape changes the page | The bridge compares `event.source` and `event.origin` before reading `event.data`, accepts only a pending id in the exact reply shape, drops a second reply, and drops a late one; every reply — including the plan, the catalog, the preview and the try — is checked again by shape in `hosted-model.js` and drawn as text | `src/mergecraft/friend/static/bridge.js`, `hosted-model.js`, `preview.js`, `my-ci.js`, `pages/hosted-pipeline.js`, `pages/hosted-save.js` | `tests/friend/test_js_modules.py::test_bridge_module_under_node`, `::test_hosted_model_under_node`, `::test_hosted_model_v2_under_node`, `::test_preview_module_under_node`, `::test_hosted_start_under_node`, `::test_my_ci_panel_under_node`, `::test_hosted_save_under_node` |
 | The page makes a network request of its own, or reads storage it should not | No module `hosted.js` imports names `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` or `sendBeacon`, or uses `localStorage`, `sessionStorage`, `document.cookie`, `window.top` or `.opener`; only the laptop transport names `fetch`, and the preview logic is a pure module only the hosted page imports | `src/mergecraft/friend/static/` | `tests/friend/test_hosted_page.py::test_no_module_names_a_network_api`, `::test_hosted_import_closure_excludes_the_laptop_only_modules`, `::test_hosted_closure_uses_no_storage_cookie_top_or_opener`, `::test_the_preview_module_is_pure_and_only_the_hosted_page_reaches_it` |
 | A key value reaches the page | The page never holds or sends a value: it lists my-ci's secret names, and `set-key` carries only the name; the host collects the value | `src/mergecraft/friend/static/pages/hosted-save.js`, `my-ci.js` | `tests/friend/test_js_modules.py::test_hosted_save_under_node` (every outgoing message searched for the typed marker) |
-| The editor connects to a non-https or non-loopback my-ci address, or one carrying credentials, a query, fragment or path | `--my-ci` accepts only `https://host[:port]` or `http://<loopback host>[:port]` (`127.0.0.1`, `::1` or `localhost`) with no user, password, query, fragment or path; any other value exits 2 without echoing it | `mergecraft.cli.friend_cmd:_parse_my_ci` | `tests/cli/test_friend_my_ci_cmd.py::test_https_address_is_accepted`, `::test_http_on_loopback_is_accepted`, `::test_every_other_address_is_refused_with_exit_2`, `::test_the_refusal_does_not_echo_the_value` |
-| Hosted mode opens a laptop connection or accepts a my-ci address | `--hosted` refuses `--my-ci` and every other laptop-only option with exit 2 before serving | `mergecraft.cli.friend_cmd:_run_hosted` | `tests/cli/test_friend_my_ci_cmd.py::test_my_ci_with_hosted_is_refused`, `tests/cli/test_friend_hosted_cmd.py::test_hosted_refuses_port_cwd_repos_dir_and_library_dir` |
-| The outbound my-ci client follows a redirect, honours proxy variables, reads an oversized answer or waits without a bound | `MyCiClient` builds its httpx client with `follow_redirects=False`, `trust_env=False` and `timeout=TIMEOUT_SECONDS` (10 seconds); a 3xx answer is `bad-answer` and never followed, proxy variables are ignored, an answer over `MAX_ANSWER_BYTES` (2 MiB) is `bad-answer`, and a transport error or timeout is `unreachable` without chaining the request or echoing the token | `mergecraft.friend.hosted.client:MyCiClient`, `mergecraft.friend.hosted.client:_map_error` | `tests/friend/test_my_ci_client.py::test_a_redirect_is_not_followed_and_the_token_stays_home`, `::test_an_oversize_answer_is_bad_answer`, `::test_proxy_variables_and_redirects_are_off`, `::test_the_client_bounds_each_call_with_the_ten_second_timeout`, `::test_a_timed_out_answer_is_unreachable_and_does_not_leak_the_token`, `::test_a_transport_error_is_unreachable_and_is_not_chained` |
-| The hosted bearer token lives anywhere but `--token-file` and the process's memory | A fresh token is written to `--token-file` with mode `0640` through an exclusive no-follow temporary, held only in memory by the hosted settings, never printed, placed in argv or the environment, and removed with the socket when the process stops | `mergecraft.cli.friend_cmd:_write_token`, `mergecraft.friend.hosted.server:create_hosted_app` | `tests/cli/test_friend_hosted_cmd.py::test_token_file_is_fresh_0640_and_replaces_old_content`, `::test_token_is_not_printed_or_in_argv_or_environment`, `tests/friend/hosted/test_hosted_startup.py::test_hosted_process_serves_the_socket_and_stops_cleanly` |
-| A hosted request is accepted without the bearer token, is not JSON or is oversized | `HostedGuard` requires the bearer token compared with `secrets.compare_digest` for every `/api/` request, requires `application/json` for a request body (415 otherwise), and caps the body at 1 MiB (413) | `mergecraft.friend.hosted.guard:HostedGuard` | `tests/friend/hosted/test_hosted_app.py::test_api_without_token_is_401`, `::test_body_must_be_json_415`, `::test_body_over_one_mebibyte_is_413`, `tests/friend/hosted/test_hosted_guard.py::test_token_compared_exactly` |
 
 ## Network egress
 
@@ -152,8 +144,8 @@ with an allowed host are also reachable. See
 ## SSRF on external retrieval
 
 `guard_external_url` refuses loopback, IPv6 localhost, link-local / cloud
-metadata (`169.254.169.254`), private, shared address space `100.64.0.0/10`,
-reserved, non-global and multicast addresses, and `file:` URLs before any fetch. It is called by
+metadata (`169.254.169.254`), private, reserved and multicast addresses, and
+`file:` URLs before any fetch. It is called by
 `utils/source_resolve.py` and `mcp/upload.py`. `analyzers/provision.py` and
 `security/broker.py` use `inspect_external_url` and `pinned_http_transport` to
 validate destinations and pin connections to the validated addresses. The
@@ -171,16 +163,8 @@ run are:
 
 | Scan | Where |
 |------|-------|
-| Bandit (medium and above) and `pip-audit` against OSV | `make security`, run by the `security` job in `.github/workflows/ci.yml` (on pull requests the live-advisory audit runs only when the diff changes a dependency input) |
-| SBOM and Trivy HIGH/CRITICAL on built images | blocking: the `sbom-scan` job in `.github/workflows/ci-cd.yml` for every ref that can publish, and the nightly `.github/workflows/image-security.yml` schedule — see [`docs/supply-chain.md`](supply-chain.md) |
-
-On a pull request or branch push, `ci.yml`'s `image-scan-slim` and
-`image-scan-analyzers` still run Trivy and fail their own check on an unwaived
-HIGH or CRITICAL finding, but they are standalone non-required checks: the
-required `Verify (static + build …)` gate does not need them, so a CVE
-published in Trivy's live database does not turn an unrelated change red. The
-blocking image gates remain the release pipeline's `sbom-scan` and the nightly
-`image-security.yml` run.
+| Bandit (medium and above) and `pip-audit` against OSV | `make security`, run by the `security` job in `.github/workflows/ci.yml` |
+| SBOM and Trivy HIGH/CRITICAL on built images | the `sbom-scan` job in `.github/workflows/ci-cd.yml` and `.github/workflows/image-security.yml` — see [`docs/supply-chain.md`](supply-chain.md) |
 
 ## Public comments
 
@@ -222,7 +206,7 @@ recorded so the enforced set is not mistaken for a complete boundary.
 
 | Gap | Impact | Probe address |
 |---|---|---|
-| Egress filtering is by resolved IP address, so a DNS name that shares an address with an allowed host is also reachable | A service behind an address shared with an allowlisted host can be fetched | `140.82.112.3` |
+| Shared address space `100.64.0.0/10` is not refused | A service reachable only at a carrier-grade NAT address can be fetched | `100.64.0.1`, `100.127.255.254` |
 
 - **The broker's loopback exception.** `security/broker.py`'s `_upstream_client`
   permits loopback upstreams for test fixtures; those connections bypass the

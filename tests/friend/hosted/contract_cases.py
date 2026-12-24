@@ -349,14 +349,13 @@ V2_PIPELINE: list[dict[str, Any]] = [
     },
 ]
 
-#: The effective config of ``V2_PIPELINE``, as my-ci would hand it to a run:
-#: ``credentialEnv`` carries my-ci's private names, never the stored ones.
+#: The effective config of ``V2_PIPELINE``, as my-ci would hand it to a run.
 V2_CONFIG: dict[str, Any] = {
     "agents": {
         "reviewer": {
             "role": "reviewer",
             "modelChain": ["openai/gpt-5"],
-            "credentialEnv": ["LOCALCI_REVIEW_KEY_0_0"],
+            "credentialEnv": ["OPENAI_API_KEY"],
             "required": True,
         },
         "security": {
@@ -364,7 +363,7 @@ V2_CONFIG: dict[str, Any] = {
             "lens": "security",
             "after": "reviewer",
             "modelChain": ["anthropic/claude-sonnet"],
-            "credentialEnv": ["LOCALCI_REVIEW_KEY_1_0"],
+            "credentialEnv": ["ANTHROPIC_API_KEY"],
             "required": False,
             "timeoutS": 300,
             "triggers": {"paths": ["src/**"]},
@@ -372,7 +371,7 @@ V2_CONFIG: dict[str, Any] = {
         "reviewer-2": {
             "role": "reviewer",
             "modelChain": ["anthropic/claude-haiku"],
-            "credentialEnv": ["LOCALCI_REVIEW_KEY_2_0"],
+            "credentialEnv": ["TEAM_B_API_KEY"],
             "required": True,
         },
         "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
@@ -392,20 +391,7 @@ EFFECTIVE_V2: dict[str, Any] = {
         "keys": {"push": "fixed"},
     },
     "fixed": [{"key": "push", "value": "disabled", "reason": "my-ci reviews never push"}],
-    "blockers": [
-        {
-            "code": "missing-credential",
-            "message": "Missing review credential ANTHROPIC_API_KEY",
-            "agent": "security",
-            "slot": 0,
-        },
-        {
-            "code": "missing-credential",
-            "message": "Missing review credential TEAM_B_API_KEY",
-            "agent": "reviewer-2",
-            "slot": 0,
-        },
-    ],
+    "blockers": [],
     "secretNames": ["OPENAI_API_KEY"],
     "base": BASE_REVISION,
 }

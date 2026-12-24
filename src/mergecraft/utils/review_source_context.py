@@ -10,8 +10,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from mergecraft.errors import ConfigurationError
-from mergecraft.utils.git_hardening import run_offline_git_bytes
+from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.path_confinement import resolved_within_root
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import git_repo_root
@@ -24,15 +23,9 @@ _MAX_BYTES = 64 * 1024 * 1024
 
 
 def _git(root: Path, *args: str) -> bytes:
-    result = run_offline_git_bytes(list(args), cwd=root, timeout_s=10)
-    if result.returncode != 0:
-        raise subprocess.CalledProcessError(
-            result.returncode,
-            result.args,
-            output=result.stdout,
-            stderr=result.stderr,
-        )
-    return result.stdout
+    return subprocess.run(
+        git_argv(list(args)), cwd=root, capture_output=True, check=True, timeout=10
+    ).stdout
 
 
 def review_source_context_digest(*, cwd: Path, base_ref: str | None) -> str | None:
@@ -48,7 +41,7 @@ def review_source_context_digest(*, cwd: Path, base_ref: str | None) -> str | No
         return None
     try:
         return _source_digest(root, base_ref=base_ref)
-    except (ConfigurationError, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         logger.debug(
             "Review result cache disabled: source identity failed ({})", type(exc).__name__
         )

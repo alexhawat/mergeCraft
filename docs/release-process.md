@@ -38,10 +38,9 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    change being listed as both unreleased and released.
    Craft also bumps
    `pyproject.toml`, `server.json`, and `uv.lock` in step. The same transaction
-   updates `docs/consumer-release.json`, consumer install pins, and matching
-   release documentation links. `llms-full.txt` is built and attached by the
-   release job, not tracked or bumped. It does **not** regenerate the generated
-   Agent Skills packages. The bump rewrites the install pins and the
+   updates `docs/consumer-release.json`, consumer install pins, matching release
+   documentation links, and `llms-full.txt`. It does **not** regenerate the
+   per-harness agent packages. The bump rewrites the install pins and the
    `tree/v<release>/docs` links, while `scripts/gen_agent_packages.py` also
    resolves the `{{DOCUMENTATION_REF}}` prose and every `blob/v<release>/` docs
    link, so a prepared branch keeps the previous tag there and fails its own
@@ -64,56 +63,6 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    (`src/targets/docker.ts`, `publish()` → `copy()`, pinned `getsentry/craft`
    `3f2abdc5`). A release moves only `:<version>` and `:analyzers-<version>`. Do
    **not** call the cut stable yet.
-
-## First prerelease through the release path
-
-The new release path has not yet carried a prerelease end to end. Use this
-checklist for the first `a` prerelease after the test-tier and review changes
-are promoted.
-
-**Preconditions**
-
-- The promotion gates and review changes are merged and promoted to `main`
-  (both the CI/test-tier change and the review change), and `main` is green.
-- `.github/rulesets.policy.json` is satisfied on the live `protect-main` and
-  `protect-test` rulesets (the operator checklist in
-  [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md#operator-branch-protection)).
-
-**Dispatch**
-
-1. Dispatch **Release** (`release.yml`) with the next prerelease `a` version
-   (for example `0.1.0a9`), either from the Actions UI or with
-   `gh workflow run release.yml -f version=<version>`.
-2. Watch these jobs and record what each shows:
-   - **Prepare release branch** — creates `release/<version>`, normalizes the
-     changelog and generated agent packages, and reports the prepared branch
-     and normalized SHA.
-   - **Dispatch CI/CD on the release branch** — dispatches `ci-cd.yml` on that
-     branch; GitHub does not start workflows from the preparation push itself.
-   - **Require full CI on the prepared release SHA** — dispatches full CI on
-     the prepared branch and requires success on the prepared SHA.
-   - **Eval regression gate** — runs the published-detection check. For a
-     prerelease with no published detection inputs yet, the detection step
-     emits its warning annotation and lets the prerelease continue; a refusal
-     or crash is an error and blocks publish.
-   - **Publish release** — waits for the `pypi` environment approval, then
-     creates the tag `v<version>`, the GitHub release marked **prerelease**,
-     the PyPI distributions by Trusted Publishing, the GHCR version tags, and
-     the merge-back pull request into `test`.
-
-**After the run**
-
-- Confirm the tag, GitHub prerelease, PyPI files, GHCR tags and the merge-back
-  pull request exist; record the workflow run URL, the prepared SHA, the
-  version, the `pypi` approval, and the merge-back pull request URL in the
-  release tracking issue or pull request.
-- Merge the merge-back pull request with a merge commit, then promote `test`
-  into `main` with a merge commit before cutting the next release.
-
-Before handing the checklist to the operator, dry-run every step an agent can:
-`uv run python scripts/release_detection_gate.py --version <next a version>`,
-`make test-wheel-corpus`, and `actionlint` over the workflows. A failure caused
-by the tree is fixed before handover; anything else is a finding.
 
 ## Where the dist artifact comes from
 
@@ -229,14 +178,6 @@ unsigned canonical tag that blocks a fresh attempt. Existing source tags are reu
 when the same source and trusted provenance verify; an unsigned collision or
 registry outage fails rather than overwriting an immutable tag.
 
-A push to `main` starts CI/CD when its CI run succeeds, and that run scans, signs,
-verifies and publishes the images without a manual dispatch. When the built commit
-is still the tip of `main`, it also moves `:latest` and `:analyzers`. The
-certificate of such a run names the tip of `main` at the time CI finished. If
-`main` moved while CI was running, that differs from the built commit, so
-`verify-images` fails and nothing is published for the older commit; the run for
-the newer commit publishes its own images.
-
 After an approved CI/CD run completes, prepare **two separate reviewed changes**:
 
 1. In a clean isolated worktree checked out at S, set `SOURCE_REVISION` to that
@@ -324,12 +265,10 @@ Two checks read the pin on the way:
 - **Freshness, on the promotion pull request.** `make action-pin-check` requires
   `main`'s current pin to be an ancestor of the new one and at most
   `MERGECRAFT_MAX_ACTION_PIN_DRIFT` commits behind it (250). The limit is waived
-  for a pin that is already on `main`, and for a manifest commit C cut directly
-  from a commit on `main` whose only change is the image digest in `action.yml`.
-  The second case is the normal cycle, where C and P are promoted together. If C
-  was prepared any other way, the limit applies: promote `test` after the
-  manifest pull request merges, then merge the pin pull request and promote
-  again, so that C is on `main` by then.
+  only for a pin that is already on `main`. When C and P are promoted together,
+  C is not on `main` yet and the limit applies. If the pin is further behind
+  than that, promote `test` after the manifest pull request merges, then merge
+  the pin pull request and promote again: C is on `main` by then.
 - **Staleness, on each push to `main`.** The lag is counted from C to `main`'s
   tip, so product changes promoted together with the pin count against
   `MERGECRAFT_MAX_ACTION_PIN_PRODUCT_LAG`. Start the manifest stage right after

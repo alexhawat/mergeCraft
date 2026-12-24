@@ -54,8 +54,6 @@ class OutcomeInputs:
         terminal_publication_receipt: Whether a receipt proves publication.
         terminal_publication_mismatch: ``(published, recorded)`` verdicts.
         terminal_publication_unproven: Whether the receipt proves no verdict.
-        publication_incomplete: Fingerprints of recorded findings the published
-            review does not show inline.
         coverage_incomplete_reason: The gated changed-line coverage gap.
         diff_budget_reason: Hard scope loss that also blocks progress-only
             incremental completion, independently of advisory coverage policy.
@@ -81,7 +79,6 @@ class OutcomeInputs:
     terminal_publication_receipt: bool | None = None
     terminal_publication_mismatch: tuple[str, str] | None = None
     terminal_publication_unproven: bool = False
-    publication_incomplete: tuple[str, ...] = ()
     coverage_incomplete_reason: str | None = None
     diff_budget_reason: str | None = None
     terminal_rejection: str | None = None
@@ -219,7 +216,6 @@ def resolve_run_outcome(inputs: OutcomeInputs) -> tuple[RunOutcome, str | None]:
             terminal_publication_receipt=inputs.terminal_publication_receipt,
             terminal_publication_mismatch=inputs.terminal_publication_mismatch,
             terminal_publication_unproven=inputs.terminal_publication_unproven,
-            publication_incomplete=inputs.publication_incomplete,
             coverage_incomplete_reason=inputs.coverage_incomplete_reason,
             diff_budget_reason=inputs.diff_budget_reason,
             terminal_rejection=inputs.terminal_rejection,

@@ -35,7 +35,7 @@ from mergecraft.config.runtime_provider_registry import (
     lookup_registry_entry,
 )
 from mergecraft.config.settings import RepoSettings
-from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError, safe_load_unique
+from mergecraft.config.yaml_unique import ConfigParseError, safe_load_unique
 from mergecraft.evidence.run_manifest import runtime_tool_stamp
 from mergecraft.mcp.ports import port_available, read_env_port
 from mergecraft.models import MODEL_ALIASES, is_auto_tier, resolve_display_alias
@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 
 _SECRET_ENV_KEYS = (
     "OPENAI_API_KEY",
-    "CODEX_API_KEY",
     "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY",
     "GEMINI_API_KEY",
@@ -154,13 +153,7 @@ def _config_probe(cwd: Path) -> ProbeResult:
     for path in sources.files:
         try:
             loaded = safe_load_unique(path.read_text(encoding="utf-8"))
-        except (
-            OSError,
-            UnicodeDecodeError,
-            ConfigParseError,
-            yaml.YAMLError,
-            YamlLimitError,
-        ) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             detail = f"config parse error: {path} ({type(exc).__name__})"
             return ProbeResult("config", "fail", detail, hard_failure=True)
         if loaded is None:
@@ -170,35 +163,9 @@ def _config_probe(cwd: Path) -> ProbeResult:
         merged = merge_config_dicts(merged, loaded)
 
     try:
-        migrated = migrate_config(merged)
-    except ValueError:
-        key = (
-            "schemaVersion"
-            if "schemaVersion" in merged and "schema_version" not in merged
-            else "schema_version"
-        )
-        return ProbeResult(
-            "config",
-            "fail",
-            f"validation error: {key}: unsupported config schema version",
-            hard_failure=True,
-        )
-    except TypeError:
-        return ProbeResult(
-            "config", "fail", "validation error: config root must be a mapping", hard_failure=True
-        )
-    try:
-        RepoSettings.model_validate(migrated)
-    except ValidationError as exc:
-        errors = exc.errors(include_input=False, include_context=False)
-        detail = ", ".join(
-            ".".join(map(str, error["loc"])) + " (" + error["type"] + ")" for error in errors
-        )
-        return ProbeResult("config", "fail", f"validation error: {detail}", hard_failure=True)
-    except (TypeError, ValueError) as exc:
-        return ProbeResult(
-            "config", "fail", f"validation error: {type(exc).__name__}", hard_failure=True
-        )
+        RepoSettings.model_validate(migrate_config(merged))
+    except (TypeError, ValueError, ValidationError) as exc:
+        return ProbeResult("config", "fail", f"validation error: {exc}", hard_failure=True)
 
     contributing = ", ".join(str(path) for path in sources.files)
     if env_note:
@@ -312,14 +279,13 @@ def _workflow_auth_probe(root: Path) -> ProbeResult:
             name, "ok", f"no {DEFAULT_WORKFLOW_RELATIVE_PATH} (CI review not set up)"
         )
     try:
-        safe_load_unique(workflow.read_text(encoding="utf-8"))
         # CI runs with the committed config only, never config.local.yaml.
         raw = load_config_dict(config_path_for_root(root))
         settings = RepoSettings.model_validate(migrate_config(raw)) if raw else None
         slugs, require_all = _probe_slugs(raw, workflow)
         bindings = workflow_secret_bindings(workflow)
     except (OSError, ValueError, ValidationError, yaml.YAMLError, WorkflowAuthManifestError) as exc:
-        return ProbeResult(name, "fail", f"not evaluated ({type(exc).__name__})", hard_failure=True)
+        return ProbeResult(name, "warn", f"not evaluated ({type(exc).__name__})")
 
     providers: list[str] = []
     for slug in slugs:
@@ -379,18 +345,13 @@ def _mcp_probe() -> ProbeResult:
 def run_doctor_probes(cwd: Path) -> list[ProbeResult]:
     """Compose all doctor probes for a workspace."""
     root = cwd.resolve()
-    config = _config_probe(root)
-
-    def skipped(name: str) -> ProbeResult:
-        return ProbeResult(name, "warn", "config unreadable; not evaluated")
-
     return [
         _git_probe(root),
-        skipped("provider") if config.hard_failure else _provider_probe(),
-        skipped("analyzer") if config.hard_failure else _analyzer_probe(root),
+        _provider_probe(),
+        _analyzer_probe(root),
         _auth_probe(),
-        config,
-        skipped("workflow auth") if config.hard_failure else _workflow_auth_probe(root),
+        _config_probe(root),
+        _workflow_auth_probe(root),
         _mcp_probe(),
     ]
 

@@ -331,8 +331,7 @@ _ANCHOR_422_MESSAGES: tuple[str, ...] = (
 def _is_anchor_related_error(error: object) -> bool:
     """Return whether one ``errors[]`` entry describes an inline-comment anchor."""
     if isinstance(error, dict):
-        field = str(error.get("field") or "")
-        return field == "comments" or field.startswith("pull_request_review_thread.")
+        return error.get("field") == "comments"
     if isinstance(error, str):
         lowered = error.lower()
         return any(message in lowered for message in _ANCHOR_422_MESSAGES)
@@ -342,10 +341,9 @@ def _is_anchor_related_error(error: object) -> bool:
 def is_comments_anchor_422_response(response: object) -> bool:
     """Return whether a 422 response is about inline comment anchors.
 
-    Both real GitHub shapes count: the object form (a dict whose ``field`` is
-    ``comments`` or starts with ``pull_request_review_thread.``) and the string
-    form (a list of messages, for example "Pull request review thread line must
-    be part of the diff").
+    Both real GitHub shapes count: the object form (a dict with
+    ``field: comments``) and the string form (a list of messages, for example
+    "Pull request review thread line must be part of the diff").
     """
     payload = _response_json(response)
     if payload is None:

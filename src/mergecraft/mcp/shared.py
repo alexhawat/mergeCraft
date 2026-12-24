@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
 from loguru import logger
 
 from mergecraft.agents.stream_render import emit_tool_failure_line
-from mergecraft.utils.git_hardening import local_review_git_scope
 
 JsonSchema = dict[str, Any]
 # Tool bodies vary across modules; wrap loosely then normalize in ``execute``.
@@ -260,17 +259,6 @@ def tool(
         annotations=annotations or {},
         timeout_ms=timeout_ms,
     )
-
-
-def bind_local_review_git_mode(spec: ToolSpec, *, enabled: bool) -> ToolSpec:
-    """Wrap a tool handler so git helpers see the explicit local-review flag."""
-    inner = spec.execute
-
-    async def _scoped(params: Mapping[str, Any]) -> Any:
-        with local_review_git_scope(enabled):
-            return await inner(params)
-
-    return replace(spec, execute=_scoped)
 
 
 def handle_tool_success(data: Mapping[str, Any] | str) -> ToolResult:

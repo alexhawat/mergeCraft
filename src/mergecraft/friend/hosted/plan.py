@@ -9,7 +9,7 @@ my-ci's, and ``preview`` carries its reason.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.config.agent_roster import effective_roster_role
@@ -17,14 +17,12 @@ from mergecraft.config.roster_graph import AfterEdge, RosterGraphError, ordered_
 from mergecraft.friend.hosted.effective import BadEffective, check_effective_origins
 
 if TYPE_CHECKING:
-    from mergecraft.friend.hosted.models import Blocker, Effective, Pull
+    from mergecraft.friend.hosted.models import Effective, Pull
 
 #: The word a row carries when the row runs if my-ci decides so at run time.
 DECIDED_AT_RUN_TIME = "decided-at-run-time"
 #: The word a row carries when the row always runs.
 RUNS = "yes"
-#: The code my-ci gives the blocker of a slot whose key is not stored.
-MISSING_CREDENTIAL = "missing-credential"
 
 
 def plan(effective: Effective, pull: Pull) -> dict[str, Any]:
@@ -81,25 +79,19 @@ def _row(name: str, entry: Mapping[str, Any], effective: Effective) -> dict[str,
         "lens": None if lens is None else str(lens),
         "required": bool(entry.get("required", False)),
         "firstModel": slugs[0] if slugs else None,
-        "credential": _credential(name, origin, effective.blockers),
+        "credential": _credential(entry, origin, set(effective.secretNames)),
         "runs": DECIDED_AT_RUN_TIME if lens is not None and triggers else RUNS,
     }
 
 
-def _credential(name: str, origin: str, blockers: Sequence[Blocker]) -> str:
-    """Return the first slot's key state, as ``view`` reports it.
-
-    The binding cannot say: my-ci writes a private variable name into
-    ``credentialEnv``, never the stored name ``secretNames`` lists. my-ci reports
-    each slot whose key is not stored as a blocker, so no blocker means stored.
-    """
+def _credential(entry: Mapping[str, Any], origin: str, secret_names: set[str]) -> str:
+    """Return the first slot's key state, as ``view`` reports it."""
     if origin != "my-ci":
         return "not-applicable"
-    missing = any(
-        blocker.code == MISSING_CREDENTIAL and blocker.agent == name and blocker.slot == 0
-        for blocker in blockers
-    )
-    return "missing" if missing else "stored"
+    names = entry.get("credentialEnv")
+    if isinstance(names, list) and names and str(names[0]) in secret_names:
+        return "stored"
+    return "missing"
 
 
-__all__ = ["DECIDED_AT_RUN_TIME", "MISSING_CREDENTIAL", "RUNS", "plan"]
+__all__ = ["DECIDED_AT_RUN_TIME", "RUNS", "plan"]

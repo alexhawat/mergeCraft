@@ -34,9 +34,7 @@ def test_release_build_stamps_the_source_revision_on_both_images() -> None:
     steps = job(load_workflow("ci-cd.yml"), "build-images")["steps"]
     for name in ("build-slim", "build-analyzers"):
         step = next(s for s in steps if s.get("id") == name)
-        assert step["with"]["build-args"] == (
-            "SOURCE_REVISION=${{ github.event.workflow_run.head_sha || github.sha }}"
-        ), name
+        assert step["with"]["build-args"] == "SOURCE_REVISION=${{ github.sha }}", name
 
 
 def test_toolchain_check_asserts_the_shared_properties() -> None:

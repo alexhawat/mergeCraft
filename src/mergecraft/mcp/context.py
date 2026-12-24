@@ -84,9 +84,6 @@ class ToolContext:
     xrepo: XrepoConfig | None = None
     prepush_script: str | None = None
     pr_approve_enabled: bool = False
-    # ``True`` only for a local ``mergecraft review`` run. Hosted Action runs
-    # keep their original git behavior and must never infer this from env vars.
-    local_review: bool = False
     # ``review_event: comment`` — publish every review as COMMENT and resolve no
     # review threads, so an advisory reviewer can neither block nor unblock.
     comment_only_review: bool = False
@@ -146,7 +143,6 @@ class ToolContext:
         xrepo: XrepoConfig | None = None,
         prepush_script: str | None = None,
         pr_approve_enabled: bool = False,
-        local_review: bool = False,
         comment_only_review: bool = False,
         mode_instructions: dict[str, str] | None = None,
         static_checks: list[StaticCheckConfig] | None = None,
@@ -203,7 +199,6 @@ class ToolContext:
         self.xrepo = xrepo
         self.prepush_script = prepush_script
         self.pr_approve_enabled = pr_approve_enabled
-        self.local_review = local_review
         self.comment_only_review = comment_only_review
         self.mode_instructions = dict(mode_instructions or {})
         self.static_checks = list(static_checks or [])

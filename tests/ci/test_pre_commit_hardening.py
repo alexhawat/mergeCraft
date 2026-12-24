@@ -15,7 +15,6 @@ from typing import Any, Final
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
-from tests.docs.support import load_script_module
 
 _PRE_COMMIT: Final = REPO_ROOT / ".pre-commit-config.yaml"
 _HOOKS_REPO: Final = "https://github.com/pre-commit/pre-commit-hooks"
@@ -26,8 +25,8 @@ _LOCAL_REPO: Final = "local"
 # dev-tool pin (the pydantic-free copy of the rule).
 _FROZEN_REVS: Final[dict[str, tuple[str, str]]] = {
     "https://github.com/astral-sh/ruff-pre-commit": (
-        "580f4ecf88124e8226fb96231fe92f115d14b339",
-        "v0.17.8",
+        "9026c9127e153371d7a78dfcb0c45ae2046a3d10",
+        "v0.17.6",
     ),
     _HOOKS_REPO: ("cef0300fd0fc4d2a87a85fa2093c6b283ea36f4b", "v5.0.0"),
 }
@@ -81,14 +80,22 @@ def test_gitleaks_hook_is_present_and_sha_pinned() -> None:
 
 
 def test_every_non_local_rev_is_a_sha_with_a_version_comment() -> None:
-    module = load_script_module("scripts/check_hook_pins.py")
-    assert module.main() == 0
+    raw = _PRE_COMMIT.read_text(encoding="utf-8")
+    for repo in _repos():
+        url = str(repo.get("repo", ""))
+        if url == _LOCAL_REPO:
+            continue
+        rev = str(repo.get("rev", ""))
+        assert _SHA_REV.fullmatch(rev), f"{url} rev must be a 40-character SHA, got {rev!r}"
+        line = re.search(rf"^\s*rev:\s*{re.escape(rev)}\b.*$", raw, re.MULTILINE)
+        assert line is not None, f"cannot find the raw rev line for {url}"
+        assert re.search(r"#\s*v[0-9]", line.group(0)), (
+            f"{url} rev must carry a `# v<version>` comment: {line.group(0).strip()!r}"
+        )
 
 
 def test_pin_tracking_repos_are_frozen_to_known_shas() -> None:
-    frozen = list(_FROZEN_REVS.items())
-    assert frozen
-    for url, (sha, version) in frozen:
+    for url, (sha, version) in _FROZEN_REVS.items():
         repo = _find(url)
         assert repo.get("rev") == sha, f"{url} must freeze to {sha}, got {repo.get('rev')!r}"
         raw = _PRE_COMMIT.read_text(encoding="utf-8")

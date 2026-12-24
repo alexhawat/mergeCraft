@@ -23,8 +23,6 @@ AGENT_W = 232
 COLUMN_GAP = 80
 ROW_GAP = 48
 MIN_WIDTH = 1000
-#: The height one line of card text takes; app.css keeps a line under it.
-LINE_H = 20
 VERDICT_DROP = 80
 PUBLISH_LEFT = 48
 
@@ -36,38 +34,9 @@ Box = dict[str, int]
 Point = tuple[int, int]
 
 
-def card_height(chain_length: int, lines: int = 0) -> int:
-    """Return the agent card height for *chain_length* models and *lines* text lines.
-
-    A card has room for its role, its chain and one more line; *lines* makes it
-    taller when the card says more than that.
-    """
-    return 36 + LINE_H * max(max(1, chain_length) + 2, lines)
-
-
-def _blocked_slots(view: Mapping[str, Any], name: str) -> set[str]:
-    """Return the chain positions of *name* my-ci cannot run with an API key."""
-    prefix = f"agents.{name}.modelChain."
-    return {
-        str(issue["path"]).removeprefix(prefix)
-        for issue in view.get("issues") or []
-        if isinstance(issue, Mapping)
-        and issue.get("code") == "provider-not-api-key"
-        and str(issue.get("path") or "").startswith(prefix)
-    }
-
-
-def card_lines(agent: Mapping[str, Any], blocked: set[str]) -> int:
-    """Return how many lines ``graph.js`` writes under the title of *agent*'s card."""
-    chain = [entry for entry in agent.get("modelChain") or [] if isinstance(entry, Mapping)]
-    lines = 1 + len(chain)
-    lines += bool(agent.get("required"))
-    lines += not agent.get("explicit")
-    if agent.get("origin"):
-        lines += 1
-        lines += sum(entry.get("credential") in {"stored", "missing"} for entry in chain)
-        lines += sum(str(entry.get("slot", "")).removeprefix("p") in blocked for entry in chain)
-    return lines
+def card_height(chain_length: int) -> int:
+    """Return the agent card height for a chain of *chain_length* models."""
+    return 56 + 20 * max(1, chain_length) + 20
 
 
 def layout(view: Mapping[str, Any], *, top_stages: Sequence[str] = TOP_STAGES) -> dict[str, Any]:
@@ -102,10 +71,7 @@ def layout(view: Mapping[str, Any], *, top_stages: Sequence[str] = TOP_STAGES) -
         y = ROSTER_TOP + PADDING
         for agent in column:
             name = str(agent["name"])
-            height = card_height(
-                len(agent.get("modelChain") or []),
-                card_lines(agent, _blocked_slots(view, name)),
-            )
+            height = card_height(len(agent.get("modelChain") or []))
             nodes[name] = {"x": x, "y": y, "w": AGENT_W, "h": height}
             column_of[name] = index
             y += height + ROW_GAP
@@ -348,4 +314,4 @@ def _paths(
     return paths
 
 
-__all__ = ["card_height", "card_lines", "layout"]
+__all__ = ["card_height", "layout"]

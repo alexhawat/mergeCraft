@@ -317,9 +317,6 @@ main:has(.editor) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* layout.py gives a card 20px a line: a line keeps its height, and stays under it. */
-  flex-shrink: 0;
-  line-height: 1.4;
 }
 
 /* A link in the toolbar is an action like its neighbours, so it looks like one. */
@@ -475,23 +472,6 @@ a.toolbar-item:hover {
   align-items: center;
   gap: 0.35rem;
   margin-bottom: 0.35rem;
-}
-
-.model-picker {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-  width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.model-picker .field-label,
-.model-picker select,
-.model-picker input {
-  display: block;
-  box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
 }
 
 .chain-row .mono {

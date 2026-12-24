@@ -272,12 +272,12 @@ async def test_a_different_verdict_on_the_same_head_is_never_skipped_as_success(
     assert ctx.tool_state.review is not None, "the receipt survives the fallback"
     await submit_verdict(ctx, "approve")
 
-    submission = ctx.tool_state.terminal_submission
-    assert submission is not None
     if entrypoint == "publish_pull_request_review":
         response: dict[str, Any] = await publish_pull_request_review(ctx)
         skipped_as_success = response.get("success") is True and response.get("skipped") is True
     elif entrypoint == "create_pull_request_review":
+        submission = ctx.tool_state.terminal_submission
+        assert submission is not None
         result = await create_pull_request_review_tool(ctx).execute(
             {"pull_number": 7, "body": submission.summary, "approved": True}
         )
@@ -402,8 +402,7 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
 
     Agent-built bodies never byte-equal a submission-derived rendering, which
     is why the receipt hashes verdict + fingerprints rather than payload bytes.
-    No second POST and no mismatch; missing inline markers make the publication
-    incomplete, so the run is inconclusive.
+    No second POST, and the run is not inconclusive.
     """
     from mergecraft.mcp.review import create_pull_request_review_tool
     from mergecraft.run_outcome import RunOutcome
@@ -422,35 +421,39 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
         "line": 12,
         "body": "Please guard this index — an empty list crashes the handler here.",
     }
-    if order == "submit_then_publish":
-        await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
-    submission = ctx.tool_state.terminal_submission
-    assert order == "publish_then_submit" or submission is not None
-    publish_body = (
-        "Requesting changes."
-        if order == "publish_then_submit"
-        else (submission.summary if submission is not None else "")
-    )
-    published = await create_pull_request_review_tool(ctx).execute(
-        {
-            "pull_number": 7,
-            "body": publish_body,
-            "request_changes": True,
-            "comments": [agent_comment],
-        }
-    )
-    assert published.is_error is False
     if order == "publish_then_submit":
+        published = await create_pull_request_review_tool(ctx).execute(
+            {
+                "pull_number": 7,
+                "body": "Requesting changes.",
+                "request_changes": True,
+                "comments": [agent_comment],
+            }
+        )
+        assert published.is_error is False
         _attempt(ctx, 1)
         _read_the_diff(ctx)
         await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
+    else:
+        await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
+        submission = ctx.tool_state.terminal_submission
+        assert submission is not None
+        published = await create_pull_request_review_tool(ctx).execute(
+            {
+                "pull_number": 7,
+                "body": submission.summary,
+                "request_changes": True,
+                "comments": [agent_comment],
+            }
+        )
+        assert published.is_error is False
     assert len(github.review_payloads) == 1
 
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert len(github.review_payloads) == 1
     assert ctx.tool_state.terminal_publication_mismatch is False
-    assert record.outcome is RunOutcome.inconclusive
+    assert record.outcome is RunOutcome.passed
 
 
 # ── the run record belongs to the final attempt ───────────────────────────────
@@ -574,7 +577,7 @@ async def test_a_same_verdict_publication_gap_is_listed_in_the_record(
     record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
 
     assert len(github.review_payloads) == 1
-    assert record.outcome is RunOutcome.inconclusive
+    assert record.outcome is RunOutcome.passed
     assert github.review_updates, "the record must be upserted onto the posted review"
     block = _record_block(github.review_bodies[github.review_updates[-1][0]])
     absent = [fingerprint for fingerprint in missing if fingerprint not in block]

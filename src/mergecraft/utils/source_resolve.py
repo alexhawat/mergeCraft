@@ -14,14 +14,8 @@ from urllib.parse import unquote, urlparse
 
 from loguru import logger
 
-from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
-from mergecraft.utils.git_hardening import (
-    hardened_git_command,
-    hardened_repo_toplevel,
-    offline_filter_config_pairs,
-    run_offline_git,
-)
+from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
 from mergecraft.utils.offline_diff import (
     DiffMaterialization,
@@ -56,12 +50,6 @@ class CloneUrlError(SourceResolveError):
 
 class CloneAuthError(SourceResolveError):
     """Raised when authentication is required or rejected (D10)."""
-
-
-_CLONE_AUTH_MESSAGE = (
-    "authentication required for private repository — saved git credentials are not used; "
-    "pass --token, set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
-)
 
 
 class CloneLimitError(SourceResolveError):
@@ -115,39 +103,11 @@ def validate_clone_url(url: str) -> None:
             raise CloneUrlError(str(exc)) from exc
 
 
-def _remote_auth_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
-    """Keep only the run-created HTTP auth header pairs from *env*."""
-    if not env:
-        return ()
-    try:
-        count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    except ValueError:
-        count = 0
-    pairs: list[tuple[str, str]] = []
-    for index in range(max(0, count)):
-        key = env.get(f"GIT_CONFIG_KEY_{index}")
-        value = env.get(f"GIT_CONFIG_VALUE_{index}")
-        if (
-            key is not None
-            and value is not None
-            and key.lower().startswith("http.")
-            and key.lower().endswith(".extraheader")
-        ):
-            pairs.append((key, value))
-    return tuple(pairs)
-
-
 def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) -> str:
-    filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
-    argv, child_env = hardened_git_command(
-        args,
-        env=env,
-        config_pairs=(*filter_pairs, *_remote_auth_config_pairs(env)),
-    )
     result = subprocess.run(
-        argv,
+        git_argv(args),
         cwd=cwd,
-        env=child_env,
+        env=env or os.environ.copy(),
         capture_output=True,
         text=True,
         timeout=600,
@@ -165,27 +125,13 @@ def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) ->
             or "403" in err
             or "404" in err
         ):
-            raise CloneAuthError(_CLONE_AUTH_MESSAGE)
+            raise CloneAuthError(
+                "authentication required for private repository — pass --token, "
+                "set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
+            )
         msg = f"git {' '.join(args)} failed ({result.returncode}): {err}"
         raise RuntimeError(msg)
     return result.stdout
-
-
-def _run_local_git(args: list[str], *, cwd: str) -> str:
-    """Run one local-target git command on the offline hardened tier."""
-    result = run_offline_git(args, cwd=Path(cwd))
-    if result.returncode != 0:
-        err = (result.stderr or result.stdout or "").strip()
-        msg = f"git {' '.join(args)} failed ({result.returncode}): {err}"
-        raise RuntimeError(msg)
-    return result.stdout
-
-
-def resolve_review_root(path: Path) -> Path:
-    """Resolve a review --cwd inside a repository to its git work-tree root."""
-    if not path.is_dir():
-        return path
-    return hardened_repo_toplevel(path) or path
 
 
 def _credential_env(token: str | None) -> dict[str, str]:
@@ -289,7 +235,10 @@ def acquire(
             or "403" in err
             or "404" in err
         ):
-            raise CloneAuthError(_CLONE_AUTH_MESSAGE) from exc
+            raise CloneAuthError(
+                "authentication required for private repository — pass --token, "
+                "set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
+            ) from exc
         raise
     finally:
         if dest.exists():
@@ -431,7 +380,7 @@ def resolve_git_common_dir(cwd: Path) -> Path | None:
     if not git_entry.exists():
         return None
     try:
-        output = _run_local_git(["rev-parse", "--git-common-dir"], cwd=str(cwd.resolve()))
+        output = _run_git(["rev-parse", "--git-common-dir"], cwd=str(cwd.resolve()))
     except RuntimeError:
         return None
     common = (cwd / output.strip()).resolve()
@@ -447,7 +396,7 @@ def is_registered_git_worktree(cwd: Path) -> bool:
     """
     resolved = cwd.resolve()
     try:
-        output = _run_local_git(["worktree", "list", "--porcelain"], cwd=str(resolved))
+        output = _run_git(["worktree", "list", "--porcelain"], cwd=str(resolved))
     except RuntimeError:
         return False
     for line in output.splitlines():
@@ -475,7 +424,7 @@ def _normalize_remote_repo(repo: str) -> str:
     raise SourceResolveError(msg)
 
 
-def is_remote_source(repo: str) -> bool:
+def _is_remote_source(repo: str) -> bool:
     candidate = repo.strip()
     if candidate.startswith("file://"):
         return True
@@ -539,7 +488,7 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
         )
 
     repo = spec.repo.strip()
-    if is_remote_source(repo):
+    if _is_remote_source(repo):
         if spec.base is not None:
             refuse_option_like_revision(spec.base, option="--base")
         if spec.head is not None:
@@ -574,23 +523,16 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
             else:
                 _fetch_remote_ref(ref=spec.base, cwd=acquired.path, env=auth_env)
             comparison_base = spec.base
-        elif spec.head and spec.base is None:
-            try:
-                advertised = _run_git(
-                    [*_redirect_hardening_args(), "ls-remote", "--symref", "origin", "HEAD"],
-                    cwd=str(acquired.path),
-                    env=auth_env,
-                )
-                match = re.search(r"^ref: refs/heads/(.+)\tHEAD$", advertised, re.MULTILINE)
-                if not match or not (comparison_base := match.group(1)):
-                    msg = "Could not determine remote default branch; pass --base explicitly."
-                    raise SourceResolveError(msg)
-                refuse_option_like_revision(comparison_base, option="--base")
-                _fetch_remote_ref(ref=comparison_base, cwd=acquired.path, env=auth_env)
-                _run_git(["remote", "set-head", "origin", comparison_base], cwd=str(acquired.path))
-            except (RuntimeError, SourceResolveError):
-                shutil.rmtree(temp_dir, ignore_errors=True)
-                raise
+        elif spec.head and spec.base is None and ref not in {"main", "master"}:
+            for candidate in ("main", "master"):
+                if candidate == ref:
+                    continue
+                try:
+                    _fetch_remote_ref(ref=candidate, cwd=acquired.path, env=auth_env)
+                    comparison_base = candidate
+                    break
+                except RuntimeError:
+                    continue
         if comparison_base:
             try:
                 _ensure_shared_history(
@@ -643,22 +585,20 @@ def _require_local_revision_context(workspace: ResolvedWorkspace, spec: SourceRe
     if target is None:
         return
     try:
-        current = _run_local_git(
+        current = _run_git(
             ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
             cwd=str(workspace.cwd),
         ).strip()
-        requested = _run_local_git(
+        requested = _run_git(
             ["rev-parse", "--verify", "--end-of-options", f"{target}^{{commit}}"],
             cwd=str(workspace.cwd),
         ).strip()
-        dirty = _run_local_git(
+        dirty = _run_git(
             ["status", "--porcelain=v1", "--untracked-files=no"], cwd=str(workspace.cwd)
         ).strip()
-        untracked = _run_local_git(
+        untracked = _run_git(
             ["ls-files", "-z", "--others", "--exclude-standard"], cwd=str(workspace.cwd)
         )
-    except ConfigurationError:
-        raise
     except RuntimeError as exc:
         raise SourceResolveError("cannot resolve the requested local revision") from exc
     has_untracked_source = any(
@@ -722,14 +662,12 @@ def materialize_resolved_diff(
     elif spec.head or spec.base:
         if spec.base:
             base_ref = spec.base
-        else:
+        elif workspace.cloned:
             from mergecraft.utils.offline_diff import detect_default_base
 
-            base_ref = detect_default_base(
-                workspace.cwd,
-                git_dir=workspace.git_common_dir,
-                include_upstream=False,
-            )
+            base_ref = detect_default_base(workspace.cwd, git_dir=workspace.git_common_dir)
+        else:
+            base_ref = "main"
         head = "HEAD" if workspace.cloned and spec.head else (spec.head or "HEAD")
         text, coverage_limitations = git_ref_diff_with_limitations(
             cwd=workspace.cwd,
@@ -747,17 +685,15 @@ def materialize_resolved_diff(
 
     if text and not text.endswith("\n"):
         text = f"{text}\n"
-    from mergecraft.diff.hidden_text import pointer_limitations
-
-    coverage_limitations += pointer_limitations(text)
     path.write_text(text, encoding="utf-8")
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(
-        "» offline diff ready ({} lines{}{})",
+        "» offline diff ready ({} lines{}{}) → {}",
         line_count,
         f", base={base_ref}" if base_ref else "",
         f", {len(coverage_limitations)} coverage limitation(s)" if coverage_limitations else "",
+        path,
     )
     return DiffMaterialization(
         path=path,

@@ -320,7 +320,6 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                     run_analyzer_pipeline,
                     repo_root=repo_root,
                     changed_files=changed,
-                    full_changed_paths=primary_repo_state(ctx.tool_state).full_changed_paths,
                     tier=_resolve_tier(ctx, Path(repo_root)),  # type: ignore[arg-type]  # — _resolve_tier returns str; run_analyzer_pipeline expects AnalyzerTier literal
                     diff_text=diff_text,
                     inline_budget=settings.inline_budget,
@@ -343,7 +342,6 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                     # the pinned inputs were written to.
                     learnings_text=pinned_learnings,
                     memory_root=pinned_memory_root,
-                    local_review=ctx.local_review,
                 )
             # N2 / D9 — record the covered selection this run is evidence for so
             # a later partial rerun supersedes only an equivalent scope.
@@ -380,7 +378,6 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                 "downgraded": summary.downgraded,
                 "droppedByStage": summary.dropped_by_stage,
                 "orphanedHitIds": summary.orphaned,
-                "withheldFindings": list(run_state.dispositions.withheld.values()),
             }
         if not run_state.ran:
             payload["reason"] = run_state.reason or "analyzer catalog unavailable"

@@ -45,8 +45,7 @@ class AdapterRunResult:
 
     ``tool_error`` marks a run that executed but exited non-zero without a
     single parsed diagnostic (a crash, a config error, an unreadable file), or
-    that exited cleanly with output whose parser raised any exception, or that
-    was stopped at its time limit. It
+    that exited cleanly with output that could not be parsed. It
     is always ``skipped`` too, so every caller that only knows "skipped" keeps
     treating it as "no evidence"; the pipeline reports it as ``tool-error``.
     """
@@ -57,7 +56,6 @@ class AdapterRunResult:
     version_note: str | None = None
     config_note: str | None = None
     tool_error: bool = False
-    could_not_run: bool = False
     pass_reason: str | None = None
 
 
@@ -90,45 +88,6 @@ def nonzero_exit_result(
         findings=findings,
         version_note=version_note,
         config_note=config_note,
-    )
-
-
-class AnalyzerTimedOutError(Exception):
-    """A run was stopped at its time limit, after reporting *findings*."""
-
-    def __init__(self, detail: str, findings: list[Finding] | None = None) -> None:
-        super().__init__(detail)
-        self.findings: list[Finding] = findings or []
-
-
-def timed_out_reason(tool_id: str, detail: str) -> str:
-    """The reason of a run that was stopped before it could report."""
-    return (
-        f"tool-error {tool_id}: analyzer {detail or 'timed out'}; "
-        "the run is not evidence of a clean result"
-    )
-
-
-def timed_out_result(
-    tool_id: str,
-    detail: str,
-    *,
-    version_note: str | None = None,
-    config_note: str | None = None,
-) -> AdapterRunResult:
-    """Return the typed result for a run stopped at its time limit.
-
-    It started and gave no verdict, so it is a tool error, never a clean scan.
-    """
-    reason = timed_out_reason(tool_id, detail)
-    logger.warning("{}", reason)
-    return AdapterRunResult(
-        findings=[],
-        skipped=True,
-        skip_reason=reason,
-        version_note=version_note,
-        config_note=config_note,
-        tool_error=True,
     )
 
 
@@ -442,8 +401,6 @@ def _run_ruff_format_check(
         tier=tier,
     )
     outcome = run_plan(format_plan, sandbox_context=sandbox_context)
-    if outcome.status == "timed_out":
-        raise AnalyzerTimedOutError(outcome.output)
     # "Did not run here" is a skip, never a finding (see run_analyzers' contract
     # in mcp/analyzers.py): a sandbox refusal or a repo ruff too old for
     # `format --check` must not be reported as an unformatted file.
@@ -527,9 +484,7 @@ def run_adapter(
     )
     if egress_reason:
         logger.info("{}", egress_reason)
-        return AdapterRunResult(
-            findings=[], skipped=True, skip_reason=egress_reason, could_not_run=True
-        )
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=egress_reason)
 
     from mergecraft.analyzers.contracts import (
         DIFFERENTIAL_CONTRACT_TOOLS,
@@ -605,20 +560,16 @@ def run_adapter(
             provisioned = provision_managed_argv(plan, manifest=manifest, repo_root=repo_root)
         except ProvisionError as exc:
             reason = provisioning_failure_reason(tool_id, exc)
-            return AdapterRunResult(
-                findings=[], skipped=True, skip_reason=reason, could_not_run=True
-            )
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
         if provisioned is None:
             reason = f"skipped {tool_id}: managed binary provisioning failed"
-            return AdapterRunResult(
-                findings=[], skipped=True, skip_reason=reason, could_not_run=True
-            )
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
         plan = provisioned
 
     if plan.mode in {"ci-result", "container"} or not plan.argv:
         reason = f"skipped {tool_id}: mode {plan.mode} unavailable in this environment"
         logger.info("{}", reason)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
     scratch_dir = fresh_analyzer_scratch_dir(tool_id)
     if tool_id == "oxlint":
@@ -643,7 +594,6 @@ def run_adapter(
             findings=sandbox_skip_findings(sandbox_decision),
             skipped=True,
             skip_reason=sandbox_decision.skip_reason,
-            could_not_run=True,
         )
 
     sandbox_context: SandboxContext | None = sandbox_decision.context
@@ -704,12 +654,7 @@ def run_adapter(
     )
     if not outcome.ran:
         reason = outcome.output or f"skipped {tool_id}: analyzer did not run"
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
-
-    if outcome.status == "timed_out":
-        return timed_out_result(
-            tool_id, outcome.output, version_note=plan.version_note, config_note=config_note
-        )
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
     if tool_id == "jscpd":
         report = scratch_dir / "jscpd-report.json"
@@ -717,20 +662,9 @@ def run_adapter(
             outcome = replace(outcome, output_path=str(report))
 
     if outcome.output_path is None:
-        # Only line reporters and tools documented to emit nothing on
-        # success can pass without an output file.
-        from mergecraft.analyzers.parsers import parse_output
-
+        # Empty stdout after a real run is a clean pass (tsc --noEmit, clippy
+        # with no diagnostics). Only a never-executed plan is unavailable.
         if outcome.exit_code == 0 or outcome.status == "passed":
-            try:
-                parse_output("", manifest=manifest, repo_root=repo_root)
-            except ValueError:
-                return AdapterRunResult(
-                    findings=[],
-                    skipped=True,
-                    could_not_run=True,
-                    skip_reason=f"skipped {tool_id}: no report",
-                )
             return AdapterRunResult(
                 findings=[],
                 version_note=plan.version_note,
@@ -745,7 +679,7 @@ def run_adapter(
                 config_note=config_note,
             )
         reason = outcome.output or f"skipped {tool_id}: analyzer did not run"
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
     output_file = Path(outcome.output_path)
     try:
@@ -756,7 +690,7 @@ def run_adapter(
         # parse ``try`` so the handler below never sees an unbound ``raw``.
         reason = f"skipped {tool_id}: could not read analyzer output"
         logger.info("{}: {}", reason, exc)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
     try:
         # Parse only the persisted raw output. ``outcome.output`` is the
@@ -768,7 +702,7 @@ def run_adapter(
             manifest=manifest,
             repo_root=repo_root,
         )
-    except Exception as exc:
+    except (ValueError, KeyError) as exc:
         if outcome.exit_code:
             # A non-zero exit whose output is not the tool's report is the tool
             # failing (crash traceback, config error), not unparsable findings.
@@ -794,9 +728,7 @@ def run_adapter(
                 "likely sandbox unavailable outside CI)"
             )
             logger.info("{}: {}", reason, exc)
-            return AdapterRunResult(
-                findings=[], skipped=True, skip_reason=reason, could_not_run=True
-            )
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
         reason = (
             f"skipped {tool_id}: failed to parse analyzer output; "
             "unparsable analyzer output omitted"
@@ -817,25 +749,17 @@ def run_adapter(
         )
 
     if tool_id == "ruff":
-        try:
-            findings = [
-                *findings,
-                *_run_ruff_format_check(
-                    plan,
-                    manifest=manifest,
-                    repo_root=repo_root,
-                    scoped_files=scoped_files,
-                    tier=tier,
-                    sandbox_context=sandbox_context,
-                ),
-            ]
-        except AnalyzerTimedOutError as exc:
-            return replace(
-                timed_out_result(
-                    tool_id, str(exc), version_note=plan.version_note, config_note=config_note
-                ),
-                findings=_normalize_paths(findings, repo_root=repo_root),
-            )
+        findings = [
+            *findings,
+            *_run_ruff_format_check(
+                plan,
+                manifest=manifest,
+                repo_root=repo_root,
+                scoped_files=scoped_files,
+                tier=tier,
+                sandbox_context=sandbox_context,
+            ),
+        ]
 
     if tool_id == "trufflehog":
         findings = _finalize_trufflehog_findings(findings, repo_root=repo_root)
@@ -854,10 +778,7 @@ def run_adapter(
 
 __all__ = [
     "AdapterRunResult",
-    "AnalyzerTimedOutError",
     "nonzero_exit_result",
     "run_adapter",
-    "timed_out_reason",
-    "timed_out_result",
     "tool_error_result",
 ]

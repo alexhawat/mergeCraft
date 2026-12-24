@@ -1,7 +1,6 @@
 """Codex credential-broker session lifecycle and config wiring (plan 18 W3).
 
 Exports:
-    CODEX_API_KEY_ENV: Env var Codex 0.174 sends as its API-key sign-in.
     CodexBrokeredRun: Prepared broker env + posture with explicit teardown.
     OPENAI_API_KEY_ENV: Env var name for the OpenAI API key.
     active_broker_handle: Running loopback handle when the session is active.
@@ -35,7 +34,6 @@ if TYPE_CHECKING:
     from mergecraft.agents.shared import AgentRunContext
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
-CODEX_API_KEY_ENV = "CODEX_API_KEY"
 
 broker_run_record_fields = _broker_mod.broker_run_record_fields
 resolve_codex_broker_posture = _broker_mod.resolve_codex_broker_posture
@@ -180,10 +178,9 @@ def broker_provider_base_url(broker_base_url: str) -> str:
 def add_broker_openai_config(config: dict[str, Any], broker_base_url: str) -> None:
     """Route built-in OpenAI through the loopback credential broker (W3 / #594).
 
-    Codex 0.174 reserves ``model_providers.openai``; use top-level
+    Codex 0.149+ reserves ``model_providers.openai``; use top-level
     ``openai_base_url`` instead. The throwaway bearer belongs in
-    ``CODEX_API_KEY``, the variable Codex 0.174 sends as its sign-in (see
-    :func:`mergecraft.agents.codex._build_env`).
+    ``OPENAI_API_KEY`` (see :func:`mergecraft.agents.codex._build_env`).
     """
     config["openai_base_url"] = broker_provider_base_url(broker_base_url)
 
@@ -239,7 +236,6 @@ def prepare_codex_brokered_run(
 
 
 __all__ = [
-    "CODEX_API_KEY_ENV",
     "OPENAI_API_KEY_ENV",
     "CodexBrokerSession",
     "CodexBrokeredRun",

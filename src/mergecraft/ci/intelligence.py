@@ -4,23 +4,13 @@ from __future__ import annotations
 
 import re
 import zipfile
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from mergecraft.ci.archive_bounds import extract_sarif_documents
-from mergecraft.ci.base_runs import (
-    BaseRunsCollection,
-    base_branch_from_event,
-    collect_base_branch_runs,
-)
-from mergecraft.ci.origin import (
-    classify_origins,
-    has_foreign_candidates,
-    index_run_origins,
-)
+from mergecraft.ci.base_runs import BaseRunsCollection, collect_base_branch_runs
 from mergecraft.ci.providers.github_actions import GitHubActionsProvider
 from mergecraft.scm.github import github_client_from_scm
 from mergecraft.utils import gha_log
@@ -267,64 +257,6 @@ def _with_base_run_evidence(finding: Finding, rows: list[dict[str, Any]]) -> Fin
     return finding.model_copy(update={"evidence": [*finding.evidence, *lines]})
 
 
-async def _branch_required_contexts(ctx: ToolContext, client: GitHubClient) -> set[str] | None:
-    """Return required status-check contexts of the base branch, or ``None`` on failure."""
-    branch = base_branch_from_event(ctx.gh_event)
-    if not branch:
-        return None
-    try:
-        payload = await client.get(
-            f"/repos/{ctx.repo.owner}/{ctx.repo.name}/rules/branches/{branch}"
-        )
-    except Exception as err:
-        logger.info(
-            "ci evidence: branch rules listing failed for {} — {}; keeping today's "
-            "origin classification",
-            branch,
-            err,
-        )
-        return None
-    if not isinstance(payload, list):
-        return None
-    contexts: set[str] = set()
-    for rule in payload:
-        if not isinstance(rule, Mapping):
-            continue
-        if str(rule.get("type") or "") != "required_status_checks":
-            continue
-        parameters = rule.get("parameters")
-        if not isinstance(parameters, Mapping):
-            continue
-        required = parameters.get("required_status_checks")
-        if not isinstance(required, list):
-            continue
-        for item in required:
-            if isinstance(item, Mapping):
-                context = str(item.get("context") or "").strip()
-                if context:
-                    contexts.add(context)
-    return contexts
-
-
-def _ci_head_sha(ctx: ToolContext, runs: list[dict[str, Any]]) -> str:
-    for run in runs:
-        sha = str(run.get("head_sha") or "").strip()
-        if sha:
-            return sha
-    event = ctx.gh_event
-    if isinstance(event, Mapping):
-        pull_request = event.get("pull_request")
-        if isinstance(pull_request, Mapping):
-            head = pull_request.get("head")
-            if isinstance(head, Mapping):
-                sha = str(head.get("sha") or "").strip()
-                if sha:
-                    return sha
-    from mergecraft.mcp.tool_state import primary_repo_state
-
-    return str(primary_repo_state(ctx.tool_state).checkout_sha or "").strip()
-
-
 async def run_ci_intelligence(
     ctx: ToolContext,
     *,
@@ -376,16 +308,28 @@ async def run_ci_intelligence(
                 reason="check-suite run listing incomplete",
             )
         runs = listed.items
-        head_sha = _ci_head_sha(ctx, runs)
+        # Action-side ingest may have already recorded SARIF for this head;
+        # ``record_ci_findings`` dedupes on ``finding_dedupe_key``.
+        sarif = await collect_ci_sarif_findings(ctx, client=client, runs=runs)
+        if sarif:
+            record_sarif_findings(ctx.tool_state, sarif)
         coverage_names = [name.strip() for name in ctx.ci_coverage_artifacts if name.strip()]
         mutation_names = [name.strip() for name in ctx.ci_mutation_artifacts if name.strip()]
         revert_proof_names = [
             name.strip() for name in ctx.ci_revert_proof_artifacts if name.strip()
         ]
-        need_check_runs = bool(coverage_names or mutation_names or revert_proof_names)
-        origin_sets = index_run_origins(runs)
-        check_runs: list[dict[str, Any]] | None = None
-        if head_sha and (need_check_runs or base_branch_from_event(ctx.gh_event)):
+        if coverage_names or mutation_names or revert_proof_names:
+            from mergecraft.ci.coverage import coverage_inputs_from_context
+
+            diff, source_tree = coverage_inputs_from_context(ctx)
+            head_sha = next(
+                (
+                    str(run.get("head_sha") or "").strip()
+                    for run in runs
+                    if str(run.get("head_sha") or "").strip()
+                ),
+                "",
+            )
             try:
                 listed_checks = await client.list_check_runs_for_ref(
                     ctx.repo.owner, ctx.repo.name, head_sha
@@ -403,27 +347,6 @@ async def run_ci_intelligence(
                     f"ci evidence: coverage check-run listing failed for {head_sha[:7]} — {check_err}"
                 )
                 check_runs = None
-
-        required_contexts = (
-            await _branch_required_contexts(ctx, client)
-            if has_foreign_candidates(runs, check_runs, origin_sets)
-            else None
-        )
-        report = classify_origins(runs, check_runs, origin_sets, required_contexts)
-        runs = report.runs
-        check_runs = report.check_runs
-        if report.findings:
-            record_ci_findings(ctx.tool_state, report.findings)
-
-        # Action-side ingest may have already recorded SARIF for this head;
-        # ``record_ci_findings`` dedupes on ``finding_dedupe_key``.
-        sarif = await collect_ci_sarif_findings(ctx, client=client, runs=runs)
-        if sarif:
-            record_sarif_findings(ctx.tool_state, sarif)
-        if coverage_names or mutation_names or revert_proof_names:
-            from mergecraft.ci.coverage import coverage_inputs_from_context
-
-            diff, source_tree = coverage_inputs_from_context(ctx)
             if coverage_names:
                 from mergecraft.ci.coverage import collect_ci_coverage_findings
 

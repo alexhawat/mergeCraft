@@ -289,7 +289,7 @@ def test_a_native_diff_read_span_still_covers(tmp_path: Path) -> None:
 
     section = _section(
         tmp_path,
-        [_call(1, diff_read_path=str(diff_path), diff_read=(1, 8))],
+        [_call(1, diff_read_path=str(diff_path), diff_read=(1, 7))],
     )
 
     assert section.complete is True

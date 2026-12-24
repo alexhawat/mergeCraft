@@ -51,8 +51,9 @@ class _SlowAfterAcceptGitHub(RecordingReviewGitHub):
         self, owner: str, repo: str, pull_number: int, **payload: Any
     ) -> dict[str, Any]:
         await super().create_review(owner, repo, pull_number, **payload)
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
+        await asyncio.sleep(30)  # cancelled by the stage bound well before this ends
+        msg = "unreachable"
+        raise AssertionError(msg)
 
 
 def _read_text(path: str) -> str:
@@ -127,7 +128,7 @@ async def test_failure_before_the_publish_stage_writes_no_packet(
 async def test_mid_run_publication_does_not_freeze_the_packet_before_the_roster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mergecraft.findings.fix_brief import fix_brief_path
+    from mergecraft.findings.fix_brief import fix_brief_path, read_fix_brief
     from tests.support import publication
 
     head_sha = "a" * 40
@@ -159,13 +160,14 @@ async def test_mid_run_publication_does_not_freeze_the_packet_before_the_roster(
     assert _ROSTER_BODY in bodies, "the roster's finding is missing from the run's packet"
     assert _PRIMARY_BODY in bodies
 
-    # The mid-run publication lacked the late roster finding inline, so the run is
-    # inconclusive and writes no completed-review fix brief; the packet still has both.
-    assert record.outcome is RunOutcome.inconclusive
+    # Request-changes is a completed review: fixes must include late roster findings.
+    assert record.outcome is RunOutcome.passed
     assert record.result.evidence_packet_path is not None
-    brief_path = fix_brief_path(Path(record.result.evidence_packet_path))
-    assert head_sha == reported.reviewed_head_sha
-    assert not brief_path.exists()
+    brief = read_fix_brief(fix_brief_path(Path(record.result.evidence_packet_path)))
+    assert brief.reviewed_head_sha == head_sha
+    assert brief.change_id == reported.change_id
+    assert {row.message for row in brief.findings} == {_PRIMARY_BODY, _ROSTER_BODY}
+    assert all(row.status == "actionable" for row in brief.findings)
 
 
 @pytest.mark.parametrize("verdict", ["approve", "request_changes"])

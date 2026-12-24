@@ -1,6 +1,6 @@
 """mergeCraft authorship is the marker AND an expected publisher.
 
-The rule and its threat model: ``docs/self-review.md`` § Self-review App
+The rule and its threat model: ``docs/dev/self-review.md`` § Self-review App
 token and approval lifecycle.
 
 A review body that carries ``*via mergecraft*`` (or a ``mergecraft-finding:v1:``
@@ -34,14 +34,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Coroutine, Mapping
 
     from mergecraft.mcp.context import ToolContext
     from mergecraft.scm.protocol import ScmProvider
@@ -54,7 +53,6 @@ __all__ = [
     "is_mergecraft_authored",
     "lookup_publisher_logins",
     "resolve_publisher_logins",
-    "review_author_login",
 ]
 
 # A mergeCraft-authored review carries the run footer, or — for a review whose
@@ -73,10 +71,10 @@ def has_mergecraft_marker(item: Mapping[str, Any]) -> bool:
     return any(marker in body for marker in MERGECRAFT_REVIEW_MARKERS)
 
 
-def review_author_login(item: Mapping[str, Any]) -> str:
+def _author_login(item: Mapping[str, Any]) -> str:
     """Return the casefolded author login of ``item``, or ``""`` when unnamed."""
     user = item.get("user")
-    if not isinstance(user, Mapping):
+    if not isinstance(user, dict):
         return ""
     return str(user.get("login") or "").strip().casefold()
 
@@ -91,7 +89,7 @@ def is_mergecraft_authored(item: Mapping[str, Any], *, publishers: frozenset[str
     """
     if not publishers:
         return False
-    login = review_author_login(item)
+    login = _author_login(item)
     if not login:
         return False
     if login not in {publisher.casefold() for publisher in publishers}:

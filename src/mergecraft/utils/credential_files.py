@@ -15,11 +15,6 @@ The rules, one table:
   ``id_ed25519`` and does not end in ``.pub`` (``id_rsa_deploy``);
 * the basename ends in a key or keystore suffix (``.pem``, ``.key``, ``.p12``,
   ``.pfx``, ``.jks``, ``.keystore``, ``.kdbx``);
-* the basename names a Terraform or Packer variable/state file
-  (``terraform.tfvars``, ``terraform.tfvars.json``, ``terraform.tfstate``,
-  ``terraform.tfstate.backup``, or a suffix ``.tfvars``, ``.tfvars.json``,
-  ``.auto.tfvars``, ``.auto.tfvars.json``, ``.tfstate``, ``.tfstate.backup``,
-  ``.pkrvars.hcl``);
 * the file is a credential only inside its tool's directory
   (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``, and any
   ``.ssh`` file except public keys and ``known_hosts``);
@@ -38,7 +33,6 @@ relative to the comparison base (see :mod:`mergecraft.utils.offline_diff`).
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path, PurePosixPath
 
 _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
@@ -46,15 +40,6 @@ _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
 #: Basenames that are credential stores wherever they live.
 _CREDENTIAL_NAMES: frozenset[str] = frozenset(
     {
-        ".htpasswd",
-        "credentials",
-        "application_default_credentials.json",
-        "auth.json",
-        "token.json",
-        ".s3cfg",
-        ".boto",
-        ".vault-token",
-        ".terraformrc",
         ".netrc",
         "_netrc",
         ".npmrc",
@@ -71,20 +56,11 @@ _CREDENTIAL_NAMES: frozenset[str] = frozenset(
         "id_dsa",
         "id_ecdsa",
         "id_ed25519",
-        "terraform.tfvars",
-        "terraform.tfvars.json",
-        "terraform.tfstate",
-        "terraform.tfstate.backup",
     }
 )
 
 #: Key and keystore suffixes.
 _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
-    ".env",
-    ".p8",
-    ".ppk",
-    ".pkcs12",
-    ".ovpn",
     ".pem",
     ".key",
     ".p12",
@@ -92,21 +68,11 @@ _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
     ".jks",
     ".keystore",
     ".kdbx",
-    ".tfvars",
-    ".tfvars.json",
-    ".auto.tfvars",
-    ".auto.tfvars.json",
-    ".tfstate",
-    ".tfstate.backup",
-    ".pkrvars.hcl",
 )
 
 #: ``(directory, basename)`` pairs that are credentials only inside that directory.
 _DIRECTORY_FILES: frozenset[tuple[str, str]] = frozenset(
     {
-        (".cargo", "credentials.toml"),
-        (".m2", "settings.xml"),
-        (".azure", "accesstokens.json"),
         (".docker", "config.json"),
         (".aws", "credentials"),
         (".kube", "config"),
@@ -120,75 +86,7 @@ _SSH_PUBLIC_NAMES: frozenset[str] = frozenset({"known_hosts"})
 _PRIVATE_KEY_PREFIXES: tuple[str, ...] = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
 
 #: Data suffixes that make ``secrets[.<anything>].<suffix>`` a credential store.
-_SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset(
-    {"yaml", "yml", "json", "toml", "ini", "properties", "env"}
-)
-
-#: Source and document extensions that keep a ``kubeconfig`` name ordinary code or docs.
-_KUBECONFIG_SOURCE_TOKENS: frozenset[str] = frozenset(
-    {
-        "go",
-        "py",
-        "pyi",
-        "ts",
-        "tsx",
-        "js",
-        "jsx",
-        "mjs",
-        "cjs",
-        "md",
-        "mdx",
-        "rst",
-        "txt",
-        "adoc",
-        "rs",
-        "rb",
-        "java",
-        "kt",
-        "kts",
-        "scala",
-        "swift",
-        "c",
-        "h",
-        "cc",
-        "cpp",
-        "cxx",
-        "hpp",
-        "hh",
-        "cs",
-        "php",
-        "pl",
-        "pm",
-        "lua",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "ps1",
-        "bat",
-        "cmd",
-        "sql",
-        "html",
-        "htm",
-        "css",
-        "scss",
-        "sass",
-        "less",
-        "vue",
-        "svelte",
-        "xml",
-    }
-)
-
-
-def _names_kubeconfig(name: str) -> bool:
-    """Return whether *name* is a kubeconfig data file, not its source or docs."""
-    if name.endswith((".pub", ".sample", ".template", ".example")):
-        return False
-    tokens = [token for token in re.split(r"[._-]+", name) if token]
-    if "kubeconfig" not in tokens:
-        return False
-    return not any(token in _KUBECONFIG_SOURCE_TOKENS for token in tokens)
+_SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset({"yaml", "yml", "json", "toml", "env"})
 
 
 def _normalized(part: str) -> str:
@@ -214,11 +112,7 @@ def _named_as_credential_store(path: PurePosixPath) -> bool:
         return True
     if ".ssh" in (_normalized(part) for part in path.parts[:-1]):
         return not name.endswith(".pub") and name not in _SSH_PUBLIC_NAMES
-    if parent == "gh" and name == "hosts.yml" and _normalized(path.parent.parent.name) == ".config":
-        return True
-    if _names_kubeconfig(name):
-        return True
-    if name.startswith(("service-account", "client_secret")) and name.endswith(".json"):
+    if name.startswith("service-account") and name.endswith(".json"):
         return True
     parts = name.split(".")
     return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES

@@ -117,9 +117,6 @@ class RepeatProtocol(BaseModel):
     split: Literal["held-out"]
     repetitions: int = Field(ge=3)
     context_sha256: dict[str, Sha256]
-    #: Dry-run marker; only a protocol that declares itself synthetic may use
-    #: the synthetic review stub.
-    synthetic: bool = False
 
 
 class _RunReceipt(BaseModel):
@@ -223,12 +220,7 @@ def _recorded_seals(results_dir: Path) -> LabelSeals | None:
     return LabelSeals.model_validate_json(path.read_bytes()) if path.is_file() else None
 
 
-def _load_campaign(
-    protocol_path: Path,
-    *,
-    seals: LabelSeals | None = None,
-    synthetic_review: bool = False,
-) -> _Campaign:
+def _load_campaign(protocol_path: Path, *, seals: LabelSeals | None = None) -> _Campaign:
     """Verify the published campaign prerequisites and each held-out input."""
     protocol_bytes = protocol_path.read_bytes()
     protocol = RepeatProtocol.model_validate_json(protocol_bytes)
@@ -236,15 +228,6 @@ def _load_campaign(
         protocol_path.parent, protocol.campaign_manifest, protocol.campaign_sha256
     )
     manifest = BenchmarkCampaignManifest.model_validate_json(manifest_path.read_bytes())
-    if synthetic_review and (
-        not protocol.synthetic
-        or not manifest.campaign_id.startswith("synthetic-")
-        or any(not case.case_id.startswith("synthetic-") for case in manifest.cases)
-    ):
-        raise ValueError(
-            "--synthetic-review requires a synthetic protocol, a synthetic- campaign id "
-            "and synthetic- case ids"
-        )
     reserved = manifest.reserved_spend_usd * protocol.repetitions
     if reserved > manifest.total_campaign_spend_ceiling_usd:
         raise ValueError("repeat reservation exceeds the campaign spend ceiling")
@@ -547,11 +530,7 @@ def _logged_review(
 
 
 def run_campaign(
-    protocol_path: Path,
-    results_dir: Path,
-    *,
-    discard_reason: str | None = None,
-    synthetic_review: bool = False,
+    protocol_path: Path, results_dir: Path, *, discard_reason: str | None = None
 ) -> None:
     """Run the exact recorded schedule in a new results directory.
 
@@ -567,10 +546,6 @@ def run_campaign(
         discard_reason (str | None): Why earlier attempts in the log are
             discarded; required when the log holds an attempt not yet failed or
             discarded.
-        synthetic_review (bool): Use the deterministic synthetic stub review
-            instead of the offline provider review. Accepted only when the
-            protocol is marked synthetic and the campaign id and every case id
-            start with ``synthetic-``.
 
     Raises:
         ValueError: If evidence, credentials, budgets, or execution pins do not qualify.
@@ -581,19 +556,13 @@ def run_campaign(
         ...
         FileNotFoundError: ...
     """
-    campaign = _load_campaign(
-        protocol_path,
-        seals=_recorded_seals(results_dir),
-        synthetic_review=synthetic_review,
-    )
+    campaign = _load_campaign(protocol_path, seals=_recorded_seals(results_dir))
     manifest = campaign.manifest
     template = run_structural_replay()
-    if not synthetic_review and template.pins.working_tree_clean is not True:
+    if template.pins.working_tree_clean is not True:
         raise ValueError("benchmark requires a clean tracked checkout")
     _validate_common_protocol([template], campaign.judge)
-    if not synthetic_review and any(
-        not has_credentials_for_slug(model) for model in manifest.models
-    ):
+    if any(not has_credentials_for_slug(model) for model in manifest.models):
         raise ValueError("live credentials must be available for each pinned model")
 
     results_dir = results_dir.resolve()
@@ -638,25 +607,16 @@ def run_campaign(
                     "corpus_commit": manifest.corpus_commit,
                     "recorded_at": datetime.now(UTC),
                     "line_slack": manifest.scoring_line_slack,
-                    "working_tree_clean": (
-                        True if synthetic_review else template.pins.working_tree_clean
-                    ),
                 }
             )
             observations = _ReviewObservations()
             kept: dict[str, int] = {}
-            if synthetic_review:
-                from evals.synthetic_campaign import stub_review_fn
-
-                review_source: ReviewFn = stub_review_fn(observations.single_attempt_cases.append)
-            else:
-                review_source = _review_fn(model, budget, campaign, spend, observations)
             detection = run_live_detection(
                 campaign.cases,
                 provider=provider,
                 model=model,
                 review_fn=_logged_review(
-                    review_source,
+                    _review_fn(model, budget, campaign, spend, observations),
                     log_path=log_path,
                     model=model,
                     repetition=repetition,
@@ -668,13 +628,7 @@ def run_campaign(
                 immutable_model_pin=model,
                 budget=budget,
             )
-            result = template.model_copy(
-                update={
-                    "pins": pins,
-                    "detection": detection,
-                    "synthetic": campaign.protocol.synthetic,
-                }
-            )
+            result = template.model_copy(update={"pins": pins, "detection": detection})
             path = _result_path(results_dir, repetition, provider)
             write_result_set(
                 result, results_dir=results_dir, filename=path.name, update_latest=False
@@ -822,7 +776,7 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
     )
     if spend > campaign.manifest.total_campaign_spend_ceiling_usd:
         raise ValueError("recorded review costs exceed the repeat campaign ceiling")
-    summary: dict[str, object] = {
+    return {
         "schema_version": "1.0.0",
         "campaign_id": campaign.manifest.campaign_id,
         "split": campaign.protocol.split,
@@ -830,7 +784,6 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "campaign_sha256": campaign.protocol.campaign_sha256,
         "corpus_commit": campaign.manifest.corpus_commit,
         "mergecraft_commit": all_results[campaign.manifest.models[0]][0][0].pins.mergecraft_commit,
-        "campaign_date": min(result.pins.recorded_at for result in loaded_runs).date().isoformat(),
         "reserved_spend_usd": campaign.manifest.reserved_spend_usd * campaign.protocol.repetitions,
         "campaign_spend_ceiling_usd": campaign.manifest.total_campaign_spend_ceiling_usd,
         "input_result_sha256": result_hashes,
@@ -840,20 +793,13 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "bootstrap_seed": BOOTSTRAP_SEED,
         "label_receipt": {
             "raters": label_receipt.raters,
-            "label_status": label_receipt.label_status,
             "case_kappa": label_receipt.agreement.case_kappa if label_receipt.agreement else None,
-            "raw_agreement": (
-                label_receipt.agreement.raw_agreement if label_receipt.agreement else None
-            ),
             "location_agreement": (
                 label_receipt.agreement.location_agreement if label_receipt.agreement else None
             ),
         },
         "providers": providers,
     }
-    if campaign.protocol.synthetic:
-        summary["synthetic"] = True
-    return summary
 
 
 def seal_resolution_addendum(protocol_path: Path, results_dir: Path, addendum: str) -> LabelSeal:
@@ -948,11 +894,6 @@ def _main() -> None:
         default=None,
         help="run: why the attempts already in the attempt log are discarded.",
     )
-    parser.add_argument(
-        "--synthetic-review",
-        action="store_true",
-        help="run: use the deterministic synthetic stub review (synthetic campaigns only).",
-    )
     args = parser.parse_args()
     try:
         import sys
@@ -971,12 +912,7 @@ def _main() -> None:
         if args.results_dir is None:
             parser.error(f"{args.command} requires a results directory")
         if args.command == "run":
-            run_campaign(
-                args.path,
-                args.results_dir,
-                discard_reason=args.discard_reason,
-                synthetic_review=bool(args.synthetic_review),
-            )
+            run_campaign(args.path, args.results_dir, discard_reason=args.discard_reason)
         elif args.command == "seal-addendum":
             if args.addendum is None:
                 parser.error("seal-addendum requires the addendum path")

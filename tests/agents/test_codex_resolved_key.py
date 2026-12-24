@@ -48,10 +48,7 @@ def _fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     path = tmp_path / "codex"
     path.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "--version" ]; then echo "codex-cli 0.174.0"; exit 0; fi\n'
-        'echo \'{"type": "thread.started", "thread_id": "t1"}\'\n'
-        "exit 0\n",
+        '#!/bin/sh\necho \'{"type": "thread.started", "thread_id": "t1"}\'\nexit 0\n',
         encoding="utf-8",
     )
     path.chmod(0o700)

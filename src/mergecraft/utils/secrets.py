@@ -429,7 +429,7 @@ def build_agent_env(
             if raw:
                 env[key] = raw
     # Extras apply last so callers can override reinjected provider keys — e.g.
-    # Codex broker runs hand the per-run throwaway token to Codex as CODEX_API_KEY.
+    # Codex broker runs replace OPENAI_API_KEY with the per-run throwaway token.
     if extras:
         env.update(extras)
     from mergecraft.enterprise.runtime import agent_network_env

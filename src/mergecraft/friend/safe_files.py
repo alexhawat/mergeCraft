@@ -8,9 +8,8 @@ somewhere the operator never opened.
 Every content read and every write of those two files on the editor's pipeline routes
 (``GET /pipeline``, ``POST /pipeline/check``, ``POST /pipeline/edit``,
 ``POST /pipeline/preview``, ``PUT /pipeline``) and every save target goes through
-this module. The starter-template helpers read the document through the
-repository's own loader for derived data only; the catalog route reads through
-:func:`mergecraft.friend.document.load_document` like the pipeline routes.
+this module. The catalog and starter-template helpers read the document through
+the repository's own loader for derived data only; they are not on these paths.
 
 * :func:`confined_path` walks each component below the resolved workspace root
   with :func:`os.lstat` and refuses a symlink, a non-directory where a directory
@@ -171,13 +170,11 @@ def write_pipeline_files(root: Path, files: Mapping[str, str | None]) -> None:
                 continue
             path.unlink()
             replaced.append((path, backup))
-    except BaseException as error:
-        restored = _roll_back(pending, replaced, created)
-        if isinstance(error, UnsafePath):
-            raise
-        if isinstance(error, Exception):
-            raise PipelineWriteFailed(restored=restored) from error
+    except UnsafePath:
+        _roll_back(pending, replaced, created)
         raise
+    except OSError as exc:
+        raise PipelineWriteFailed(restored=_roll_back(pending, replaced, created)) from exc
 
 
 def _create_parents(base: Path, path: Path, relative: str, created: list[Path]) -> None:
@@ -223,20 +220,14 @@ def _write_temporary(path: Path, data: bytes) -> Path:
         mode = None
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
-    owns_descriptor = True
     try:
         if mode is not None:
             os.chmod(temporary, mode)
-        handle = os.fdopen(descriptor, "wb")
-        owns_descriptor = False
-        with handle:
+        with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-    except BaseException:
-        if owns_descriptor:
-            with suppress(OSError):
-                os.close(descriptor)
+    except OSError:
         temporary.unlink(missing_ok=True)
         raise
     return temporary

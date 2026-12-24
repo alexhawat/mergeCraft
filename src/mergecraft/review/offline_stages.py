@@ -69,7 +69,6 @@ async def run_offline_analyze(
         base_ref=materialization.base_ref,
         shell=shell,
         mode="auto",
-        local_review=True,
     )
     try:
         state = await asyncio.to_thread(pipeline)

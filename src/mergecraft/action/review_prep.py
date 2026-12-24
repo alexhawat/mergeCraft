@@ -248,60 +248,9 @@ async def _resolve_credentials(
     # and the MCP-token client is installed regardless.
     await _close_superseded_scm(ctx.scm)
     ctx.scm = create_github_scm(token_ref.mcp_token, client=GitHubClient(token_ref.mcp_token))
-    await _post_approval_reset_at_start(ctx)
     await _read_linked_issues(ctx)
 
     return ctx
-
-
-async def _post_approval_reset_at_start(ctx: RunContext) -> None:
-    """Reset ``mergecraft-approval`` to ``in_progress`` on the bound head.
-
-    Runs once the head is bound and status checks are enabled, before triage and
-    before any review work. A failed post is logged and recorded in the run
-    record; the run continues and its final check-run posts are unchanged.
-    """
-    if not bool(ctx.payload.get("statusChecks")):
-        return
-    event = ctx.gh_event or {}
-    if not isinstance(event.get("pull_request"), dict):
-        return
-    if ctx.scm is None or ctx.run_context is None or ctx.tool_state is None:
-        return
-    from mergecraft.config.trust_policy import bound_head_sha
-    from mergecraft.evidence.trajectory import record_tool_call
-    from mergecraft.utils.status_checks import APPROVAL_CHECK, create_in_progress_check_run
-
-    head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
-    if not head_sha:
-        return
-    try:
-        check_run_id = await create_in_progress_check_run(
-            ctx.scm,
-            owner=ctx.run_context.repo.owner,
-            repo=ctx.run_context.repo.name,
-            run_id=os.environ.get("GITHUB_RUN_ID"),
-            name=APPROVAL_CHECK,
-            head_sha=head_sha,
-            title="mergeCraft review in progress",
-            summary=f"The mergeCraft review is running on {head_sha}; approval is pending.",
-        )
-        if check_run_id is not None:
-            ctx.tool_state.approval_check_run_id = check_run_id
-            ctx.tool_state.approval_check_run_head = head_sha
-    except Exception as err:
-        message = (
-            f"status checks: {APPROVAL_CHECK} reset failed on {head_sha[:7]} ({type(err).__name__})"
-        )
-        logger.warning(message)
-        gha_log.warning(message)
-        record_tool_call(
-            ctx.tool_state,
-            tool="orchestrator.reset_approval_check",
-            arguments=None,
-            ok=False,
-            error=f"{type(err).__name__}: {err}",
-        )
 
 
 async def _read_linked_issues(ctx: RunContext) -> None:

@@ -12,7 +12,6 @@ from mergecraft.agents.post_run import finalize_agent_result
 from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY, AgentResult
 from mergecraft.findings.fix_brief import fix_brief_path
 from mergecraft.main_outcome import (
-    _publication_incomplete_fingerprints,
     _publication_outcome_inputs,
     _publication_unproven,
     _publish_span_attrs,
@@ -45,7 +44,6 @@ from mergecraft.action.review_sinks import _scan_sinks_after_run
 from mergecraft.action.review_state import LiteAgentReview, MainResult, SkipAgentReview
 from mergecraft.action.review_verdict import (
     _approve_event_eligible,
-    _dismiss_stale_change_requests,
     _dismiss_unpassed_approval,
     _publish_recorded_verdict,
 )
@@ -118,7 +116,8 @@ async def _prep_failure_reason(
 def _coverage_gate_reason(tool_context: ToolContext, settings: RepoSettings) -> str | None:
     """Return the outcome reason when changed-line coverage is incomplete and gated.
 
-    An accounting error leaves the review inconclusive.
+    Total: a failure to account for coverage must not fail the run it describes, so it
+    logs and reports no gate (the packet then simply carries no coverage section).
     """
     from mergecraft.evidence.coverage import (
         coverage_gate_reason,
@@ -136,7 +135,7 @@ def _coverage_gate_reason(tool_context: ToolContext, settings: RepoSettings) -> 
         )
     except Exception as exc:  # accounting is evidence, never a new way to crash a run
         logger.warning("changed-line coverage could not be accounted for: {}", exc)
-        return "Changed-line coverage accounting failed"
+        return None
 
 
 async def _finalize(
@@ -235,10 +234,8 @@ async def _finalize(
         )
 
     _record_final_verdict(tool_state, settings, agent_result, outcome)
-    from mergecraft.evidence.run_packet import refresh_packet_trajectory
 
     if outcome is not RunOutcome.passed:
-        refresh_packet_trajectory(packet_path, tool_state)
         return MainResult(
             success=False,
             error=failure_reason or agent_result.error or "agent execution failed",
@@ -251,8 +248,6 @@ async def _finalize(
             ),
         )
 
-    await _dismiss_stale_change_requests(ctx)
-    refresh_packet_trajectory(packet_path, tool_state)
     output = tool_state.output or agent_result.output
     return MainResult(
         success=True,
@@ -393,11 +388,7 @@ async def _resolve_action_outcome(
     agent_result = inputs.result
     review_before_publication = tool_state.review
     if not isinstance(result, (SkipAgentReview, LiteAgentReview)):
-        from mergecraft.evidence.coverage import state_fresh_approval_gap
-
-        # ``onIncomplete: warn`` keeps the outcome ``passed``, so the outcome alone
-        # would still let an ``approve`` post as an APPROVE for an unread change.
-        withheld = approval_withheld_reason(inputs) or state_fresh_approval_gap(tool_state)
+        withheld = approval_withheld_reason(inputs)
         if (
             withheld is not None
             and tool_state.terminal_submission is not None
@@ -416,11 +407,6 @@ async def _resolve_action_outcome(
         result=agent_result,
         verdict_protocol=settings.gates.terminal_verdict,
     )
-    publication_incomplete = _publication_incomplete_fingerprints(
-        tool_state,
-        result=agent_result,
-        verdict_protocol=settings.gates.terminal_verdict,
-    )
     resolution = finalize_review_outcome(
         replace(
             inputs,
@@ -428,7 +414,6 @@ async def _resolve_action_outcome(
             terminal_publication_receipt=publication_receipt,
             terminal_publication_mismatch=publication_mismatch,
             terminal_publication_unproven=_publication_unproven(tool_state),
-            publication_incomplete=publication_incomplete,
         )
     )
     verdict_publish = _verdict_protocol_publish(

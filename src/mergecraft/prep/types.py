@@ -33,7 +33,6 @@ class PrepOptions:
     bin_dir: str = ""
     timeout_s: float | None = DEFAULT_PREP_TIMEOUT_S
     agent_owned_tree: bool = False
-    local_review: bool = False
 
 
 @dataclass(slots=True)

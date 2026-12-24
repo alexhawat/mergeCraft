@@ -87,12 +87,6 @@ test("previewRows flattens the levels in order and keeps the level", async () =>
   assert.ok(rows[2].text.includes("decided-at-run-time"), rows[2].text);
 });
 
-test("previewRows answers the verifier's line beside the levels", async () => {
-  const { previewRows } = await import(PREVIEW);
-  const { verifier } = previewRows(PLAN, null);
-  assert.equal(verifier, "verifier · anthropic/claude-sonnet · not-applicable · yes");
-});
-
 test("previewRows shows my-ci's skip sentence above the rows as text", async () => {
   const { previewRows } = await import(PREVIEW);
   const skip = { code: "skip-paths", message: "only paths in review.skipWhenOnly changed" };
@@ -104,9 +98,8 @@ test("previewRows shows my-ci's skip sentence above the rows as text", async () 
 
 test("previewRows answers no rows for an empty plan", async () => {
   const { previewRows } = await import(PREVIEW);
-  const empty = { skip: null, rows: [], verifier: null };
-  assert.deepEqual(previewRows({ levels: [], verifier: null }, null), empty);
-  assert.deepEqual(previewRows(null, null), empty);
+  assert.deepEqual(previewRows({ levels: [], verifier: null }, null), { skip: null, rows: [] });
+  assert.deepEqual(previewRows(null, null), { skip: null, rows: [] });
 });
 
 test("the free-tier warning follows only the catalog's first-level first slot", async () => {
@@ -149,21 +142,4 @@ test("the free-tier warning reads a shape 1 draft too", async () => {
   const { freeTierWarning } = await import(PREVIEW);
   const draft = { pipeline: [[{ ...SLOT, model: "opencode/big-pickle" }]] };
   assert.equal(freeTierWarning(draft, CATALOG), true);
-});
-
-test("fallbacks come only from the matching effective chain and verifier is unique", async () => {
-  const { previewRows } = await import(PREVIEW);
-  const plan = structuredClone(PLAN);
-  plan.levels[1].push(plan.verifier);
-  const view = {
-    agents: [
-      { name: "reviewer", origin: "my-ci", modelChain: [{ slug: "openai/gpt-5" }, { slug: "example/backup" }] },
-      { name: "reviewer-2", origin: "my-ci", modelChain: [{ slug: "other/primary" }, { slug: "other/stale" }] },
-    ],
-  };
-  const result = previewRows(plan, null, view);
-  assert.match(result.rows[0].text, /Fallbacks: example\/backup/);
-  assert.doesNotMatch(result.rows[1].text, /stale/);
-  assert.ok(result.rows.every((row) => row.agent !== "verifier"));
-  assert.match(result.verifier, /^verifier ·/);
 });

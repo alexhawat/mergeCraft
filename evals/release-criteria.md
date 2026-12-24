@@ -7,7 +7,7 @@ All criteria must be met before tagging 1.0.
    provenance, verdict integrity and fail-closed delivery together.
 2. Publish a reproducible detection report with at least two distinct providers,
    immutable model pins, and at least three complete recorded runs per provider
-   on the same frozen, independently labelled held-out corpus. Every
+   on the same frozen, independently human-adjudicated held-out corpus. Every
    case must carry repository context and a closed-world baseline. Report
    deduplicated precision, recall and F1, case-clustered intervals, between-run
    variance, the clean-case false-positive rate, incomplete attempts, median
@@ -33,15 +33,7 @@ All criteria must be met before tagging 1.0.
 
 The [repeated detection harness](README.md#repeated-held-out-detection-campaign)
 implements the campaign and credential-free rescore. Publication depends on
-independent two-rater human labelling and on recorded live runs. Independently
-labelled means each of two raters labels every case alone and blind; each
-disagreement is then settled in writing either by the two raters together
-(`label_status: jointly_adjudicated`) or by a third person
-(`independently_adjudicated`); when both label sets agree on every case the
-receipt records `label_status: unanimous`. The gate accepts all three. Joint
-settlement is weaker evidence than an independent third person, and the
-published report states the method (or that there were no disagreements) and
-the agreement before discussion (raw agreement and Cohen's κ). Judge
+independent two-rater human adjudication and on recorded live runs. Judge
 calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
 [#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
 claims only; a campaign scored by the deterministic location scorer on
@@ -116,23 +108,21 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    a different number.
 
 The operator runbook for the campaign is
-[`docs/live-captures-and-campaign.md`](../docs/live-captures-and-campaign.md).
+[`docs/dev/live-captures-and-campaign.md`](../docs/dev/live-captures-and-campaign.md).
 
 ## Release workflow check
 
 The release workflow's `Eval regression gate` job runs
 `mergecraft eval gate --require-published-detection` against the published
 result at `evals/results/campaigns/published`, with its sealed campaign inputs
-at `evals/campaigns/published`. What a refusal means depends on whether the
-sealed inputs directory exists and on the version being released. While
-`evals/campaigns/published` does not exist, a prerelease (a PEP 440 `a`, `b`,
-`rc` or `dev` version) is published with a warning annotation, and any other
-version, or a version that cannot be read, is refused. Once
-`evals/campaigns/published` exists, a refusal fails every release version,
-prereleases included, with an error annotation: the release script receives
-the directory with `--published-inputs` and binds prereleases as soon as a
-published campaign input is present. Only the gate's refusal (exit 30, what
-`mergecraft eval gate` exits with when it refuses a result) counts as "no
-passing result". Any other failure of the check, such as a crash or a command
-that cannot start, fails the release step for every version, prereleases
-included (`scripts/release_detection_gate.py`).
+at `evals/campaigns/published`. Neither path exists yet: no published result
+has been produced, so the check refuses today. What a refusal means depends
+on the version being released. A prerelease (a PEP 440 `a`, `b`, `rc` or `dev`
+version) is published with a warning annotation. Any other version, or a
+version that cannot be read, is refused until a campaign run by the operator
+publishes a result that passes the check at those paths. Only the gate's
+refusal (exit 30, what `mergecraft eval gate` exits with when it refuses a
+result) counts as "no passing result". Any other failure of the check, such as
+a crash or a command that cannot start, fails the release step for every
+version, prereleases included
+(`scripts/release_detection_gate.py`).
