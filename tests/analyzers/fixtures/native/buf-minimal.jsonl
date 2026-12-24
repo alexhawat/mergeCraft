@@ -1,1 +1,0 @@
-{"path":"head/proto/user/v1/user.proto","start_line":3,"start_column":1,"end_line":6,"end_column":2,"type":"FIELD_NO_DELETE","message":"Previously present field \"2\" with name \"email\" on message \"User\" was deleted."}

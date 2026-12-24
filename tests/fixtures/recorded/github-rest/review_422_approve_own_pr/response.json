@@ -1,8 +1,0 @@
-{
-  "message": "Unprocessable Entity",
-  "errors": [
-    "Review Can not approve your own pull request"
-  ],
-  "documentation_url": "<redacted>",
-  "status": "422"
-}
