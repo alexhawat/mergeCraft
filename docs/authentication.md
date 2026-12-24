@@ -72,7 +72,7 @@ Not in the provider catalog:
 
 | Integration | Credential | Recommended model |
 |-------------|------------|-------------------|
-| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` |
+| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` — does not review pull requests |
 | OpenAI-compatible (custom) | `MERGECRAFT_CUSTOM_PROVIDER_BASE_URL` + `MERGECRAFT_CUSTOM_PROVIDER_API_KEY` (indexed `_1`/`_2` …); harness `opencode` | `<your-prefix>/<your-model>` — see [Custom OpenAI-compatible provider](#custom-openai-compatible-provider) |
 | Logfire tracing | `mergecraft auth logfire` → `MERGECRAFT_LOGFIRE_TOKEN` + `MERGECRAFT_TRACING_PROJECT` (local) and `LOGFIRE_TOKEN` (Actions) — see [`docs/TRACING.md`](TRACING.md) | — |
 

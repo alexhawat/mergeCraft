@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -22,7 +23,7 @@ from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
-from mergecraft.diff.hidden_text import is_source_path
+from mergecraft.diff.hidden_text import is_source_path, source_pointers
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -942,7 +943,8 @@ class _FilesApiDiff(str):
     unreviewable_paths: list[str]
     truncated: bool
 
-    __slots__ = ("truncated", "unreviewable_paths")
+    comparison_failed: bool
+    __slots__ = ("comparison_failed", "truncated", "unreviewable_paths")
 
     def __new__(
         cls,
@@ -950,10 +952,12 @@ class _FilesApiDiff(str):
         *,
         unreviewable_paths: list[str],
         truncated: bool,
+        comparison_failed: bool = False,
     ) -> _FilesApiDiff:
         obj = super().__new__(cls, text)
         obj.unreviewable_paths = unreviewable_paths
         obj.truncated = truncated
+        obj.comparison_failed = comparison_failed
         return obj
 
 
@@ -976,7 +980,45 @@ def _quote_diff_path(path: str) -> str:
     return '"' + "".join(escaped) + '"'
 
 
-async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _FilesApiDiff:
+async def _compare_renames(
+    ctx: ToolContext,
+    renames: list[Mapping[str, Any]],
+    base: str,
+    head: str,
+    unreviewable: list[str],
+) -> bool:
+    """Compare at the merge base. Return whether any comparison was inconclusive."""
+    if not renames:
+        return False
+    root = f"/repos/{ctx.repo.owner}/{ctx.repo.name}"
+    common = None
+    if base and head:
+        try:
+            comparison = await ctx.scm.get(f"{root}/compare/{base}...{head}")
+            common = comparison["merge_base_commit"]["sha"]
+        except Exception:
+            logger.info("Cannot resolve merge base for patchless renames")
+    failed = False
+    for index, file in enumerate(renames):
+        old = file.get("previous_filename")
+        sha = None
+        if index < 50 and common and old:
+            try:
+                entry = await ctx.scm.get(f"{root}/contents/{quote(old)}", params={"ref": common})
+                sha = entry["sha"]
+            except Exception:
+                logger.info("Cannot read pre-rename blob")
+        if not sha or not file.get("sha"):
+            failed = True
+        elif sha == file["sha"]:
+            continue
+        unreviewable.append(file["filename"])
+    return failed
+
+
+async def _diff_from_pull_files(
+    ctx: ToolContext, *, pull_number: int, base_sha: str = "", head_sha: str = ""
+) -> _FilesApiDiff:
     """Build a unified diff from the PR files API, following pagination.
 
     Returns the diff text carrying ``unreviewable_paths`` and ``truncated``
@@ -1001,6 +1043,7 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
     )
     parts: list[str] = []
     unreviewable: list[str] = []
+    renames: list[Mapping[str, Any]] = []
     truncated = listing.incomplete
     for f in listing.items:
         filename = str(f.get("filename") or "")
@@ -1020,6 +1063,8 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
+        elif f.get("status") == "renamed" and is_source_path(filename):
+            renames.append(f)
         elif _hides_source_change(f):
             unreviewable.append(filename)
     if truncated:
@@ -1029,7 +1074,12 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
             _PULL_FILES_MAX_PAGES,
             pull_number,
         )
-    return _FilesApiDiff("".join(parts), unreviewable_paths=unreviewable, truncated=truncated)
+    failed = await _compare_renames(ctx, renames, base_sha, head_sha, unreviewable)
+    text = "".join(parts)
+    unreviewable.extend(source_pointers(text))
+    return _FilesApiDiff(
+        text, unreviewable_paths=unreviewable, truncated=truncated, comparison_failed=failed
+    )
 
 
 def _hides_source_change(file: Mapping[str, Any]) -> bool:
@@ -1571,7 +1621,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = degraded_checkout_reason(
                 detail=(fetch_err or "git fetch failed").splitlines()[0]
             )
-            fetch_files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
+            fetch_files_diff = await _diff_from_pull_files(
+                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
+            )
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=head_sha)
             fetch_truncated = fetch_files_diff.truncated
             # Policy judges every path the pull request changes, so record the
@@ -1592,6 +1644,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = _append_diff_degradations(
                 fetch_degraded, truncated=fetch_truncated, unreviewable=fetch_unreviewable
             )
+            if fetch_files_diff.comparison_failed:
+                fetch_degraded += "; rename comparison failed"
+            if source_pointers(fetch_diff):
+                fetch_degraded += "; source replaced by a large-file pointer"
             warning(fetch_degraded)
             Path(diff_path).write_text(fetch_diff, encoding="utf-8")
             _record_delivered_diff(
@@ -1773,8 +1829,12 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"
-            files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
+            files_diff = await _diff_from_pull_files(
+                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
+            )
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=checkout_sha)
+            if files_diff.comparison_failed:
+                diff_failure += "; rename comparison failed"
             diff = files_diff
             unreviewable = files_diff.unreviewable_paths
             diff_truncated = files_diff.truncated
@@ -1785,6 +1845,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
+        pointers = source_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
@@ -1837,6 +1898,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             "title": pr.get("title"),
             "url": pr.get("html_url"),
         }
+        if pointers:
+            degraded_reason = (
+                f"{degraded_reason}; " if degraded_reason else ""
+            ) + "source replaced by a large-file pointer"
         if degraded_reason is not None:
             result["degraded"] = degraded_reason
         if unreviewable:

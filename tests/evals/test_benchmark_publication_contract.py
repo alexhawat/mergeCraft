@@ -17,6 +17,7 @@ from mergecraft.evals.benchmark import (
     DetectionCaseResult,
     DetectionExecutionReceipt,
     DetectionMetrics,
+    DetectionRunIdentity,
     ReviewingModelPin,
     run_structural_replay,
 )
@@ -131,7 +132,7 @@ def _two_rater_receipt(
                 "schema_version": "1.1.0",
                 "corpus_commit": CORPUS_COMMIT,
                 "case_hashes": case_hashes,
-                "label_status": "independently_adjudicated",
+                "label_status": "unanimous",
                 "raters": list(raters),
                 "label_sets": pins,
                 "agreement": {"case_kappa": 1.0, "location_agreement": 1.0},
@@ -296,13 +297,13 @@ def _result(
             eligible=True,
             reason="all labels eligible",
         ),
-        execution_identity={
-            "provider": provider,
-            "requested_model": model,
-            "executed_model": model,
-            "immutable_model_pin": model if pin_matches else f"{model}@different",
-            "pin_provenance": "operator-declared",
-        },
+        execution_identity=DetectionRunIdentity(
+            provider=provider,
+            requested_model=model,
+            executed_model=model,
+            immutable_model_pin=model if pin_matches else f"{model}@different",
+            pin_provenance="operator-declared",
+        ),
     )
     base = run_structural_replay(root / "missing-bank", providers=(provider,))
     recorded_model = model if pin_matches else f"{provider}/different"

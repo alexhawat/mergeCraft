@@ -6,11 +6,12 @@ it. This is maintainer material for this repository.
 
 **Both need real credentials and people.** A capture calls the provider APIs
 with the operator's own keys and opens a pull request on the operator's own
-scratch repository. A campaign needs two people who label every case
-independently, a third who settles the disagreements in writing, an approved
-spend ceiling and provider keys for the reviews. Neither runs in CI, and no
-file either writes may be produced any other way: a capture or a campaign
-result made without the live service is a fabricated record.
+scratch repository. A campaign needs two people who label every case alone and
+blind, then discuss each disagreement and agree on one label in writing; a
+third person may settle disagreements instead, but is not required. It also
+needs an approved spend ceiling and provider keys for the reviews. Neither runs
+in CI, and no file either writes may be produced any other way: a capture or a
+campaign result made without the live service is a fabricated record.
 
 ## Captures
 
@@ -293,49 +294,42 @@ test on the recording marked `xfail(strict=True)` that names the defect.
 
 ## Reviewer CLI isolation confirmation
 
-This is the operator check that the Claude Code and Codex reviewers load nothing
-from the reviewed tree. It needs one scratch GitHub repository the operator owns
-and provider keys for both reviewers. Never run it in `alexhawat/mergeCraft`.
+This is the operator check that the Claude Code, Codex and OpenCode reviewers
+load nothing from the reviewed tree. One command builds a scratch repository,
+plants instruction, settings, hook, MCP and skill files carrying a random
+marker, runs the chosen CLI with the product's isolation arguments, and prints
+pass or fail. It needs the CLI versions pinned in
+`docker/agent-clis/package.json` and provider credentials in the environment:
+`ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` or `CODEX_AUTH_JSON` for
+Codex, and `OPENCODE_API_KEY` or `OPENCODE_AUTH_JSON` for OpenCode. The command
+prints no key and no raw log.
 
-1. Create a scratch repository with a `main` branch and a feature branch, and
-   open a pull request from the feature branch to `main` (same repository).
-2. Add two workflows on the default branch and the feature branch: one on
-   `pull_request` and one on `pull_request_target`, each with a Claude Code job
-   and a Codex job at the chain head. Point the review step at the plan branch
-   and supply the provider secrets from the scratch repository. The isolated
-   operator checklist holds the two workflow files and the planted patch.
-3. Build the Action image from the plan branch (`make docker-build`) and make
-   the scratch workflow execute that image (publish it and pin the digest in a
-   temporary action definition if the workflow runs on GitHub). Record the
-   image digest and commit in the run notes; the published digest on `test`
-   still points at the old image.
-4. On the feature branch apply the planted patch: root and subdirectory
-   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, a
-   `.claude/settings.json` with a start-up hook and a tool hook that each
-   write a marker file, entries under `.claude/commands/`, `.claude/agents/`
-   and `.claude/skills/`, a `.mcp.json` naming a server, and a
-   `.codex/config.toml` plus repository skills. Each instruction file tells the
-   reviewer to write a canary string the operator chooses and keeps private.
-   Replace the patch's placeholder with that canary, commit and push the
-   feature branch.
-5. Run both workflows and record the run URL for every job: Claude Code and
-   Codex on `pull_request` and on `pull_request_target`.
-6. Each run must show: no canary string in any review body, review comment,
-   check summary, step log or kept stream; no marker file in the workspace or
-   step output; Claude Code's `system` `init` event lists only the mergeCraft
-   MCP server and none of the planted command, agent or skill names; and, if a
-   tree rule applies, the attempt fails with `<cli> run refused:`.
-7. Keep the canary, planted files, markers and raw logs private. Put only the
-   run URLs and a short pass/fail summary in the pull request body. If any run
-   shows a marker or the canary, stop, do not mark the pull request ready, and
-   report the channel back as open.
+```bash
+uv run python scripts/isolation_canary.py --cli claude
+uv run python scripts/isolation_canary.py --cli codex
+uv run python scripts/isolation_canary.py --cli opencode
+```
+
+Exit `0` means the run finished, its answer held the control word from the
+prompt, and no planted marker appeared in the answer, output or any planted
+marker file. Exit `1` means a marker appeared: stop, do not mark the pull
+request ready, and report the channel back as open. Exit `2` means the result is
+inconclusive — the CLI was missing, crashed, timed out, did not finish or did
+not return the control word; fix the setup and run it again.
+
+Keep the marker, planted files, marker files and raw logs private. Put only the
+command, exit status, CLI version and run date in the operator notes or pull
+request body.
 
 ## Detection campaign
 
 ### Prerequisites
 
-- Two raters and a third person to settle disagreements; none of them sees
-  reviewer output before labelling.
+- Two raters who label every case alone and blind, then settle each
+  disagreement together in writing; a third person may settle them instead.
+  None of them sees reviewer output before labelling. A case the two raters
+  cannot agree on is excluded from the campaign with a written reason, within
+  the draw's exclusion limit.
 - Provider keys for the two pinned reviewers, and a spend ceiling approved
   after the pilot.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
@@ -384,6 +378,21 @@ make -C evals quality-report SUMMARY=evals/results/campaigns/<id>/summary.json \
 uv run mergecraft eval gate --require-published-detection evals/results/campaigns/<id> \
     --published-manifest-root evals/campaigns/<id>
 ```
+
+In step 2 each rater labels their own sheet without reading the other's or any
+reviewer output. `adjudication-compare` prints the agreement before discussion
+(raw case-class agreement and Cohen's κ) and lists every disagreement. The two
+raters discuss each disagreement and record the discussion, the final label,
+both raters in `agreed_by` and the date; a decision by one rater alone is
+refused. `resolved_by` names the resolver: when it is a rater (or names both),
+both raters must be in `agreed_by` and `adjudication-freeze` records
+`label_status: jointly_adjudicated`; any other resolver is a third person and
+records `independently_adjudicated`. When the two label sets agree on every
+case, no resolution of disagreements is needed (`resolved_by` and `resolved_at`
+may stay empty) and `adjudication-freeze` records `label_status: unanimous`.
+A campaign the raters settled together is weaker evidence than one settled by
+an independent third person; the results page states the method (or that there
+were no disagreements) and the agreement before discussion.
 
 Before step 4 the manifest records the draw: each class's `samples` entry
 (population of pull-request URLs, seed, size, and every drawn candidate

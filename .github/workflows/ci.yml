@@ -37,6 +37,16 @@ jobs:
       classify-code: true
 
   verify-rules:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_run_id: ${{ steps.promotion.outputs.source_run_id }}
+      slim: ${{ steps.promotion.outputs.slim }}
+      e2e: ${{ steps.promotion.outputs.e2e }}
+      scan_slim: ${{ steps.promotion.outputs.scan_slim }}
+      scan_analyzers: ${{ steps.promotion.outputs.scan_analyzers }}
+      mutation: ${{ steps.promotion.outputs.mutation }}
     name: Verify (rules py3.14)
     # Tier 1 (#1493): fail fast on rule violations before the expensive jobs
     # start. No job-level `if`: a skipped job would skip everything that needs
@@ -59,6 +69,12 @@ jobs:
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make lint && make typecheck && make lockcheck
+      - name: Check individual promotion jobs
+        id: promotion
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_tree_reuse.py --jobs --tree "$(git rev-parse "HEAD^{tree}")"
 
   deployment-candidate:
     name: Verify changed deployment candidates
@@ -165,8 +181,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
         env:
-          # Tracing extra only on the test job: exporter unit tests need logfire/otel
-          # installed, but static/toolchain jobs must not pay the sync cost (D14 / TH8).
+          # make setup installs the tracing extra for every job; keep this explicit
+          # for the exporter unit tests (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Restore test durations cache
         id: test_durations
@@ -440,14 +456,31 @@ jobs:
     name: Build slim image (shared)
     needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Recover promotion image for downstream jobs
+        id: recover
+        if: needs.verify-rules.outputs.slim == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.verify-rules.outputs.source_run_id }}
+        run: |
+          if gh run download "$SOURCE" -n mergecraft-slim-image -D "$RUNNER_TEMP/promotion" &&
+             tar -tf "$RUNNER_TEMP/promotion/mergecraft-slim.tar" >/dev/null; then
+            mv "$RUNNER_TEMP/promotion/mergecraft-slim.tar" "$RUNNER_TEMP/"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.recover.outputs.found != 'true'
       - name: Build slim image once
+        if: steps.recover.outputs.found != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -478,6 +511,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       required-security: true
+      reuse-promotion: ${{ needs.verify-rules.outputs.e2e == 'true' }}
       image-artifact: mergecraft-slim-image
 
   # Trivy over both Action images as their own, non-required checks: a HIGH or
@@ -490,6 +524,7 @@ jobs:
     uses: ./.github/workflows/image-security.yml
     with:
       image: slim
+      reuse-promotion: ${{ needs.verify-rules.outputs.scan_slim == 'true' }}
       slim-artifact: mergecraft-slim-image
 
   image-scan-analyzers:
@@ -498,6 +533,7 @@ jobs:
     uses: ./.github/workflows/image-security.yml
     with:
       image: analyzers
+      reuse-promotion: ${{ needs.verify-rules.outputs.scan_analyzers == 'true' }}
 
   static-checks:
     name: Static checks (py${{ matrix.python }})
@@ -892,11 +928,11 @@ jobs:
         if: github.event_name == 'pull_request' && steps.gate.outputs.run != 'true'
         run: echo "::notice title=Mutation gate skipped::No approval-gate module or mapped test package changed."
       - uses: ./.github/actions/bootstrap
-        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        if: needs.verify-rules.outputs.mutation != 'true' && (github.event_name != 'pull_request' || steps.gate.outputs.run == 'true')
         with:
           python-version: "3.14"
       - name: Approval-gate mutation run
-        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        if: needs.verify-rules.outputs.mutation != 'true' && (github.event_name != 'pull_request' || steps.gate.outputs.run == 'true')
         run: make mutation-test-gates
 
   mutation-advisory:

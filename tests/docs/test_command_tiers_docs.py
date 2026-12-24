@@ -3,8 +3,8 @@
 ``docs/cli.md`` (generated), ``README.md`` and ``llms.txt`` must agree with
 ``command_catalog.COMMAND_TIERS``: core commands in the main table and the
 landing text, experimental commands in their own table and sentence, internal
-commands nowhere. The audit-log and telemetry wording of the enterprise
-surface is pinned here too.
+commands nowhere. The telemetry wording of the enterprise surface is pinned
+here too.
 """
 
 from __future__ import annotations
@@ -193,25 +193,18 @@ def test_telemetry_opt_out_documented_as_off() -> None:
     assert any(word in line for word in ("same", "alias", "spelling"))
 
 
-def test_audit_log_documented_as_local() -> None:
-    """The docs say the Action does not keep the audit log."""
-    candidates = [_read(TROUBLESHOOTING), _read(ARCHITECTURE)]
-    for text in candidates:
-        for line in text.lower().splitlines():
-            if "audit log" not in line:
-                continue
-            if "action" in line and any(
-                phrase in line for phrase in ("does not keep", "not kept", "never keeps")
-            ):
-                return
-    raise AssertionError("no doc says the Action does not keep the audit log")
+def test_docs_do_not_promise_an_enterprise_audit_log() -> None:
+    """The removed audit log is not promised by the architecture or tracing docs."""
+    for path in (TRACING, TROUBLESHOOTING, ARCHITECTURE):
+        text = _read(path).lower()
+        assert "audit log" not in text, path
+        assert "enterprise audit" not in text, path
 
 
 def _experimental_mention_files() -> list[Path]:
     """Return tracked product docs, skills and integrations that mention the CLI.
 
-    Process documents under ``docs/test-plans/``, the historical changelog
-    archive and the former ``docs/dev/``/``docs/plans/`` working trees are
+    The former ``docs/dev/``/``docs/plans/`` working trees are
     historical records, not product documentation, and are excluded here.
     """
     files = sorted(
@@ -225,10 +218,7 @@ def _experimental_mention_files() -> list[Path]:
             path
             for path in (REPO_ROOT / "docs").rglob("*.md")
             if path.is_file()
-            and not path.relative_to(REPO_ROOT)
-            .as_posix()
-            .startswith(("docs/dev/", "docs/plans/", "docs/test-plans/"))
-            and path.relative_to(REPO_ROOT).as_posix() != "docs/changelog-archive.md"
+            and not path.relative_to(REPO_ROOT).as_posix().startswith(("docs/dev/", "docs/plans/"))
         )
     )
     files.extend([README, LLMS, REPO_ROOT / "AGENTS-mergecraft.md"])

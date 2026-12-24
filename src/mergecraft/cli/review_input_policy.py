@@ -8,6 +8,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _FLAG_CONFLICTS: tuple[tuple[str, str], ...] = (
+    ("--base", "--staged"),
+    ("--base", "--unstaged"),
+    ("--head", "--staged"),
+    ("--head", "--unstaged"),
+    ("--diff", "--token"),
     ("--range", "--staged"),
     ("--range", "--unstaged"),
     ("--range", "--base"),
@@ -30,9 +35,15 @@ def validate_review_flag_conflicts(
     commit_range: str | None,
     staged: bool,
     unstaged: bool,
+    explicit_cwd: bool = False,
+    token: str | None = None,
 ) -> None:
     """Refuse flag pairs that select two different review inputs."""
+    from mergecraft.utils.source_resolve import is_remote_source
+
     active = {
+        "--token": token is not None,
+        "--cwd": explicit_cwd,
         "--diff": diff is not None,
         "--repo": repo is not None,
         "--range": commit_range is not None,
@@ -41,7 +52,14 @@ def validate_review_flag_conflicts(
         "--staged": staged,
         "--unstaged": unstaged,
     }
-    for first, second in _FLAG_CONFLICTS:
+    conflicts = _FLAG_CONFLICTS
+    if repo is not None:
+        conflicts += (
+            (("--repo", "--staged"), ("--repo", "--unstaged"))
+            if is_remote_source(repo)
+            else (("--repo", "--cwd"),)
+        )
+    for first, second in conflicts:
         if active[first] and active[second]:
             msg = f"{first} and {second} cannot be used together"
             raise ValueError(msg)

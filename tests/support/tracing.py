@@ -14,6 +14,15 @@ from typing import Any
 import pytest
 
 
+@pytest.fixture(scope="module")
+def otlp_exporter_installed() -> None:
+    """The OTel API alone cannot exercise a real span exporter."""
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
+
+
 @pytest.fixture(autouse=True)
 def otlp_requests(
     request: pytest.FixtureRequest,

@@ -176,7 +176,9 @@ def test_missing_env_tracking_uses_git_index(repo: Path, tracked: bool, symlink:
     target.write_text("OTHER=1\n", encoding="utf-8")
     if symlink:
         env_path.symlink_to(target.name)
-    assert not tracked or _git(repo, "add", target.name).returncode == 0
+    if tracked:
+        _git(repo, "add", target.name).check_returncode()
+    assert (_git(repo, "ls-files", "--", target.name).stdout.strip() == target.name) is tracked
     target.unlink()
 
     assert implicit_env_is_tracked(env_path) is tracked

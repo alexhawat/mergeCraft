@@ -191,7 +191,7 @@ def test_codex_renders_real_subagents_or_declares_degradation(tmp_path: Path) ->
     degradation_kinds = {
         entry.get("kind") for entry in (degradations if isinstance(degradations, list) else [])
     }
-    assert not has_declared_degradation or CODEX_SUBAGENT_DEGRADATION.kind in degradation_kinds
+    assert CODEX_SUBAGENT_DEGRADATION.kind in degradation_kinds
 
 
 def test_gemini_and_cursor_render_or_declare(tmp_path: Path) -> None:

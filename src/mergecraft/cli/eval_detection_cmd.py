@@ -145,7 +145,11 @@ def run_cmd(
     line_slack: int = typer.Option(3, "--line-slack", min=0),
     results_dir: Path = typer.Option(Path("evals/results"), "--results-dir"),
     include_holdout: bool = typer.Option(False, "--include-holdout"),
-    live: bool = typer.Option(False, "--live", help="Call a live model (needs keys and --yes)."),
+    live: bool = typer.Option(
+        False,
+        "--live",
+        help="Live detection is not available in this build; --live always refuses.",
+    ),
     assume_yes: bool = typer.Option(False, "--yes"),
     model_pin: str = typer.Option("stub/no-model", "--model-pin"),
     config_pin: str = typer.Option("default/offline-stub", "--config-pin"),
@@ -189,12 +193,16 @@ def run_cmd(
                 "recall": report.recall,
                 "clean_fp_rate": report.clean_fp_rate,
                 "false_positives_on_clean": report.false_positives_on_clean,
+                "confirmed_cases": report.confirmed_cases,
+                "unconfirmed_cases": report.unconfirmed_cases,
                 "json_path": str(json_path),
                 "markdown_path": str(md_path),
             }
         )
     else:
-        console.print(f"recall={report.recall:.3f} clean_fp_rate={report.clean_fp_rate:.3f}")
+        recall_text = "no data" if report.recall is None else f"{report.recall:.3f}"
+        fp_text = "no data" if report.clean_fp_rate is None else f"{report.clean_fp_rate:.3f}"
+        console.print(f"recall={recall_text} clean_fp_rate={fp_text}")
         console.print(f"results: {json_path}")
         console.print(f"summary: {md_path}")
 
@@ -224,20 +232,32 @@ def compare_cmd(
         payload = json.loads(path.read_text(encoding="utf-8"))
         report = payload.get("report", payload)
 
+        def _optional_float(value: object) -> float | None:
+            return None if value is None else float(str(value))
+
+        def _optional_interval(value: object) -> tuple[float, float] | None:
+            if value is None:
+                return None
+            if not isinstance(value, (list, tuple)) or len(value) != 2:
+                raise ValueError("a report interval must hold two numbers")
+            return (float(value[0]), float(value[1]))
+
         def _empty() -> DetectionScoringReport:
             return DetectionScoringReport(
                 mode=str(report.get("mode", "stub")),
                 line_slack=int(report.get("line_slack", 3)),
                 repeats=int(report.get("repeats", 1)),
                 per_repeat=(),
-                recall=float(report["recall"]),
-                recall_wilson_95=tuple(report["recall_wilson_95"]),
-                clean_fp_rate=float(report["clean_fp_rate"]),
-                clean_fp_bootstrap_95=tuple(report["clean_fp_bootstrap_95"]),
-                false_positives_on_clean=int(report["false_positives_on_clean"]),
-                recall_run_stdev=report.get("recall_run_stdev"),
+                recall=_optional_float(report.get("recall")),
+                recall_wilson_95=_optional_interval(report.get("recall_wilson_95")),
+                clean_fp_rate=_optional_float(report.get("clean_fp_rate")),
+                clean_fp_bootstrap_95=_optional_interval(report.get("clean_fp_bootstrap_95")),
+                false_positives_on_clean=int(report.get("false_positives_on_clean", 0)),
+                recall_run_stdev=_optional_float(report.get("recall_run_stdev")),
                 model_pin=str(report.get("model_pin", "")),
                 config_pin=str(report.get("config_pin", "")),
+                confirmed_cases=int(report.get("confirmed_cases", 0)),
+                unconfirmed_cases=int(report.get("unconfirmed_cases", 0)),
             )
 
         return _empty()

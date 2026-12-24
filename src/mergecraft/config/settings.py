@@ -140,19 +140,23 @@ class _OptionalFeatureModel(BaseModel):
 class ModeDefinition(_OptionalFeatureModel):
     """Custom / built-in mode selectable via ``select_mode``."""
 
-    id: str
-    name: str
-    description: str
-    prompt: str = ""
+    id: str = Field(description="Identifier used to select the mode.")
+    name: str = Field(description="Display name for this mode.")
+    description: str = Field(description="Explain when to use the mode.")
+    prompt: str = Field(default="", description="Prompt text for this mode.")
 
 
 class LearningsHeading(_OptionalFeatureModel):
     """TOC entry for a learnings markdown body (1-indexed line ranges)."""
 
-    depth: HeadingDepth
-    title: str
-    start_line: int = Field(alias="startLine")
-    end_line: int = Field(alias="endLine")
+    depth: HeadingDepth = Field(description="Markdown heading level.")
+    title: str = Field(description="Text of the heading.")
+    start_line: int = Field(
+        description="First line of the section, counting from one.", alias="startLine"
+    )
+    end_line: int = Field(
+        description="Last line of the section, counting from one.", alias="endLine"
+    )
 
 
 class StaticCheckDefinition(_OptionalFeatureModel):
@@ -162,28 +166,41 @@ class StaticCheckDefinition(_OptionalFeatureModel):
     paths. ``suffixes`` restricts the gate to diffs that touch matching files.
     """
 
-    name: str
-    command: str = Field(json_schema_extra={"tier_gated": True})
-    suffixes: list[str] = Field(default_factory=list)
+    name: str = Field(description="Display name of the check.")
+    command: str = Field(
+        description="Command to run, optionally using {files} for changed paths.",
+        json_schema_extra={"tier_gated": True},
+    )
+    suffixes: list[str] = Field(
+        description="Run only when changed files have these suffixes.", default_factory=list
+    )
 
 
 class ProviderModelEntry(_OptionalFeatureModel):
     """One model registered on an operator provider (#479 / BC)."""
 
-    id: str
-    model_index: int = Field(alias="modelIndex")
+    id: str = Field(description="Model identifier accepted by the provider.")
+    model_index: int = Field(
+        description="Index of this model in the provider registry.", alias="modelIndex"
+    )
 
 
 class ProviderRegistryEntry(_OptionalFeatureModel):
     """One operator-registered LLM provider (#477 / BA)."""
 
-    label: str
-    url: str | None = None
-    harness: str
-    env_index: int = Field(alias="envIndex")
-    auth_kind: str | None = Field(default=None, alias="authKind")
-    region: str | None = None
-    models: list[ProviderModelEntry] = Field(default_factory=list)
+    label: str = Field(description="Local name for this provider.")
+    url: str | None = Field(default=None, description="Base URL of the provider API.")
+    harness: str = Field(description="Runtime that connects to this provider.")
+    env_index: int = Field(
+        description="Index used to locate provider credentials.", alias="envIndex"
+    )
+    auth_kind: str | None = Field(
+        description="Authentication method for this provider.", default=None, alias="authKind"
+    )
+    region: str | None = Field(default=None, description="Region used for provider policy checks.")
+    models: list[ProviderModelEntry] = Field(
+        description="Models registered with this provider.", default_factory=list
+    )
 
 
 class RedGreenReceiptSettings(_OptionalFeatureModel):
@@ -197,8 +214,10 @@ class RedGreenReceiptSettings(_OptionalFeatureModel):
     not change that file. Honoured only from the pull request base (#1056).
     """
 
-    artifact: str = Field(min_length=1)
-    workflow: str = Field(min_length=1)
+    artifact: str = Field(
+        description="Artifact containing the fail-then-pass receipt.", min_length=1
+    )
+    workflow: str = Field(description="Workflow allowed to publish the receipt.", min_length=1)
 
     @field_validator("workflow")
     @classmethod
@@ -246,12 +265,32 @@ class CiEvidenceSettings(_OptionalFeatureModel):
     only from the pull request base (``review_policy.red_green``).
     """
 
-    gates: dict[str, str] = Field(default_factory=dict)
-    sarif_artifacts: list[str] = Field(default_factory=list, alias="sarifArtifacts")
-    coverage_artifacts: list[str] = Field(default_factory=list, alias="coverageArtifacts")
-    mutation_artifacts: list[str] = Field(default_factory=list, alias="mutationArtifacts")
-    revert_proof_artifacts: list[str] = Field(default_factory=list, alias="revertProofArtifacts")
-    red_green: RedGreenReceiptSettings | None = Field(default=None, alias="redGreen")
+    gates: dict[str, str] = Field(
+        description="Map local gate names to exact CI check names.", default_factory=dict
+    )
+    sarif_artifacts: list[str] = Field(
+        description="Artifacts containing SARIF analyzer reports.",
+        default_factory=list,
+        alias="sarifArtifacts",
+    )
+    coverage_artifacts: list[str] = Field(
+        description="Artifacts containing coverage reports.",
+        default_factory=list,
+        alias="coverageArtifacts",
+    )
+    mutation_artifacts: list[str] = Field(
+        description="Artifacts containing mutation results.",
+        default_factory=list,
+        alias="mutationArtifacts",
+    )
+    revert_proof_artifacts: list[str] = Field(
+        description="Artifacts containing revert proof receipts.",
+        default_factory=list,
+        alias="revertProofArtifacts",
+    )
+    red_green: RedGreenReceiptSettings | None = Field(
+        description="Declare where to find fail-then-pass evidence.", default=None, alias="redGreen"
+    )
 
 
 class AnalyzerOverride(_OptionalFeatureModel):
@@ -262,10 +301,14 @@ class AnalyzerOverride(_OptionalFeatureModel):
     by the ``oxlint`` analyzer when mergeCraft injects ``@interfere/landmines``.
     """
 
-    enabled: bool | None = None
-    rules: dict[str, str] | None = None
-    ignore: list[str] | None = None
-    landmines: bool | None = None
+    enabled: bool | None = Field(default=None, description="Override whether this analyzer runs.")
+    rules: dict[str, str] | None = Field(
+        default=None, description="Override individual rules by identifier."
+    )
+    ignore: list[str] | None = Field(default=None, description="Paths this analyzer should ignore.")
+    landmines: bool | None = Field(
+        default=None, description="Override landmine detection for this analyzer."
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -298,34 +341,57 @@ plan defaults to ``shadow`` (D12)."""
 class CoverageBandSettings(_OptionalFeatureModel):
     """Inclusive-lower CRAP band thresholds. ``severe`` has no exclusive upper bound."""
 
-    watch: float = 5
-    elevated: float = 15
-    crap: float = 30
-    severe: float = 50
+    watch: float = Field(default=5, description="Minimum score for the watch band.")
+    elevated: float = Field(default=15, description="Minimum score for the elevated band.")
+    crap: float = Field(default=30, description="Minimum score for the CRAP band.")
+    severe: float = Field(default=50, description="Minimum score for the severe band.")
 
 
 class CoverageSettings(_OptionalFeatureModel):
     """CRAP coverage evidence. Ships in ``shadow`` so scores never reach ``has_blockers`` (C-D5)."""
 
-    mode: GateMode = "shadow"
-    bands: CoverageBandSettings = Field(default_factory=CoverageBandSettings)
-    timeout_seconds: int = Field(default=300, alias="timeoutSeconds", gt=0)
+    mode: GateMode = Field(default="shadow", description="Record or enforce coverage evidence.")
+    bands: CoverageBandSettings = Field(
+        description="Set inclusive lower bounds for CRAP scores.",
+        default_factory=CoverageBandSettings,
+    )
+    timeout_seconds: int = Field(
+        description="Time limit for the coverage command in seconds.",
+        default=300,
+        alias="timeoutSeconds",
+        gt=0,
+    )
 
 
 class MutationSettings(_OptionalFeatureModel):
     """Mutation survivor evidence. Ships in ``shadow`` so survivors never reach ``has_blockers`` (C-D5)."""
 
-    mode: GateMode = "shadow"
-    survivor_threshold: int = Field(default=0, alias="survivorThreshold", ge=0)
-    timeout_seconds: int = Field(default=300, alias="timeoutSeconds", gt=0)
-    max_mutants: int = Field(default=50, alias="maxMutants", ge=1)
-    path_allowlist: list[str] = Field(default_factory=list, alias="pathAllowlist")
+    mode: GateMode = Field(default="shadow", description="Record or enforce mutation evidence.")
+    survivor_threshold: int = Field(
+        description="Threshold for surviving mutants.", default=0, alias="survivorThreshold", ge=0
+    )
+    timeout_seconds: int = Field(
+        description="Time limit for mutation testing in seconds.",
+        default=300,
+        alias="timeoutSeconds",
+        gt=0,
+    )
+    max_mutants: int = Field(
+        description="Maximum number of mutants to test.", default=50, alias="maxMutants", ge=1
+    )
+    path_allowlist: list[str] = Field(
+        description="Restrict mutation testing to matching paths.",
+        default_factory=list,
+        alias="pathAllowlist",
+    )
 
 
 class RevertProofSettings(_OptionalFeatureModel):
     """Revert-proof weak-test evidence. Ships in ``shadow`` so rows never reach ``has_blockers`` (C-D5)."""
 
-    mode: GateMode = "shadow"
+    mode: GateMode = Field(
+        default="shadow", description="Record or enforce evidence from reverting the fix."
+    )
 
 
 class GatesSettings(BaseModel):
@@ -346,7 +412,7 @@ class GatesSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    gate_action: GateMode = "shadow"
+    gate_action: GateMode = Field(default="shadow", description="Record or enforce gate actions.")
     thermostat: GateMode = Field(
         default="shadow",
         description=(
@@ -354,15 +420,19 @@ class GatesSettings(BaseModel):
             "gate thermostat today; setting it only logs a warning."
         ),
     )
-    terminal_verdict: GateMode = "enforce"
-    jev: GateMode = "shadow"
-    override: dict[str, str] = Field(default_factory=dict)
+    terminal_verdict: GateMode = Field(
+        default="enforce", description="Record or enforce the final verdict policy."
+    )
+    jev: GateMode = Field(default="shadow", description="Record or enforce JEV decisions.")
+    override: dict[str, str] = Field(
+        description="Map gate rule identifiers to alternative actions.", default_factory=dict
+    )
 
 
 class AnalyzerPatternSettings(_OptionalFeatureModel):
     """Pattern backend selection for analyzer detection."""
 
-    backend: str | None = None
+    backend: str | None = Field(default=None, description="Engine to use for pattern analysis.")
 
 
 DispatchMode = Literal["single", "ensemble", "shadow"]
@@ -374,8 +444,12 @@ class LensTriggerOverride(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    categories: list[str] = Field(default_factory=list)
-    min_risk_band: RiskBand | None = Field(default=None, alias="minRiskBand")
+    categories: list[str] = Field(
+        description="Change categories that activate this lens.", default_factory=list
+    )
+    min_risk_band: RiskBand | None = Field(
+        description="Lowest risk band that activates this lens.", default=None, alias="minRiskBand"
+    )
 
 
 class AgentBindingOverride(BaseModel):
@@ -383,11 +457,13 @@ class AgentBindingOverride(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    role: str | None = None
-    lens: str | None = None
-    after: str | None = None
-    model: str | None = None
-    model_chain: list[str] | None = Field(default=None, alias="modelChain")
+    role: str | None = Field(default=None, description="Agent role for this binding.")
+    lens: str | None = Field(default=None, description="Specialist perspective to apply.")
+    after: str | None = Field(default=None, description="Agent that must run first.")
+    model: str | None = Field(default=None, description="Preferred model for this agent.")
+    model_chain: list[str] | None = Field(
+        description="Ordered models to try for this agent.", default=None, alias="modelChain"
+    )
     credential_env: list[str] | None = Field(
         default=None,
         alias="credentialEnv",
@@ -397,12 +473,20 @@ class AgentBindingOverride(BaseModel):
             "attempt only."
         ),
     )
-    prompt_id: str | None = Field(default=None, alias="promptId")
-    prompt_version: str | None = Field(default=None, alias="promptVersion")
-    budget: int | None = None
-    timeout_s: int | None = Field(default=None, alias="timeoutS")
-    dispatch: DispatchMode | None = None
-    triggers: LensTriggerOverride | None = None
+    prompt_id: str | None = Field(
+        description="Prompt template identifier.", default=None, alias="promptId"
+    )
+    prompt_version: str | None = Field(
+        description="Version of the selected prompt.", default=None, alias="promptVersion"
+    )
+    budget: int | None = Field(default=None, description="Budget allocated to the agent.")
+    timeout_s: int | None = Field(
+        description="Timeout for this agent in seconds.", default=None, alias="timeoutS"
+    )
+    dispatch: DispatchMode | None = Field(default=None, description="When to dispatch the agent.")
+    triggers: LensTriggerOverride | None = Field(
+        default=None, description="Conditions that activate the lens."
+    )
     required: bool = Field(
         default=False,
         description=(
@@ -438,22 +522,40 @@ class AnalyzersSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = True
-    inline_budget: int = Field(default=8, alias="inlineBudget")
-    base_comparison: str = Field(default="diff", alias="baseComparison")
-    overrides: dict[str, AnalyzerOverride] = Field(default_factory=dict)
-    pattern: AnalyzerPatternSettings = Field(default_factory=AnalyzerPatternSettings)
+    enabled: bool = Field(default=True, description="Run static analyzers.")
+    inline_budget: int = Field(
+        description="Maximum number of inline analyzer findings.", default=8, alias="inlineBudget"
+    )
+    base_comparison: str = Field(
+        description="How to compare against the base revision.",
+        default="diff",
+        alias="baseComparison",
+    )
+    overrides: dict[str, AnalyzerOverride] = Field(
+        description="Settings keyed by analyzer name.", default_factory=dict
+    )
+    pattern: AnalyzerPatternSettings = Field(
+        description="Select the pattern analysis engine.", default_factory=AnalyzerPatternSettings
+    )
     # #39 / D13 — opt-in upload of analyzer findings to GitHub code scanning.
     # Off by default: a code-scanning alert is permanent and externally
     # visible, and the workflow also has to grant `security-events: write`
     # before the upload can succeed. The `sarif_upload` action input overrides
     # this in both directions when it is set (`resolve_sarif_upload_enabled`).
-    sarif_upload: bool = Field(default=False, alias="sarifUpload")
+    sarif_upload: bool = Field(
+        description="Upload analyzer results to GitHub code scanning.",
+        default=False,
+        alias="sarifUpload",
+    )
     # #94 / S6 — change-impact extraction (impactPath), default off.
     # Produces a declaration-level reference-lead table for the diff at
     # review time. Off by default until the eval-bank corpus (#140) measures
     # its cost-to-benefit ratio.
-    impact: bool = Field(default=False, alias="impact")
+    impact: bool = Field(
+        description="Extract declaration references for change impact analysis.",
+        default=False,
+        alias="impact",
+    )
 
 
 class RoundBudgetsSettings(BaseModel):
@@ -468,7 +570,9 @@ class RoundBudgetsSettings(BaseModel):
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
     multipliers: list[Annotated[float, Field(gt=0, le=10)]] = Field(
-        default_factory=lambda: [1.0], min_length=1
+        description="Scale token, cost, tool and subagent ceilings for each round.",
+        default_factory=lambda: [1.0],
+        min_length=1,
     )
 
 
@@ -486,7 +590,9 @@ class ReviewCoverageSettings(BaseModel):
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
     on_incomplete: Literal["inconclusive", "warn"] = Field(
-        default="inconclusive", alias="onIncomplete"
+        description="How to report a review that missed changed hunks.",
+        default="inconclusive",
+        alias="onIncomplete",
     )
 
 
@@ -506,8 +612,16 @@ class FastPathPinBumpSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    require_checks: list[str] = Field(default_factory=list, alias="requireChecks")
-    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+    require_checks: list[str] = Field(
+        description="Checks that must pass before skipping a pin update.",
+        default_factory=list,
+        alias="requireChecks",
+    )
+    trusted_check_apps: list[str] = Field(
+        description="GitHub Apps trusted to report the required checks.",
+        default_factory=list,
+        alias="trustedCheckApps",
+    )
 
 
 class FastPathLiteSettings(BaseModel):
@@ -526,11 +640,24 @@ class FastPathLiteSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    provider: str = ""
-    model: str = ""
-    token_cap: int = Field(default=50_000, ge=4_000, le=200_000, alias="tokenCap")
-    max_output_tokens: int = Field(default=4_000, ge=1, alias="maxOutputTokens")
+    enabled: bool = Field(
+        default=False, description="Allow a single capped review call on qualifying changes."
+    )
+    provider: str = Field(default="", description="Registered provider for the lightweight call.")
+    model: str = Field(default="", description="Model for the lightweight call.")
+    token_cap: int = Field(
+        description="Maximum combined prompt and output token estimate.",
+        default=50_000,
+        ge=4_000,
+        le=200_000,
+        alias="tokenCap",
+    )
+    max_output_tokens: int = Field(
+        description="Maximum response length in tokens.",
+        default=4_000,
+        ge=1,
+        alias="maxOutputTokens",
+    )
 
 
 def _default_reapproval_paths() -> list[str]:
@@ -560,9 +687,17 @@ class FastPathReapprovalSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    paths: list[str] = Field(default_factory=_default_reapproval_paths)
-    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+    enabled: bool = Field(
+        default=False, description="Allow reuse of an earlier approval for eligible changes."
+    )
+    paths: list[str] = Field(
+        description="Paths eligible for reapproval.", default_factory=_default_reapproval_paths
+    )
+    trusted_check_apps: list[str] = Field(
+        description="GitHub Apps trusted to publish prior checks.",
+        default_factory=list,
+        alias="trustedCheckApps",
+    )
 
 
 class FastPathSettings(BaseModel):
@@ -580,13 +715,25 @@ class FastPathSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    skip_llm: list[FastPathRecognizer] = Field(default_factory=list, alias="skipLlm")
-    pin_bump: FastPathPinBumpSettings = Field(
-        default_factory=FastPathPinBumpSettings, alias="pinBump"
+    enabled: bool = Field(default=False, description="Classify simple changes before full review.")
+    skip_llm: list[FastPathRecognizer] = Field(
+        description="Recognizers allowed to skip the model call.",
+        default_factory=list,
+        alias="skipLlm",
     )
-    lite: FastPathLiteSettings = Field(default_factory=FastPathLiteSettings)
-    reapproval: FastPathReapprovalSettings = Field(default_factory=FastPathReapprovalSettings)
+    pin_bump: FastPathPinBumpSettings = Field(
+        description="Verification policy for dependency pin updates.",
+        default_factory=FastPathPinBumpSettings,
+        alias="pinBump",
+    )
+    lite: FastPathLiteSettings = Field(
+        description="Use one capped call for eligible changes.",
+        default_factory=FastPathLiteSettings,
+    )
+    reapproval: FastPathReapprovalSettings = Field(
+        description="Set when an earlier approval may be reused.",
+        default_factory=FastPathReapprovalSettings,
+    )
 
 
 class FileGroupFanoutSettings(BaseModel):
@@ -617,14 +764,39 @@ class FileGroupFanoutSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    max_groups: int = Field(default=6, alias="maxGroups", ge=1, le=12)
-    min_diff_lines: int = Field(default=800, alias="minDiffLines", ge=0)
-    min_files: int = Field(default=20, alias="minFiles", ge=0)
-    binding: str | None = None
-    concurrency: int = Field(default=1, ge=1, le=6)
-    per_group_timeout_s: int = Field(default=600, alias="perGroupTimeoutS", ge=1, le=900)
-    budget_share: float = Field(default=0.5, alias="budgetShare", gt=0, le=0.9)
+    enabled: bool = Field(
+        default=False, description="Enable parallel read-only reviews of file groups."
+    )
+    max_groups: int = Field(
+        description="Maximum number of file groups.", default=6, alias="maxGroups", ge=1, le=12
+    )
+    min_diff_lines: int = Field(
+        description="Minimum diff size in lines to consider grouping.",
+        default=800,
+        alias="minDiffLines",
+        ge=0,
+    )
+    min_files: int = Field(
+        description="Minimum number of files for grouping.", default=20, alias="minFiles", ge=0
+    )
+    binding: str | None = Field(default=None, description="Agent binding to use for group reviews.")
+    concurrency: int = Field(
+        description="Maximum simultaneous group reviews.", default=1, ge=1, le=6
+    )
+    per_group_timeout_s: int = Field(
+        description="Time limit per group in seconds.",
+        default=600,
+        alias="perGroupTimeoutS",
+        ge=1,
+        le=900,
+    )
+    budget_share: float = Field(
+        description="Fraction of the run budget available for group reviews.",
+        default=0.5,
+        alias="budgetShare",
+        gt=0,
+        le=0.9,
+    )
 
 
 class SplitReviewThreshold(BaseModel):
@@ -632,7 +804,13 @@ class SplitReviewThreshold(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    hunks: int = Field(default=400, strict=True, ge=1, le=50_000)
+    hunks: int = Field(
+        description="Hunk count used to decide when to split.",
+        default=400,
+        strict=True,
+        ge=1,
+        le=50_000,
+    )
 
 
 class SplitReviewSettings(BaseModel):
@@ -644,13 +822,39 @@ class SplitReviewSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    mode: Literal["off", "manual", "shadow", "auto"] = "off"
-    threshold: SplitReviewThreshold = Field(default_factory=SplitReviewThreshold)
-    max_parts: int = Field(default=20, alias="maxParts", strict=True, ge=2, le=20)
-    concurrency: int = Field(default=2, strict=True, ge=1, le=20)
-    max_runs: int = Field(default=24, alias="maxRuns", strict=True, ge=1, le=41)
-    carry: Literal["off", "unchangedFiles"] = "off"
-    sizing: str = ".mergecraft/split-sizing.json"
+    mode: Literal["off", "manual", "shadow", "auto"] = Field(
+        default="off", description="Choose how review splitting is activated."
+    )
+    threshold: SplitReviewThreshold = Field(
+        description="Size at which to consider splitting a review.",
+        default_factory=SplitReviewThreshold,
+    )
+    max_parts: int = Field(
+        description="Maximum number of parts.",
+        default=20,
+        alias="maxParts",
+        strict=True,
+        ge=2,
+        le=20,
+    )
+    concurrency: int = Field(
+        description="Maximum parts reviewed at once.", default=2, strict=True, ge=1, le=20
+    )
+    max_runs: int = Field(
+        description="Total run limit including retries and integration.",
+        default=24,
+        alias="maxRuns",
+        strict=True,
+        ge=1,
+        le=41,
+    )
+    carry: Literal["off", "unchangedFiles"] = Field(
+        default="off", description="Reuse evidence for unchanged files across revisions."
+    )
+    sizing: str = Field(
+        default=".mergecraft/split-sizing.json",
+        description="Repository-relative path to split sizing data.",
+    )
 
     @field_validator("mode", "carry", mode="before")
     @classmethod
@@ -678,14 +882,16 @@ class ReviewTriggerSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    frequency: Literal["everyPush", "oncePerPr", "onRequest"] = "everyPush"
+    frequency: Literal["everyPush", "oncePerPr", "onRequest"] = Field(
+        default="everyPush", description="When to start automatic pull request reviews."
+    )
 
 
 class PathInstruction(_OptionalFeatureModel):
     """Extra review guidance for changed paths matching one glob."""
 
-    glob: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+    glob: str = Field(description="Path pattern that selects the instruction.", min_length=1)
+    text: str = Field(description="Instruction to apply to matching files.", min_length=1)
 
     @field_validator("glob")
     @classmethod
@@ -715,7 +921,11 @@ class MergeQueueSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+    trusted_check_apps: list[str] = Field(
+        description="GitHub Apps trusted to report component checks.",
+        default_factory=list,
+        alias="trustedCheckApps",
+    )
 
 
 class PromotionCreditSettings(BaseModel):
@@ -737,9 +947,19 @@ class PromotionCreditSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    head_branches: list[str] = Field(default_factory=list, alias="headBranches")
-    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+    enabled: bool = Field(
+        default=False, description="Reuse review evidence for eligible promotions."
+    )
+    head_branches: list[str] = Field(
+        description="Source branches eligible for promotion credit.",
+        default_factory=list,
+        alias="headBranches",
+    )
+    trusted_check_apps: list[str] = Field(
+        description="GitHub Apps trusted to report prior checks.",
+        default_factory=list,
+        alias="trustedCheckApps",
+    )
 
 
 class RiskSettings(BaseModel):
@@ -747,7 +967,9 @@ class RiskSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    mode: Literal["deterministic", "jev"] = "deterministic"
+    mode: Literal["deterministic", "jev"] = Field(
+        default="deterministic", description="Choose the risk assessment mode."
+    )
 
 
 class ReviewBudgetTargetSettings(BaseModel):
@@ -755,9 +977,18 @@ class ReviewBudgetTargetSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    tokens_p50: int | None = Field(default=None, alias="tokensP50", gt=0)
-    cost_usd_p50: float | None = Field(default=None, alias="costUsdP50", gt=0)
-    wall_seconds_p50: float | None = Field(default=None, alias="wallSecondsP50", gt=0)
+    tokens_p50: int | None = Field(
+        description="Target median token count.", default=None, alias="tokensP50", gt=0
+    )
+    cost_usd_p50: float | None = Field(
+        description="Target median cost in US dollars.", default=None, alias="costUsdP50", gt=0
+    )
+    wall_seconds_p50: float | None = Field(
+        description="Target median elapsed time in seconds.",
+        default=None,
+        alias="wallSecondsP50",
+        gt=0,
+    )
 
 
 class ReviewBudgetSettings(BaseModel):
@@ -765,8 +996,16 @@ class ReviewBudgetSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    target: ReviewBudgetTargetSettings = Field(default_factory=ReviewBudgetTargetSettings)
-    window_size: int = Field(default=20, alias="windowSize", ge=1)
+    target: ReviewBudgetTargetSettings = Field(
+        description="Median targets for review resource use.",
+        default_factory=ReviewBudgetTargetSettings,
+    )
+    window_size: int = Field(
+        description="Number of runs in the measurement window.",
+        default=20,
+        alias="windowSize",
+        ge=1,
+    )
 
 
 class MergeAttentionSettings(_OptionalFeatureModel):
@@ -812,36 +1051,68 @@ class ReviewSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    drafts: Literal["skip", "lite", "full"] = "skip"
-    triggers: ReviewTriggerSettings = Field(default_factory=ReviewTriggerSettings)
+    drafts: Literal["skip", "lite", "full"] = Field(
+        default="skip", description="Choose how deeply to review draft pull requests."
+    )
+    triggers: ReviewTriggerSettings = Field(
+        description="Control automatic review frequency.", default_factory=ReviewTriggerSettings
+    )
 
     # RC3 / D2 — how many Critical/Major findings earn a verifier dispatch per run.
     # ``0`` means verify every eligible finding (no cap).
-    verification_budget: int = Field(default=24, alias="verificationBudget", ge=0)
+    verification_budget: int = Field(
+        description="Maximum eligible findings to verify per run, or zero for all.",
+        default=24,
+        alias="verificationBudget",
+        ge=0,
+    )
     # Operator pin for the LLM judge (``mergecraft-verifier``) model identity.
     # ``None`` keeps the harness-keyed ``PINNED_JUDGE_MODELS`` default;
     # ``MERGECRAFT_JUDGE_MODEL`` in the environment wins over this value, so a
     # multi-rung CI workflow can pin the judge per rung. Recorded with every
     # verdict (``model_pinned=True``) and used as the verifier's default chain
     # head — it is advisory identity, never a gate.
-    judge_model: str | None = Field(default=None, alias="judgeModel")
+    judge_model: str | None = Field(
+        description="Default model for the verifier.", default=None, alias="judgeModel"
+    )
     # RC10 / D7 — optional adversarial recall pass after aggregation (default off).
-    recall_pass: bool = Field(default=False, alias="recallPass")
+    recall_pass: bool = Field(
+        description="Run an extra adversarial pass after aggregation.",
+        default=False,
+        alias="recallPass",
+    )
     # Changed-line coverage gate (default: an incomplete run is ``inconclusive``).
-    coverage: ReviewCoverageSettings = Field(default_factory=ReviewCoverageSettings)
+    coverage: ReviewCoverageSettings = Field(
+        description="Handle changed lines the reviewer did not read.",
+        default_factory=ReviewCoverageSettings,
+    )
     # Deterministic triage before dispatch (default off; base-side config only).
-    fast_path: FastPathSettings = Field(default_factory=FastPathSettings, alias="fastPath")
-    merge_queue: MergeQueueSettings = Field(default_factory=MergeQueueSettings, alias="mergeQueue")
+    fast_path: FastPathSettings = Field(
+        description="Configure shortcuts for recognized changes.",
+        default_factory=FastPathSettings,
+        alias="fastPath",
+    )
+    merge_queue: MergeQueueSettings = Field(
+        description="Set the trust policy for merge queue evidence.",
+        default_factory=MergeQueueSettings,
+        alias="mergeQueue",
+    )
     # Files a promotion's own pull requests already had reviewed (default off; base-side only).
     promotion_credit: PromotionCreditSettings = Field(
-        default_factory=PromotionCreditSettings, alias="promotionCredit"
+        description="Reuse previous reviews during promotion.",
+        default_factory=PromotionCreditSettings,
+        alias="promotionCredit",
     )
     # Bounded read-only file-group fan-out on large diffs (default off).
     file_group_fanout: FileGroupFanoutSettings = Field(
-        default_factory=FileGroupFanoutSettings, alias="fileGroupFanout"
+        description="Split advisory work across groups of files.",
+        default_factory=FileGroupFanoutSettings,
+        alias="fileGroupFanout",
     )
     split_review: SplitReviewSettings = Field(
-        default_factory=SplitReviewSettings, alias="splitReview"
+        description="Control review of large changes in parts.",
+        default_factory=SplitReviewSettings,
+        alias="splitReview",
     )
     roster_required: Literal["all", "marked"] = Field(
         default="all",
@@ -886,6 +1157,7 @@ class ReviewSettings(BaseModel):
     )
     # RC12 — optional per-round budget taper (default flat).
     round_budgets: RoundBudgetsSettings = Field(
+        description="Adjust resource budgets by round.",
         default_factory=RoundBudgetsSettings,
         alias="roundBudgets",
     )
@@ -931,8 +1203,11 @@ class ReviewSettings(BaseModel):
             "sources during review-context rendering (for example TEAM.md)."
         ),
     )
-    budget: ReviewBudgetSettings = Field(default_factory=ReviewBudgetSettings)
+    budget: ReviewBudgetSettings = Field(
+        description="Measure review costs against targets.", default_factory=ReviewBudgetSettings
+    )
     merge_attention: MergeAttentionSettings = Field(
+        description="Configure merge attention reporting.",
         default_factory=MergeAttentionSettings,
         alias="mergeAttention",
     )
@@ -976,8 +1251,10 @@ class CheckRunProof(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    name: str = Field(min_length=1)
-    trusted_apps: list[str] = Field(min_length=1, alias="trustedApps")
+    name: str = Field(description="Check run that proves the requirement.", min_length=1)
+    trusted_apps: list[str] = Field(
+        description="GitHub Apps trusted to publish the check.", min_length=1, alias="trustedApps"
+    )
 
     @field_validator("trusted_apps")
     @classmethod
@@ -1006,8 +1283,8 @@ class ArtifactProof(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    name: str = Field(min_length=1)
-    workflow: str = Field(min_length=1)
+    name: str = Field(description="Name of the evidence artifact.", min_length=1)
+    workflow: str = Field(description="Workflow allowed to produce the evidence.", min_length=1)
 
     @field_validator("workflow")
     @classmethod
@@ -1024,8 +1301,12 @@ class EvidenceProducerSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    check_run: CheckRunProof | None = Field(default=None, alias="checkRun")
-    artifact: ArtifactProof | None = None
+    check_run: CheckRunProof | None = Field(
+        description="Accept a check run as evidence.", default=None, alias="checkRun"
+    )
+    artifact: ArtifactProof | None = Field(
+        default=None, description="Accept a workflow artifact as evidence."
+    )
 
     @model_validator(mode="after")
     def _exactly_one_proof(self) -> EvidenceProducerSettings:
@@ -1047,7 +1328,10 @@ class PolicySettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    evidence: dict[str, EvidenceProducerSettings] = Field(default_factory=dict)
+    evidence: dict[str, EvidenceProducerSettings] = Field(
+        description="Declare trusted evidence producers for policy requirements.",
+        default_factory=dict,
+    )
 
     @field_validator("evidence")
     @classmethod
@@ -1085,13 +1369,19 @@ class TraceSinkEntry(_OptionalFeatureModel):
     filter checks against ``__pydantic_fields_set__`` in both forms.
     """
 
-    type: str
-    path: str | None = None
-    token_ref: str | None = Field(default=None, alias="tokenRef")
-    project: str | None = None
-    region: Literal["us", "eu"] = Field(default="us", alias="region")
-    endpoint: str | None = None
-    headers: dict[str, str] | None = None
+    type: str = Field(description="Destination type for exported traces.")
+    path: str | None = Field(default=None, description="Output path for local traces.")
+    token_ref: str | None = Field(
+        description="Reference to the authentication token.", default=None, alias="tokenRef"
+    )
+    project: str | None = Field(default=None, description="Destination tracing project.")
+    region: Literal["us", "eu"] = Field(
+        description="Destination region for traces.", default="us", alias="region"
+    )
+    endpoint: str | None = Field(default=None, description="URL to receive exported traces.")
+    headers: dict[str, str] | None = Field(
+        default=None, description="Additional headers sent to the destination."
+    )
 
     @model_serializer(mode="wrap")
     def _drop_unset(self, handler: Any) -> dict[str, Any]:
@@ -1152,9 +1442,13 @@ class TracingSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool | None = None
-    retention_days: int = Field(default=30, alias="retentionDays", gt=0)
-    sinks: list[TraceSinkEntry] = Field(default_factory=list)
+    enabled: bool | None = Field(default=None, description="Collect review traces.")
+    retention_days: int = Field(
+        description="Number of days to retain traces.", default=30, alias="retentionDays", gt=0
+    )
+    sinks: list[TraceSinkEntry] = Field(
+        description="Destinations for exported traces.", default_factory=list
+    )
     redaction: bool = Field(
         default=True,
         description=(
@@ -1162,8 +1456,13 @@ class TracingSettings(BaseModel):
             "leaves the runner regardless of this value; setting it only logs a warning."
         ),
     )
-    content: str = Field(default="redacted", exclude_if=lambda value: value == "redacted")
+    content: str = Field(
+        description="Choose which content to include in traces.",
+        default="redacted",
+        exclude_if=lambda value: value == "redacted",
+    )
     export_untrusted_content: bool = Field(
+        description="Permit export of content from untrusted runs.",
         default=False,
         alias="exportUntrustedContent",
         exclude_if=lambda value: value is False,
@@ -1274,7 +1573,9 @@ class RunBoundsSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    token_budget: int = Field(default=2_000_000, alias="tokenBudget", gt=0)
+    token_budget: int = Field(
+        description="Token ceiling for the run.", default=2_000_000, alias="tokenBudget", gt=0
+    )
     token_budget_tolerance: float = Field(
         default=0.10,
         alias="tokenBudgetTolerance",
@@ -1285,15 +1586,26 @@ class RunBoundsSettings(BaseModel):
             "including at 0."
         ),
     )
-    cost_budget_usd: float = Field(default=3.0, alias="costBudgetUsd", gt=0)
-    tool_call_budget: int = Field(default=500, alias="toolCallBudget", gt=0)
-    max_diff_lines: int = Field(default=50_000, alias="maxDiffLines", gt=0)
+    cost_budget_usd: float = Field(
+        description="Cost ceiling for the run in US dollars.",
+        default=3.0,
+        alias="costBudgetUsd",
+        gt=0,
+    )
+    tool_call_budget: int = Field(
+        description="Maximum number of tool calls.", default=500, alias="toolCallBudget", gt=0
+    )
+    max_diff_lines: int = Field(
+        description="Maximum number of diff lines.", default=50_000, alias="maxDiffLines", gt=0
+    )
     context_retrieval_timeout_s: int = Field(
+        description="Time allowed to retrieve context in seconds.",
         default=30,
         alias="contextRetrievalTimeoutS",
         gt=0,
     )
     cache_max_bytes: int = Field(
+        description="Maximum cache size in bytes.",
         default=512 * 1024 * 1024,
         alias="cacheMaxBytes",
         gt=0,
@@ -1336,8 +1648,10 @@ class AdjudicatorSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    independence: Literal["independent", "model", "none"] = "none"
+    enabled: bool = Field(default=False, description="Allow this adjudicator to assign labels.")
+    independence: Literal["independent", "model", "none"] = Field(
+        default="none", description="How independent the adjudicator is from the labels it scores."
+    )
 
 
 def _default_adjudicators() -> dict[str, AdjudicatorSettings]:
@@ -1361,11 +1675,15 @@ class AdjudicationSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    adjudicators: dict[str, AdjudicatorSettings] = Field(default_factory=_default_adjudicators)
+    adjudicators: dict[str, AdjudicatorSettings] = Field(
+        description="Set approval and independence per adjudicator.",
+        default_factory=_default_adjudicators,
+    )
     # ``none`` is deliberately not offered: a bar of "no independence" would
     # let the existing agent-seeded corpus be published as calibrated, which is
     # exactly the claim this block exists to prevent configuration from making.
     require_for_calibration: Literal["independent", "model"] = Field(
+        description="Minimum independence needed for calibration claims.",
         default="independent",
         alias="requireForCalibration",
     )
@@ -1394,29 +1712,34 @@ class JevSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
-    enabled: bool = False
-    model: str = _JEV_PINNED_MODEL
+    enabled: bool = Field(default=False, description="Enable JEV evaluation.")
+    model: str = Field(default=_JEV_PINNED_MODEL, description="Model used for JEV evaluation.")
     budget_tokens: int = Field(
+        description="Token budget for JEV evaluation.",
         default=_JEV_DEFAULT_BUDGET_TOKENS,
         alias="budgetTokens",
         gt=0,
     )
-    packs: dict[str, bool] = Field(default_factory=_default_jev_packs)
+    packs: dict[str, bool] = Field(
+        description="Evaluation packs to apply.", default_factory=_default_jev_packs
+    )
     # D15 — floors recorded beside pack version and the J1 corpus rows.
     # Source of truth for corpus ids is ``jev.policy.iter_thresholds``.
     thresholds: dict[str, Annotated[float, Field(ge=0, le=1)]] = Field(
+        description="Decision thresholds by category.",
         default_factory=lambda: {
             "unit/v1.certain": 0.9,
             "unit/v1.likely": 0.6,
             "lens/v1.likely": 0.6,
             "evidence/v1.relation": 0.5,
-        }
+        },
     )
     # Per decision-model overrides of the floors above, keyed by versioned
     # model id. Empty by default, so every model reads ``thresholds``. No
     # entry is calibrated until it is fit and checked on human-adjudicated
     # labels (issues #1645, #736).
     thresholds_by_model: dict[str, dict[str, Annotated[float, Field(ge=0, le=1)]]] = Field(
+        description="Model-specific threshold overrides.",
         default_factory=dict,
         alias="thresholdsByModel",
     )
@@ -1562,32 +1885,56 @@ class RepoSettings(BaseModel):
                 logger.warning("retired config key {!r} has no effect and is ignored", key)
         return result
 
-    schema_version: str = Field(default=CONFIG_SCHEMA_VERSION, alias="schemaVersion")
+    schema_version: str = Field(
+        description="Version used to interpret the configuration.",
+        json_schema_extra={"internal": True},
+        default=CONFIG_SCHEMA_VERSION,
+        alias="schemaVersion",
+    )
     # HA3 / D11 — explicit harness selection. When unset, ``utils/agent_resolve``
     # infers the runtime from the model slug (today's behaviour).
-    harness: Literal["agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"] | None = None
+    harness: Literal["agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"] | None = (
+        Field(default=None, description="Runtime to use instead of inferring it from the model.")
+    )
     # Slice 6 — fail an attempt that stops emitting stream events for this many
     # seconds. Distinct from the wall-clock attempt budget: a silent provider is
     # diagnosed as a stall (infra_error), not as a review that ran out of time.
     # ``0`` disables the watchdog. Fifteen minutes is well inside the 25-minute
     # per-attempt cap and far above any normal inter-event gap.
-    agent_idle_timeout_s: int = Field(default=900, alias="agentIdleTimeout", ge=0)
-    model: str | None = None
-    models: list[str] | None = None
-    model_fallbacks: dict[str, list[str]] | None = Field(default=None, alias="modelFallbacks")
+    agent_idle_timeout_s: int = Field(
+        description="Seconds without stream events before a stall, or zero to disable.",
+        default=900,
+        alias="agentIdleTimeout",
+        ge=0,
+    )
+    model: str | None = Field(default=None, description="Preferred model for a review.")
+    models: list[str] | None = Field(default=None, description="List of available models.")
+    model_fallbacks: dict[str, list[str]] | None = Field(
+        description="Fallback chains keyed by model.", default=None, alias="modelFallbacks"
+    )
     # #37 / W4 / D8 — ``model_pin`` opts into the "use exactly this model"
     # semantics: when ``True``, supplying ``model:`` (or ``MERGECRAFT_MODEL``)
     # collapses the chain to a single entry instead of prepending it as the
     # chain head. Default ``False`` keeps the chain-preserving behaviour the
     # wave introduces — see ``agents/resolution/chain.py::effective_model_chain``.
-    model_pin: bool = Field(default=False, alias="modelPin")
+    model_pin: bool = Field(
+        description="Restrict selection to the requested model.", default=False, alias="modelPin"
+    )
     # W10.1 / #20 — when ``False``, a retryable failure of the primary model
     # is a ``configuration_error`` instead of silently advancing the chain.
     # Default ``True`` preserves today's fallback behaviour.
-    allow_fallback: bool = Field(default=True, alias="allowFallback")
-    modes: list[ModeDefinition] = Field(default_factory=list)
-    setup_script: str | None = _tier_gated_field(default=None, alias="setupScript")
-    prepush_script: str | None = _tier_gated_field(default=None, alias="prepushScript")
+    allow_fallback: bool = Field(
+        description="Try another model after a retryable failure.",
+        default=True,
+        alias="allowFallback",
+    )
+    modes: list[ModeDefinition] = Field(description="Custom review modes.", default_factory=list)
+    setup_script: str | None = _tier_gated_field(
+        description="Command to prepare the trusted workspace.", default=None, alias="setupScript"
+    )
+    prepush_script: str | None = _tier_gated_field(
+        description="Command to run before pushing changes.", default=None, alias="prepushScript"
+    )
     stop_script: str | None = _tier_gated_field(
         default=None,
         alias="stopScript",
@@ -1603,6 +1950,7 @@ class RepoSettings(BaseModel):
     # passing a review of an under-provisioned tree. Unknown values fail
     # closed via the action-input resolver (``apply_setup_overrides``).
     setup_failure_policy: Literal["inconclusive", "fail", "warn"] = Field(
+        description="How to handle a failed setup command.",
         default="inconclusive",
         alias="setupFailurePolicy",
     )
@@ -1611,15 +1959,27 @@ class RepoSettings(BaseModel):
     # run deadline. Resolved from ``INPUT_SETUP_TIMEOUT`` via
     # ``action.inputs.apply_setup_overrides`` so the same parser the
     # ``timeout`` input uses covers both.
-    setup_timeout_s: int = Field(default=600, alias="setupTimeout", gt=0)
-    push: PushPermission = "restricted"
-    shell: ShellPermission = "restricted"
-    pr_approve_enabled: bool = Field(default=False, alias="prApproveEnabled")
+    setup_timeout_s: int = Field(
+        description="Time limit for setup in seconds.", default=600, alias="setupTimeout", gt=0
+    )
+    push: PushPermission = Field(
+        default="restricted", description="Permission for push operations."
+    )
+    shell: ShellPermission = Field(
+        default="restricted", description="Permission for shell commands."
+    )
+    pr_approve_enabled: bool = Field(
+        description="Allow formal pull request approvals.", default=False, alias="prApproveEnabled"
+    )
     # Login of the bot that publishes formal reviews. The Action sets
     # MERGECRAFT_REVIEWER_BOT_LOGIN per run; local ``findings ledger`` and
     # ``findings carryover`` have no such env and read this instead. Unset
     # means the job-token bot, ``github-actions[bot]``.
-    reviewer_bot_login: str | None = Field(default=None, alias="reviewerBotLogin")
+    reviewer_bot_login: str | None = Field(
+        description="Bot login used to identify published reviews.",
+        default=None,
+        alias="reviewerBotLogin",
+    )
     blast_radius_override: RuleSet = Field(
         default_factory=RuleSet,
         alias="blastRadiusOverride",
@@ -1628,61 +1988,141 @@ class RepoSettings(BaseModel):
             "for feature-flag detection (#1489). Honoured from the PR base only."
         ),
     )
-    risk: RiskSettings = Field(default_factory=RiskSettings)
-    mode_instructions: dict[str, str] = Field(default_factory=dict, alias="modeInstructions")
-    static_checks: list[StaticCheckDefinition] = Field(default_factory=list, alias="staticChecks")
+    risk: RiskSettings = Field(
+        description="Configure risk assessment.", default_factory=RiskSettings
+    )
+    mode_instructions: dict[str, str] = Field(
+        description="Additional instructions keyed by mode.",
+        default_factory=dict,
+        alias="modeInstructions",
+    )
+    static_checks: list[StaticCheckDefinition] = Field(
+        description="Mechanical checks reviewers should run.",
+        default_factory=list,
+        alias="staticChecks",
+    )
     # #36 / D10 — declared-only reuse of the repo's finished CI. Default empty:
     # no declaration, no substitution, no extra API call.
-    ci_evidence: CiEvidenceSettings = Field(default_factory=CiEvidenceSettings, alias="ciEvidence")
-    coverage: CoverageSettings = Field(default_factory=CoverageSettings)
-    mutation: MutationSettings = Field(default_factory=MutationSettings)
-    revert_proof: RevertProofSettings = Field(
-        default_factory=RevertProofSettings, alias="revertProof"
+    ci_evidence: CiEvidenceSettings = Field(
+        description="Map existing CI results to review evidence.",
+        default_factory=CiEvidenceSettings,
+        alias="ciEvidence",
     )
-    analyzers: AnalyzersSettings = Field(default_factory=AnalyzersSettings)
-    review: ReviewSettings = Field(default_factory=ReviewSettings)
-    agents: dict[str, AgentBindingOverride] = Field(default_factory=dict)
-    learnings: str | None = None
+    coverage: CoverageSettings = Field(
+        description="Configure coverage and complexity analysis.", default_factory=CoverageSettings
+    )
+    mutation: MutationSettings = Field(
+        description="Configure mutation testing.", default_factory=MutationSettings
+    )
+    revert_proof: RevertProofSettings = Field(
+        description="Configure evidence from reverting a fix.",
+        default_factory=RevertProofSettings,
+        alias="revertProof",
+    )
+    analyzers: AnalyzersSettings = Field(
+        description="Select static analysis behavior.", default_factory=AnalyzersSettings
+    )
+    review: ReviewSettings = Field(
+        description="Configure review depth and scheduling.", default_factory=ReviewSettings
+    )
+    agents: dict[str, AgentBindingOverride] = Field(
+        description="Override agent bindings by name.", default_factory=dict
+    )
+    learnings: str | None = Field(
+        default=None, description="Repository learning notes in Markdown."
+    )
     learnings_headings: list[LearningsHeading] = Field(
-        default_factory=list, alias="learningsHeadings"
+        description="Generated section index for repository learning notes.",
+        json_schema_extra={"internal": True},
+        default_factory=list,
+        alias="learningsHeadings",
     )
     # D10 / W6.5 — opt-in auto-promote flag for new learning entries.
     # Default ``False`` (fail-closed): new entries land in the staging
     # section and only promote after an explicit approval call. Setting
     # this to ``True`` restores the legacy auto-promote behaviour for
     # trusted maintainer authors. See ``utils/learnings.py`` and #74.
-    autopromote_learnings: bool = Field(default=False, alias="autopromoteLearnings")
+    autopromote_learnings: bool = Field(
+        description="Automatically promote eligible maintainer learning entries.",
+        default=False,
+        alias="autopromoteLearnings",
+    )
     # W10.1 — gate-mode block. Every gate this plan introduces defaults
     # to ``shadow`` (D12). The override is layered on top of the default
     # policy at the gate; a mis-spelled value is rejected there.
-    gates: GatesSettings = Field(default_factory=GatesSettings, alias="gates")
+    gates: GatesSettings = Field(
+        description="Choose which gate decisions to enforce.",
+        default_factory=GatesSettings,
+        alias="gates",
+    )
     # How the evidence policy rules require is proved (base-side only).
-    policy: PolicySettings = Field(default_factory=PolicySettings)
-    trust: TrustSettings = Field(default_factory=TrustSettings)
-    env_allowlist: str | None = Field(default=None, alias="envAllowlist")
+    policy: PolicySettings = Field(
+        description="Set evidence requirements for policy decisions.",
+        default_factory=PolicySettings,
+    )
+    trust: TrustSettings = Field(
+        description="Configure trust boundaries.", default_factory=TrustSettings
+    )
+    env_allowlist: str | None = Field(
+        description="Newline-separated variable names to pass to subprocesses, excluding credentials.",
+        default=None,
+        alias="envAllowlist",
+    )
     # Extra GitHub logins (comma-separated) permitted to invoke mergeCraft by
     # comment even when ``comment.author_association`` is outside the trusted
     # set (D5 / W2.3). Default is empty = association gate only. Names are
     # matched case-insensitively against ``comment.user.login``.
     comment_invocation_allowlist: str | None = Field(
-        default=None, alias="commentInvocationAllowlist"
+        description="Additional GitHub logins allowed to invoke reviews by comment, separated by commas.",
+        default=None,
+        alias="commentInvocationAllowlist",
     )
-    xrepo_brief: str | None = Field(default=None, alias="xrepoBrief")
-    xrepo_learnings: str | None = Field(default=None, alias="xrepoLearnings")
+    xrepo_brief: str | None = Field(
+        description="Context shared across repositories.", default=None, alias="xrepoBrief"
+    )
+    xrepo_learnings: str | None = Field(
+        description="Learning notes shared across repositories.",
+        default=None,
+        alias="xrepoLearnings",
+    )
     xrepo_learnings_headings: list[LearningsHeading] = Field(
-        default_factory=list, alias="xrepoLearningsHeadings"
+        description="Generated section index for shared learning notes.",
+        json_schema_extra={"internal": True},
+        default_factory=list,
+        alias="xrepoLearningsHeadings",
     )
-    tracing: TracingSettings = Field(default_factory=TracingSettings)
-    jev: JevSettings = Field(default_factory=JevSettings)
-    adjudication: AdjudicationSettings = Field(default_factory=AdjudicationSettings)
-    run_bounds: RunBoundsSettings = Field(default_factory=RunBoundsSettings, alias="runBounds")
-    enterprise: EnterpriseSettings = Field(default_factory=EnterpriseSettings)
+    tracing: TracingSettings = Field(
+        description="Configure trace collection and export.", default_factory=TracingSettings
+    )
+    jev: JevSettings = Field(description="Configure JEV evaluation.", default_factory=JevSettings)
+    adjudication: AdjudicationSettings = Field(
+        description="Set label approval and calibration rules.",
+        default_factory=AdjudicationSettings,
+    )
+    run_bounds: RunBoundsSettings = Field(
+        description="Limit resource use during a run.",
+        default_factory=RunBoundsSettings,
+        alias="runBounds",
+    )
+    enterprise: EnterpriseSettings = Field(
+        description="Configure network and enterprise policies.", default_factory=EnterpriseSettings
+    )
     # #477 / BA — operator provider registry (structure only; secrets in ``.env``).
-    providers: list[ProviderRegistryEntry] = Field(default_factory=list)
-    providers_seeded: bool = Field(default=False, alias="providersSeeded")
+    providers: list[ProviderRegistryEntry] = Field(
+        description="Providers registered for this repository.", default_factory=list
+    )
+    providers_seeded: bool = Field(
+        description="Track whether the initial providers have been seeded.",
+        json_schema_extra={"internal": True},
+        default=False,
+        alias="providersSeeded",
+    )
     # Highest ``envIndex`` freed by ``provider delete``; allocation never reuses it (D3).
     providers_env_index_high_water: NonNegativeInt = Field(
-        default=0, alias="providersEnvIndexHighWater"
+        description="Highest released credential index, retained to prevent reuse.",
+        json_schema_extra={"internal": True},
+        default=0,
+        alias="providersEnvIndexHighWater",
     )
 
     @field_validator("push", "shell", mode="before")
@@ -2054,11 +2494,11 @@ def load_repo_settings(
             # An explicitly named config that is missing must not fall back to defaults.
             raise ConfigParseError(f"config file not found: {candidate}")
         from mergecraft.config.layered import config_parse_error
-        from mergecraft.config.yaml_unique import safe_load_unique
+        from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
 
         try:
             loaded = safe_load_unique(candidate.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
             # Fail closed: a config that cannot be parsed must not widen to defaults.
             raise config_parse_error(candidate, exc) from exc
         if loaded is None:

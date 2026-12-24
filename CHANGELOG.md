@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pull requests to test check documentation and audit changed lockfiles. Main
+  builds can reuse successful promotion jobs for the identical Git tree.
+- A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.
+
 - Automatic split review can now run from the trusted base-owned review workflow
   when base `review.splitReview.mode` is `auto` and a trusted HTTPS reservation
   endpoint plus the encrypted-admissions repository secret are configured. The
@@ -117,9 +121,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approvals are kept for files that have not changed since. For a promotion of `test` into
   `main`, an approving split review stands in for an automatic review that ended without a
   verdict.
+- `scripts/isolation_canary.py` plants instruction, settings, hook, MCP and skill files in a
+  scratch repository, runs Claude Code, Codex or OpenCode with mergeCraft's isolation
+  arguments and reports pass (exit 0), a leaked marker (exit 1) or an inconclusive run
+  (exit 2) without printing a key or a raw log.
+
+- Hosted templates and lens creation open on demand with a roster preview and missing-model checks.
+
+- The hosted review editor now wraps long model and missing-key text, keeps
+  arrows attached as cards grow, and supports keyboard navigation, visual
+  spacing and undoable reviewer insertion alongside the graph.
+
+- The hosted analyzer library filters the packaged catalog and edits individual overrides.
 
 ### Changed
 
+- `test` and `main` accept merge commits only: the committed ruleset expectation for
+  `protect-test` and `protect-main` now allows `merge` alone, which is what
+  `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
+  on the merge methods. `protect-dep-test` still allows squash merges.
 - Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
 
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
@@ -167,7 +187,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `describe` command; use `mergecraft review` for the review output.
 - Removed the `explain` command; read the finding's evidence packet or use the public MCP `explain_finding` tool.
 - Removed the `analyzers` command; analyzers run inside `mergecraft review` and the catalog is in `docs/ANALYZERS.md`.
-- Removed the `support-bundle` command; the Action keeps audit events in its run container and the audit log is under the local data directory.
+- Removed the `support-bundle` command; the enterprise audit log it exported is no longer written.
+- Removed the enterprise audit log writer, its module and the `MERGECRAFT_AUDIT_ROOT` setting. mergeCraft no longer writes `.mergecraft/audit.jsonl`, and the documentation no longer promises one. `mergecraft init` still ignores the legacy path so existing files are never touched.
 - Removed the `trust` command; edit `trust.agentSandbox` and `trust.selfReview` in `.mergecraft/config.yaml`.
 - Removed the `policy` command; review enforces `.mergecraft/policy/rules.yaml` and its rules are edited directly.
 - Removed the `lens` command; the bundled lens registry serves `mergecraft review` and is documented with the review lenses.
@@ -182,7 +203,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `context` command; review still retrieves repository context and records it in the evidence packet.
 - Removed the `requirements` command; requirements are ingested during `mergecraft review`.
 - Removed the `xrepo` command; linked-repo review runs inside `mergecraft review` from `.mergecraft/linked-repos.yaml`.
-- Removed the `audit` command; the enterprise audit JSONL stays on disk for direct inspection.
+- Removed the `audit` command; the enterprise audit log is no longer written.
 - Removed the `ask` command; use the read tools during `mergecraft review`.
 - Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
 - Removed the `health` command; use `mergecraft doctor` for diagnostics.
@@ -197,6 +218,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Review rejects ignored input flags, uses the default branch for head comparisons,
+  and excludes more new credential files. Dry runs report no verdict outcome and the
+  CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid
+  settings and broken workflows without printing rejected values.
+- A late hosted preview can no longer replace the selected pull request’s
+  plan. The preview distinguishes unknown paths from blocked reviews and the
+  save page can reset each destination independently.
+
+- The editor refuses YAML documents whose aliases expand past the size limit or
+  that reference themselves, returning a 422 fixed message on every loader and
+  route and leaving the file unchanged. Validation errors on the editor's routes
+  return the field location and message without repeating submitted input, and a
+  launch from a subdirectory opens the git root.
+- A configured enterprise `caFile` now reaches git and the trusted client stack
+  through a generated bundle in a protected root-owned directory outside the
+  agent-writable run directory (the default CAs plus the configured
+  certificate), while `NODE_EXTRA_CA_CERTS` keeps the configured file alone.
+  The bundle is removed with the run, and an unreadable CA file is a
+  configuration error.
+- The evaluation methodology page and `mergecraft eval detection run --live` help now say live detection is not available in this build, matching the command's refusal.
+- Review coverage flags source files replaced by Git LFS pointers and patchless
+  source renames whose content changed or could not be compared. Analyzer
+  summaries name missing reports, timeouts and findings on withheld paths.
+  Malformed analyzer output no longer counts as a clean scan. Valid locationless
+  SARIF and Biome diagnostics remain body-only findings instead of invalidating
+  the report, cargo-audit warnings without an advisory are still parsed, and
+  project-level findings on withheld changed paths are listed metadata-only.
+- Detection campaigns can now be settled by the two raters together: a resolution
+  that names a rater must list both raters in `agreed_by`, one rater alone is
+  refused, and the receipt records `label_status: jointly_adjudicated` with the
+  raw agreement and Cohen's κ in the published report. Identical label sets
+  need no resolution and record `label_status: unanimous` instead of claiming a
+  third person settled them. The gate accepts `jointly_adjudicated`,
+  `independently_adjudicated` and `unanimous` campaigns, and the campaign
+  runbook no longer requires a third person.
+- Live detection evaluation reports `null` rates and intervals and prints
+  "no data" when there are no clean or defect-bearing cases to measure, and it
+  counts human-confirmed cases as measured while showing unconfirmed cases
+  separately. The comparison gate refuses missing rates instead of treating
+  them as zero.
+- Local setup and installation now include tracing dependencies. Exporter
+  tests skip with a reason when those dependencies are absent locally, and
+  CI treats a missing OTLP exporter as a failure. CLI tests no longer change
+  how later tests redact log messages.
 - The automatic retry of a split-review part no longer replaces a record that holds a
   change request, or a Critical or Major finding or draft note, when that part also left
   lines unread. The combined review stays incomplete and cannot approve.
@@ -272,6 +337,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Claude Code and Gemini CLI native reads now count toward changed-line coverage, like OpenCode's:
   the numbered lines a Claude Code read returned, and for Gemini CLI a file returned in full or the
   line range it reports. A request alone, a failed read, a search and a subagent's read earn nothing.
+- Cursor Cloud runs on pull requests are refused before a cloud client is created, on every trust
+  tier, and when the pull request binding or trust tier cannot be determined; runs without a pull
+  request continue to start.
+- Credential redaction now covers command-aware password options (bundled `curl` short flags,
+  `mysql`/`mysqldump`/`mariadb -p<value>`, `docker`/`podman`/`helm registry`/`az login -p`,
+  `sshpass -p`, `redis-cli -a`, `mongosh -p`, `smbclient -U`, piped `--password-stdin` and
+  `Authorization: Basic`) and lone URL userinfo values, whatever the command-line flag order or
+  path prefix. Ordinary options such as `mkdir -p`, `docker run -p`, `cp -p`, `ssh -p`, `git@host`
+  and `mysql -p` without a value stay readable, as do the `git` and `x-access-token` URL user names.
 
 ### Internal
 
@@ -3582,7 +3656,7 @@ Automation that reads the `mergecraft` check conclusion as `success` will see
   no human-adjudicated, calibrated or benchmarked result ships in it.
 
 Full long-form history, including the entries condensed or omitted here:
-[docs/dev/changelog-archive.md](docs/dev/changelog-archive.md#010a3--long-form-entries).
+[GitHub releases](https://github.com/alexhawat/mergeCraft/releases).
 
 ### Added
 
@@ -4421,7 +4495,7 @@ account, review runs against your own Claude/Codex/Gemini subscription or API
 key.
 
 Full pre-release development history: see
-[`docs/dev/changelog-archive.md`](docs/dev/changelog-archive.md).
+[GitHub releases](https://github.com/alexhawat/mergeCraft/releases).
 
 ### Added
 

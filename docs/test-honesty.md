@@ -26,7 +26,7 @@ explicitly to unit tests.
 | `rerun_config` | `reruns=`, `pytest_rerunfailures` | Same as flaky markers |
 | `timeout_inflated` | `@pytest.mark.timeout(N)` with `N > 180` or `N == 0` (disables budget) | Keep the default 180s budget or speed up the test |
 | `except_swallow` | `except ...: pass` or `contextlib.suppress` in tests | Assert expected failures or re-raise |
-| `conditional_assert` | `assert` only under `if` / loops / `try` (not `with`, and not `for` over a non-empty literal) | Assert unconditionally or use `pytest.raises` |
+| `conditional_assert` | `assert` only under `if` / loops / `try`, conditional expressions (`a if b else c`), or `not ... or ...` guards (not `with`, and not `for` over a non-empty literal) | Assert unconditionally, use an equivalence assertion, or use `pytest.raises` |
 | `broad_raises` | `pytest.raises(Exception)`, `pytest.raises(BaseException)`, or a tuple holding either, with or without `match` | Name the exception the code under test raises; never baselinable |
 | `self_mock` (warning) | `patch("mergecraft.<module-under-test>...")` from matching `test_<mod>.py` | Patch collaborators, not the unit under test |
 
@@ -36,8 +36,10 @@ explicitly to unit tests.
 body always runs. A `break` or `continue` anywhere in that body makes it conditional again.
 A `for <item> in <name>` whose immediately preceding statement is `assert <name>` or
 `assert len(<name>) ==|>=|> <n>` (integer `n >= 1`) also runs at least once unless its body
-contains `break` or `continue`. A guard on another name, a guard after the loop, a guard joined
-with `or`, a `while` loop and an outer `if` branch stay conditional.
+contains `break` or `continue`. A guard on another name, a guard after the loop, a `while` loop and an outer `if` branch stay
+conditional. A conditional expression asserts only one branch, and a `not ... or ...` guard skips
+the assertion when its first clause holds; rewrite either as an unconditional equivalence assertion
+(for example `assert (result is True) is expected`) or use `pytest.raises`.
 
 Grandfathered hits live in `scripts/test_honesty_baseline.json`. Each entry is
 `path:rule:anchor` where **anchor** is `function:construct#occurrence` (for example

@@ -75,8 +75,11 @@ def _offline_review_outcome(
     success: bool,
     outcome: RunOutcome | None,
     findings: Sequence[Finding],
-) -> str:
+    dry_run: bool = False,
+) -> str | None:
     """Match CLI offline review outcome semantics (honest when findings exist)."""
+    if dry_run:
+        return None
     base = outcome if outcome is not None else RunOutcome.passed if success else RunOutcome.failed
     if base is RunOutcome.passed and findings and cli_exit_code_for_review(base, findings) != 0:
         return RunOutcome.failed.value
@@ -206,12 +209,17 @@ def review_change_tool(ctx: ToolContext) -> ToolSpec:
                 return {"error": result.error or "review_change failed"}
 
             findings = parse_offline_review_findings(result)
-            if dry_run:
+            if dry_run or result.dry_run:
                 finding_rows = finding_json_records(findings)
                 return {
                     "review_id": review_id,
                     "dry_run": True,
-                    "outcome": RunOutcome.inconclusive.value,
+                    "outcome": _offline_review_outcome(
+                        success=result.success,
+                        outcome=result.outcome,
+                        findings=findings,
+                        dry_run=True,
+                    ),
                     "findings": finding_rows,
                     "summary": (
                         "Dry run: diff materialized and review prompt built; "

@@ -23,7 +23,7 @@ aggregation). Treat live metrics as the only source of real reviewer accuracy.
 - `harness.py` — CLI entry (`replay` / `live`)
 - `evaluators.py` — pydantic-evals `Evaluator` wrappers
 - `rollout.py` — offline paired boundary validation, repeated-observation scoring and the rollout decision record
-- `rollout_record.json` — committed pending rollout record for the current reviewer binding (no measured sizing row or recorded review results yet)
+- `rollout_record.json` — committed pending rollout record for the current reviewer binding (measured sizing available, paired quality evidence pending)
 
 ## Add a case
 

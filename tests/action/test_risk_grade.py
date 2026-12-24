@@ -68,9 +68,12 @@ async def test_action_risk_grade_passes_resolved_trust_to_jev(
     untrusted = trust_tier == "untrusted"
     assert APP_DIFF in diff_state
     assert untrusted or diff_state == APP_DIFF
-    assert not untrusted or all(
-        token in diff_state
-        for token in ("tier=untrusted trust=untrusted", "field=jev.risk/v1.diff")
+    assert (
+        all(
+            token in diff_state
+            for token in ("tier=untrusted trust=untrusted", "field=jev.risk/v1.diff")
+        )
+        is untrusted
     )
     assert set(transport.questions) == {"authz", "data_loss", "flag_enabled", "secrets"}
     assert all(question["type"] == "noul" for question in transport.questions.values())

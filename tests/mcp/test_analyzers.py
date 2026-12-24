@@ -121,7 +121,9 @@ async def test_per_analyzer_status_returned(tmp_path: Path, fixture_repo: Path) 
     )
     assert "analyzers" in payload
     assert isinstance(payload["analyzers"], list)
-    assert not payload["ran"] or all("status" in row for row in payload["analyzers"])
+    assert payload["ran"]
+    assert payload["analyzers"]
+    assert all("status" in row for row in payload["analyzers"])
 
 
 # --------------------------------------------------------------------------- #

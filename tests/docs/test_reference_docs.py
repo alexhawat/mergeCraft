@@ -255,6 +255,11 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
     cli_doc.write_text(_SCRATCH_CLI_DOC, encoding="utf-8")
     action_doc.write_text(_SCRATCH_ACTION_REF, encoding="utf-8")
 
+    module.REPO_ROOT = tmp_path
+    (tmp_path / ".github/workflows").mkdir(parents=True)
+    (cli_doc.parent / "workflows.md").write_text(
+        "<!-- BEGIN:test-workflows -->\n<!-- END:test-workflows -->\n", encoding="utf-8"
+    )
     module.ACTION_YML_PATH = action_yml
     module.README_PATH = readme
     _patch_module_doc_paths(module, cli_doc=cli_doc, action_doc=action_doc)

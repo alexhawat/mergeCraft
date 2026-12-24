@@ -237,11 +237,7 @@ async def test_foreground_cleanup_never_reintroduces_an_unbounded_wait(
     assert active_process_groups() == groups_before
     rendered = response["result"]
     communication = failure == "communication"
-    assert (
-        (rendered.get("isError") is True)
-        if communication
-        else (rendered.get("isError") is not True)
-    ), response
+    assert (rendered.get("isError") is True) is communication
     assert ("communication failed" if communication else "timed out") in rendered["content"][0][
         "text"
     ]

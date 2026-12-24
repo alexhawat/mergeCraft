@@ -71,3 +71,14 @@ maintainer command and return usage error `2` if it is invoked.
 
 See also: README review examples (exit-code summary), `docs/REVIEW-DOCTRINE.md`
 ("Run outcome taxonomy").
+
+### Review previews
+
+A successful `review --dry-run` exits 0 because preparation succeeded. No review ran.
+The agent stream uses protocol version 2 for previews. Its verdict carries
+`"dry_run": true` and `"outcome": null`. Clients setting `MERGECRAFT_AGENT_PROTOCOL`
+must include `2` for previews. Completed reviews continue to use version 1.
+The CLI JSON preview and MCP review preview also report a null outcome. The
+`review --dry-run` JSON preview envelope carries `schema_version` `"1.1.0"`
+for its additive `dry_run` and `outcome` fields; other CLI JSON payloads keep
+`"1.0.0"`.

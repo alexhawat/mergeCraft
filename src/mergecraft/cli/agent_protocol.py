@@ -97,11 +97,14 @@ def format_event_line(event: str, **payload: Any) -> str:
 class AgentProtocolStream:
     """Write versioned JSONL events for orchestrators consuming ``--agent``."""
 
-    def __init__(self, stream: TextIO | None = None) -> None:
+    def __init__(
+        self, stream: TextIO | None = None, *, version: str = AGENT_PROTOCOL_VERSION
+    ) -> None:
+        self._version = version
         self._stream = stream or sys.stdout
 
     def emit(self, event: str, **payload: Any) -> None:
-        self._stream.write(format_event_line(event, **payload))
+        self._stream.write(format_event_line(event, protocol_version=self._version, **payload))
         self._stream.flush()
 
     def run_started(self, **payload: Any) -> None:

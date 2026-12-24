@@ -57,4 +57,39 @@ def test_noise_floor_and_acceptance() -> None:
         candidate=_report(0.7, 0.1),
     )
     assert verdict.accepted
+    assert floor.recall_stdev is not None
     assert floor.recall_stdev >= 0.0
+
+
+def _empty_report() -> DetectionScoringReport:
+    from mergecraft.evals.live_detection.scoring import (
+        RepeatRunMetrics,
+        aggregate_repeats,
+        score_detection_cases,
+    )
+
+    suite = score_detection_cases([], {}, line_slack=3, mode="stub", pipeline_test_only=True)
+    return aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+
+
+def test_compare_fails_closed_when_a_rate_has_no_data() -> None:
+    empty = _empty_report()
+    error: str | None = None
+    verdict = None
+    try:
+        verdict = compare_against_baseline(
+            baseline_runs=(empty, _report(0.5, 0.1)),
+            candidate=_report(0.7, 0.1),
+        )
+    except (TypeError, ValueError, AttributeError) as exc:
+        error = repr(exc)
+    assert error is None, error
+    assert verdict is not None
+    assert not verdict.accepted
+    assert "no data" in verdict.reason.lower()

@@ -41,11 +41,11 @@ Standards and conventions for all code written in mergeCraft. Follow these consi
 **Examples (shell).** Day-to-day commands go through the root `Makefile` (see [Makefiles & Command Surface](#makefiles--command-surface)). Raw `uv` is shown here for reference — in practice you call `make <target>`:
 
 ```bash
-# Bootstrap a fresh checkout (uv sync --extra dev, pre-commit + commit-msg hooks)
+# Bootstrap a fresh checkout (uv sync --extra dev --extra tracing, pre-commit + commit-msg hooks)
 make setup
 
 # Sync deps after pulling
-make install                 # wraps: uv sync --extra dev
+make install                 # wraps: uv sync --extra dev --extra tracing
 
 # Fast static/build tier
 make ci-static               # lockcheck lint typecheck pyright catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check
@@ -672,8 +672,8 @@ dev = ["pytest==9.0.3", "ruff==0.15.22", "mypy==1.20.2"]
 |--------|-------|
 | `help` | Default goal; generated from `## ` comments |
 | `ensure-uv` | Installs uv when missing |
-| `setup` | `uv sync --extra dev` + `pre-commit install` (+ `--hook-type commit-msg`) |
-| `install` | `uv sync --extra dev` |
+| `setup` | `uv sync --extra dev --extra tracing` + `pre-commit install` (+ `--hook-type commit-msg`) |
+| `install` | `uv sync --extra dev --extra tracing` |
 | `lockcheck` | `uv lock --check` |
 | `lint` | `ruff check` + `ruff format --check` + `check_loguru_only.py` |
 | `format` | `ruff format` + `ruff check --fix` |

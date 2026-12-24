@@ -40,8 +40,8 @@ def main() -> int:
         return 1
 
     exit_code = int(verdict.get("exit_code", 0))
-    outcome = str(verdict.get("outcome", "unknown"))
-    label = EXIT_LABELS.get(exit_code, "unknown")
+    outcome = "null" if verdict.get("dry_run") else str(verdict.get("outcome", "unknown"))
+    label = "dry-run" if verdict.get("dry_run") else EXIT_LABELS.get(exit_code, "unknown")
     protocol = str(events[0].get("protocol_version", "?")) if events else "?"
 
     lines = (

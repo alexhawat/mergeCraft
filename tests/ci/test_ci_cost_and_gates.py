@@ -125,9 +125,9 @@ def test_slim_image_is_built_once_and_reused() -> None:
 def test_e2e_skips_its_own_build_when_given_the_shared_image() -> None:
     steps = _steps("e2e.yml", "e2e-pr")
     build = next(s for s in steps if s.get("name") == "Build production image (PR artifact)")
-    assert build["if"] == "inputs.image-artifact == ''"
+    assert build["if"] == "inputs.reuse-promotion != true && (inputs.image-artifact == '')"
     load = next(s for s in steps if s.get("name") == "Load shared slim image")
-    assert load["if"] == "inputs.image-artifact != ''"
+    assert load["if"] == "inputs.reuse-promotion != true && (inputs.image-artifact != '')"
     assert "mergecraft-slim.tar" in load["run"]
 
 
@@ -352,11 +352,10 @@ def test_main_push_runs_of_artifact_publishers_are_never_cancelled(workflow: str
     key = group["group"]
     assert "github.sha" in key, f"{workflow}: non-PR runs must not share a concurrency group"
     cancel = group["cancel-in-progress"]
-    assert (
-        cancel is False
-        if workflow == "ci-cd.yml"
-        else cancel == "${{ github.event_name == 'pull_request' }}"
-    ), f"{workflow}: unexpected cancel-in-progress {cancel!r}"
+    expected_cancel = (
+        False if workflow == "ci-cd.yml" else "${{ github.event_name == 'pull_request' }}"
+    )
+    assert cancel == expected_cancel
     assert workflow == "ci-cd.yml" or (
         "github.event_name == 'pull_request' && github.ref || github.sha" in key
     ), f"{workflow}: PR runs must share a per-ref group and fall back to the SHA"

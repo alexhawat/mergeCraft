@@ -4,9 +4,31 @@
 
 This page describes how the seeded-defect comparison for automatic split review is
 constructed, scored and recorded, and how an operator promotes or rolls it back. The
-committed rollout record is pending: there is no measured sizing row and no recorded
-paired review result for the current reviewer binding yet. Synthetic fixtures exercise
-the evaluator pipeline only; they are never measured deployment results.
+committed record remains pending because the paired quality evaluation has no live
+results yet. Synthetic fixtures exercise only the evaluator.
+
+## Primary reviewer sizing
+
+On 2026-12-24 the primary reviewer completed 197 of 200 eligible parts. The
+one-sided 95% Wilson lower bound was 96.31%, above the 90% requirement.
+The reducer selected limits of 54 changed hunks and 2,914 diff lines per part.
+These are separate observed maxima. The bound describes the pooled sample.
+It does not establish a completion rate for parts at both limits or for each PR.
+
+Two parts came from the initial trial on PR #1908. The other 198 were fresh
+reviews of historical changes on 21 isolated drafts. The historical sample
+favored changes that could reproduce the original filtered diff without
+changing the trusted workflow or configuration. Each run used the primary
+reviewer and could neither approve nor publish a review.
+
+The [part ledger](../evals/labeled_pr_accuracy/split_sizing_2026-12-24.csv)
+lists the source PR, trial PR, Actions run ID, part size, outcome and SHA-256
+of each archived part file. Three unfinished parts from PR #1846 count against
+completion. The operator input excludes two confirmed provider rate limits
+before reduction (run 51468398686 part 7 and run 51468980523 part 5).
+Both were reported as failed runs rather than structured infrastructure errors.
+The ledger keeps both exclusions. Use the archived packets with the reducer
+to regenerate the row. The ledger alone cannot prove coverage.
 
 ## Paired boundary corpus
 
@@ -99,8 +121,8 @@ The two rollout stages are distinct:
   operator consent.
 
 An operator approval is still required for both stages; the record never enables
-`auto` by itself. The committed record remains `pending` until actual sizing and review
-results exist, with the missing sizing and quality reasons listed.
+`auto` by itself. The committed record remains `pending` until the quality evidence
+is available and evaluated.
 
 ## Recovery and rollback
 

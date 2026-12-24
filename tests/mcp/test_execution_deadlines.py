@@ -546,11 +546,11 @@ async def test_repeated_cancellation_joins_only_started_work(started_before_canc
         pending.cancel()
         done, _ = await asyncio.wait({pending}, timeout=0.3)
         assert started_before_cancel or done, "repeated queued cancellation waited for a sibling"
-        assert not started_before_cancel or not done, (
-            "cancellation detached the already-running worker"
+        assert bool(done) is not started_before_cancel, (
+            "cancellation must wait only for a running worker"
         )
         assert started_before_cancel or not started.is_set()
-        assert not started_before_cancel or not finished.is_set()
+        assert not finished.is_set()
     finally:
         release.set()
         release_sibling.set()

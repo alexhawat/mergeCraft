@@ -402,10 +402,8 @@ async def test_unproven_feedback_cannot_stage_a_learning(
         incomplete_pull=incomplete_pull,
     )
     assert report.get("staged", []) == []
-    assert (
-        not (incomplete_pull or second_thread["comments"]["pageInfo"]["hasNextPage"])
-        or report.get("status") == "partial"
-    )
+    incomplete = bool(incomplete_pull or second_thread["comments"]["pageInfo"]["hasNextPage"])
+    assert (report.get("status") == "partial") is incomplete
     assert "APPROVED REVIEW FEEDBACK" not in agent.system_prompt
 
 

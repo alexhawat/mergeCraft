@@ -360,9 +360,7 @@ def test_capability_probe_records_unavailable_primitives_by_name() -> None:
     caps = sandbox.probe_capabilities()
     assert hasattr(caps, "network_namespace")
     assert hasattr(caps, "pid_namespace")
-    assert not caps.unavailable_reasons or all(
-        isinstance(r, str) and r for r in caps.unavailable_reasons
-    )
+    assert all(isinstance(r, str) and r for r in caps.unavailable_reasons)
     assert caps.network_namespace or any(
         "net" in r.lower() or "unshare" in r.lower() for r in caps.unavailable_reasons
     )

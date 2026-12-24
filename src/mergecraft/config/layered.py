@@ -12,7 +12,12 @@ import yaml
 from mergecraft.config.compat import migrate_config
 from mergecraft.config.env import ConfigLocatorEnv
 from mergecraft.config.io import config_path_for_root
-from mergecraft.config.yaml_unique import ConfigParseError, DuplicateKeyError, safe_load_unique
+from mergecraft.config.yaml_unique import (
+    ConfigParseError,
+    DuplicateKeyError,
+    YamlLimitError,
+    safe_load_unique,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -63,7 +68,7 @@ def _read_yaml_mapping(path: Path) -> dict[str, Any]:
         return {}
     try:
         loaded = safe_load_unique(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
         raise config_parse_error(path, exc) from exc
     if loaded is None:
         return {}

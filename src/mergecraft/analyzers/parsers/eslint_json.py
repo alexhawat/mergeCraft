@@ -10,6 +10,8 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -24,15 +26,12 @@ _ESLINT_SEVERITY: dict[int, str] = {1: "warning", 2: "error"}
 
 def parse_eslint_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = json.loads(raw)
-    if not isinstance(payload, list):
-        msg = "eslint JSON output must be an array"
-        raise ValueError(msg)
+    require_rows(payload)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for file_result in payload:
-        if not isinstance(file_result, dict):
-            continue
+        require_fields(file_result, filePath=str, messages=list)
         path = resolve_repo_relative_path(
             str(file_result.get("filePath") or ""), repo_root=repo_root
         )

@@ -276,3 +276,17 @@ uv run pre-commit run --all-files
 ```
 
 On PRs, tier 1 (`Verify (rules py3.14)`) must pass before the expensive jobs start.
+
+## Promotion evidence
+
+The promotion review waits up to 20 minutes for the required CI checks.
+Once the checks finish, the review can use their pass or fail results and
+fetch available SARIF reports from seven tools to locate diagnostics. If the
+wait times out, review continues without CI context.
+
+On a push to main, the tree lookup also checks each promotion job and its work
+step. The slim build, Action E2E, both image scans and approval mutation gate
+can each reuse a successful result for the same tree. A skipped step supplies
+no evidence. Scans expire after 24 hours. If the slim artifact cannot be
+restored, CI rebuilds it for the downstream jobs. Published images still
+undergo independent scanning, signing and verification in `ci-cd.yml`.

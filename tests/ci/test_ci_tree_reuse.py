@@ -265,3 +265,41 @@ def test_workflow_contract_uploads_and_reuses_the_proof() -> None:
     assert "changed-tests" in (ci.get("jobs") or {})
     assert "github.base_ref != 'main'" in str(job(ci, "changed-tests").get("if", ""))
     assert "changed-tests" not in as_list(static.get("needs"))
+
+
+@pytest.mark.parametrize("key", ["slim", "e2e", "scan_slim", "scan_analyzers", "mutation"])
+def test_individual_promotion_job_proof(key: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    module = _load_module()
+    now = datetime.now(UTC)
+    name, work = module.JOB_STEPS[key]
+    step = {"name": work, "conclusion": "success", "completed_at": now.isoformat()}
+    job = {"name": name, "conclusion": "success", "steps": [step]}
+    assert module.reusable_jobs([job], now) == {key}
+    assert not module.reusable_jobs([{**job, "conclusion": "failure"}], now)
+    assert not module.reusable_jobs([{**job, "steps": []}], now)
+    assert not module.reusable_jobs([{**job, "name": "other"}], now)
+    step["conclusion"] = "skipped"
+    assert not module.reusable_jobs([job], now)
+    step["conclusion"] = "success"
+    expected = set() if key.startswith("scan_") else {key}
+    assert module.reusable_jobs([job], now + timedelta(hours=25)) == expected
+    step.pop("completed_at")
+    assert module.reusable_jobs([job], now) == expected
+
+
+@pytest.mark.parametrize("key", ["sbom-scan", "sign-attest", "verify-images"])
+def test_published_images_keep_independent_verification(key: str) -> None:
+    from tests.ci.workflow_support import job, load_workflow
+
+    release = load_workflow("ci-cd.yml")
+    spec = job(release, key)
+    assert "ci_tree_reuse" not in str(spec)
+    assert "reuse-promotion" not in str(spec)
+    assert "tree_reuse" not in str(spec.get("if"))
+    assert "sbom-scan" in job(release, "sign-attest")["needs"]
+    assert "sign-attest" in job(release, "verify-images")["needs"]
+    assert any(
+        "trivy-action" in step.get("uses", "") for step in job(release, "sbom-scan")["steps"]
+    )

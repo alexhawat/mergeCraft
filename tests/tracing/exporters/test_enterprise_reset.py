@@ -11,6 +11,8 @@ from mergecraft.tracing.exporters import OTLPSink
 from mergecraft.tracing.sinks import _PENDING_SINK, claim_sink, sink_factory
 from mergecraft.tracing.tracer import reset_process_tracer_cache
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 
 def test_reset_process_tracer_cache_clears_the_enterprise_path() -> None:
     """Leaked enterprise opt-out must be cleared so OTLP ``claim_sink`` succeeds."""

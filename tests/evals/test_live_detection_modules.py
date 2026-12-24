@@ -96,11 +96,11 @@ def test_default_cost_estimate_is_conservative() -> None:
 
 
 def test_wilson_interval_empty_sample() -> None:
-    assert wilson_interval(0, 0) == (0.0, 0.0)
+    assert wilson_interval(0, 0) is None
 
 
 def test_bootstrap_rate_ci_degenerate_inputs() -> None:
-    assert bootstrap_rate_ci([]) == (0.0, 0.0)
+    assert bootstrap_rate_ci([]) is None
     assert bootstrap_rate_ci([True]) == (1.0, 1.0)
     assert bootstrap_rate_ci([False]) == (0.0, 0.0)
 

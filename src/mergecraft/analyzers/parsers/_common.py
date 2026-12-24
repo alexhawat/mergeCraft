@@ -39,6 +39,9 @@ _CONFIDENCE_ALIASES: dict[str, str] = {
 
 # Evidence label for a SARIF URI that cannot be mapped into the repository root.
 OUTSIDE_REPO_ROOT_LABEL = "outside repository root"
+# Path for a valid finding whose tool reports no location (project-wide/global
+# diagnostics). It is body-only: no line anchor and no invented file path.
+NO_LOCATION_PATH = "(no location)"
 
 
 def taxonomy_category(manifest: AnalyzerManifest) -> str:
@@ -138,6 +141,38 @@ def _relative_to_root(path: Path, repo_root: Path) -> str | None:
         return path.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
         return None
+
+
+def require_rows(rows: object, key: str = "report") -> list[dict[str, Any]]:
+    """Require an array of objects, including a valid empty report."""
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        msg = f"expected JSON array of objects for {key}"
+        raise ValueError(msg)
+    return rows
+
+
+def require_fields(row: object, **fields: type) -> None:
+    """Reject missing or mistyped report keys before building any findings."""
+    if not isinstance(row, dict):
+        msg = "expected a JSON object"
+        raise ValueError(msg)
+    for name, kind in fields.items():
+        value = row.get(name)
+        if not isinstance(value, kind) or (isinstance(value, str) and not value.strip()):
+            msg = f"expected JSON field {name} of type {kind.__name__}"
+            raise ValueError(msg)
+        if kind is list:
+            require_rows(value, name)
+
+
+def require_string_list(value: object, key: str) -> list[str]:
+    """Require an array of non-empty strings (no object rows)."""
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        msg = f"expected JSON array of strings for {key}"
+        raise ValueError(msg)
+    return value
 
 
 def load_json(raw: str) -> object:
@@ -264,7 +299,8 @@ def load_jsonl_objects(raw: str) -> list[dict[str, Any]]:
         msg = "expected JSONL objects"
         raise ValueError(msg)
     if payload in ({}, []):
-        return []
+        msg = "expected JSONL records"
+        raise ValueError(msg)
     if isinstance(payload, list):
         rows: list[dict[str, Any]] = []
         for item in payload:

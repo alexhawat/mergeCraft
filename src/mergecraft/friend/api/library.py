@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.api.session import workspace_payload
 from mergecraft.friend.document import check, issue, load_document, view
 from mergecraft.friend.library import (
@@ -200,6 +201,8 @@ def apply_source(request: Request, workspace_id: str, body: ApplyRequest) -> Any
         return _error(404, "unknown-template", f"unknown template {body.source.template!r}")
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
+    except YamlLimitError:
+        raise
     except (ValueError, OSError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read")
 
