@@ -642,6 +642,10 @@ test("after a base pull request the save page no longer offers the base group", 
 test("applying a template replaces the pipeline and is logged for a later reload", async () => {
   const running = await start();
   try {
+    const original = running.page.sent("effective").at(-1).payload.pipeline;
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
+    allElements(running.dom.app).find((el) => textOf(el) === "Templates").fire("click");
+    await flush();
     const template = allElements(running.dom.app).find(
       (element) => element.getAttribute("aria-label") === "Starter template",
     );
@@ -683,6 +687,9 @@ test("applying a template replaces the pipeline and is logged for a later reload
       ["OPENAI_API_KEY", "TEAM_B_API_KEY"],
     );
     assert.deepEqual(running.page.sent("effective").at(-1).payload.settings, SETTINGS);
+    allElements(running.dom.app).find((el) => textOf(el) === "Undo").fire("click");
+    await flush();
+    assert.deepEqual(running.page.sent("effective").at(-1).payload.pipeline, original);
   } finally {
     running.done();
   }
@@ -691,6 +698,9 @@ test("applying a template replaces the pipeline and is logged for a later reload
 test("an applied template survives a base save", async () => {
   const running = await start();
   try {
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
+    allElements(running.dom.app).find((el) => textOf(el) === "Templates").fire("click");
+    await flush();
     const template = allElements(running.dom.app).find(
       (element) => element.getAttribute("aria-label") === "Starter template",
     );
@@ -1074,6 +1084,29 @@ test("a preview without a reviewer says so", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("names a reviewer, so there is no order"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("cancelling guided setup neither edits the roster nor prompts for keys", async () => {
+  const running = await start();
+  try {
+    const click = async (label) => {
+      allElements(running.dom.app).find((el) => textOf(el) === label).fire("click");
+      await flush();
+    };
+    const before = running.page.sent("effective").length;
+    await click("Templates");
+    const select = allElements(running.dom.app).find((el) => el.getAttribute("aria-label") === "Starter template");
+    select.value = "two-reviewers";
+    select.fire("change");
+    await flush();
+    await click("Cancel setup");
+    assert.equal(running.page.sent("effective").length, before);
+    assert.equal(running.page.sent("set-key").length, 0);
+    assert.equal(running.page.sent("save-my-ci").length, 0);
+    assert.ok(!textOf(running.dom.app).includes("Starter templates"));
   } finally {
     running.done();
   }

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hosted templates and lens creation open on demand with a roster preview and missing-model checks.
+
 - Automatic split review can now run from the trusted base-owned review workflow
   when base `review.splitReview.mode` is `auto` and a trusted HTTPS reservation
   endpoint plus the encrypted-admissions repository secret are configured. The

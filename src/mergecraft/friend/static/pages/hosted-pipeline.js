@@ -82,6 +82,12 @@ export function filledTemplate(state) {
   };
 }
 
+export function missingTemplateModels(template, catalog) {
+  const available = new Set(catalog.models.map((entry) => entry.slug));
+  const models = template.pipeline.flatMap((reviewer) => reviewer.chain.map((slot) => slot.model));
+  return [...new Set(models.filter((model) => !available.has(model)))];
+}
+
 function templateCard(state, context) {
   const card = element("div", "card catalog-tools");
   card.appendChild(element("h2", null, "Starter templates"));
@@ -101,6 +107,23 @@ function templateCard(state, context) {
   }
   card.appendChild(element("p", "muted", chosen.summary));
   const filled = filledTemplate(state);
+  const old = state.draft.pipeline.map((agent) => agent.name || agent.label || "Reviewer");
+  card.appendChild(element("p", null, old.length
+    ? "Replaces these my-ci reviewers in the draft: " + old.join(", ")
+    : "Creates a reviewer roster in this draft."));
+  const flow = element("ul", "template-flow");
+  for (const agent of filled.pipeline) {
+    const start = agent.after ? "After " + agent.after : "Start";
+    const models = agent.chain.map((slot) => slot.model).join(" → fallback ");
+    flow.appendChild(element("li", null, start + " → " + agent.name + " · " + models));
+  }
+  card.appendChild(flow);
+  const missing = missingTemplateModels(filled, state.catalog);
+  if (missing.length) {
+    card.appendChild(element("p", "error", "Unavailable models: " + missing.join(", ") + ". Choose another template or add a custom reviewer."));
+  }
+  card.appendChild(element("p", "muted", "Enter credential names only, such as TEAM_API_KEY. Applying changes the draft. Undo restores the previous roster."));
+
   filled.pipeline.forEach((reviewer, reviewerIndex) => {
     (reviewer.chain || []).forEach((slot, slotIndex) => {
       const label = element("label", "field-label", `Credential for ${slot.label}`);
@@ -123,9 +146,9 @@ function templateCard(state, context) {
   });
   const apply = element("button", "small", "Apply template");
   apply.type = "button";
-  if (!templateCanApply(filled)) {
+  if (missing.length || !templateCanApply(filled)) {
     apply.disabled = true;
-    apply.setAttribute("title", "every slot needs a credential name");
+    apply.setAttribute("title", missing.length ? "Unavailable models" : "Every slot needs a valid credential name");
   } else {
     apply.addEventListener("click", () => context.applyTemplate(filled.pipeline));
   }
@@ -148,17 +171,32 @@ function lensCard(state, context) {
   });
   let lens = "";
   let after = "";
-  card.appendChild(
-    selectField(
-      "Lens",
-      "New lens agent lens",
-      [["", "choose a lens"], ...lenses.map((entry) => [entry.id, entry.title || entry.id])],
-      "",
-      (value) => {
+  const search = element("input");
+  search.type = "search";
+  search.placeholder = "Search lenses";
+  search.setAttribute("aria-label", "Search lenses");
+  card.appendChild(search);
+  const choices = element("div");
+  card.appendChild(choices);
+  const add = element("button", "small", "Add lens agent");
+  function filterLenses() {
+    const query = (search.value || "").trim().toLowerCase();
+    const matches = lenses.filter((entry) =>
+      [entry.id, entry.title].join(" ").toLowerCase().includes(query));
+    lens = "";
+    add.disabled = true;
+    choices.replaceChildren(selectField(
+      "Lens", "New lens agent lens",
+      [["", matches.length ? "choose a lens" : "No matching lenses"], ...matches.map((entry) => [entry.id, entry.title || entry.id])],
+      "", (value) => {
         lens = value;
+        add.disabled = !value;
       },
-    ),
-  );
+    ));
+  }
+  search.addEventListener("input", filterLenses);
+  filterLenses();
+  card.appendChild(element("p", "muted", "This agent changes the base configuration. Select a reviewer to wait for its result, or choose nothing to run in parallel."));
   card.appendChild(
     selectField(
       "Runs after",
@@ -170,7 +208,6 @@ function lensCard(state, context) {
       },
     ),
   );
-  const add = element("button", "small", "Add lens agent");
   add.type = "button";
   add.addEventListener("click", () => {
     if (lens) {
@@ -194,6 +231,14 @@ function toolbar(state, context) {
       ? `A pipeline carries at most ${PIPELINE_LIMITS.reviewers} reviewers in contract 1`
       : null;
   bar.appendChild(button("+ Reviewer", () => context.beginAddReviewer(), addReason));
+  if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
+    if (state.catalog.templates?.length) {
+      bar.appendChild(button("Templates", () => context.showSetup("templates")));
+    }
+    if (state.catalog.lenses?.length) {
+      bar.appendChild(button("Add lens", () => context.showSetup("lenses")));
+    }
+  }
   bar.appendChild(button("Undo", () => context.undo(), null));
   bar.appendChild(button("Redo", () => context.redo(), null));
   if (!state.readOnly) {
@@ -371,9 +416,20 @@ export function withCredentialNames(view, pipeline) {
 export async function render(state, context) {
   const section = element("section", "hosted-pipeline");
   section.appendChild(toolbar(state, context));
-  if (catalogAvailable(state)) {
-    section.appendChild(templateCard(state, context));
-    section.appendChild(lensCard(state, context));
+  if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
+    if (state.setupPanel) {
+      section.appendChild(state.setupPanel === "templates"
+        ? templateCard(state, context) : lensCard(state, context));
+      section.appendChild(button("Cancel setup", () => context.showSetup("")));
+    } else if (!state.draft.pipeline.length && !state.addingReviewer) {
+      const start = element("div", "card");
+      start.appendChild(element("h2", null, "Set up your first reviewer"));
+      if (state.catalog.templates?.length) {
+        start.appendChild(button("Choose a template", () => context.showSetup("templates")));
+      }
+      start.appendChild(button("Custom reviewer", () => context.beginAddReviewer()));
+      section.appendChild(start);
+    }
   }
 
   if (state.addingReviewer) {

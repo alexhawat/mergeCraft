@@ -442,6 +442,7 @@ const context = {
     redraw();
   },
   beginAddReviewer: () => {
+    state.setupPanel = "";
     state.addingReviewer = true;
     redraw();
   },
@@ -485,6 +486,13 @@ const context = {
       value,
     });
   },
+  showSetup: (panel) => {
+    state.setupPanel = panel;
+    state.templateId = "";
+    state.templateNames = {};
+    state.addingReviewer = false;
+    redraw();
+  },
   chooseTemplate: (id) => {
     state.templateId = id;
     state.templateNames = {};
@@ -495,6 +503,7 @@ const context = {
     redraw();
   },
   applyTemplate: (pipeline) => {
+    state.setupPanel = "";
     state.templateId = "";
     state.templateNames = {};
     const next = toShape2(pipeline);
@@ -503,6 +512,7 @@ const context = {
     commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next }]);
   },
   addLensAgent: (lens, after) => {
+    state.setupPanel = "";
     const operation = { kind: "agent.create", role: "reviewer", lens };
     if (after) {
       operation.after = after;

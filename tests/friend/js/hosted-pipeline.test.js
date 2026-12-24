@@ -366,3 +366,9 @@ test("dirty is sent once per flip", async () => {
     running.done();
   }
 });
+
+test("template requirements use exact catalog slugs including backup slots", async () => {
+  const { missingTemplateModels } = await import("../../../src/mergecraft/friend/static/pages/hosted-pipeline.js");
+  const template = {pipeline: [{chain: [{model: "a/M"}, {model: "b/M"}]}]};
+  assert.deepEqual(missingTemplateModels(template, {models: [{slug: "a/M"}, {slug: "b/m"}]}), ["b/M"]);
+});

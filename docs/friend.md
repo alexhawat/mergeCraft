@@ -38,6 +38,8 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
+Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a
