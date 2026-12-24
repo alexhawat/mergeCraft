@@ -215,6 +215,8 @@ def test_resume_repeats_only_the_failed_reviews_and_passes_the_gate(
     summary = json.loads(campaign.summary_path.read_text(encoding="utf-8"))
     assert [row["discarded_attempts"] for row in summary["providers"]] == [3, 3]
     assert [row["completed_reviews"] for row in summary["providers"]] == [3 * 8, 3 * 8]
+    spend = [row["known_spend_usd"] for row in summary["providers"]]
+    assert spend == pytest.approx([0.01 * (3 * 8 + 3)] * 2), "failed attempts cost money too"
     receipt = json.loads(next(campaign.results_dir.glob("repeat-*.receipt.json")).read_bytes())
     assert receipt["superseded_costs"] == [0.01], "a repeated review's first cost still counts"
 
@@ -268,6 +270,54 @@ def test_an_interrupted_campaign_keeps_its_reviews_and_resumes(
     assert check.passed, check.reason
     assert calls == 2 * 3 * 8 + 1, "only the review that was cut off ran twice"
     assert sorted(map(len, _reviewed(campaign).values()))[-2:] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("moves", "repeated"), [(0, 0), (1, 0), (-1, 1)], ids=["both-wait", "receipt-waits", "half"]
+)
+def test_a_stop_while_saving_does_not_block_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moves: int, repeated: int
+) -> None:
+    """Stop inside the fifth save: before or between its two moves, or half written."""
+    import evals.repeated_detection as runner
+
+    campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
+    _fake_review(monkeypatch, campaign, failing=set())
+    finish = runner._finish_save
+    saves = 0
+
+    def stopped(path: Path) -> None:
+        nonlocal saves
+        saves += 1
+        if saves == 5:
+            waiting, receipt = runner._next_paths(path)
+            if moves == 1:
+                waiting.replace(path)
+            if moves == -1:
+                receipt.unlink()
+            raise KeyboardInterrupt
+        finish(path)
+
+    monkeypatch.setattr(runner, "_finish_save", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+    monkeypatch.setattr(runner, "_finish_save", finish)
+
+    run_campaign(
+        campaign.protocol_path,
+        campaign.results_dir,
+        resume=True,
+        discard_reason="stopped before the result was saved",
+    )
+    _summarise(campaign)
+    check = check_published_detection(
+        campaign.root, minimum_clean_cases=4, minimum_defective_cases=4
+    )
+
+    assert check.passed, check.reason
+    attempts = sum(len(outcomes) for outcomes in _reviewed(campaign).values())
+    assert attempts == 2 * 3 * 8 + repeated
+    assert not list(campaign.results_dir.glob("*.next"))
 
 
 def test_a_run_stops_after_three_different_cases_fail_in_a_row(

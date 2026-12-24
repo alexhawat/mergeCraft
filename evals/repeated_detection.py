@@ -526,8 +526,29 @@ def _comparable_pins(pins: VersionPins) -> dict[str, Any]:
     return pins.model_dump(exclude={"recorded_at"})
 
 
+def _next_paths(path: Path) -> tuple[Path, Path]:
+    """Where a run's next result set and receipt wait until both are written."""
+    return path.with_suffix(".json.next"), path.with_suffix(".receipt.json.next")
+
+
+def _finish_save(path: Path) -> None:
+    """Put a run's waiting result set and receipt in place, also after an interruption.
+
+    The waiting receipt is written last, so its presence means both are whole. A
+    result set waiting alone belongs to a save that never finished.
+    """
+    next_result, next_receipt = _next_paths(path)
+    if next_receipt.exists():
+        if next_result.exists():
+            next_result.replace(path)
+        next_receipt.replace(path.with_suffix(".receipt.json"))
+    else:
+        next_result.unlink(missing_ok=True)
+
+
 def _load_saved_run(run: _Run, campaign: _Campaign, pins: VersionPins, results_dir: Path) -> None:
     """Load what an interrupted or partial run saved, refusing anything that drifted."""
+    _finish_save(run.path)
     receipt_path = run.path.with_suffix(".receipt.json")
     if not run.path.exists() and not receipt_path.exists():
         return
@@ -956,9 +977,13 @@ def _review_case(
         case_attempts=attempts | (kept if scored else {}),
         superseded_costs=superseded,
     )
-    write_result_set(result, results_dir=results_dir, filename=run.path.name, update_latest=False)
-    receipt = receipt.model_copy(update={"result_sha256": _sha256(run.path)})
-    write_text_atomically(run.path.with_suffix(".receipt.json"), receipt.model_dump_json())
+    next_result, next_receipt = _next_paths(run.path)
+    write_result_set(
+        result, results_dir=results_dir, filename=next_result.name, update_latest=False
+    )
+    receipt = receipt.model_copy(update={"result_sha256": _sha256(next_result)})
+    write_text_atomically(next_receipt, receipt.model_dump_json())
+    _finish_save(run.path)
     run.result, run.receipt = result, receipt
 
 
@@ -1006,7 +1031,13 @@ def _summarize_provider(
                     cost_usd=receipt.cost_usd,
                 )
             )
-        records.append(RunRecords(rows=rows, recorded_costs=recorded_costs))
+        records.append(
+            RunRecords(
+                rows=rows,
+                recorded_costs=recorded_costs,
+                superseded_costs=run_receipt.superseded_costs,
+            )
+        )
     return provider_metrics(model, records)
 
 
@@ -1087,9 +1118,6 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
     ]
     spend = math.fsum(
         float(value) for row in providers if isinstance(value := row["known_spend_usd"], float)
-    )
-    spend += math.fsum(
-        cost for runs in all_results.values() for _, run in runs for cost in run.superseded_costs
     )
     if spend > campaign.manifest.total_campaign_spend_ceiling_usd:
         raise ValueError("recorded review costs exceed the repeat campaign ceiling")

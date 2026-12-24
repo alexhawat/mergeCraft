@@ -443,6 +443,9 @@ cost still counts towards the spend ceiling. The run stops after three different
 cases fail in a row, so an outage does not use up the attempts of every case:
 fix the cause, then resume.
 
+If the stop fell between the end of a review and its saving, the resume asks for
+a `DISCARD_REASON` for that one review.
+
 To start over instead, move the run directory aside, keep `seals.json` and
 `attempts.jsonl`, and give a written reason. This repeats every review and uses
 one more attempt of each case:
