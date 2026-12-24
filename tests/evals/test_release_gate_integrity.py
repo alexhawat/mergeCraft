@@ -365,7 +365,11 @@ def _settled_by_a_third_person(tmp_path: Path) -> SyntheticCampaign:
 @pytest.mark.parametrize(
     ("resolved_by", "agreed_by", "phrase"),
     [
-        ("synthetic-rater-a", ["synthetic-rater-a"], "both raters"),
+        (
+            "Synthetic-Rater-A",
+            ["synthetic-rater-a"],
+            "label_status does not match the addendum resolver",
+        ),
         (
             "synthetic-rater-a",
             ["synthetic-rater-a", "synthetic-rater-b"],
@@ -374,7 +378,6 @@ def _settled_by_a_third_person(tmp_path: Path) -> SyntheticCampaign:
         ("", ["third-person"], "must name who resolved"),
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_late_resolution_is_judged_by_its_own_resolver(
     tmp_path: Path, resolved_by: str, agreed_by: list[str], phrase: str
 ) -> None:
@@ -385,6 +388,20 @@ def test_a_late_resolution_is_judged_by_its_own_resolver(
     _write_addendum(campaign, {disputed: entry}, sealed=True, resolved_by=resolved_by)
 
     _refused(campaign, phrase)
+
+
+def test_a_third_person_may_settle_a_late_case_the_raters_left_open(tmp_path: Path) -> None:
+    from mergecraft.evals.release import check_published_detection
+
+    campaign = _campaign(tmp_path, synthetic=False, size=30)
+    disputed = _disputed(campaign)
+    entry = _split_resolution(campaign, disputed)
+    entry["agreed_by"] = ["third-person"]
+    _write_addendum(campaign, {disputed: entry}, sealed=True, resolved_by="third-person")
+
+    check = check_published_detection(campaign.root)
+
+    assert check.passed, check.reason
 
 
 def test_a_late_resolution_by_the_third_person_passes(tmp_path: Path) -> None:

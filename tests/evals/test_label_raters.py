@@ -74,7 +74,6 @@ def test_both_raters_settle_jointly(tmp_path: Path) -> None:
     assert _freeze(_settle(tmp_path, RATER_A, [RATER_B, RATER_A])) == "jointly_adjudicated"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "resolved_by", [_A_UPPER, f" {RATER_A.title()} ", [_A_UPPER], f"{_A_UPPER} and {_THIRD}"]
 )
@@ -83,7 +82,6 @@ def test_a_rater_in_another_letter_case_settles_jointly(tmp_path: Path, resolved
     assert _freeze(campaign) == "jointly_adjudicated"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("resolved_by", [_A_UPPER, RATER_A.title(), RATER_A.replace("a", "\uff41")])
 def test_one_rater_alone_is_refused_in_any_letter_case(tmp_path: Path, resolved_by: str) -> None:
     campaign = _settle(tmp_path, resolved_by, [resolved_by])
@@ -91,7 +89,6 @@ def test_one_rater_alone_is_refused_in_any_letter_case(tmp_path: Path, resolved_
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     ("resolved_by", "agreed_by", "message"),
     [
@@ -116,7 +113,6 @@ def test_agreed_by_holds_only_the_names_of_those_who_agreed(
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("resolved_by", [{"name": RATER_A}, [_THIRD, 1], 7])
 def test_a_resolver_that_is_not_a_name_is_refused(tmp_path: Path, resolved_by: Any) -> None:
     campaign = _settle(tmp_path, resolved_by, [_THIRD])
@@ -124,7 +120,6 @@ def test_a_resolver_that_is_not_a_name_is_refused(tmp_path: Path, resolved_by: A
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_label_sets_of_one_rater_in_two_letter_cases_are_not_frozen(tmp_path: Path) -> None:
     campaign = _settle(tmp_path, _THIRD, [_THIRD])
     _rename_rater_b(campaign, _A_UPPER)
@@ -132,7 +127,6 @@ def test_label_sets_of_one_rater_in_two_letter_cases_are_not_frozen(tmp_path: Pa
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_label_sets_of_one_rater_in_two_letter_cases_are_not_compared(tmp_path: Path) -> None:
     from evals.adjudication_pair import compare_labels
 
@@ -142,7 +136,6 @@ def test_label_sets_of_one_rater_in_two_letter_cases_are_not_compared(tmp_path: 
         compare_labels(*campaign.label_paths, slack=3)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_receipt_of_one_rater_in_two_letter_cases_is_refused(tmp_path: Path) -> None:
     from mergecraft.evals.labelling import DetectionLabelReceipt
 
