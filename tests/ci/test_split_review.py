@@ -789,40 +789,6 @@ def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     assert codes == [(0, 0, 1), (0, 0, 1), (0, 1, 1)]
 
 
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"agent_terminal_verdict": "request_changes"}, 0),
-        ({"findings": [{"severity": "Major"}]}, 0),
-        ({"findings": [{"severity": "Critical", "start_line": "4"}]}, 0),
-        ({"draft_notes": [{"severity": "Major"}]}, 0),
-        ({"agent_terminal_verdict": "request_changes", "trajectory": None}, 0),
-        ({}, 1),
-        ({"findings": [{"severity": "Minor"}]}, 1),
-        ({"agent_terminal_verdict": None, "decision": {"verdict": "failure"}}, 1),
-    ],
-)
-def test_a_part_with_a_recorded_objection_is_not_retried_for_unread_lines(
-    tmp_path: Path, changes: dict[str, Any], code: int
-) -> None:
-    """A retry replaces the part's record, so a clean one would erase the objection."""
-    plan = _plan()
-    (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    record = _record(plan["parts"][0], last=3)
-    record["packet"].update(changes)
-    (tmp_path / "part-1.json").write_text(json.dumps(record), encoding="utf-8")
-    done = _cli(
-        *("check-part", "--plan", "split-plan.json", "--part", "1"),
-        *("--record", "part-1.json", "--head", _HEAD),
-        cwd=tmp_path,
-    )
-    assert done.returncode == code
-    # Either way the part stays unfinished, so the run cannot approve.
-    assert "::error title=mergecraft split review part 1::" in done.stdout
-    assert "read all its lines and reached a verdict" not in done.stdout
-    assert _verdict(plan, {**_records(plan), 1: record})[0] == "neutral"
-
-
 def test_text_from_the_pull_request_is_escaped_in_an_annotation(tmp_path: Path) -> None:
     plan = _plan()
     (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
@@ -1422,28 +1388,16 @@ def test_a_split_run_replaces_the_usual_reviewers_and_never_runs_on_a_pull_reque
     assert "!inputs.split_parts &&" in job(doc, "review")["if"]
     plan_if = job(doc, "split-plan")["if"]
     assert "github.event_name == 'workflow_dispatch' && inputs.split_parts &&" in plan_if
-    # Automatic split runs through the trusted pull_request_target review job;
-    # manual split_parts dispatches keep the split-plan path.
-    part = job(doc, "split-part")
-    assert set(part["needs"]) == {"split-plan", "review"}
-    part_if = " ".join(str(part["if"]).split())
-    assert "github.event_name == 'workflow_dispatch' && inputs.split_parts" in part_if
-    assert "needs.review.outputs.split_selected == 'true'" in part_if
+    assert job(doc, "split-part")["needs"] == "split-plan"
 
 
 def test_a_part_cannot_post_or_approve() -> None:
     doc = load_workflow(_WORKFLOW)
     assert set(job(doc, "split-part")["permissions"].values()) == {"read"}
-    steps = [
-        step
-        for step in job(doc, "split-part")["steps"]
-        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
-    ]
-    assert len(steps) == 2
-    for step in steps:
-        assert step["with"]["token"] == "${{ github.token }}"
-        assert step["with"]["status_checks"] == "disabled"
-        assert step["with"]["model_pin"] == "enabled"
+    step = _step("split-part", uses="alexhawat/mergeCraft@")
+    assert step["with"]["token"] == "${{ github.token }}"
+    assert step["with"]["status_checks"] == "disabled"
+    assert step["with"]["model_pin"] == "enabled"
     assert "secrets.MERGECRAFT_APP" not in json.dumps(job(doc, "split-part"))
     uploads = _step("split-part", uses="actions/upload-artifact@")
     assert not uploads["with"]["name"].startswith("mergecraft-evidence-")
@@ -1456,21 +1410,12 @@ def test_only_the_verdict_job_can_write_to_the_pull_request() -> None:
         "actions": "read",
         "pull-requests": "write",
     }
-    for name in ("split-plan", "split-part", "split-integration"):
-        permissions = job(doc, name)["permissions"]
-        assert "write" not in permissions.values(), f"{name} gained a write scope: {permissions}"
-        assert "id-token" not in permissions, f"{name} must not request OIDC: {permissions}"
+    assert "write" not in job(doc, "split-plan")["permissions"].values()
 
 
 def test_the_part_steps_use_the_pinned_action() -> None:
     pin = load_workflow(_WORKFLOW)["env"]["MERGECRAFT_ACTION_SHA"]
-    steps = [
-        step
-        for step in job(load_workflow(_WORKFLOW), "split-part")["steps"]
-        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
-    ]
-    assert len(steps) == 2
-    assert all(step["uses"].endswith(f"@{pin}") for step in steps)
+    assert _step("split-part", uses="alexhawat/mergeCraft@")["uses"].endswith(f"@{pin}")
 
 
 def test_the_gate_judges_the_combined_verdict() -> None:
@@ -1590,12 +1535,12 @@ def test_manual_split_admission_precedes_credentials_and_carry_download() -> Non
     assert gate < steps.index(_step("split-plan", uses="actions/download-artifact@"))
 
 
-def test_self_review_plans_in_shadow_with_explicit_manual_carry() -> None:
+def test_self_review_keeps_explicit_manual_carry() -> None:
     from mergecraft.analyzers.settings_pin import repo_settings_from_text
 
     path = REPO_ROOT / ".mergecraft/config.yaml"
     policy = repo_settings_from_text(path.read_text(encoding="utf-8")).review.split_review
-    assert policy.mode == "shadow"
+    assert policy.mode == "manual"
     assert policy.carry == "unchangedFiles"
 
 
@@ -1821,63 +1766,6 @@ def test_plan_coverage_problems_check_union_disjointness_rename_and_ignored_path
     assert checker(filtered.text, broken)
     overlapping = [dict(plan["parts"][0]), {**plan["parts"][0], "part": 2}]
     assert checker(filtered.text, overlapping)
-
-
-def test_the_plan_counts_the_lines_the_checkout_shows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The reviewed tree can't make the plan and the reviewer's diff disagree."""
-    from mergecraft.mcp.checkout import _git_review_diff
-
-    def git(*args: str) -> str:
-        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
-        return subprocess.run(
-            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
-        ).stdout.strip()
-
-    git("init", "-q", "-b", "base")
-    (tmp_path / "lib").mkdir()
-    (tmp_path / ".gitattributes").write_text("*.py binary\n", encoding="utf-8")
-    (tmp_path / ".gitmodules").write_text(
-        '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n', encoding="utf-8"
-    )
-    git("add", ".gitattributes", ".gitmodules")
-    git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},lib")
-    git("commit", "-qm", "base")
-    git("switch", "-qc", "head")
-    (tmp_path / "app.py").write_text("one = 1\ntwo = 2\n", encoding="utf-8")
-    (tmp_path / "notes.txt").write_text("note\n", encoding="utf-8")
-    git("add", "app.py", "notes.txt")
-    git("update-index", "--cacheinfo", f"160000,{'2' * 40},lib")
-    git("commit", "-qm", "head")
-    monkeypatch.chdir(tmp_path)
-
-    plan = split_review.build_plan(base="base", head="HEAD", parts=2)
-    planned = split_review._reviewed_diff(
-        base=git("rev-parse", "base"), merge_base=plan["merge_base"], head=plan["head_sha"]
-    )
-
-    shown, unreadable = _git_review_diff(["--merge-base", "base", "HEAD"], cwd=str(tmp_path))
-    assert planned.text == shown
-    assert "+two = 2\n" in shown
-    assert unreadable == []
-    assert {row[0] for part in plan["parts"] for row in part["rows"]} == {
-        "app.py",
-        "lib",
-        "notes.txt",
-    }
-
-
-def test_a_failed_plan_diff_is_a_split_review_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    monkeypatch.chdir(tmp_path)
-
-    with pytest.raises(split_review.SplitReviewError, match="git diff failed"):
-        split_review._reviewed_diff(
-            base="missing", merge_base="missing", head="missing", review=RepoSettings().review
-        )
 
 
 # ── integration verdict: request, answers and record ─────────────────────────
@@ -2254,7 +2142,7 @@ def test_integration_record_cli_binds_request_and_keeps_structured_result(
 def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> None:
     doc = load_workflow(_WORKFLOW)
     integration = job(doc, "split-integration")
-    assert set(integration["needs"]) == {"split-plan", "split-part", "review"}
+    assert set(integration["needs"]) == {"split-plan", "split-part"}
     assert integration["permissions"] == {
         "contents": "read",
         "actions": "read",
@@ -2273,8 +2161,7 @@ def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> Non
     assert action["with"]["prompt"] == "${{ steps.integration.outputs.payload }}"
     assert action["with"]["output_schema"] == "${{ steps.integration.outputs.schema }}"
     prepare = _step("split-integration", name="Stage the plan and prepare the integration request")
-    assert '"${RESERVATION_PYTHON}" -I' in prepare["run"]
-    assert "RESERVATION_PYTHON" in prepare["env"]
+    assert "python3 -I" in prepare["run"]
     assert "integration-input" in prepare["run"]
     assert "integration-payload" in prepare["run"]
     record = _step("split-integration", name="Record the integration result")
@@ -3031,10 +2918,8 @@ def test_workflow_staging_shell_emits_standalone_delimiters_and_valid_json(
             "HOME": str(tmp_path / "home"),
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_RUN_ID": "424242",
-            "GITHUB_SHA": _OTHER,
-            "HEAD_SHA": _HEAD,
+            "GITHUB_SHA": _HEAD,
             "PR_NUMBER": "7",
-            "RESERVATION_PYTHON": "python3",
             "GITHUB_OUTPUT": str(output),
         },
         capture_output=True,
@@ -3091,55 +2976,3 @@ def test_malformed_integration_verdict_types_stay_neutral(bad_verdict: object) -
     verdict, reasons = _verdict(plan, records, integration=record)
     assert verdict == "neutral"
     assert reasons
-
-
-def _rollout_module() -> Any:
-    try:
-        from evals.labeled_pr_accuracy import rollout
-    except ImportError:
-        return None
-    return rollout
-
-
-def test_split_rollout_boundary_corpus_crosses_enforced_cut() -> None:
-    module = _rollout_module()
-    assert module is not None, "evals.labeled_pr_accuracy.rollout is not implemented"
-    corpus = module.load_boundary_corpus()
-    problems: list[str] = []
-    for case in corpus.cases:
-        planned = split_review.plan_parts(case.diff, case.enforced_cut.parts)
-        owners: dict[str, set[int]] = {}
-        for part in planned:
-            for path, _start, _end in part["rows"]:
-                owners.setdefault(path, set()).add(int(part["part"]))
-        seed_path = case.expected_findings[0].path
-        seed_ok = owners.get(seed_path) == {case.enforced_cut.seed_part}
-        neighbor_ok = owners.get(case.enforced_cut.neighbor_path) == {
-            case.enforced_cut.neighbor_part
-        }
-        distinct = case.enforced_cut.seed_part != case.enforced_cut.neighbor_part
-        if not (seed_ok and neighbor_ok and distinct):
-            problems.append(case.id)
-    assert not problems, f"boundary cases do not cross the enforced cut: {problems}"
-
-
-def test_split_rollout_evaluator_offline_guard() -> None:  # honesty: allow text-only scan
-    module = _rollout_module()
-    assert module is not None, "evals.labeled_pr_accuracy.rollout is not implemented"
-    root = REPO_ROOT / "evals" / "labeled_pr_accuracy"
-    paths = sorted(root.glob("rollout*.py"))
-    assert len(paths) == 4
-    for path in paths:
-        source = path.read_text(encoding="utf-8")
-        for forbidden in (
-            "subprocess",
-            "os.system",
-            "httpx",
-            "requests.",
-            "urllib.request",
-            "workflow_dispatch",
-            "git push",
-            "gh workflow",
-            "write_text",
-        ):
-            assert forbidden not in source, f"{path.name} must stay offline: {forbidden}"

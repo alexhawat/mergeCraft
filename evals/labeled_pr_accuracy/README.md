@@ -16,14 +16,11 @@ aggregation). Treat live metrics as the only source of real reviewer accuracy.
 ## Layout
 
 - `cases/corpus.yaml` — versioned dataset (schema-validated at load time)
-- `cases/rollout_boundary_cases.yaml` — synthetic paired boundary corpus for split-review rollout evaluation (40 genuinely distinct changes across stale callers, removed authorization, incompatible migrations and renamed configuration, including unchanged readers broken by migrations)
 - `replay/<case-id>.json` — recorded `findings` arrays for replay mode
 - `schema.py` — Pydantic models for the corpus
 - `scoring.py` — deterministic precision / recall / F1 / clean-case FP metrics
 - `harness.py` — CLI entry (`replay` / `live`)
 - `evaluators.py` — pydantic-evals `Evaluator` wrappers
-- `rollout.py` — offline paired boundary validation, repeated-observation scoring and the rollout decision record
-- `rollout_record.json` — committed pending rollout record for the current reviewer binding (no measured sizing row or recorded review results yet)
 
 ## Add a case
 

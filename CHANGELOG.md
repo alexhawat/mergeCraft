@@ -9,29 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Automatic split review can now run from the trusted base-owned review workflow
-  when base `review.splitReview.mode` is `auto` and a trusted HTTPS reservation
-  endpoint plus the encrypted-admissions repository secret are configured. The
-  review job plans, validates and atomically pre-reserves parts, the integration
-  run and bounded per-part retries for the pull request head before any model
-  call, using its existing GitHub Actions OIDC identity and a runnable
-  SQLite-backed reference service (`scripts/split_reservation_service.py`) whose
-  strict issuer, audience, repository, workflow, event and run binding defaults
-  off when absent. Automatic work uses the pull_request_target event head rather
-  than `GITHUB_SHA`, including part checks, integration input/recording, verdict
-  and approval. Split workers and integration jobs remain read-only with no new
-  permission scopes; encrypted single-use admission bundles are decrypted only
-  in trusted host steps, never appear as plaintext in logs, artifacts, plan files
-  or job outputs, lower concurrency on provider rate limiting while waiting
-  safely on leases, perform one bounded in-run retry for unfinished parts only
-  (never findings or objections), refuse stale admissions or exhausted ceilings
-  across reruns, fall back to the ordinary review before a split starts when
-  service state or the key is missing or uncertain, and fail closed after it
-  starts. The verdict publishes one review and reuses the existing approval gate
-  route without adding a check-run permission; manual `split_parts` dispatches
-  and `off`, `manual` and `shadow` modes keep their existing routes and this
-  repository remains in `manual`.
-
 - Split review adds one read-only integration run after its parts. The run receives the
   trusted crossing manifest, every part's findings, required edges, unchanged consumers
   and files marked `edges: unknown`, and must return structured `ok`, `problem` (with a
@@ -44,22 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carried approval whose required edge reaches a changed file is reviewed again, and the
   single published review now lists per-part coverage, carry provenance, every edge and
   answer, unresolved checks, run count against the ceiling and recorded cost when known.
-
-- Split review rollout evaluation adds a synthetic paired boundary corpus of 40
-  distinct changes across stale callers, removed authorization, incompatible
-  migrations and renamed configuration (including unchanged readers broken by a
-  migration), each crossing the enforced split cut and recording its seeded location,
-  severity, interaction and cut. The offline evaluator
-  validates three repetitions across single review, split without integration and full
-  split, preserves documented single-review noncompletion, scores repeated cases with a
-  deterministic 95% change-cluster bootstrap, and holds readiness on the paired five-point
-  criterion, 90% boundary recall and zero incomplete approvals while reporting false
-  positives without gating them. The committed operator record stays pending with the
-  exact reviewer binding until a measured sizing row and recorded review results exist;
-  recorded evidence must carry complete 40 x 3 x 3 observations and is recomputed
-  rather than trusting a bare pass field, promotions become eligible for operator
-  approval first, ordinary test pull requests need two undisputed weeks plus separate
-  consent, and rollback is `mode: manual`.
 
 - Split review planning keeps a file section whole when it fits the part size and cuts
   larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
@@ -196,30 +157,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
 
 ### Fixed
-
-- The automatic retry of a split-review part no longer replaces a record that holds a
-  change request, or a Critical or Major finding or draft note, when that part also left
-  lines unread. The combined review stays incomplete and cannot approve.
-- The split-review rollout check reports an invalid recorded measurement date as pending
-  instead of stopping with an error.
-- A merge to `main` publishes its images again. The automatic CI/CD run built them but skipped
-  the scan, signing, verification and promotion and still ended green, so `:latest` and
-  `:analyzers` moved only after a manual run. They now move after each merge to `main` whose
-  checks pass.
-
-- Review diffs, in the Action, in split review plans and in `mergecraft review`, contain the
-  text of every readable changed file, also when Git prints the file as binary, and every
-  submodule change. Source that has no readable text is reported as not reviewed.
-
-- Changed-line coverage counts only the lines a read returned. Output that was cut, a failed
-  read and a background command no longer count as reading the whole file, for the MCP
-  tools and for Claude Code, Codex and OpenCode. A reviewer that printed a large file in
-  one command now has to read it in ranges that fit.
-
-- An analyzer stopped at its time limit is reported as a tool error, so the scan is
-  incomplete instead of clean.
-
-- A Codex review that recovers from a dropped connection no longer fails.
 
 - The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
   assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
