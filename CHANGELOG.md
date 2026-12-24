@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A detection campaign can continue after a failed review or an interruption. It
+  repeats only the reviews without a kept result (`make -C evals detection-run …
+  RESUME=1`) instead of all of them.
 - Pull requests to test check documentation and audit changed lockfiles. Main
   builds can reuse successful promotion jobs for the identical Git tree.
 - A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.
