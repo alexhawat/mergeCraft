@@ -29,6 +29,7 @@ from mergecraft.config.provider_registry import default_auth_kind_for_label
 from mergecraft.config.roster_unwired import iter_roster_model_slots
 from mergecraft.config.runtime_provider_registry import lookup_registry_entry
 from mergecraft.config.settings import RepoSettings
+from mergecraft.friend.safe_files import read_confined_text, spool_confined_file
 from mergecraft.models import is_auto_tier, parse_model
 from mergecraft.utils.git_hardening import read_remote_origin_url
 from mergecraft.workflow.auth_manifest import (
@@ -93,7 +94,8 @@ def clear_github_cache(repo: str | None = None) -> None:
 def status(workspace: Workspace, state: FriendState | None = None) -> list[ProviderStatus]:
     """Return one row per provider named by the workspace's committed roster."""
     try:
-        document = load_config_dict(workspace.config_path)
+        with spool_confined_file(workspace.root, workspace.config_relative_path.as_posix()) as path:
+            document = load_config_dict(path)
     except (OSError, ValueError, yaml.YAMLError):
         return []
     return status_for_document(workspace, document, state)
@@ -216,15 +218,20 @@ def _secret_names(provider: str, entry: Any) -> tuple[str, ...]:
 
 
 def _wired_providers(workspace: Workspace) -> frozenset[str]:
-    overlay = workspace.overlay.get("workflow_text")
-    if overlay is not None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "mergecraft.yml"
-            path.write_text(overlay, encoding="utf-8")
-            return _manifest(path)
-    if workspace.workflow_path.is_file():
-        return _manifest(workspace.workflow_path)
-    return frozenset()
+    text = workspace.overlay.get("workflow_text")
+    if text is None:
+        try:
+            text = read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
+        except ValueError:
+            # A workflow that is not valid UTF-8 cannot name a provider; the manifest
+            # reader reports the same empty set, and the routes keep answering.
+            return frozenset()
+    if not text:
+        return frozenset()
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "mergecraft.yml"
+        manifest.write_text(text, encoding="utf-8")
+        return _manifest(manifest)
 
 
 def _manifest(path: Path) -> frozenset[str]:
