@@ -57,6 +57,9 @@ maintainer command and return usage error `2` if it is invoked.
 - `mergecraft eval replay` with a verdict regression → `12` (`CLI_FAILED_EXIT_CODE`)
 - `mergecraft doctor` with a missing dependency → `30` (configuration / environment)
 - experimental `mergecraft config validate` with a YAML schema error → `30`
+- any command that loads an invalid `.mergecraft/config.yaml` or
+  `.mergecraft/config.local.yaml` → `30`, with one line per problem: the file,
+  the key and the reason, never the value
 
 ## Implementation notes
 

@@ -35,6 +35,7 @@ from mergecraft.config.runtime_provider_registry import (
     lookup_registry_entry,
 )
 from mergecraft.config.settings import RepoSettings
+from mergecraft.config.validation_errors import config_error_lines
 from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError, safe_load_unique
 from mergecraft.evidence.run_manifest import runtime_tool_stamp
 from mergecraft.mcp.ports import port_available, read_env_port
@@ -190,10 +191,8 @@ def _config_probe(cwd: Path) -> ProbeResult:
     try:
         RepoSettings.model_validate(migrated)
     except ValidationError as exc:
-        errors = exc.errors(include_input=False, include_context=False)
-        detail = ", ".join(
-            ".".join(map(str, error["loc"])) + " (" + error["type"] + ")" for error in errors
-        )
+        # Paths under the checkout are shown relative to it: a table cell is narrow.
+        detail = "; ".join(config_error_lines(exc, sources.files)).replace(f"{cwd}{os.sep}", "")
         return ProbeResult("config", "fail", f"validation error: {detail}", hard_failure=True)
     except (TypeError, ValueError) as exc:
         return ProbeResult(

@@ -62,7 +62,7 @@ def resolve_telemetry_mode(*, explicit: str) -> TelemetryMode:
     canonical = _ALIASES.get(key)
     if canonical is None:
         recognised = ", ".join(sorted(_ALIASES))
-        msg = f"unknown telemetry mode {explicit!r}; recognised: {recognised}"
+        msg = f"unknown telemetry mode; recognised: {recognised}"
         raise ValueError(msg)
     return TelemetryMode[canonical]
 

@@ -22,6 +22,8 @@ import warnings
 from collections.abc import Mapping
 from typing import Any, Final, TypedDict
 
+from mergecraft.config.yaml_unique import ConfigParseError
+
 CONFIG_SCHEMA_VERSION: Final[str] = "1.0.0"
 MIN_SCHEMA_VERSION: Final[str] = "1.0.0"
 
@@ -87,7 +89,8 @@ def migrate_config(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     Raises:
         TypeError: If ``payload`` is not a mapping.
-        ValueError: If the declared schema version is unsupported.
+        ConfigParseError: If the declared schema version is unsupported. The
+            message names the key, not the declared value.
     """
     if not isinstance(payload, Mapping):
         msg = f"config schema must be a mapping, got {type(payload).__name__}"
@@ -100,8 +103,9 @@ def migrate_config(payload: Mapping[str, Any]) -> dict[str, Any]:
     if version in _SUPPORTED_VERSIONS:
         out["schema_version"] = version
         return out
-    msg = f"unsupported config schema version {version!r} (current {CONFIG_SCHEMA_VERSION})"
-    raise ValueError(msg)
+    key = "schema_version" if "schema_version" in out else "schemaVersion"
+    msg = f"{key}: unsupported config schema version (current {CONFIG_SCHEMA_VERSION})"
+    raise ConfigParseError(msg)
 
 
 def warn_deprecated_config_key(key: str) -> None:

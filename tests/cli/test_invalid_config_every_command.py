@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 import uvicorn
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from tests.support.cli_text import compact_cli_text
 from typer import _click
 from typer.core import TyperArgument, TyperGroup
@@ -27,6 +27,7 @@ from typer.testing import CliRunner, Result
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 from mergecraft.config.settings import RepoSettings, load_repo_settings
+from mergecraft.config.validation_errors import config_error_text
 
 CANARY = "CANARYVALUE9f3"
 _UNKNOWN_KEY = f"apiKeyy: {CANARY}\n"
@@ -75,7 +76,8 @@ def _leaves(
         return
     for name in sorted(command.commands):
         child = command.get_command(ctx, name)
-        assert child is not None
+        if child is None:
+            pytest.fail(f"{name} is listed but cannot be resolved")
         yield from _leaves(child, _click.Context(child, parent=ctx, info_name=name), (*path, name))
 
 
@@ -154,7 +156,6 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("flags", [[], ["--verbose"]], ids=["plain", "verbose"])
 def test_no_command_prints_a_rejected_value_or_a_traceback(
     isolated: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
@@ -202,7 +203,6 @@ def test_no_command_prints_a_rejected_value_or_a_traceback(
     assert readers >= _READS_CONFIG
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "argv",
     [["models", "list"], ["agents", "list"], ["review", "--dry-run"], ["mcp", "list"]],
@@ -240,20 +240,8 @@ WRONG_VALUES = {
 }
 
 
-@pytest.mark.parametrize(
-    ("argv", "case"),
-    [
-        pytest.param(
-            argv,
-            case,
-            marks=()
-            if argv == ["doctor"] or (argv, case) == (["review", "--dry-run"], "analyzers")
-            else pytest.mark.xfail(reason="green after W2", strict=True),
-        )
-        for argv in (["models", "list"], ["doctor"], ["review", "--dry-run"])
-        for case in WRONG_VALUES
-    ],
-)
+@pytest.mark.parametrize("case", list(WRONG_VALUES))
+@pytest.mark.parametrize("argv", [["models", "list"], ["doctor"], ["review", "--dry-run"]])
 def test_a_wrong_value_is_never_repeated(
     isolated: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], case: str
 ) -> None:
@@ -270,7 +258,6 @@ def test_a_wrong_value_is_never_repeated(
     assert "Traceback" not in shown
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_key_with_markup_and_control_characters_is_printed_as_text(
     isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,7 +271,6 @@ def test_a_key_with_markup_and_control_characters_is_printed_as_text(
     assert CANARY not in _shown(result.output)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_exception_text_does_not_carry_the_value(tmp_path: Path) -> None:
     """A log record or a report that prints the exception stays free of the value."""
     repo = _repo(tmp_path / "repo", _UNKNOWN_KEY)
@@ -294,6 +280,20 @@ def test_the_exception_text_does_not_carry_the_value(tmp_path: Path) -> None:
 
     assert "apiKeyy" in str(caught.value)
     assert CANARY not in str(caught.value)
+
+
+def test_a_rejected_setting_outside_the_config_file_names_its_group() -> None:
+    """No file is blamed for a value that came from somewhere else."""
+
+    class PortSettings(BaseModel):
+        port: int
+
+    with pytest.raises(ValidationError) as caught:
+        PortSettings.model_validate({"port": CANARY})
+
+    text = config_error_text(caught.value)
+    assert text.startswith("config validation failed: PortSettings: port: Input should be")
+    assert CANARY not in text
 
 
 def test_a_valid_config_is_still_read(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:

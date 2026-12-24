@@ -703,12 +703,9 @@ def run(
                 cli_exit_code_for_review(RunOutcome.configuration_error),
             )
 
-    try:
-        from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
+    from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
 
-        validate_repo_config_or_raise(cwd=root)
-    except ValueError as exc:
-        _exit_with_message(str(exc), cli_exit_code_for_review(RunOutcome.configuration_error))
+    validate_repo_config_or_raise(cwd=root)
 
     if (
         effective_output_format == "json"
