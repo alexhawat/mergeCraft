@@ -182,6 +182,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
   product's isolation, apart from the operator's config, plugins and stored sign-ins.
   `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
+  For Codex it accepts the ChatGPT sign-in in `CODEX_AUTH_JSON` instead of an API key, and it
+  retries the removal of the temporary Codex home, which failed while a plugin download was
+  still writing into it.
 
 ### Removed
 

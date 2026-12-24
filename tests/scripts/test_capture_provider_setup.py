@@ -55,9 +55,12 @@ mode = None
 if auth and os.path.isfile(auth):
     mode = os.stat(auth).st_mode & 0o777
     with open(auth, encoding="utf-8") as handle:
-        key = json.load(handle).get("OPENAI_API_KEY")
+        stored = json.load(handle)
+        key = stored.get("OPENAI_API_KEY") or (stored.get("tokens") or {}).get("access_token")
 with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
-    handle.write(json.dumps({"argv": argv, "home": home, "key": key, "mode": mode}) + "\n")
+    handle.write(json.dumps({"argv": argv, "home": home, "key": key, "mode": mode,
+        "ambient": [name for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_AUTH_JSON")
+                    if name in os.environ]}) + "\n")
 sys.stdin.read()
 if BROKEN:
     key = None
@@ -205,6 +208,77 @@ def test_the_codex_home_and_its_key_do_not_outlive_the_run(
     assert os.environ["HOME"] not in {str(Path(home).parent) for home in homes}
     for value in (_VALID_KEY, _LIMITED_KEY):
         assert not _files_holding(tmp_path, value, skip=(log.parent, bin_dir)), value
+
+
+def _sign_in(access_token: str) -> str:
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "placeholder-id-token",
+                "access_token": access_token,
+                "refresh_token": "placeholder-refresh-token",
+                "account_id": "placeholder-account",
+            },
+            "last_refresh": "2026-12-24T00:00:00Z",
+        }
+    )
+
+
+def test_codex_uses_the_chatgpt_sign_in_where_the_valid_key_would_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("CODEX_API_KEY", "placeholder-ambient-key")
+    monkeypatch.setenv("CAPTURE_RATE_LIMITED_KEY_CODEX", _LIMITED_KEY)
+    monkeypatch.setenv("CODEX_AUTH_JSON", _sign_in(_VALID_KEY))
+    _fake_codex(bin_dir)
+
+    assert module.main(["--providers", "codex", "--out", str(out)]) == 0
+
+    calls = _calls(log)
+    keys = [call["key"] for call in calls]
+    assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
+    assert all(call["mode"] == 0o600 for call in calls)
+    assert all(call["ambient"] == [] for call in calls)
+    assert not any(Path(call["home"]).exists() for call in calls)
+    assert _index(out)[("codex", "ok")]["status"] == "captured"
+
+
+def test_every_value_of_the_chatgpt_sign_in_is_refused_in_a_recording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _script()
+    monkeypatch.setenv("CODEX_AUTH_JSON", _sign_in("placeholder-access-token"))
+
+    literals = module._private_literals(None, [])
+
+    assert {name: value for name, value in literals.items() if "sign-in" in name} == {
+        "codex-sign-in-id_token": "placeholder-id-token",
+        "codex-sign-in-access_token": "placeholder-access-token",
+        "codex-sign-in-refresh_token": "placeholder-refresh-token",
+        "codex-sign-in-account_id": "placeholder-account",
+    }
+
+
+def test_an_unusable_chatgpt_sign_in_stops_the_run_without_showing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("CODEX_AUTH_JSON", "placeholder-not-a-sign-in")
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
+
+    assert code == 2
+    assert _calls(log) == []
+    err = capsys.readouterr().err
+    assert "CODEX_AUTH_JSON is set but holds no usable ChatGPT sign-in" in err
+    assert "placeholder-not-a-sign-in" not in err
 
 
 # --- 2. Gemini runs headless outside a trusted directory ---------------------------

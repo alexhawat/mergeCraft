@@ -34,7 +34,10 @@ key for ``rate_limit``. Claude Code, Gemini and OpenCode read it from their key
 variable. Codex 0.174 does not read ``OPENAI_API_KEY`` as its sign-in; it
 accepts ``CODEX_API_KEY`` in the environment or an API key in ``auth.json``, so
 it gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
-the key; Gemini gets an isolated ``HOME`` and, like the product, ``--skip-trust``,
+the key. ``CODEX_AUTH_JSON``, the ChatGPT sign-in the product accepts, replaces
+the valid key when it is set; its tokens are registered as private values. Use a
+sign-in made for the capture: Codex may refresh it, which spends the original.
+Gemini gets an isolated ``HOME`` and, like the product, ``--skip-trust``,
 without which it refuses to run headless. OpenCode gets the product's isolation
 environment (``opencode_isolation_env``) with an empty config and data directory,
 so the operator's config, plugins and stored sign-ins take no part. These homes
@@ -140,6 +143,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -151,6 +155,7 @@ import httpx
 
 from mergecraft.agents import codex, gemini, opencode
 from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
+from mergecraft.security.broker import subscription_auth_usable
 from mergecraft.security.private_files import write_private_file
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -394,6 +399,11 @@ ALLOWED_HEADERS: Final[tuple[str, ...]] = (
 MAX_CAPTURE_BYTES: Final[int] = 256 * 1024
 TRUNCATE_LINES: Final[int] = 5
 CLI_TIMEOUT_SECONDS: Final[int] = 180
+
+#: How long the removal of a Codex home is retried: a background plugin download
+#: can outlive the CLI and still write into the home while it is removed.
+CODEX_HOME_REMOVAL_SECONDS: Final[float] = 15.0
+CODEX_HOME_RETRY_SECONDS: Final[float] = 0.25
 
 #: The longest cause of a failed ok run the operator is shown.
 MAX_CAUSE_CHARACTERS: Final[int] = 300
@@ -911,6 +921,36 @@ def _scenario_key(source: str, scenario: str) -> str:
     return os.environ.get(KEY_ENV_BY_SOURCE[source], "")
 
 
+def _codex_sign_in() -> str:
+    """The operator's ChatGPT sign-in, or an empty string when none is set."""
+    raw = os.environ.get(codex.CODEX_AUTH_ENV, "").strip()
+    if raw and not subscription_auth_usable(raw):
+        raise CaptureError(f"{codex.CODEX_AUTH_ENV} is set but holds no usable ChatGPT sign-in")
+    return raw
+
+
+def _codex_scenario_auth(scenario: str) -> str:
+    """The ``auth.json`` of ``scenario``: the sign-in where the valid key would go, else a key."""
+    if scenario not in {"auth_error", "rate_limit"} and (sign_in := _codex_sign_in()):
+        return sign_in
+    return _codex_auth_json(_scenario_key("codex", scenario))
+
+
+def _codex_sign_in_literals() -> list[tuple[str, str]]:
+    """Every token and account value of the sign-in, by label."""
+    raw = _codex_sign_in()
+    if not raw:
+        return []
+    data = json.loads(raw)
+    tokens = data.get("tokens")
+    values = {**data, **(tokens if isinstance(tokens, dict) else {})}
+    return [
+        (f"codex-sign-in-{name}", value)
+        for name, value in values.items()
+        if isinstance(value, str) and name not in {"auth_mode", "last_refresh"}
+    ]
+
+
 def _codex_auth_json(api_key: str) -> str:
     """The ``auth.json`` ``codex login --with-api-key`` writes for an API key."""
     return json.dumps(
@@ -919,7 +959,7 @@ def _codex_auth_json(api_key: str) -> str:
 
 
 @contextlib.contextmanager
-def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
+def _isolated_codex_home(scratch: Path, auth_json: str) -> Iterator[Path]:
     """Yield a ``CODEX_HOME`` holding only ``auth.json``; remove it on exit.
 
     Codex 0.174 does not read ``OPENAI_API_KEY`` as its sign-in (the first live
@@ -937,36 +977,46 @@ def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
         raise CaptureError("the isolated Codex home already exists; refusing to reuse it")
     try:
         home.mkdir(mode=0o700, parents=True)
-        write_private_file(home / "auth.json", _codex_auth_json(api_key))
+        write_private_file(home / "auth.json", auth_json)
         yield home
     finally:
+        with contextlib.suppress(OSError):
+            (home / "auth.json").unlink()
         _remove_codex_home(root)
+
+
+def _remove_tree(root: Path) -> None:
+    """Remove ``root``, retrying while a process the CLI left behind still writes into it."""
+    deadline = time.monotonic() + CODEX_HOME_REMOVAL_SECONDS
+    while root.exists():
+        try:
+            shutil.rmtree(root)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(CODEX_HOME_RETRY_SECONDS)
 
 
 def _remove_codex_home(root: Path) -> None:
     """Remove the isolated Codex home; raise ``CaptureError`` when any of it stays.
 
-    The home holds the key in ``auth.json``, so a failed removal is reported on
-    stderr and fails the run instead of being ignored.
+    The home held the key in ``auth.json``, so a failed removal is reported on
+    stderr, with whether the key file is still there, and fails the run.
     """
     try:
-        shutil.rmtree(root)
-    except FileNotFoundError:
-        pass
+        _remove_tree(root)
     except OSError as exc:
+        key_note = (
+            "it holds the key in auth.json"
+            if any(root.rglob("auth.json"))
+            else "its auth.json with the key is already gone"
+        )
         print(
             f"capture refused: the temporary Codex home {root} could not be removed "
-            f"({type(exc).__name__}); it holds the key in auth.json: remove it by hand",
+            f"({type(exc).__name__}); {key_note}: remove it by hand",
             file=sys.stderr,
         )
         raise CaptureError("the temporary Codex home could not be removed") from exc
-    if root.exists():
-        print(
-            f"capture refused: the temporary Codex home {root} is still present; "
-            "it holds the key in auth.json: remove it by hand",
-            file=sys.stderr,
-        )
-        raise CaptureError("the temporary Codex home could not be removed")
 
 
 def _isolated_opencode_env(scratch: Path) -> dict[str, str]:
@@ -996,9 +1046,9 @@ def _prepared_environment(source: str, scenario: str, scratch: Path) -> Iterator
     key_env = KEY_ENV_BY_SOURCE[source]
     key = _scenario_key(source, scenario)
     if source == "codex":
-        env.pop(key_env, None)
-        env.pop(codex.CODEX_AUTH_ENV, None)
-        with _isolated_codex_home(scratch, key) as home:
+        for name in (key_env, codex.CODEX_API_KEY_ENV, codex.CODEX_AUTH_ENV):
+            env.pop(name, None)
+        with _isolated_codex_home(scratch, _codex_scenario_auth(scenario)) as home:
             env[ISOLATED_HOME_ENV[source]] = str(home)
             yield env
         return
@@ -1077,7 +1127,11 @@ def _capture_provider(
     stdin_text: str | None = None
     if source in STDIN_SOURCES:
         stdin_text = f"{SYSTEM_PROMPT}\n\n{_capture_prompt(source, scenario)}"
-    with tempfile.TemporaryDirectory(prefix="mergecraft-capture-") as scratch:
+    # A Codex home that stays is reported by ``_remove_codex_home``; a second error
+    # from this directory's own cleanup would only hide that report.
+    with tempfile.TemporaryDirectory(
+        prefix="mergecraft-capture-", ignore_cleanup_errors=True
+    ) as scratch:
         mcp_config = Path(scratch) / "mcp.json"
         mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
         argv = _resolve_argv(source, mcp_config_path=mcp_config, scenario=scenario)
@@ -1686,6 +1740,7 @@ def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str
         candidates.append((f"{source}-key", os.environ.get(env_name, "")))
         rate_env = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
         candidates.append((f"{source}-rate-limited-key", os.environ.get(rate_env, "")))
+    candidates += _codex_sign_in_literals()
     if github_repo:
         owner, _, name = github_repo.partition("/")
         candidates += [("repository-owner", owner), ("repository-name", name)]
@@ -1771,7 +1826,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CaptureError as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return 2
-    forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
+    try:
+        forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
+    except CaptureError as exc:
+        print(f"capture refused: {exc}", file=sys.stderr)
+        return 2
     index = _Index()
     code = 2
     try:

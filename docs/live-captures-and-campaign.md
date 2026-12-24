@@ -31,11 +31,19 @@ campaign result made without the live service is a fabricated record.
   (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
   user cache), because Codex refuses a home under `/tmp`. A home that cannot
   be removed is named on stderr, the run stops and exits non-zero: remove it
-  by hand, it holds the key. Gemini runs with a
+  by hand; the message says whether it still holds the key. The removal is
+  retried for 15 seconds, because a plugin download Codex starts can outlive it.
+  Gemini runs with a
   temporary `HOME` and `--skip-trust`, as the product does, without which it
   refuses to run headless in an untrusted directory. OpenCode runs with an
   empty temporary config and data directory, as the product isolates it, so
   your own config, plugins and stored sign-ins take no part.
+- Optional: `CODEX_AUTH_JSON`, the content of the `auth.json` that `codex login`
+  writes. It replaces `OPENAI_API_KEY` for Codex, for example when the
+  organisation's keys may not be used for Codex. `auth_error` still uses an
+  invalid key. Sign in separately for the capture, with a `CODEX_HOME` of its own:
+  Codex may refresh the sign-in, and the copy it was made from then stops working.
+  Every token in it is refused in a recording.
 - Optional: `CAPTURE_MODEL_OPENCODE` (`provider/model`, for example
   `opencode-go/deepseek-v4.1-flash`), the model OpenCode runs with. Set it when
   your key does not cover OpenCode's default model. The manifest records it.
