@@ -9,6 +9,7 @@ without a pull request still starts.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -99,6 +100,7 @@ def _resolved_ctx(
 @pytest.fixture(autouse=True)
 def _cursor_key(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("CURSOR_API_KEY", "placeholder-cursor-key")
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
 
 
 def _assert_refused(
@@ -300,3 +302,204 @@ async def test_cursor_refused_outcome_advances_chain_like_refused_gemini(
         assert calls == ["cursor/cloud-agent", "anthropic/claude-opus"]
         assert winner == "anthropic/claude-opus"
         assert result.success is True
+
+
+_DISPATCH_EVENT = {"trigger": "workflow_dispatch", "is_pr": None, "authorPermission": "write"}
+_MENTIONS = (
+    "Review pull request 7",
+    "Review pull request #7",
+    "review PULL REQUEST #7 again",
+    "Review pull-request #7",
+    "Review pull request number 7",
+    "Review pull request **#7**",
+    "Look at pull requests 7 and 8",
+    "Review PR 7",
+    "Review PR #7",
+    "Review pr#7",
+    "Review PR-7",
+    "Review PR no. 7",
+    "Review PRs #7 and #8",
+    "PR: 7",
+    "review #7",
+    "gh pr checkout 7",
+    "Review pull/7",
+    "Review pulls/7",
+    "check out refs/pull/7/head",
+    "review https://github.com/acme/demo/pull/7",
+    "review https://github.com/acme/demo/pull/7/files",
+    "review https://api.github.com/repos/acme/demo/pulls/7",
+    "review https://git.example.test/acme/demo/pulls/7",
+    "review https://bitbucket.example.test/acme/demo/pull-requests/7",
+    "review https://dev.example.test/acme/_git/demo/pullrequest/7",
+    "review https://gitlab.example.test/acme/demo/-/merge_requests/7",
+)
+_OTHER_WORDS = (
+    "Review the latest branch.",
+    "Review branch release/2.4 of the demo service.",
+    "Review src/app/main.py lines 10 to 40",
+    "Fix issue #7",
+    "See https://github.com/acme/demo/issues/7",
+    "Summarise how we handle pull requests. List 3 risks.",
+    "Update the PR template",
+    "Plan sprint 7 and expr-7",
+    "Report changes since Apr 7",
+)
+
+
+def _dispatch_ctx(tmp_path: Path, *, prompt: str, event: dict[str, Any] | None = None) -> Any:
+    payload = {
+        "event": event if event is not None else dict(_DISPATCH_EVENT),
+        "prompt": prompt,
+        "shell": "restricted",
+        "push": "restricted",
+    }
+    return _raw_ctx(tmp_path, None, raw_payload=payload)
+
+
+def _write_dispatch_event(
+    tmp_path: Path, monkeypatch: MonkeyPatch, inputs: dict[str, object]
+) -> None:
+    event_file = tmp_path / "event.json"
+    event_file.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt", _MENTIONS)
+async def test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request(
+    tmp_path: Path, monkeypatch: MonkeyPatch, prompt: str
+) -> None:
+    calls = _install_fake_client(monkeypatch)
+
+    result = await cursor_module._run(_dispatch_ctx(tmp_path, prompt=prompt))
+
+    assert calls == []
+    _assert_refused(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt", _OTHER_WORDS)
+async def test_cursor_runs_a_dispatch_prompt_without_a_pull_request(
+    tmp_path: Path, monkeypatch: MonkeyPatch, prompt: str
+) -> None:
+    calls = _install_fake_client(monkeypatch)
+    _write_dispatch_event(tmp_path, monkeypatch, {"prompt": prompt, "branch": "main", "retries": 3})
+
+    result = await cursor_module._run(_dispatch_ctx(tmp_path, prompt=prompt))
+
+    assert result.success is True
+    assert "create" in calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"pr": "7"},
+        {"pr_number": "7"},
+        {"pr_number": 7},
+        {"prNumber": "7"},
+        {"pull_number": "7"},
+        {"pull_request": "#7"},
+        {"target-pr": "7"},
+        {"prs": ["7", "8"]},
+        {"pr_url": "https://git.example.test/acme/demo/pull/7"},
+        {"ref": "refs/pull/7/head"},
+        {"notes": "please look at PR 7"},
+        {"nested": {"pr": 7}},
+    ],
+    ids=lambda inputs: json.dumps(inputs),
+)
+async def test_cursor_refuses_a_dispatch_input_that_names_a_pull_request(
+    tmp_path: Path, monkeypatch: MonkeyPatch, inputs: dict[str, object]
+) -> None:
+    from mergecraft.utils.payload import resolve_native_event
+
+    calls = _install_fake_client(monkeypatch)
+    _write_dispatch_event(tmp_path, monkeypatch, inputs)
+    event = resolve_native_event()
+    assert event is not None
+
+    result = await cursor_module._run(
+        _dispatch_ctx(tmp_path, prompt="Review the change.", event=event)
+    )
+
+    assert calls == []
+    _assert_refused(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["event-inputs", "event-instructions", "is-pr-false"])
+async def test_cursor_reads_every_part_of_a_dispatch(
+    tmp_path: Path, monkeypatch: MonkeyPatch, source: str
+) -> None:
+    calls = _install_fake_client(monkeypatch)
+    ctx = _dispatch_ctx(tmp_path, prompt="Review the change.")
+    if source == "event-inputs":
+        ctx.payload["event"]["inputs"] = {"pr_number": 7}
+    elif source == "event-instructions":
+        ctx.payload["eventInstructions"] = "Review PR 7"
+    else:
+        ctx.payload["event"]["is_pr"] = False
+        ctx.payload["prompt"] = "Review PR 7"
+
+    result = await cursor_module._run(ctx)
+
+    assert calls == []
+    _assert_refused(result)
+
+
+# Cases that wait for the implementation
+_PENDING = frozenset(
+    {
+        "test_cursor_reads_every_part_of_a_dispatch[event-inputs]",
+        "test_cursor_reads_every_part_of_a_dispatch[event-instructions]",
+        "test_cursor_reads_every_part_of_a_dispatch[is-pr-false]",
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"nested": {"pr": 7}}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"notes": "please look at PR 7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pr": "7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"prNumber": "7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pr_number": "7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pr_number": 7}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pr_url": "https://git.example.test/acme/demo/pull/7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"prs": ["7", "8"]}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pull_number": "7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"pull_request": "#7"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"ref": "refs/pull/7/head"}]',
+        'test_cursor_refuses_a_dispatch_input_that_names_a_pull_request[{"target-pr": "7"}]',
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Look at pull requests 7 and 8]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[PR: 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review PR #7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review PR 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review PR no. 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review PR-7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review PRs #7 and #8]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pr#7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pull request **#7**]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pull request 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pull request number 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pull-request #7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pull/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[Review pulls/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[check out refs/pull/7/head]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[gh pr checkout 7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review #7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://api.github.com/repos/acme/demo/pulls/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://bitbucket.example.test/acme/demo/pull-requests/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://dev.example.test/acme/_git/demo/pullrequest/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://git.example.test/acme/demo/pulls/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://github.com/acme/demo/pull/7/files]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://github.com/acme/demo/pull/7]",
+        "test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request[review https://gitlab.example.test/acme/demo/-/merge_requests/7]",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _mark_pending(request: pytest.FixtureRequest) -> None:
+    if request.node.name in _PENDING:
+        request.node.add_marker(pytest.mark.xfail(reason="green after W2", strict=True))
+
+
+# End of the waiting cases
