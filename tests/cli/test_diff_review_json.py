@@ -1,17 +1,16 @@
-"""RED tests for ``mergecraft review --json`` structured findings (issue #30, Batch A W1)."""
+"""RED tests for ``mergecraft diff-review --json`` structured findings (issue #30, Batch A W1)."""
 
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
-from typing import Any
 
 import pytest
 from tests.analyzers.support import import_module as import_analyzer_module
-from typer.testing import CliRunner, Result
+from typer.testing import CliRunner
 
-from mergecraft.analyzers.finding import Finding, findings_export_schema, validate_findings_export
+from mergecraft.analyzers.finding import Finding, findings_output_schema
 from mergecraft.cli.app import app
 from mergecraft.offline_review import OfflineReviewResult, build_offline_review_prompt
 
@@ -51,8 +50,8 @@ def _step_four_block(prompt: str) -> str:
     return match.group(1)
 
 
-def test_findings_export_schema_is_valid_json_schema() -> None:
-    schema = findings_export_schema()
+def test_findings_output_schema_is_valid_json_schema() -> None:
+    schema = findings_output_schema()
 
     assert schema.get("type") == "object"
     properties = schema.get("properties")
@@ -66,9 +65,12 @@ def test_findings_export_schema_is_valid_json_schema() -> None:
 
     item_properties = items.get("properties")
     assert isinstance(item_properties, dict)
-    assert "short_id" in item_properties
     assert frozenset(item_properties) >= frozenset(Finding.model_json_schema()["properties"])
     assert schema.get("required") == ["findings"]
+
+    severity = item_properties.get("severity")
+    assert isinstance(severity, dict)
+    assert "enum" in severity
 
 
 def test_build_offline_review_prompt_requires_set_output_when_json_mode(
@@ -97,7 +99,7 @@ def test_cli_diff_review_json_dry_run_does_not_write_file(tmp_path: Path) -> Non
     result = runner.invoke(
         app,
         [
-            "review",
+            "diff-review",
             "--diff",
             str(patch),
             "--cwd",
@@ -121,7 +123,7 @@ def test_cli_diff_review_json_empty_diff_writes_empty_findings(tmp_path: Path) -
     result = runner.invoke(
         app,
         [
-            "review",
+            "diff-review",
             "--diff",
             str(patch),
             "--cwd",
@@ -148,7 +150,7 @@ def _install_fake_agent_review(
 ) -> None:
     import mergecraft.offline_review as offline_mod
 
-    async def fake_run_agent_review(**kwargs: Any) -> OfflineReviewResult:
+    async def fake_run_agent_review(**kwargs: object) -> OfflineReviewResult:
         materialization = kwargs["materialization"]
         payload = json.dumps({"findings": findings})
         if not success:
@@ -164,31 +166,7 @@ def _install_fake_agent_review(
             diff_path=str(materialization.path),
         )
 
-    monkeypatch.setattr(offline_mod, "run_offline_agent_review", fake_run_agent_review)
-
-
-def _assert_valid_json_export(result: Result, json_out: Path, combined: str) -> None:
-    assert result.exit_code == 10, combined
-    assert json_out.is_file(), combined
-    payload = json.loads(json_out.read_text(encoding="utf-8"))
-    assert isinstance(payload.get("findings"), list)
-    validate_findings_export(payload)
-    findings_payload = list(payload["findings"])
-    assert findings_payload
-    for item in findings_payload:
-        assert isinstance(item.get("short_id"), str)
-        assert item["short_id"].startswith("MC-")
-
-
-def _assert_invalid_json_report(result: Result, json_out: Path, combined: str) -> None:
-    assert result.exit_code != 0, combined
-    assert json_out.is_file(), combined
-    report = json.loads(json_out.read_text(encoding="utf-8"))
-    assert report["completion_status"] == "incomplete"
-    assert report["outcome"] == "inconclusive"
-    assert any(
-        token in combined.lower() for token in ("valid", "finding", "validation", "conform")
-    ), combined
+    monkeypatch.setattr(offline_mod, "_run_agent_review", fake_run_agent_review)
 
 
 @pytest.mark.parametrize(
@@ -213,7 +191,7 @@ def test_cli_diff_review_json_validates_findings(
     result = runner.invoke(
         app,
         [
-            "review",
+            "diff-review",
             "--diff",
             str(patch),
             "--cwd",
@@ -226,12 +204,22 @@ def test_cli_diff_review_json_validates_findings(
 
     combined = _plain(result.stdout + result.stderr)
     if expect_ok:
-        _assert_valid_json_export(result, json_out, combined)
+        assert result.exit_code == 10, combined
+        assert json_out.is_file(), combined
+        payload = json.loads(json_out.read_text(encoding="utf-8"))
+        assert isinstance(payload.get("findings"), list)
+        finding_mod = import_analyzer_module("mergecraft.analyzers.finding")
+        for item in payload["findings"]:
+            finding_mod.Finding.model_validate(item)
     else:
-        _assert_invalid_json_report(result, json_out, combined)
+        assert result.exit_code != 0, combined
+        assert not json_out.exists(), combined
+        assert any(
+            token in combined.lower() for token in ("valid", "finding", "validation", "conform")
+        ), combined
 
 
 def test_cli_diff_review_help_lists_json() -> None:
-    result = runner.invoke(app, ["review", "--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
+    result = runner.invoke(app, ["diff-review", "--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
     assert result.exit_code == 0
     assert "--json" in _plain(result.stdout)

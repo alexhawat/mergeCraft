@@ -15,19 +15,14 @@ from rich.console import COLOR_SYSTEMS
 from mergecraft.cli import consoles
 from mergecraft.cli.errors import cli_bail
 from mergecraft.cli.exits import CLI_USAGE_EXIT_CODE
-from mergecraft.utils.log import configure_logging, drain_loguru_queue
+from mergecraft.utils.log import configure_logging
+
+CLI_JSON_SCHEMA_VERSION = "1.0.0"
 
 OutputFormat = Literal["table", "json"]
 ColorMode = Literal["auto", "always", "never"]
 
 _LOG_LEVELS = frozenset({"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"})
-
-# Version of every CLI ``--json`` payload. It shares a value with
-# ``review.snapshot.REVIEW_SCHEMA_VERSION`` but not a lifecycle: the two
-# contracts may move independently, and ``review/`` must not import ``cli/``,
-# so ``cli/`` owns this constant outright. The same-value/separate-lifecycle
-# precedent is ``review.completed.COMPLETED_REVIEW_SCHEMA_VERSION``.
-CLI_JSON_SCHEMA_VERSION = "1.0.0"
 
 
 @dataclass(frozen=True)
@@ -148,9 +143,7 @@ def resolve_effective_log_level(
         return "DEBUG"
     if quiet:
         return "WARNING"
-    from mergecraft.config.env import LoggingEnv
-
-    mergecraft_level = (LoggingEnv().mergecraft_log_level or "").strip().upper()
+    mergecraft_level = (os.environ.get("MERGECRAFT_LOG_LEVEL") or "").strip().upper()
     if mergecraft_level in _LOG_LEVELS:
         return mergecraft_level
     from mergecraft.utils.log import resolve_log_level
@@ -194,9 +187,6 @@ def apply_global_cli_options(
     )
     level = resolve_effective_log_level(quiet=quiet, verbose=verbose, log_level=log_level)
     configure_logging(force=True, level=level)
-    from mergecraft.analyzers.redact import install_loguru_redaction_filter
-
-    install_loguru_redaction_filter()
 
 
 def get_cli_globals(ctx: typer.Context) -> CliGlobals:
@@ -225,11 +215,6 @@ def emit_cli_json(payload: dict[str, Any]) -> None:
     typer.echo(cli_json_dumps(payload))
 
 
-def drain_log_queue_after_command(*_args: object, **_kwargs: object) -> None:
-    """Flush enqueued Loguru records before Typer returns (D6)."""
-    drain_loguru_queue()
-
-
 __all__ = [
     "CLI_JSON_SCHEMA_VERSION",
     "CliGlobals",
@@ -239,7 +224,6 @@ __all__ = [
     "apply_typer_rich_help_color",
     "bootstrap_cli_surface_from_argv",
     "cli_json_dumps",
-    "drain_log_queue_after_command",
     "emit_cli_json",
     "get_cli_globals",
     "parse_color_flag_from_argv",

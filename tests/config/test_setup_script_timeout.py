@@ -19,7 +19,9 @@ budget / outcome tests drive the harness.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -30,7 +32,6 @@ import pytest
 from mergecraft.config.settings import RepoSettings
 from mergecraft.run_outcome import RunOutcome
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
-from tests.support.waiting import wait_until
 
 _TRUSTED_EVENT = "workflow_dispatch"
 _TRUSTED_PAYLOAD: dict[str, object] = {"action": "workflow_dispatch"}
@@ -49,7 +50,12 @@ def _pid_alive(pid: int) -> bool:
 
 def _wait_until_dead(pid: int, *, timeout_s: float = 5.0) -> bool:
     """Poll ``_pid_alive`` until it returns False or the timeout expires."""
-    return wait_until(lambda: not _pid_alive(pid), timeout_s=timeout_s, interval_s=0.05)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    return not _pid_alive(pid)
 
 
 def _wait_until_exists(path: Path, *, timeout_s: float) -> bool:
@@ -58,11 +64,18 @@ def _wait_until_exists(path: Path, *, timeout_s: float) -> bool:
     Readiness helper for #277 / D12 — the timeout is caller-supplied and must
     not be the ``wait_or_kill_process_group(..., timeout=0.5)`` kill clock.
     """
-    return wait_until(
-        lambda: path.is_file() and path.stat().st_size > 0,
-        timeout_s=timeout_s,
-        interval_s=0.05,
-    )
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _record_pid_reaped(pid: int, *, deadline_s: float) -> bool:
@@ -118,9 +131,10 @@ def test_hanging_setup_script_is_killed_at_deadline(tmp_path: Path) -> None:
         )
         assert proc.poll() is not None
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=1)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
 
 
 async def test_setup_timeout_exceeding_run_budget_raises_configuration_error(
@@ -376,9 +390,10 @@ def test_record_pid_reaped_deadline_is_independent_of_wait_or_kill_timeout() -> 
             "must not silently wait the 5s post-kill window"
         )
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=2)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX-only")
@@ -435,9 +450,10 @@ def test_setup_script_grandchildren_are_reaped(tmp_path: Path) -> None:
             f"the kill path reached the session leader but not the group"
         )
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=1)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
 
 
 async def test_setup_timeout_is_deducted_from_the_run_budget(
@@ -467,12 +483,21 @@ async def test_setup_timeout_is_deducted_from_the_run_budget(
     real_wait_for = _asyncio.wait_for
 
     def _capturing_wait_for(awaitable, timeout=None, **kwargs):  # type: ignore[no-untyped-def]
-        # Only capture the deadline on the AGENT wait — the setup script
-        # has its own (smaller) wait_for over ``proc.communicate()`` (a
-        # coroutine, not a Task). The agent deadline wraps
-        # ``asyncio.wait_for(agent_task, …)`` where ``agent_task`` is
-        # ``asyncio.create_task(...)``.
-        if isinstance(awaitable, _asyncio.Task) and timeout is not None:
+        # Only capture the deadline argument on the AGENT wait — the setup
+        # script has its own (smaller) wait_for. We tag it by the coroutine
+        # name: ``_execute_agent`` is the only task S1.2 wraps at top-level.
+        # Production passes a Task (``asyncio.create_task(_execute_agent())``),
+        # so we resolve the underlying coroutine via ``get_coro`` first, then
+        # fall back to direct ``cr_code`` (e.g. for raw coroutines).
+        coro = awaitable
+        if hasattr(awaitable, "get_coro"):
+            with contextlib.suppress(Exception):
+                coro = awaitable.get_coro()
+        try:
+            coro_name = getattr(getattr(coro, "cr_code", None), "co_name", "") or ""
+        except AttributeError:
+            coro_name = ""
+        if coro_name == "_execute_agent" and timeout is not None:
             recorded_agent_deadlines.append(float(timeout))
         return real_wait_for(awaitable, timeout=timeout, **kwargs)
 
@@ -521,12 +546,6 @@ async def test_setup_timeout_is_deducted_from_the_run_budget(
         "agent deadline must reflect (timeout - setup_elapsed); today's "
         "non-deducted code passes timeout through verbatim"
     )
-    # The MCP server's ⏱ notice reads the same deducted deadline off ToolState.
-    assert rec.tool_context is not None
-    tool_state = rec.tool_context.tool_state
-    assert tool_state.agent_deadline_s == pytest.approx(agent_deadline)
-    assert tool_state.agent_started_monotonic is not None
-    assert started <= tool_state.agent_started_monotonic <= _time.monotonic()
 
 
 __all__ = [

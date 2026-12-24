@@ -1,5 +1,5 @@
 # Consumer and contributor documentation inventory for mergeCraft.
-# Generated and process-document exclusions: docs/artifacts/ is intentionally excluded. New test plans belong in .ignorelocal/test-plans/.
+# Per-wave working trees (docs/test-plans/, docs/artifacts/) are intentionally excluded.
 pages:
   - path: README.md
     audience: consumer
@@ -7,7 +7,7 @@ pages:
     generator: null
     purpose: Product landing page — install, features, and pointers to generated reference pages.
 
-  - path: AGENTS-mergecraft.md
+  - path: AGENTS.md
     audience: consumer
     template: consumer
     generator: null
@@ -25,35 +25,23 @@ pages:
     generator: null
     purpose: Curated documentation map for LLM agents (llms.txt convention).
 
+  - path: llms-full.txt
+    audience: consumer
+    template: generated-ref
+    generator: llms-full
+    purpose: Concatenated LLM bundle of core consumer and contributor docs (generated).
+
   - path: docs/README.md
     audience: contributor
     template: contributor
     generator: index
     purpose: Generated map of every manifest row with audience and purpose.
 
-  - path: docs/config-reference.md
-    audience: consumer
-    template: generated-ref
-    generator: reference-docs
-    purpose: Repository configuration keys, types, defaults and descriptions.
-
   - path: docs/cli.md
     audience: consumer
     template: generated-ref
     generator: reference-docs
-    purpose: Core mergecraft CLI commands; experimental commands listed separately.
-
-  - path: docs/cli-examples.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Runnable mergecraft review CLI example trees under examples/cli/.
-
-  - path: docs/friend.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: "Experimental mergecraft friend: the local pipeline editor server, its page, and its security model."
+    purpose: Full mergecraft CLI command reference derived from the live Typer app.
 
   - path: docs/action-reference.md
     audience: consumer
@@ -79,65 +67,11 @@ pages:
     generator: null
     purpose: How mergeCraft is packaged — PyPI, Docker, and git install paths.
 
-  - path: docs/mcp-tools.md
-    audience: consumer
-    template: generated-ref
-    generator: mcp-server-json
-    purpose: Generated public MCP tool reference from ToolSpec schemas.
-
-  - path: docs/ultramarine-second-reviewer.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring.
-
-  - path: docs/mcp.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Public MCP install — what agents can do, per-runtime stdio config, and review-only boundaries.
-
-  - path: docs/agents-sdk.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: OpenAI Agents SDK optional extra — review_agent helper, model config, guardrails, and example loop.
-
-  - path: docs/opencode.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: OpenCode integration — commands, reviewer subagent, plugin, MCP wiring, and JEV/Logfire setup.
-
   - path: docs/blast-radius.md
     audience: contributor
     template: contributor
     generator: null
     purpose: Blast-radius lane semantics in the merge evidence packet.
-
-  - path: docs/merge-attention.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Merge-attention grade rubric, proof locations, and config keys — human heuristic only, never a merge gate.
-
-  - path: docs/red-green-receipts.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch.
-
-  - path: docs/revert-proof-receipts.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch.
-
-  - path: docs/policy-evidence.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Where each policy evidence key comes from, why a pull request cannot forge it, and the policy.evidence config.
 
   - path: docs/compatibility-matrix.md
     audience: contributor
@@ -149,7 +83,7 @@ pages:
     audience: contributor
     template: contributor
     generator: null
-    purpose: setup_failure_policy and setup_timeout runtime behaviour.
+    purpose: setup_failure_policy and setup_timeout runtime behaviour (S1 / D10).
 
   - path: docs/eval-bank.md
     audience: contributor
@@ -162,12 +96,6 @@ pages:
     template: contributor
     generator: null
     purpose: Merge evidence packet schema emitted as the evidence_packet action output.
-
-  - path: docs/pr-artifacts.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: "Pull request review artifacts (prototype): opt-in HTML artifact in the PR Artifacts tab, contents and failure behaviour."
 
   - path: docs/findings-carryover.md
     audience: contributor
@@ -193,41 +121,29 @@ pages:
     generator: null
     purpose: Tracing sinks, retention, and Logfire/OTLP wiring for operators.
 
-  - path: docs/THREAT-MODEL.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Threat model — egress allow-list, SSRF guards, and vulnerability gate regression surface (#362).
-
-  - path: docs/_standards/coding-standards.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Normative repo-wide coding conventions — style, types, async, testing, security, Git.
-
   - path: docs/CONTRIBUTING-ANALYZERS.md
     audience: contributor
     template: contributor
     generator: null
     purpose: How to add or change a catalog analyzer and keep make catalog-check green.
 
+  - path: docs/dev/python-version-floor.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
+
+  - path: docs/dev/provider-harness.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways.
+
   - path: docs/assets/README.md
     audience: satellite
     template: satellite
     generator: null
     purpose: Demo capture path and rules — omit broken GIF/MP4 until a real asset exists.
-
-  - path: docs/jev-gate-patterns.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "Pre-LLM Jev gate: dimension question packs, funnel thresholds, layering, and calibration status."
-
-  - path: docs/jev-architecture-checklist.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "TypeSafe System One checklist — fan-out routing, state filtering, stakes floors, and jaggedness constraints for Jev call sites."
 
   - path: docs/install.md
     audience: consumer
@@ -241,43 +157,31 @@ pages:
     generator: null
     purpose: Provider auth, custom OpenAI-compatible gateways, and model fallback chains.
 
-  - path: docs/agent-roster.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Agent roster — priority slots, named agents, local overrides, multi-reviewer merge, and trust snapshot.
-
   - path: docs/workflows.md
     audience: consumer
     template: consumer
     generator: null
     purpose: Workflow examples 2–6, trust tiers, [security model](workflows.md#security-model), and pull_request_target placement gotchas.
 
-  - path: docs/trust-policy.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Two-axis trust policy — execution vs authority, selfReview levels, approval and the merge gate, base snapshot rule.
-
-  - path: docs/assets/diagrams/README.md
+  - path: assets/diagrams/README.md
     audience: satellite
     template: satellite
     generator: null
-    purpose: Architecture diagram SVG inventory and Terrastruct diagram regeneration commands.
+    purpose: Architecture diagram SVG inventory and D2 regeneration commands.
 
-  - path: docs/assets/brand/README.md
+  - path: assets/brand/README.md
     audience: satellite
     template: satellite
     generator: null
     purpose: Brand SVG inventory and regeneration commands for logo assets.
 
-  - path: .github/CONTRIBUTING.md
+  - path: CONTRIBUTING.md
     audience: contributor
     template: contributor
     generator: null
     purpose: Contributor setup, make targets, and PR expectations for mergeCraft itself.
 
-  - path: docs/REVIEW-CHECKS.md
+  - path: REVIEW-CHECKS.md
     audience: contributor
     template: contributor
     generator: null
@@ -288,12 +192,6 @@ pages:
     template: satellite
     generator: null
     purpose: Eval bank vs ReviewBench — what each mechanism measures and how to run gates.
-
-  - path: docs/agent-loop.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Reference workflow for an external coding agent looping with mergecraft review --agent.
 
   - path: docs/support-matrix.md
     audience: consumer
@@ -311,124 +209,4 @@ pages:
     audience: contributor
     template: contributor
     generator: null
-    purpose: "Eval quality metrics and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication."
-
-  - path: docs/glossary.md
-    audience: consumer
-    template: satellite
-    generator: null
-    purpose: Plain-language definitions for landing-page jargon — trust tier, typed findings, and related terms.
-
-  - path: docs/railway-sandbox-evaluation.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Evaluation kit for Railway sandboxes as ephemeral review and test runners — spike script, measurement template, go/no-go criteria.
-
-  - path: docs/failure-trajectory-harvest.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Recipe for harvesting failure-shaped auditor trajectories from public commits as unlabelled drafts (operator-run).
-
-  - path: docs/language-coverage.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Language coverage matrix, sourced public pull requests per language, and the prioritized fixture work list (research, not a corpus).
-
-  - path: docs/troubleshooting.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes.
-
-  - path: docs/upgrade.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Move the CLI and the GitHub Action pin to a new release together, and roll back.
-
-  - path: docs/cost.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: What a review spends, which settings change it, and where provider prices are recorded.
-
-  - path: docs/ci-tiers.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: CI tier inventory — PR, merge-queue, and release gates for this repository.
-
-  - path: docs/architecture.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: A review run end to end, mapped to the packages under src/mergecraft/.
-
-  - path: docs/uninstall.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Pause reviews or remove mergeCraft, its credentials and its integrations from a repository.
-
-  - path: docs/agents.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: Copy-paste prompts that let a coding agent install mergeCraft and learn to use it.
-
-  - path: docs/live-captures-and-campaign.md
-    audience: maintainer
-    template: contributor
-    generator: null
-    purpose: Operator runbook for live fixture captures and the published detection campaign.
-
-  - path: docs/local-analyzers.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Repo-native analyzer tooling — installed binaries, skip reasons, and generated pin copies.
-
-  - path: docs/python-version-floor.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
-
-  - path: docs/self-review.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
-
-  - path: docs/test-honesty.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Test-suite honesty rules, baseline entries, and the pruning workflow.
-
-  - path: docs/coverage-shards.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Plan record for isolated coverage shards and the complete-data gate.
-
-  - path: docs/coverage-baseline.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Attributable coverage floor baseline and its provenance.
-
-  - path: docs/coverage-issue.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "Filed coverage-metric defect record for issue #824."
-
-  - path: docs/split-review-rollout.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: "Split review rollout evaluation, pending decision record, stages and recovery."
+    purpose: "Eval quality metrics, ablation dimensions, and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication."

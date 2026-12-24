@@ -6,82 +6,44 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 
 | Page | Audience | Purpose |
 |------|----------|---------|
-| [CONTRIBUTING](../.github/CONTRIBUTING.md) | contributor | Contributor setup, make targets, and PR expectations for mergeCraft itself. |
-| [AGENTS-mergecraft](../AGENTS-mergecraft.md) | consumer | Cross-vendor agent guidance — consumer setup and mergeCraft development rules. |
+| [AGENTS](../AGENTS.md) | consumer | Cross-vendor agent guidance — consumer setup and mergeCraft development rules. |
+| [CONTRIBUTING](../CONTRIBUTING.md) | contributor | Contributor setup, make targets, and PR expectations for mergeCraft itself. |
 | [Landing README](../README.md) | consumer | Product landing page — install, features, and pointers to generated reference pages. |
+| [REVIEW-CHECKS](../REVIEW-CHECKS.md) | contributor | Enumerated review checks mergeCraft applies on pull requests. |
+| [brand README](../assets/brand/README.md) | satellite | Brand SVG inventory and regeneration commands for logo assets. |
+| [diagrams README](../assets/diagrams/README.md) | satellite | Architecture diagram SVG inventory and D2 regeneration commands. |
 | [ANALYZERS](ANALYZERS.md) | consumer | Shipped analyzer catalog — rows generated from manifests via make catalog-check. |
 | [CONTRIBUTING-ANALYZERS](CONTRIBUTING-ANALYZERS.md) | contributor | How to add or change a catalog analyzer and keep make catalog-check green. |
 | [EXIT-CODES](EXIT-CODES.md) | consumer | Named CLI exit codes and when mergecraft returns each status. |
 | [docs README](README.md) | contributor | Generated map of every manifest row with audience and purpose. |
-| [REVIEW-CHECKS](REVIEW-CHECKS.md) | contributor | Enumerated review checks mergeCraft applies on pull requests. |
 | [REVIEW-DOCTRINE](REVIEW-DOCTRINE.md) | contributor | Review philosophy, lenses, grading, and verifier doctrine for maintainers. |
-| [THREAT-MODEL](THREAT-MODEL.md) | contributor | Threat model — egress allow-list, SSRF guards, and vulnerability gate regression surface (#362). |
 | [TRACING](TRACING.md) | contributor | Tracing sinks, retention, and Logfire/OTLP wiring for operators. |
-| [coding-standards](_standards/coding-standards.md) | contributor | Normative repo-wide coding conventions — style, types, async, testing, security, Git. |
 | [action-reference](action-reference.md) | consumer | Complete action.yml input and output reference for the GitHub Action. |
-| [agent-loop](agent-loop.md) | consumer | Reference workflow for an external coding agent looping with mergecraft review --agent. |
-| [agent-roster](agent-roster.md) | consumer | Agent roster — priority slots, named agents, local overrides, multi-reviewer merge, and trust snapshot. |
-| [agents-sdk](agents-sdk.md) | consumer | OpenAI Agents SDK optional extra — review_agent helper, model config, guardrails, and example loop. |
-| [agents](agents.md) | consumer | Copy-paste prompts that let a coding agent install mergeCraft and learn to use it. |
-| [architecture](architecture.md) | contributor | A review run end to end, mapped to the packages under src/mergecraft/. |
 | [assets README](assets/README.md) | satellite | Demo capture path and rules — omit broken GIF/MP4 until a real asset exists. |
-| [brand README](assets/brand/README.md) | satellite | Brand SVG inventory and regeneration commands for logo assets. |
-| [diagrams README](assets/diagrams/README.md) | satellite | Architecture diagram SVG inventory and Terrastruct diagram regeneration commands. |
 | [authentication](authentication.md) | consumer | Provider auth, custom OpenAI-compatible gateways, and model fallback chains. |
 | [blast-radius](blast-radius.md) | contributor | Blast-radius lane semantics in the merge evidence packet. |
-| [ci-tiers](ci-tiers.md) | contributor | CI tier inventory — PR, merge-queue, and release gates for this repository. |
-| [cli-examples](cli-examples.md) | consumer | Runnable mergecraft review CLI example trees under examples/cli/. |
-| [cli](cli.md) | consumer | Core mergecraft CLI commands; experimental commands listed separately. |
+| [cli](cli.md) | consumer | Full mergecraft CLI command reference derived from the live Typer app. |
 | [compatibility-matrix](compatibility-matrix.md) | contributor | Harness and provider compatibility notes for maintainers. |
-| [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
-| [config-reference](config-reference.md) | consumer | Repository configuration keys, types, defaults and descriptions. |
-| [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |
-| [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
-| [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue #824. |
-| [coverage-shards](coverage-shards.md) | contributor | Plan record for isolated coverage shards and the complete-data gate. |
+| [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour (S1 / D10). |
+| [provider-harness](dev/provider-harness.md) | contributor | Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways. |
+| [python-version-floor](dev/python-version-floor.md) | contributor | ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy. |
 | [distribution](distribution.md) | consumer | How mergeCraft is packaged — PyPI, Docker, and git install paths. |
 | [eval-bank](eval-bank.md) | contributor | Eval bank layout, promotion, and CI gate semantics. |
-| [eval-methodology](eval-methodology.md) | contributor | Eval quality metrics and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication. |
+| [eval-methodology](eval-methodology.md) | contributor | Eval quality metrics, ablation dimensions, and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication. |
 | [evidence-packet](evidence-packet.md) | contributor | Merge evidence packet schema emitted as the evidence_packet action output. |
-| [failure-trajectory-harvest](failure-trajectory-harvest.md) | contributor | Recipe for harvesting failure-shaped auditor trajectories from public commits as unlabelled drafts (operator-run). |
 | [findings-carryover](findings-carryover.md) | contributor | Findings carryover and export CLI behaviour for unresolved review items. |
-| [friend](friend.md) | consumer | Experimental mergecraft friend: the local pipeline editor server, its page, and its security model. |
-| [glossary](glossary.md) | consumer | Plain-language definitions for landing-page jargon — trust tier, typed findings, and related terms. |
 | [install](install.md) | consumer | Install paths — Python 3.11+ floor, Action vs CLI, Docker fallback. |
-| [jev-architecture-checklist](jev-architecture-checklist.md) | contributor | TypeSafe System One checklist — fan-out routing, state filtering, stakes floors, and jaggedness constraints for Jev call sites. |
-| [jev-gate-patterns](jev-gate-patterns.md) | contributor | Pre-LLM Jev gate: dimension question packs, funnel thresholds, layering, and calibration status. |
-| [language-coverage](language-coverage.md) | contributor | Language coverage matrix, sourced public pull requests per language, and the prioritized fixture work list (research, not a corpus). |
-| [live-captures-and-campaign](live-captures-and-campaign.md) | maintainer | Operator runbook for live fixture captures and the published detection campaign. |
-| [local-analyzers](local-analyzers.md) | contributor | Repo-native analyzer tooling — installed binaries, skip reasons, and generated pin copies. |
-| [mcp-tools](mcp-tools.md) | consumer | Generated public MCP tool reference from ToolSpec schemas. |
-| [mcp](mcp.md) | consumer | Public MCP install — what agents can do, per-runtime stdio config, and review-only boundaries. |
-| [merge-attention](merge-attention.md) | consumer | Merge-attention grade rubric, proof locations, and config keys — human heuristic only, never a merge gate. |
-| [opencode](opencode.md) | consumer | OpenCode integration — commands, reviewer subagent, plugin, MCP wiring, and JEV/Logfire setup. |
-| [policy-evidence](policy-evidence.md) | consumer | Where each policy evidence key comes from, why a pull request cannot forge it, and the policy.evidence config. |
-| [pr-artifacts](pr-artifacts.md) | consumer | Pull request review artifacts (prototype): opt-in HTML artifact in the PR Artifacts tab, contents and failure behaviour. |
-| [python-version-floor](python-version-floor.md) | contributor | ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy. |
-| [railway-sandbox-evaluation](railway-sandbox-evaluation.md) | contributor | Evaluation kit for Railway sandboxes as ephemeral review and test runners — spike script, measurement template, go/no-go criteria. |
-| [red-green-receipts](red-green-receipts.md) | consumer | Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch. |
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
-| [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
-| [self-review](self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
-| [split-review-rollout](split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
-| [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |
-| [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |
-| [trust-policy](trust-policy.md) | consumer | Two-axis trust policy — execution vs authority, selfReview levels, approval and the merge gate, base snapshot rule. |
-| [ultramarine-second-reviewer](ultramarine-second-reviewer.md) | consumer | Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring. |
-| [uninstall](uninstall.md) | consumer | Pause reviews or remove mergeCraft, its credentials and its integrations from a repository. |
-| [upgrade](upgrade.md) | consumer | Move the CLI and the GitHub Action pin to a new release together, and roll back. |
 | [workflows](workflows.md) | consumer | Workflow examples 2–6, trust tiers, [security model](workflows.md#security-model), and pull_request_target placement gotchas. |
 | [evals README](../evals/README.md) | satellite | Eval bank vs ReviewBench — what each mechanism measures and how to run gates. |
+| [llms-full.txt](../llms-full.txt) | consumer | Concatenated LLM bundle of core consumer and contributor docs (generated). |
 | [llms.txt](../llms.txt) | consumer | Curated documentation map for LLM agents (llms.txt convention). |
 | [SKILL](../skills/mergecraft/SKILL.md) | consumer | Agent-Skills consumer skill — install checklist, CLI reference, troubleshooting. |
 
 ## See also
 
-- [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)
-- [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)
+- [CONTRIBUTING.md](../CONTRIBUTING.md)
+- [REVIEW-CHECKS.md](../REVIEW-CHECKS.md)
 - [Landing README](../README.md)
-- [llms-full.txt (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest) — concatenated LLM bundle of core consumer and contributor docs.

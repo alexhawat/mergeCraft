@@ -3,321 +3,272 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import time
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.analyzers.redact import install_loguru_redaction_filter
+from mergecraft.action.inputs import apply_setup_overrides, apply_tracing_overrides
+from mergecraft.agents.gates import subagent_denied_tool_names
+from mergecraft.agents.post_run import finalize_agent_result
+from mergecraft.agents.shared import Agent, AgentResult, AgentRunContext
+from mergecraft.agents.verifier import verifier_denied_tool_names
+from mergecraft.analyzers.redact import install_loguru_redaction_filter, redact_secrets
+from mergecraft.analyzers.sarif_upload import resolve_sarif_upload_enabled
 from mergecraft.analyzers.trust import (
+    allow_repo_command_overrides,
     derive_trust_tier,
+    resolve_analyzers_mode,
 )
-from mergecraft.ci.sarif_ingest import (
-    ingest_ci_sarif_from_action_env,
-    ingest_red_green_after_review,
+from mergecraft.evidence.run_packet import emit_run_packet
+from mergecraft.main_outcome import (
+    _classify_outcome,
+    _publish_span_attrs,
+    _verdict_protocol_publish,
 )
-from mergecraft.config.env import ActionInputEnv
-from mergecraft.config.env.action_inputs import DiscussActionEnv
-from mergecraft.errors import AgentTimeoutError, ConfigurationError, ModelFallbackPolicyError
-from mergecraft.evidence.run_packet import emit_run_packet, resolve_prepared_run_packet
-from mergecraft.findings.fix_brief import fix_brief_path
-from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ToolContext
-from mergecraft.review.engine import ReviewEngine
-from mergecraft.review.roster_execution import (
-    apply_roster_failure,
-)
-from mergecraft.review.snapshot import ReviewSnapshot, canonical_review_snapshot
-from mergecraft.run_outcome import (
-    RunOutcome,
-    run_succeeded_for_outcome,
-)
+from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+from mergecraft.mcp.dependencies import start_installation
+from mergecraft.mcp.endpoints import mcp_role_url
+from mergecraft.mcp.server import start_mcp_http_server
+from mergecraft.mcp.tool_state import ProgressComment, ToolState, init_tool_state
+from mergecraft.modes import _custom_modes, compute_modes
+from mergecraft.prep.types import is_prep_install_failure
+from mergecraft.review_checks import StaticCheckConfig
+from mergecraft.run_outcome import RUN_OUTCOME_CONCLUSION, RunOutcome, run_succeeded_for_outcome
 from mergecraft.scm.github import (
     create_github_scm,
+    github_client_from_scm,
 )
 from mergecraft.tracing.review_context import (
     ReviewContext,
     bind_review_context,
     correlation_key_for,
     resolve_review_id,
-    stamp_review_context,
 )
 from mergecraft.tracing.tracer import resolve_correlation_from_env
-from mergecraft.utils import gha_log
+from mergecraft.utils.agent_resolve import (
+    ModelFallbackPolicyError,
+    effective_model_chain,
+    pick_runnable_slug_from_chain,
+    promote_model_evidence,
+    resolve_model,
+    resolve_runtime_agent,
+    run_with_model_chain,
+)
 from mergecraft.utils.code_scanning import report_sarif_upload
 from mergecraft.utils.git_setup import (
     cleanup_temp_directory,
+    create_temp_directory,
+    setup_git,
+    wipe_runner_leak_surface,
 )
-from mergecraft.utils.github import GitHubClient
+from mergecraft.utils.github import GitHubClient, resolve_run_context_data
+from mergecraft.utils.instructions import resolve_instructions
+from mergecraft.utils.learnings import (
+    persist_learnings,
+    seed_learnings_file,
+    seed_xrepo_learnings_file,
+)
+from mergecraft.utils.log import bind_run_context
 from mergecraft.utils.normalize_env import normalize_env
 from mergecraft.utils.payload import (
+    TIMEOUT_DISABLED,
+    JsonPayload,
     read_github_event,
+    resolve_output_schema,
+    resolve_payload,
+    resolve_prompt_input,
+    resolve_timeout_ms,
 )
 from mergecraft.utils.privilege import prepare_workspace_for_agent
 from mergecraft.utils.process_group import (
-    kill_all_active_process_groups,
+    kill_process_group,
+    register_process_group,
+    unregister_process_group,
 )
-from mergecraft.utils.token import get_job_token
+from mergecraft.utils.secrets import set_env_allowlist
+from mergecraft.utils.skills import install_bundled_skills
+from mergecraft.utils.status_checks import report_status_checks
+from mergecraft.utils.token import TokenRef, get_job_token, resolve_tokens
 from mergecraft.utils.workspace import (
     WorkspacePathError,
     ensure_github_workspace_registered,
+    resolve_allowed_working_directory,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-    from pathlib import Path
+    from collections.abc import Callable
 
-    from mergecraft.agents.shared import Agent, AgentResult, AgentRunContext
-    from mergecraft.config.settings import RepoSettings
+    from mergecraft.analyzers.manifest import TrustTier
+    from mergecraft.config.settings import RepoSettings, RunContextData
     from mergecraft.evidence.shadow import VerdictProtocolPrediction
-    from mergecraft.mcp.tool_state import (
-        ToolState,
+    from mergecraft.mcp.verdict import VerdictDiagnostic
+    from mergecraft.scm.protocol import ScmProvider
+
+
+@dataclass(slots=True)
+class MainResult:
+    success: bool
+    output: str | None = None
+    error: str | None = None
+    result: str | None = None
+    # On-disk path of this run's merge evidence packet (#47 / #96), or None
+    # when the run had no pull request to attest to. Surfaced as the action's
+    # ``evidence_packet`` output by ``cli/gha_cmd.py`` (W5.4).
+    evidence_packet_path: str | None = None
+    # D3/W5.1-W5.2 — the closed six-value taxonomy this run landed in.
+    # ``None`` only for call sites that predate W5 (tests constructing a
+    # ``MainResult`` directly); every real ``main()`` return path sets it.
+    outcome: RunOutcome | None = None
+    # W8 / #265 — closed VerdictDiagnostic code for the terminal-verdict policy
+    # path. ``None`` for early-exit paths that bypass ``_finalize``; the GHA
+    # surface writes an empty string in that case (D10).
+    verdict_diagnostic: VerdictDiagnostic | None = None
+
+
+@dataclass
+class RunContext:
+    """Mutable state threaded across ``main()``'s phases (G4.2 extraction).
+
+    Every field is optional/defaulted because the object is built empty at
+    the top of :func:`main` and filled in incrementally by ``_setup_run`` →
+    ``_resolve_credentials`` → ``_execute_agent``. This is the same
+    local-variable sprawl ``main()`` threaded as bare locals before the
+    split — carrying it explicitly is what lets the phases be separate
+    functions instead of one 700-line body. Fields are grouped by the phase
+    that first populates them; later phases only ever *add* fields, never
+    remove or reinterpret ones set earlier.
+    """
+
+    # -- populated by ``_setup_run`` -----------------------------------------
+    resolved_prompt: str | JsonPayload = ""
+    job_token: str = ""
+    scm: ScmProvider | None = None
+    run_context: RunContextData | None = None
+    settings: RepoSettings | None = None
+    gh_event: dict[str, Any] | None = None
+    pr_number: int | str | None = None
+    tool_state: ToolState | None = None
+    tmpdir: str | None = None
+    payload: dict[str, Any] = field(default_factory=dict)
+    timeout_ms: int | None = None
+    timeout_raw: Any = None
+    timeout_error: str | None = None
+
+    # -- populated by ``_resolve_credentials`` (security boundary) ----------
+    trust_tier: TrustTier = "untrusted"
+    token_ref: TokenRef | None = None
+
+    # -- populated by ``_execute_agent`` -------------------------------------
+    model_pin: bool = False
+    model_head: str | None = None
+    chain_for_decision: list[str] = field(default_factory=list)
+    use_model_chain: bool = False
+    selected_slug: str | None = None
+    resolved_model: str | None = None
+    agent: Agent | None = None
+    agent_id: Any = ""
+    modes: list[Any] = field(default_factory=list)
+    output_schema: dict[str, Any] | None = None
+    ctx_payload: ResolvedPayload | None = None
+    analyzers_mode: Any = None
+    sarif_upload_enabled: bool = False
+    tool_context: ToolContext | None = None
+    setup_timeout_s: int = 0
+    setup_hook_failure: str = ""
+    setup_script_skip_reason: str = ""
+    setup_elapsed_s: float = 0.0
+    mcp_url: str = ""
+    stop_mcp: Callable[[], None] | None = None
+    subagent_denied: list[str] = field(default_factory=list)
+    verifier_denied: list[str] = field(default_factory=list)
+    instructions: Any = None
+    run_ctx: AgentRunContext | None = None
+    run_bounds: Any = None
+    budget_tracker: Any = None
+    budget_exhaustion: Any = None
+
+
+def _first_runnable_in_chain(chain: list[str]) -> str:
+    """Harness-patchable one-arg facade over :func:`pick_runnable_slug_from_chain`.
+
+    ``allow_fallback`` lives on the function object (not a module global) so the
+    harness can still replace this symbol with ``lambda chain: …`` while
+    ``main`` stamps the policy before calling.
+    """
+    allow = bool(getattr(_first_runnable_in_chain, "allow_fallback", True))
+    return pick_runnable_slug_from_chain(chain, allow_fallback=allow)
+
+
+_first_runnable_in_chain.allow_fallback = True  # type: ignore[attr-defined]  # — allow_fallback is a runtime attribute added to the function object for chain control
+
+
+def _payload_to_ctx(payload: dict[str, Any]) -> ResolvedPayload:
+    event_val = payload.get("event")
+    raw_event: dict[str, Any] = event_val if isinstance(event_val, dict) else {}
+    event = PayloadEvent(
+        trigger=str(raw_event.get("trigger") or "unknown"),
+        issue_number=raw_event.get("issue_number"),
+        is_pr=bool(raw_event.get("is_pr")),
+        branch=raw_event.get("branch"),
+        title=raw_event.get("title"),
+        body=raw_event.get("body"),
     )
-
-from mergecraft.action import (
-    review_dispatch,
-    review_finalize,
-    review_prep,
-    review_publish,
-)
-from mergecraft.action.review_dispatch import (
-    _agent_timeout_ms as _agent_timeout_ms,
-)
-from mergecraft.action.review_dispatch import (
-    _apply_overrides_and_setup_git,
-    _assemble_model_chain,
-    _build_run_tool_context,
-    _payload_to_ctx,
-    _run_server_roster_reviewers_if_needed,
-    _run_setup_script_phase,
-)
-from mergecraft.action.review_dispatch import (
-    _first_runnable_in_chain as _first_runnable_in_chain,
-)
-from mergecraft.action.review_dispatch import (
-    _prepare_agent_dispatch as _prepare_agent_dispatch,
-)
-from mergecraft.action.review_dispatch import (
-    _promote_and_finalize_agent_result as _promote_and_finalize_agent_result,
-)
-from mergecraft.action.review_dispatch import (
-    _render_run_modes as _render_run_modes,
-)
-from mergecraft.action.review_finalize import (
-    _coverage_gate_reason as _coverage_gate_reason,
-)
-from mergecraft.action.review_finalize import (
-    _prep_failure_reason as _prep_failure_reason,
-)
-from mergecraft.action.review_policy import (
-    _ignore_paths_gate,
-    _is_completed_review,
-    _run_draft_lite,
-    _skip_without_review_diff,
-    _triage_gate,
-)
-from mergecraft.action.review_prep import (
-    _read_linked_issues as _read_linked_issues,
-)
-from mergecraft.action.review_prep import _resolve_credentials
-from mergecraft.action.review_publish import (
-    _publish_policy_skip,
-)
-from mergecraft.action.review_pull import (
-    _pull_request_body as _pull_request_body,
-)
-from mergecraft.action.review_pull import (
-    _record_scope_declaration,
-    _resolve_run_fix_labels,
-    _resolve_run_red_green_declaration,
-    _resolve_run_risk_config,
-    _resolve_run_risk_grade,
-)
-from mergecraft.action.review_pull import (
-    _resolve_run_pull_request_metadata as _resolve_run_pull_request_metadata,
-)
-from mergecraft.action.review_record import (
-    _publication_record_lines as _publication_record_lines,
-)
-from mergecraft.action.review_record import (
-    _token_summary as _token_summary,
-)
-from mergecraft.action.review_record import (
-    publish_deterministic_record as publish_deterministic_record,
-)
-from mergecraft.action.review_sinks import (
-    _scan_sinks_after_run,
-)
-from mergecraft.action.review_state import (
-    LiteAgentReview,
-    MainResult,
-    SkipAgentReview,
-)
-from mergecraft.action.review_state import RunContext as ActionRunState
-from mergecraft.action.review_verdict import (
-    _ORCHESTRATOR_PUBLISH_STEP as _ORCHESTRATOR_PUBLISH_STEP,
-)
-from mergecraft.action.review_verdict import (
-    _publish_recorded_verdict as _publish_recorded_verdict,
-)
-from mergecraft.action.review_verdict import (
-    owes_a_terminal_review as owes_a_terminal_review,
-)
-from mergecraft.action.review_verdict import (
-    publication_skip_reason as publication_skip_reason,
-)
-
-
-class RunContext(ActionRunState):
-    """Action adapter for the review engine's four stages."""
-
-    async def materialize(self) -> None:
-        with gha_log.group("setup"):
-            if not self.setup_completed:
-                await _setup_run(self)
-            await _resolve_credentials(self)
-        if self.setup_script_skip_reason:
-            gha_log.warning(self.setup_script_skip_reason)
-
-    async def analyze(self) -> None:
-        self.automatic_review, self.automatic_review_reason = await _automatic_review_policy(self)
-        if self.automatic_review is not None:
-            self.tool_context = _policy_tool_context(self)
-            if self.timeout_error is not None:
-                raise _ConfigurationError(self.timeout_error) from None
-            return
-        with gha_log.group("model-chain"):
-            await _assemble_model_chain(self)
-            await _build_run_tool_context(self)
-
-    async def review(self) -> AgentResult | SkipAgentReview | LiteAgentReview:
-        if self.automatic_review == "skip":
-            return SkipAgentReview(reason=self.automatic_review_reason)
-        if self.automatic_review == "lite":
-            return await _run_draft_lite(self)
-        return await _run_review_after_analyze(self)
-
-    async def publish(
-        self, review_out: AgentResult | SkipAgentReview | LiteAgentReview
-    ) -> MainResult:
-        with gha_log.group("publish"):
-            if self.automatic_review is not None and isinstance(review_out, SkipAgentReview):
-                return await _publish_policy_skip(self, review_out.reason)
-            return await _finalize(self, review_out)
-
-
-async def _run_chained_attempt(
-    attempt_agent: Agent,
-    attempt_ctx: AgentRunContext,
-    settings: RepoSettings,
-    tool_state: ToolState,
-    attempt_model: str | None,
-) -> AgentResult:
-    attempt_agent_id = attempt_agent.name
-    # O8/D10 (OB4) — issue the per-agent identity at dispatch: the span
-    # carries it and ``spawn_agent_cli`` exports it as
-    # ``MERGECRAFT_AGENT_ID`` so the MCP server can attribute this
-    # agent's tool calls.
-    from mergecraft.review.lens_routing import lens_id_from_agent_id
-    from mergecraft.tracing import get_tracer_from_settings
-    from mergecraft.tracing.signals import agent_run_span
-
-    with agent_run_span(
-        get_tracer_from_settings(settings),
-        agent_id=str(attempt_agent_id),
-        role="reviewer",
-        lens=lens_id_from_agent_id(str(attempt_agent_id)),
-        executed_model=attempt_model,
-    ):
-        result = await attempt_agent.run(attempt_ctx)
-    from mergecraft.mcp.tool_state import append_dispatched_lens
-
-    append_dispatched_lens(tool_state, str(attempt_agent_id))
-    return result
-
-
-async def _run_single_attempt(
-    agent: Agent,
-    run_ctx: AgentRunContext,
-    settings: RepoSettings,
-    tool_state: ToolState,
-    resolved_model: str | None,
-) -> AgentResult:
-    from mergecraft.review.lens_routing import lens_id_from_agent_id
-    from mergecraft.tracing import get_tracer_from_settings
-    from mergecraft.tracing.signals import agent_run_span
-
-    with agent_run_span(
-        get_tracer_from_settings(settings),
-        agent_id=str(agent.name),
-        role="reviewer",
-        lens=lens_id_from_agent_id(str(agent.name)),
-        executed_model=resolved_model,
-    ):
-        result = await agent.run(run_ctx)
-    from mergecraft.mcp.tool_state import append_dispatched_lens
-
-    append_dispatched_lens(tool_state, str(agent.name))
-    return result
-
-
-async def _run_agent_task_with_deadline(ctx: RunContext) -> tuple[str | None, AgentResult]:
-    return await review_dispatch._run_agent_task_with_deadline(
-        ctx, dispatch_chained=_run_chained_attempt, dispatch_single=_run_single_attempt
+    return ResolvedPayload(
+        event=event,
+        shell=payload.get("shell") or "restricted",
+        push=payload.get("push") or "restricted",
+        triggerer=payload.get("triggerer"),
+        model=payload.get("model"),
+        cwd=payload.get("cwd"),
+        generate_summary=bool(payload.get("generateSummary")),
+        status_checks=bool(payload.get("statusChecks")),
+        suggest_eval_add=bool(payload.get("suggestEvalAdd")),
+        timeout=payload.get("timeout"),
+        prompt=str(payload.get("prompt") or ""),
+        xrepo=payload.get("xrepo"),
+        extra=payload,
     )
 
 
-async def _dispatch_agent_with_deadline(ctx: RunContext) -> AgentResult:
-    winning_slug, result = await _run_agent_task_with_deadline(ctx)
-    return _promote_and_finalize_agent_result(ctx, winning_slug, result)
+class _AgentTimeoutError(RuntimeError):
+    """Marks the ``asyncio.wait_for`` timeout path (D3/W5.2).
+
+    A plain ``RuntimeError`` would be indistinguishable from any other agent
+    crash once it reaches the outer catch-all; this subclass lets
+    ``_classify_error_outcome`` tag it ``RunOutcome.timed_out`` instead of
+    the generic ``infra_error`` default.
+    """
 
 
-async def _setup_run(ctx: RunContext) -> RunContext:
-    await review_prep._setup_run(ctx, default_timeout_ms=3_600_000)
-    return ctx
+class _ConfigurationError(RuntimeError):
+    """Marks fail-closed configuration errors (D4/W6.3).
+
+    Raised for unparseable Action inputs (e.g. ``timeout``) so the outer
+    handler can tag ``RunOutcome.configuration_error`` without confusing
+    them with infra crashes.
+    """
 
 
-async def _publish(
-    ctx: ActionRunState,
-    *,
-    outcome: RunOutcome,
-    failure_reason: str | None,
-    attrs_source: Callable[[], dict[str, Any]] | None = None,
-    verdict_prediction: VerdictProtocolPrediction | None = None,
-    actual_outcome: str | None = None,
-    verdict_diagnostic: Any | None = None,
-    emit: bool = True,
-    sink_scan_error: str | None = None,
-    sink_scan: Callable[[Path | None], str | None] | None = None,
-) -> str | None:
-    return await review_publish._publish(
-        ctx,
-        outcome=outcome,
-        failure_reason=failure_reason,
-        attrs_source=attrs_source,
-        verdict_prediction=verdict_prediction,
-        actual_outcome=actual_outcome,
-        verdict_diagnostic=verdict_diagnostic,
-        emit=emit,
-        sink_scan_error=sink_scan_error,
-        sink_scan=sink_scan,
-        upload_sarif=_upload_action_sarif,
-    )
+class _ShortCircuit(Exception):
+    """Internal signal: a phase already published and produced the final result (G4.2).
 
+    Raised by ``_execute_agent`` when a trusted-tier ``setup_script``
+    failure short-circuits under the ``inconclusive`` policy (S1/D10) — the
+    publish block (status check + evidence packet) already ran in that
+    branch and the agent loop must never start, so this carries the
+    finished :class:`MainResult` straight back to :func:`main` without
+    going through the generic ``except Exception`` handler (which would
+    mis-tag it ``infra_error`` and skip the packet that was already
+    written).
+    """
 
-async def _upload_action_sarif(tool_context: ToolContext) -> None:
-    await report_sarif_upload(tool_context)
-
-
-async def _finalize(
-    ctx: RunContext, result: AgentResult | SkipAgentReview | LiteAgentReview
-) -> MainResult:
-    return await review_finalize._finalize(ctx, result, publish_result=_publish)
-
-
-# Keep these names available for existing callers of the Action entry point.
-_AgentTimeoutError = AgentTimeoutError
-_ConfigurationError = ConfigurationError
+    def __init__(self, result: MainResult) -> None:
+        super().__init__("run short-circuited before agent dispatch")
+        self.result = result
 
 
 def _classify_error_outcome(error: BaseException) -> RunOutcome:
@@ -326,29 +277,15 @@ def _classify_error_outcome(error: BaseException) -> RunOutcome:
     Defaults to ``infra_error`` — that is the "infra never looks like
     success" invariant the taxonomy replaces the old plain boolean with.
     Only exceptions that already carry an unambiguous, distinct cause are
-    reclassified; an unclassified agent crash stays ``infra_error``. An
-    exhausted run budget is one of those: it maps through the same
-    ``budget_exhaustion_outcome`` the finalization resolver uses (#1585).
+    reclassified; an unclassified agent crash stays ``infra_error``.
     """
     from pydantic import ValidationError
 
-    from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError
-    from mergecraft.utils.run_bounds import BudgetExhausted, budget_exhaustion_outcome
-
-    if isinstance(error, BudgetExhausted):
-        return budget_exhaustion_outcome(error)
-    if isinstance(error, (_AgentTimeoutError, TimeoutError, asyncio.TimeoutError)):
+    if isinstance(error, _AgentTimeoutError):
         return RunOutcome.timed_out
     if isinstance(
         error,
-        (
-            _ConfigurationError,
-            ConfigParseError,
-            YamlLimitError,
-            ModelFallbackPolicyError,
-            WorkspacePathError,
-            ValidationError,
-        ),
+        (_ConfigurationError, ModelFallbackPolicyError, WorkspacePathError, ValidationError),
     ):
         return RunOutcome.configuration_error
     return RunOutcome.infra_error
@@ -389,106 +326,923 @@ def _short_circuit_setup_failure(
     return ("continue", None)
 
 
-def _policy_tool_context(ctx: RunContext) -> ToolContext:
-    """Carry the bound PR identity for policy checks without building an agent."""
-    assert ctx.run_context is not None
-    assert ctx.scm is not None
-    assert ctx.tool_state is not None
-    assert ctx.tmpdir is not None
-    assert ctx.token_ref is not None
-    payload = _payload_to_ctx(ctx.payload)
-    payload.event = PayloadEvent(
-        trigger=payload.event.trigger,
-        issue_number=int(ctx.pr_number) if ctx.pr_number is not None else None,
-        is_pr=True,
+async def _publish(
+    ctx: RunContext,
+    *,
+    outcome: RunOutcome,
+    failure_reason: str | None,
+    attrs_source: Callable[[], dict[str, Any]],
+    verdict_prediction: VerdictProtocolPrediction | None = None,
+    actual_outcome: str | None = None,
+) -> str | None:
+    """Tracer span + status check + evidence packet — the run's publish block.
+
+    Shared by the setup-script "inconclusive" short-circuit (G4.2 —
+    previously a duplicated inline block) and the normal post-agent
+    completion path in ``_finalize``, so both write the run's evidence
+    packet identically. Only the tracer span's ``attrs_source`` differs
+    between the two call sites, hence it stays a parameter rather than
+    being derived here.
+    """
+    tool_context = ctx.tool_context
+    if tool_context is None:
+        return None
+    from mergecraft.tracing.tracer import get_tracer_from_settings
+
+    assert ctx.settings is not None
+    tracer = get_tracer_from_settings(ctx.settings)
+    with tracer.start_span("mergecraft.publish", attrs_source=attrs_source) as _span:
+        await persist_learnings(tool_context)
+        await report_status_checks(
+            tool_context,
+            run_succeeded=run_succeeded_for_outcome(outcome),
+            failure_reason=failure_reason,
+            conclusion=RUN_OUTCOME_CONCLUSION[outcome],
+        )
+        # #39 — opt-in, off by default, and never a gate: with `sarif_upload`
+        # unset this returns before making any request.
+        await report_sarif_upload(tool_context)
+        # Emit the merge evidence packet last, so it records the run's
+        # final state. A blocked or failed run is exactly when the
+        # evidence matters most, so this runs on both branches below.
+        written = await asyncio.to_thread(
+            emit_run_packet,
+            tool_context,
+            run_succeeded=outcome is RunOutcome.passed,
+            verdict_prediction=verdict_prediction,
+            actual_outcome=actual_outcome,
+        )
+        return str(written) if written else None
+
+
+async def _prep_failure_reason(tool_context: ToolContext) -> str | None:
+    """Return a reason string when review-relevant dependency prep failed (W6.1).
+
+    Awaits an in-progress install before inspecting status.
+
+    Trusted-tier ``setup_script`` failures are **not** included here. They
+    resolve through ``setup_failure_policy`` (S1 / D10 — closed vocabulary
+    ``inconclusive`` | ``fail`` | ``warn``) at the post-run outcome block
+    in :func:`main` — see :data:`mergecraft.action.inputs.SetupFailurePolicy`
+    and ``docs/config-failure-policy.md``. This helper only emits a reason
+    string; the ``fail`` policy short-circuits at the run-time guard above
+    (so this branch never sees a ``fail``-mapped outcome). The ``warn`` and
+    ``inconclusive`` policies carry their own resolution text via
+    ``tool_state.setup_hook_failure`` and are deliberately kept off this
+    helper's path so prep and setup failure reasons stay distinguishable
+    to the operator.
+    """
+    state = tool_context.tool_state.dependency_installation
+    if state is None:
+        return None
+    if state.status == "in_progress" and state.promise is not None:
+        try:
+            await state.promise
+        except Exception as exc:
+            return f"dependency installation failed: {exc}"
+    if state.status != "failed":
+        return None
+    reasons: list[str] = []
+    for result in state.results or []:
+        if is_prep_install_failure(result):
+            reasons.extend(str(item) for item in result.issues)
+    if reasons:
+        return "; ".join(reasons)
+    return "dependency installation failed"
+
+
+async def _setup_run(ctx: RunContext) -> RunContext:
+    """Phase 1 — prompt resolution, run context, tool state, deadline inputs (G4.2).
+
+    Populates everything ``_resolve_credentials`` and ``_execute_agent`` need
+    but does not itself touch tokens or derive trust tier — that is the
+    security boundary handled entirely by ``_resolve_credentials``.
+    """
+    resolved_prompt = resolve_prompt_input()
+    ctx.resolved_prompt = resolved_prompt
+    ctx.job_token = get_job_token()
+    github_client = GitHubClient(ctx.job_token)
+    ctx.scm = create_github_scm(ctx.job_token, client=github_client)
+    run_context = await resolve_run_context_data(github_client)
+    ctx.run_context = run_context
+    settings = apply_tracing_overrides(run_context.repo_settings)
+    ctx.settings = settings
+    from mergecraft.utils.run_bounds import BudgetTracker, resolve_run_bounds
+
+    ctx.run_bounds = resolve_run_bounds(settings=settings)
+    ctx.budget_tracker = BudgetTracker(ctx.run_bounds)
+
+    gh_event = read_github_event()
+    ctx.gh_event = gh_event
+
+    pr_number: int | str | None = None
+    if isinstance(gh_event, dict):
+        pr = gh_event.get("pull_request")
+        if isinstance(pr, dict) and pr.get("number") is not None:
+            pr_number = pr["number"]
+        else:
+            issue = gh_event.get("issue")
+            if (
+                isinstance(issue, dict)
+                and isinstance(issue.get("pull_request"), dict)
+                and issue.get("number") is not None
+            ):
+                pr_number = issue["number"]
+    ctx.pr_number = pr_number
+    bind_run_context(
+        run_id=os.environ.get("GITHUB_RUN_ID"),
+        repo=f"{run_context.repo.owner}/{run_context.repo.name}",
+        pr=pr_number,
+        phase="setup",
     )
-    return ToolContext(
-        agent_id="claude",
-        repo=RepoIdentity(owner=ctx.run_context.repo.owner, name=ctx.run_context.repo.name),
-        payload=payload,
+
+    progress = None
+    if not isinstance(resolved_prompt, str) and resolved_prompt.progress_comment:
+        progress = ProgressComment(
+            id=resolved_prompt.progress_comment.id,
+            type=resolved_prompt.progress_comment.type,
+        )
+
+    tool_state = init_tool_state(
+        owner=run_context.repo.owner,
+        name=run_context.repo.name,
+        dir=os.getcwd(),
+        progress_comment=progress,
+    )
+    ctx.tool_state = tool_state
+    tmpdir = create_temp_directory()
+    ctx.tmpdir = tmpdir
+
+    if settings.env_allowlist:
+        set_env_allowlist(settings.env_allowlist)
+
+    payload = resolve_payload(resolved_prompt, settings)
+    ctx.payload = payload
+    tool_state.model = payload.get("model")
+    tool_state.oss = run_context.oss
+
+    # Resolve the run deadline up front so the setup-script budget can
+    # be capped against it (S1 / F6 — setup must never consume the
+    # whole run budget). Invalid input is captured into a sentinel
+    # ``timeout_error``; the actual ``_ConfigurationError`` raise is
+    # deferred until AFTER ``tool_context`` is constructed so the
+    # outer handler can still call ``report_status_checks`` for the
+    # ``configuration_error`` outcome (S1 review / NEW1+NEW2 —
+    # building the reporting context first, then validating, prevents
+    # setup from running on bad inputs while preserving completion-
+    # check reporting).
+    timeout_raw = payload.get("timeout")
+    ctx.timeout_raw = timeout_raw
+    timeout_ms: int | None
+    timeout_error: str | None = None
+    if timeout_raw == TIMEOUT_DISABLED:
+        timeout_ms = None
+    elif timeout_raw:
+        usable = resolve_timeout_ms(timeout_raw)
+        if usable is None:
+            timeout_ms = None
+            timeout_error = (
+                f'invalid timeout "{timeout_raw}" '
+                "(use a duration like 10m/1h or --notimeout to disable)"
+            )
+        else:
+            timeout_ms = usable
+    else:
+        timeout_ms = 3_600_000
+    ctx.timeout_ms = timeout_ms
+    ctx.timeout_error = timeout_error
+
+    wipe_runner_leak_surface()
+
+    if payload.get("shell") != "enabled":
+        os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_URL", None)
+        os.environ.pop("ACTIONS_ID_TOKEN_REQUEST_TOKEN", None)
+
+    return ctx
+
+
+async def _resolve_credentials(ctx: RunContext) -> RunContext:
+    """Phase 2 — token brokering + trust-tier derivation. Behaviour-frozen (S4).
+
+    Security boundary: token precedence (``GH_TOKEN`` > job token; App-JWT
+    mint wins when configured, degrades to the job token on mint failure;
+    no token anywhere fails closed) and trust-tier derivation (fail-closed
+    ``untrusted`` default) must survive this extraction byte-for-byte — see
+    ``tests/test_main_phases.py::test_resolve_credentials_matches_current_precedence``.
+    """
+    assert ctx.tool_state is not None
+    assert ctx.scm is not None
+
+    trust_tier = derive_trust_tier(event=ctx.gh_event)
+    ctx.trust_tier = trust_tier
+    ctx.tool_state.trust_tier = trust_tier
+
+    assert ctx.settings is not None
+    from mergecraft.config.settings import (
+        apply_trust_tier_to_repo_settings,
+        build_executable_config_skip_reason,
+    )
+
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "unknown")
+    settings, drops = apply_trust_tier_to_repo_settings(
+        ctx.settings,
+        trust_tier,
+        source_label=f"{event_name} event",
+    )
+    ctx.settings = settings
+    from mergecraft.enterprise.runtime import bind_enterprise_after_trust
+
+    bind_enterprise_after_trust(settings, trust_tier)
+    if drops:
+        for reason in drops.values():
+            logger.warning("» {}", reason)
+        skip_reason = build_executable_config_skip_reason(drops)
+        if skip_reason:
+            ctx.setup_script_skip_reason = skip_reason
+            ctx.tool_state.setup_script_skip_reason = skip_reason
+
+    token_ref = await resolve_tokens(
+        push=ctx.payload.get("push") or "restricted", xrepo=ctx.payload.get("xrepo")
+    )
+    ctx.token_ref = token_ref
+    # Prefer MCP token for API calls
+    await ctx.scm.aclose()
+    ctx.scm = create_github_scm(token_ref.mcp_token, client=GitHubClient(token_ref.mcp_token))
+
+    return ctx
+
+
+def _stamp_requested_model(ctx: RunContext, payload_model: object) -> None:
+    """Record the chain head as the requested model (W10.2) and reset fallback bookkeeping.
+
+    Split out of ``_assemble_model_chain`` (G4.2) purely to keep that
+    function's complexity down — this is the tail of the same original
+    contiguous block, called immediately after agent/model resolution.
+    """
+    assert ctx.tool_state is not None
+    tool_state = ctx.tool_state
+    # W10.2 — record the chain head as the requested model so the packet
+    # can prove requested vs executed even when selection skipped ahead.
+    if ctx.chain_for_decision:
+        tool_state.requested_model = ctx.chain_for_decision[0]
+    elif ctx.selected_slug:
+        tool_state.requested_model = ctx.selected_slug
+    elif isinstance(payload_model, str) and payload_model.strip():
+        tool_state.requested_model = payload_model.strip()
+    else:
+        tool_state.requested_model = tool_state.model
+    tool_state.fallback_index = 0
+    tool_state.fallback_occurred = False
+
+
+async def _assemble_model_chain(ctx: RunContext) -> None:
+    """Model-chain assembly: resolve cwd, the effective chain, and the running agent.
+
+    Local extraction out of ``_execute_agent`` (G4.2) — no behaviour change,
+    only a name for this contiguous block of the original body.
+    """
+    assert ctx.settings is not None
+    assert ctx.tool_state is not None
+    settings = ctx.settings
+    tool_state = ctx.tool_state
+    payload = ctx.payload
+
+    cwd = payload.get("cwd")
+    if cwd:
+        resolved_cwd = resolve_allowed_working_directory(cwd, default=os.getcwd())
+        if os.getcwd() != resolved_cwd:
+            os.chdir(resolved_cwd)
+
+    payload_model = payload.get("model")
+    # #37 / W4 / D8 — ``model_pin`` opts into the legacy "use exactly this
+    # model" semantics: when True, ``model:`` collapses the chain to a
+    # single entry. Default is chain-preserving — the supplied ``model:``
+    # becomes the head of the effective chain and the configured ``models:``
+    # tail follows. ``modelExplicit`` is retained as a back-compat alias
+    # for the legacy pin signal so any consumer that branched on it still
+    # behaves the same.
+    model_pin = bool(
+        payload.get("modelPin") or payload.get("modelExplicit")  # legacy alias
+    )
+    model_head = payload.get("modelHead") or (
+        payload_model if isinstance(payload_model, str) else None
+    )
+    chain_for_decision = effective_model_chain(settings=settings, head=model_head, pin=model_pin)
+    # ``use_model_chain`` is true whenever an effective chain has more
+    # than one entry OR the operator asked for the chain explicitly. The
+    # legacy ``not model_explicit`` short-circuit is gone — a supplied
+    # ``model:`` no longer disables the chain.
+    use_model_chain = len(chain_for_decision) > 1 or (
+        bool(chain_for_decision) and model_head is not None and not model_pin
+    )
+    ctx.model_pin = model_pin
+    ctx.model_head = model_head
+    ctx.chain_for_decision = chain_for_decision
+    ctx.use_model_chain = use_model_chain
+    selected_slug: str | None
+
+    if use_model_chain:
+        _first_runnable_in_chain.allow_fallback = settings.allow_fallback  # type: ignore[attr-defined]  # — allow_fallback is a runtime attribute added to the function object for chain control
+        selected_slug = _first_runnable_in_chain(chain_for_decision)
+        if not selected_slug:
+            msg = "no runnable model slug in chain — configure credentials for at least one entry"
+            raise RuntimeError(msg)
+        resolved_model = resolve_model(slug=selected_slug, respect_env_override=False)
+    else:
+        # Single-entry chain (or pin opt-in). The chain is collapsed to
+        # exactly ``[model_head]`` when pinned; otherwise it is just the
+        # first configured entry. Honour ``respect_env_override=False``
+        # when the operator named a model explicitly — the action input
+        # already wins.
+        only_slug = (
+            model_head if model_pin else (chain_for_decision[0] if chain_for_decision else None)
+        )
+        resolved_model = resolve_model(slug=only_slug, respect_env_override=False)
+        selected_slug = only_slug
+    agent = resolve_runtime_agent(model=resolved_model, settings=settings)
+    agent_id = agent.name
+    ctx.agent = agent
+    ctx.agent_id = agent_id
+    ctx.resolved_model = resolved_model
+    ctx.selected_slug = selected_slug
+    tool_state.model = payload.get("proxyModel") or resolved_model or payload.get("model")
+    _stamp_requested_model(ctx, payload_model)
+
+
+async def _build_run_tool_context(ctx: RunContext) -> None:
+    """Build ``tool_context`` — modes, output schema, analyzers mode, SARIF flag (S1/F3+F4).
+
+    Built BEFORE the equal-deadline guard and the fail-policy short-circuit
+    (both later, in ``_execute_agent``) so the outer handler can still call
+    ``report_status_checks`` when those guards raise ``_ConfigurationError``.
+    The MCP server URL is blank here; ``_prepare_agent_dispatch`` fills it
+    in once ``start_mcp_http_server`` runs.
+    """
+    assert ctx.settings is not None
+    assert ctx.run_context is not None
+    assert ctx.tool_state is not None
+    assert ctx.scm is not None
+    assert ctx.token_ref is not None
+    assert ctx.tmpdir is not None
+
+    settings = ctx.settings
+    run_context = ctx.run_context
+    tool_state = ctx.tool_state
+    token_ref = ctx.token_ref
+    payload = ctx.payload
+
+    modes = [
+        *compute_modes(ctx.agent_id, settings.signed_commits),
+        *_custom_modes(settings.modes),
+    ]
+    tool_state.modes = modes
+    ctx.modes = modes
+    output_schema = resolve_output_schema()
+    ctx.output_schema = output_schema
+
+    ctx_payload = _payload_to_ctx(payload)
+    ctx.ctx_payload = ctx_payload
+    analyzers_mode = resolve_analyzers_mode(os.environ.get("INPUT_ANALYZERS"))
+    ctx.analyzers_mode = analyzers_mode
+    sarif_upload_enabled = resolve_sarif_upload_enabled(
+        action_input=os.environ.get("INPUT_SARIF_UPLOAD"),
+        repo_setting=settings.analyzers.sarif_upload,
+    )
+    ctx.sarif_upload_enabled = sarif_upload_enabled
+    ctx.tool_context = ToolContext(
+        agent_id=ctx.agent_id,
+        repo=RepoIdentity(owner=run_context.repo.owner, name=run_context.repo.name),
+        payload=ctx_payload,
         scm=ctx.scm,
-        github_installation_token=ctx.token_ref.mcp_token,
-        tool_state=ctx.tool_state,
+        github=github_client_from_scm(ctx.scm),
+        github_installation_token=token_ref.mcp_token,
+        git_token=token_ref.git_token,
+        api_token=run_context.api_token,
+        modes=modes,
+        tool_state=tool_state,
+        mcp_server_url="",
         tmpdir=ctx.tmpdir,
+        refresh_git_token=token_ref.refresh_git_token,
+        read_token=token_ref.read_token,
+        xrepo=payload.get("xrepo"),
+        prepush_script=settings.prepush_script,
+        pr_approve_enabled=settings.pr_approve_enabled,
+        auto_merge_enabled=settings.auto_merge_enabled,
+        signed_commits=settings.signed_commits,
+        mode_instructions=settings.mode_instructions,
+        static_checks=[
+            StaticCheckConfig(
+                name=check.name,
+                command=check.command,
+                suffixes=tuple(check.suffixes),
+            )
+            for check in settings.static_checks
+        ],
+        static_checks_enabled=(
+            ctx_payload.shell != "disabled" and allow_repo_command_overrides(ctx.trust_tier)
+        ),
+        ci_gate_checks=dict(settings.ci_evidence.gates),
+        ci_sarif_artifacts=list(settings.ci_evidence.sarif_artifacts),
+        analyzers_mode=analyzers_mode,
         trust_tier=ctx.trust_tier,
-        authority_trust=ctx.authority_trust,
+        analyzers_settings_enabled=settings.analyzers.enabled,
+        sarif_upload_enabled=sarif_upload_enabled,
         run_id=int(os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID") else None,
         job_id=os.environ.get("GITHUB_JOB"),
-        gh_event=ctx.gh_event,
+        oss=run_context.oss,
+        plan="unknown",
+        resolved_model=ctx.resolved_model,
+        suggest_eval_add=bool(payload.get("suggestEvalAdd")),
+        budget_tracker=ctx.budget_tracker,
     )
 
 
-async def _automatic_review_policy(
-    ctx: RunContext,
-) -> tuple[Literal["skip", "lite"] | None, str]:
-    """Apply defaults to native PR events and accept overrides from the base only."""
-    if os.environ.get("GITHUB_EVENT_NAME") not in {"pull_request", "pull_request_target"}:
-        return None, ""
+async def _apply_overrides_and_setup_git(ctx: RunContext) -> None:
+    """Apply setup-input overrides, re-raise a captured bad ``timeout``, run ``setup_git``.
+
+    Both run AFTER ``tool_context`` exists (S1 review / NEW1) so the outer
+    handler can still call ``report_status_checks`` for the
+    ``configuration_error`` outcome, but BEFORE
+    ``asyncio.create_subprocess_shell`` so a bad value never triggers the
+    setup script to run.
+    """
     assert ctx.settings is not None
-    event = ctx.gh_event or {}
-    if isinstance(event.get("comment"), dict):
-        return None, ""
-    pull = event.get("pull_request")
-    if not isinstance(pull, dict) or not isinstance(pull.get("number"), int):
-        return None, ""
-    settings: RepoSettings | None = ctx.settings
-    if not ctx.settings_snapshot_operator_owned:
-        from mergecraft.review_policy.ignore_paths import _base_repo_settings, _event_base_sha
+    assert ctx.run_context is not None
+    assert ctx.tool_state is not None
+    assert ctx.token_ref is not None
+    assert ctx.tmpdir is not None
+    assert ctx.scm is not None
 
-        base_sha = _event_base_sha(event)
-        settings_from_base = None
-        if base_sha:
-            assert ctx.scm is not None
-            assert ctx.run_context is not None
-            repo = ctx.run_context.repo
-            settings_from_base, _source, _detail = await _base_repo_settings(
-                ctx.scm, repo.owner, repo.name, base_sha
-            )
-        settings = settings_from_base
-    review = settings.review if settings is not None else None
-    frequency = review.triggers.frequency if review is not None else "everyPush"
-    if frequency == "onRequest":
-        return "skip", "Automatic review is disabled; request a review to run mergeCraft."
+    try:
+        settings = apply_setup_overrides(ctx.settings)
+    except ValueError as exc:
+        raise _ConfigurationError(str(exc)) from None
+    ctx.settings = settings
 
-    drafts = review.drafts if review is not None else "skip"
-    is_draft = pull.get("draft") is True
-    if is_draft and drafts == "skip":
-        return "skip", "Draft pull request; mergeCraft will review it when marked ready."
+    # S1 review / NEW1 — re-raise the captured bad-``timeout`` sentinel now
+    # that ``tool_context`` exists. The input parsing already classified
+    # the input as bad earlier (``_setup_run``); this only fires the guard
+    # so a ``--notimeout`` / unset input still resolves to ``None`` /
+    # ``3_600_000`` without firing.
+    if ctx.timeout_error is not None:
+        raise _ConfigurationError(ctx.timeout_error) from None
 
-    if frequency == "oncePerPr" and event.get("action") == "synchronize":
-        from mergecraft.mcp.checkout import list_mergecraft_reviews
-
-        reviews = await list_mergecraft_reviews(
-            _policy_tool_context(ctx), pull_number=pull["number"]
-        )
-        if any(_is_completed_review(item) for item in reviews):
-            return "skip", "This pull request already received a mergeCraft review."
-    if is_draft and drafts == "lite":
-        ctx.draft_lite_settings = settings
-        return "lite", "Draft pull request configured for a lite review."
-    return None, ""
-
-
-async def _run_review_after_analyze(
-    ctx: RunContext,
-) -> AgentResult | SkipAgentReview | LiteAgentReview:
-    """Setup script, MCP start, and payload-timed agent dispatch (review stage)."""
-    await _apply_overrides_and_setup_git(ctx)
-    assert ctx.tool_context is not None
-    await _resolve_run_red_green_declaration(ctx)
-    # The fail-then-pass receipt is read after the agent phase, once the review diff
-    # exists (``ingest_red_green_after_review`` below), not in this pre-agent lane.
-    await ingest_ci_sarif_from_action_env(
-        ctx.tool_context,
-        ctx.gh_event or {},
-        event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
-        red_green=False,
+    await asyncio.to_thread(
+        setup_git,
+        git_token=ctx.token_ref.git_token,
+        owner=ctx.run_context.repo.owner,
+        name=ctx.run_context.repo.name,
+        tool_state=ctx.tool_state,
+        shell=ctx.payload.get("shell") or "restricted",
+        tmpdir=ctx.tmpdir,
+        octokit=github_client_from_scm(ctx.scm),
     )
-    await _run_setup_script_phase(ctx)
 
-    # Plan 12 B5 — run-record setup reasons must also appear outside any open group.
-    if ctx.setup_hook_failure:
-        gha_log.warning(ctx.setup_hook_failure)
+
+async def _run_setup_script_phase(ctx: RunContext) -> None:
+    """Run (or skip) the trusted-tier ``setup_script`` inside its wall-clock budget (S1/F6).
+
+    The action-input resolver already bounds the upper end
+    (``DEFAULT_SETUP_TIMEOUT_S`` = 10 m); the *only* cross-budget constraint
+    is that ``setup_timeout_s`` be strictly less than the run timeout, so a
+    failed setup script cannot be masked by an agent timeout (S1 review /
+    F3 follow-up — equal-or-larger setup budgets let the setup script
+    consume the entire run deadline, after which the agent budget is
+    clamped to ~1 ms and the failure surfaces as ``_AgentTimeoutError``
+    (``timed_out``) instead of the ``configuration_error`` /
+    ``inconclusive`` the setup policy was supposed to produce). Only
+    checked when a setup script is actually configured and a run timeout
+    is in scope.
+    """
+    assert ctx.settings is not None
+    assert ctx.tool_state is not None
+    settings = ctx.settings
+    tool_state = ctx.tool_state
+
+    configured_setup_timeout_s = settings.setup_timeout_s
+    timeout_ms = ctx.timeout_ms
+    if (
+        settings.setup_script
+        and timeout_ms is not None
+        and configured_setup_timeout_s * 1000 >= timeout_ms
+    ):
+        raise _ConfigurationError(
+            f"setup_timeout ({configured_setup_timeout_s}s) must be less than the run "
+            f"timeout ({timeout_ms // 1000}s) so a failed setup script is not "
+            f"masked as an agent timeout"
+        )
+    setup_timeout_s = configured_setup_timeout_s
+    ctx.setup_timeout_s = setup_timeout_s
+
+    setup_script_skip_reason = ""
+    setup_hook_failure = ""
+    setup_started_at = time.monotonic()
+    if settings.setup_script:
+        if ctx.trust_tier == "trusted":
+            logger.info("» running setup script")
+            proc = await asyncio.create_subprocess_shell(
+                settings.setup_script,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,  # F6 — session leader so killpg reaches grandchildren
+            )
+            register_process_group(proc.pid)
+            try:
+                _out, err = await asyncio.wait_for(proc.communicate(), timeout=setup_timeout_s)
+            except TimeoutError:
+                # F6 — TERM → grace → KILL the whole tree (convention 9).
+                kill_process_group(proc.pid)
+                setup_hook_failure = f"setup script timed out after {setup_timeout_s}s"
+            else:
+                if proc.returncode != 0:
+                    # S1 review / NEW3 — redact the full stderr text
+                    # BEFORE truncating to 500 chars. Truncating first
+                    # can lop a ``ghp_…`` token below the redactor's
+                    # pattern minimum length, leaving a partial prefix
+                    # in the prompt — redaction must run on the whole
+                    # input so the pattern matches and the slice is
+                    # taken from the *redacted* output.
+                    detail = redact_secrets((err or b"").decode(errors="replace"))[:500]
+                    setup_hook_failure = f"setup script failed (exit {proc.returncode}): {detail}"
+            finally:
+                unregister_process_group(proc.pid)
+            if setup_hook_failure:
+                tool_state.setup_hook_failure = setup_hook_failure
+                logger.warning("» {}", setup_hook_failure)
+        else:
+            event_name = os.environ.get("GITHUB_EVENT_NAME", "unknown")
+            setup_script_skip_reason = (
+                f"skipped setup_script on untrusted tier ({event_name} event)"
+            )
+            tool_state.setup_script_skip_reason = setup_script_skip_reason
+            logger.warning("» {}", setup_script_skip_reason)
+    setup_elapsed_s = time.monotonic() - setup_started_at
+    ctx.setup_hook_failure = setup_hook_failure
+    if setup_script_skip_reason:
+        ctx.setup_script_skip_reason = setup_script_skip_reason
+    ctx.setup_elapsed_s = setup_elapsed_s
+
+
+async def _prepare_agent_dispatch(ctx: RunContext) -> None:
+    """Start the MCP server, seed learnings/skills, resolve instructions, build ``run_ctx``.
+
+    ``tool_context``, ``modes``, ``output_schema``, ``ctx_payload``,
+    ``analyzers_mode`` and ``sarif_upload_enabled`` were all built earlier
+    in ``_build_run_tool_context`` — before the equal-deadline guard and
+    the fail-policy short-circuit in ``_execute_agent`` — so the outer
+    handler can still call ``report_status_checks`` when those guards
+    raise ``_ConfigurationError``. The MCP server URL is filled in here.
+    """
+    assert ctx.tool_context is not None
+    assert ctx.settings is not None
+    assert ctx.run_context is not None
+    assert ctx.tool_state is not None
+    assert ctx.tmpdir is not None
+
+    tool_context = ctx.tool_context
+    settings = ctx.settings
+    run_context = ctx.run_context
+    tool_state = ctx.tool_state
+    payload = ctx.payload
+    tmpdir = ctx.tmpdir
+
+    mcp_url, stop_mcp = start_mcp_http_server(tool_context, output_schema=ctx.output_schema)
+    tool_context.mcp_server_url = mcp_url
+    ctx.mcp_url = mcp_url
+    ctx.stop_mcp = stop_mcp
+    _reviewer_mcp_url = mcp_role_url(mcp_url, None)
+    logger.info("» MCP server started at {}", mcp_url)
+
+    subagent_denied = subagent_denied_tool_names(tool_context, ctx.output_schema)
+    ctx.subagent_denied = subagent_denied
+    verifier_denied = verifier_denied_tool_names(tool_context, ctx.output_schema)
+    ctx.verifier_denied = verifier_denied
+
+    try:
+        learnings_path = await seed_learnings_file(tmpdir=tmpdir, current=settings.learnings)
+        tool_state.learnings_file_path = learnings_path
+        tool_state.learnings_seed = (settings.learnings or "").strip()
+        # D10 / W6.5 — wire the opt-in auto-promote flag from
+        # ``RepoSettings`` into ``tool_state`` so ``persist_learnings``
+        # honors it. Default is fail-closed (staging only); setting
+        # ``autopromoteLearnings: true`` restores legacy behaviour for
+        # trusted maintainer authors (see ``utils/learnings.py``).
+        tool_state.autopromote_learnings = settings.autopromote_learnings
+        logger.info(
+            "» learnings seeded at {} (existing={})",
+            learnings_path,
+            "yes" if settings.learnings else "no",
+        )
+    except Exception as exc:
+        logger.warning("» learnings seed failed: {} — continuing without learnings file", exc)
+
+    if payload.get("xrepo"):
+        try:
+            xrepo_path = await seed_xrepo_learnings_file(
+                tmpdir=tmpdir, current=settings.xrepo_learnings
+            )
+            tool_state.xrepo_learnings_file_path = xrepo_path
+            tool_state.xrepo_learnings_seed = (settings.xrepo_learnings or "").strip()
+        except Exception as exc:
+            logger.warning("» xrepo learnings seed failed: {}", exc)
+
+    start_installation(tool_context)
+
+    # Install bundled skills into a fake HOME under tmpdir
+    skills_home = os.path.join(tmpdir, "home")
+    os.makedirs(skills_home, exist_ok=True)
+    try:
+        install_bundled_skills(home=skills_home)
+    except Exception as exc:
+        logger.warning("» bundled skills install failed: {}", exc)
+
+    instructions = resolve_instructions(
+        payload=payload,
+        repo=run_context.repo,
+        modes=ctx.modes,
+        agent_id=ctx.agent_id,
+        output_schema=ctx.output_schema,
+        signed_commits=settings.signed_commits,
+        learnings_file_path=tool_state.learnings_file_path,
+        learnings_headings=settings.learnings_headings,
+        setup_hook_failure=ctx.setup_hook_failure,
+        setup_script_skip_reason=ctx.setup_script_skip_reason,
+        xrepo_brief=settings.xrepo_brief,
+        xrepo_learnings_file_path=tool_state.xrepo_learnings_file_path,
+        xrepo_learnings_headings=settings.xrepo_learnings_headings,
+    )
+    ctx.instructions = instructions
+    logger.info("Using agent={} model={}", ctx.agent_id, ctx.resolved_model or "(auto)")
+
+    ctx.run_ctx = AgentRunContext(
+        payload=payload,
+        mcp_server_url=_reviewer_mcp_url,
+        mcp_auth_token=tool_context.mcp_auth_token,
+        tmpdir=tmpdir,
+        subagent_denied_tools=subagent_denied,
+        verifier_denied_tools=verifier_denied,
+        instructions=instructions,
+        tool_state=tool_state,
+        api_token=run_context.api_token,
+        resolved_model=ctx.resolved_model,
+        stop_script=settings.stop_script,
+    )
+
+
+def _promote_and_finalize_agent_result(
+    ctx: RunContext, winning_slug: str | None, result: AgentResult
+) -> AgentResult:
+    """Post-process the dispatched ``AgentResult``: model promotion, usage, schema check.
+
+    Split out of ``_dispatch_agent_with_deadline`` (G4.2) purely to keep
+    that function's complexity down — this is the tail of the same
+    original contiguous block, called immediately after the agent task
+    resolves (whether via the plain await or the deadline-wrapped one).
+    """
+    assert ctx.tool_state is not None
+    assert ctx.tool_context is not None
+    tool_state = ctx.tool_state
+    tool_context = ctx.tool_context
+    payload = ctx.payload
+    chain_for_decision = ctx.chain_for_decision
+    output_schema = ctx.output_schema
+
+    if winning_slug:
+        resolved_model = resolve_model(slug=winning_slug, respect_env_override=False)
+        tool_context.resolved_model = resolved_model
+        ctx.resolved_model = resolved_model
+        # W10.2/W10.3 — single promotion path; chain stamps metadata in
+        # ``_attach_model_evidence``, single-slug defaults to index 0.
+        meta = result.metadata or {}
+        requested_meta = meta.get("requested_model")
+        requested = (
+            requested_meta.strip()
+            if isinstance(requested_meta, str) and requested_meta.strip()
+            else (chain_for_decision[0] if chain_for_decision else tool_state.requested_model)
+        )
+        fallback_raw = meta.get("fallback_index")
+        fallback_index = fallback_raw if isinstance(fallback_raw, int) else 0
+        executed = payload.get("proxyModel") or resolved_model or winning_slug
+        promote_model_evidence(
+            tool_state,
+            requested_model=requested,
+            executed_model=executed if isinstance(executed, str) else winning_slug,
+            fallback_index=fallback_index,
+        )
+
+    if result.usage:
+        tool_state.usage_entries.append(result.usage)
+        from mergecraft.utils.run_bounds import BudgetExhausted, record_agent_usage
+
+        try:
+            record_agent_usage(ctx.budget_tracker, result.usage)
+        except BudgetExhausted as exc:
+            ctx.budget_exhaustion = exc
+
+    if output_schema and not tool_state.output:
+        msg = (
+            "output_schema was provided but agent did not call set_output — "
+            "structured output is required"
+        )
+        raise RuntimeError(msg)
+
+    return result
+
+
+async def _run_agent_task_with_deadline(ctx: RunContext) -> tuple[str | None, AgentResult]:
+    """Dispatch the agent (or model chain) as a task and await it under the deadline.
+
+    ``timeout_ms`` / ``timeout_raw`` were resolved up front in
+    ``_setup_run`` (right after ``payload = resolve_payload(...)``) so the
+    setup-script budget could be capped against the run deadline (S1 /
+    F6). The ``--notimeout`` / ``none`` escape and the fail-closed
+    validation both happened there; this just spends the resolved values.
+    """
+    assert ctx.settings is not None
+    assert ctx.run_context is not None
+    assert ctx.tool_state is not None
+    assert ctx.tool_context is not None
+    assert ctx.run_ctx is not None
+    assert ctx.agent is not None
+
+    settings = ctx.settings
+    run_context = ctx.run_context
+    tool_state = ctx.tool_state
+    tool_context = ctx.tool_context
+    run_ctx = ctx.run_ctx
+    payload = ctx.payload
+    agent = ctx.agent
+    agent_id = ctx.agent_id
+    model_head = ctx.model_head
+    model_pin = ctx.model_pin
+    use_model_chain = ctx.use_model_chain
+    selected_slug = ctx.selected_slug
+    output_schema = ctx.output_schema
+    setup_hook_failure = ctx.setup_hook_failure
+    setup_script_skip_reason = ctx.setup_script_skip_reason
+
+    async def _run_agent_once(slug: str) -> AgentResult:
+        attempt_model = resolve_model(slug=slug, respect_env_override=False)
+        attempt_agent = resolve_runtime_agent(model=attempt_model, settings=settings)
+        attempt_agent_id = attempt_agent.name
+
+        if attempt_agent_id == agent_id:
+            attempt_ctx = replace(run_ctx, resolved_model=attempt_model)
+        else:
+            attempt_modes = [
+                *compute_modes(attempt_agent_id, settings.signed_commits),
+                *_custom_modes(settings.modes),
+            ]
+            attempt_instructions = resolve_instructions(
+                payload=payload,
+                repo=run_context.repo,
+                modes=attempt_modes,
+                agent_id=attempt_agent_id,
+                output_schema=output_schema,
+                signed_commits=settings.signed_commits,
+                learnings_file_path=tool_state.learnings_file_path,
+                learnings_headings=settings.learnings_headings,
+                setup_hook_failure=setup_hook_failure,
+                setup_script_skip_reason=setup_script_skip_reason,
+                xrepo_brief=settings.xrepo_brief,
+                xrepo_learnings_file_path=tool_state.xrepo_learnings_file_path,
+                xrepo_learnings_headings=settings.xrepo_learnings_headings,
+            )
+            attempt_denied = subagent_denied_tool_names(
+                replace(tool_context, agent_id=attempt_agent_id),
+                output_schema,
+            )
+            attempt_verifier_denied = verifier_denied_tool_names(
+                replace(tool_context, agent_id=attempt_agent_id),
+                output_schema,
+            )
+            attempt_ctx = replace(
+                run_ctx,
+                resolved_model=attempt_model,
+                instructions=attempt_instructions,
+                subagent_denied_tools=attempt_denied,
+                verifier_denied_tools=attempt_verifier_denied,
+            )
+            tool_context.agent_id = attempt_agent_id
+            tool_context.modes = attempt_modes
+            tool_state.modes = attempt_modes
+            tool_context.resolved_model = attempt_model
+            logger.info(
+                "» model chain advanced to agent={} model={}",
+                attempt_agent_id,
+                attempt_model or "(auto)",
+            )
+        # O8/D10 (OB4) — issue the per-agent identity at dispatch: the span
+        # carries it and ``spawn_agent_cli`` exports it as
+        # ``MERGECRAFT_AGENT_ID`` so the MCP server can attribute this
+        # agent's tool calls.
+        from mergecraft.tracing import get_tracer_from_settings
+        from mergecraft.tracing.signals import agent_run_span
+
+        with agent_run_span(
+            get_tracer_from_settings(settings),
+            agent_id=str(attempt_agent_id),
+            role="reviewer",
+            lens=str(tool_state.selected_mode or "") or None,
+            executed_model=attempt_model,
+        ):
+            return await attempt_agent.run(attempt_ctx)
+
+    # Named ``_execute_agent`` deliberately — same name as the top-level
+    # phase function that calls this one, shadowed locally. A pre-G4 test
+    # (``tests/config/test_setup_script_timeout.py::test_setup_timeout_is_deducted_from_the_run_budget``)
+    # identifies the ``asyncio.wait_for``-wrapped task by this exact
+    # coroutine name via ``cr_code.co_name`` introspection, so the inner
+    # closure keeps the name the pre-G4.2 code already used here.
+    async def _execute_agent() -> tuple[str | None, AgentResult]:
+        if use_model_chain:
+            winning_slug, chain_result = await run_with_model_chain(
+                settings=settings,
+                run_once=_run_agent_once,
+                head=model_head,
+                pin=model_pin,
+                tool_state=tool_state,
+            )
+            return winning_slug, chain_result
+        from mergecraft.tracing import get_tracer_from_settings
+        from mergecraft.tracing.signals import agent_run_span
+
+        with agent_run_span(
+            get_tracer_from_settings(settings),
+            agent_id=str(agent.name),
+            role="reviewer",
+            lens=str(tool_state.selected_mode or "") or None,
+            executed_model=ctx.resolved_model,
+        ):
+            return selected_slug, await agent.run(run_ctx)
+
+    agent_task = asyncio.create_task(_execute_agent())
+
+    # S1 / F6 — deduct the setup-script elapsed time from the agent
+    # deadline. A slow setup must NOT silently extend the total run
+    # deadline. ``setup_elapsed_s`` is the wall-clock duration measured
+    # by the bounded setup block above; ``timeout_ms`` is the
+    # pre-deduction run budget.
+    timeout_ms = ctx.timeout_ms
+    setup_elapsed_s = ctx.setup_elapsed_s
+    agent_timeout_ms: int | None
+    if timeout_ms is None:
+        agent_timeout_ms = None
+    else:
+        agent_timeout_ms = max(1, int(timeout_ms - setup_elapsed_s * 1000))
+        if agent_timeout_ms != timeout_ms:
+            logger.info(
+                "» deducted setup elapsed {:.2f}s from agent deadline ({}s -> {}s)",
+                setup_elapsed_s,
+                timeout_ms / 1000,
+                agent_timeout_ms / 1000,
+            )
+
+    if agent_timeout_ms is None:
+        winning_slug, result = await agent_task
+    else:
+        try:
+            winning_slug, result = await asyncio.wait_for(
+                agent_task, timeout=agent_timeout_ms / 1000.0
+            )
+        except TimeoutError:
+            agent_task.cancel()
+            from mergecraft.utils.process_group import kill_all_active_process_groups
+
+            kill_all_active_process_groups()
+            msg = f"agent run timed out after {ctx.timeout_raw or '1h'}"
+            raise _AgentTimeoutError(msg) from None
+
+    return winning_slug, result
+
+
+async def _dispatch_agent_with_deadline(ctx: RunContext) -> AgentResult:
+    """Run the agent (or model chain) under the deadline, then post-process the result.
+
+    Orchestrates the two sub-steps of the original phase body: dispatch +
+    deadline (``_run_agent_task_with_deadline``) and result post-processing
+    (``_promote_and_finalize_agent_result``) — each a named local
+    extraction (G4.2), no behaviour change.
+    """
+    winning_slug, result = await _run_agent_task_with_deadline(ctx)
+    return _promote_and_finalize_agent_result(ctx, winning_slug, result)
+
+
+async def _execute_agent(ctx: RunContext) -> AgentResult:
+    """Phase 3 — model-chain assembly, MCP lifecycle, agent dispatch, deadline (G4.2).
+
+    Orchestrates the five sub-steps of the original phase body — model-chain
+    assembly, ``tool_context`` construction, setup-input overrides +
+    ``setup_git``, the ``setup_script`` run/skip, and agent dispatch — each
+    now a named local extraction. Raises :class:`_ShortCircuit` when a
+    trusted-tier ``setup_script`` failure short-circuits under the
+    ``inconclusive`` policy (S1/D10) — the publish block already ran in
+    that case and the agent loop must not start.
+    """
+    await _assemble_model_chain(ctx)
+    await _build_run_tool_context(ctx)
+    await _apply_overrides_and_setup_git(ctx)
+    await _run_setup_script_phase(ctx)
 
     assert ctx.settings is not None
 
@@ -511,11 +1265,6 @@ async def _run_review_after_analyze(
             ctx.setup_hook_failure,
         )
         raise sc_payload
-    # Base-side fix labels are recorded before any tier can skip the agent, the
-    # setup-script ``inconclusive`` skip included, so the packet never falls back.
-    await _resolve_run_fix_labels(ctx)
-    await _resolve_run_risk_config(ctx)
-    await _resolve_run_pull_request_metadata(ctx)
     if sc_action == "skip_agent":
         assert isinstance(sc_payload, str)
         skip_reason = sc_payload
@@ -524,58 +1273,151 @@ async def _run_review_after_analyze(
             "loop to honour no-verdict: {}",
             skip_reason,
         )
-        # Engine publish (``_finalize``) owns completion; do not publish here.
-        return _skip_without_review_diff(ctx, SkipAgentReview(reason=skip_reason))
+        skip_outcome = RunOutcome.inconclusive
+        skip_packet_path = await _publish(
+            ctx,
+            outcome=skip_outcome,
+            failure_reason=skip_reason,
+            attrs_source=lambda: {"run_succeeded": False},
+        )
+        raise _ShortCircuit(
+            MainResult(
+                success=False,
+                error=skip_reason,
+                evidence_packet_path=skip_packet_path,
+                outcome=skip_outcome,
+            )
+        )
 
-    # #1056 part 3: read once, before the fast-path gate and before any dispatch.
-    await _record_scope_declaration(ctx)
-    triage_out = await _triage_gate(ctx)
-    if triage_out is not None:
-        return _skip_without_review_diff(ctx, triage_out)
-    from mergecraft.action.review_policy import (
-        _same_head_skip_gate,
-        _superseded_at_checkout,
-        _superseded_head_gate,
+    await _prepare_agent_dispatch(ctx)
+    return await _dispatch_agent_with_deadline(ctx)
+
+
+async def _finalize(ctx: RunContext, result: AgentResult) -> MainResult:
+    """Phase 4 — post-run, publish, outcome mapping (G4.2)."""
+    assert ctx.tool_context is not None
+    assert ctx.tool_state is not None
+    assert ctx.settings is not None
+    assert ctx.run_ctx is not None
+
+    tool_context = ctx.tool_context
+    tool_state = ctx.tool_state
+    settings = ctx.settings
+
+    try:
+        result = await finalize_agent_result(ctx.run_ctx, result)
+    except Exception as exc:
+        logger.debug("post-run finalize skipped: {}", exc)
+
+    # D3/W5.2 + W6.1 + S1/D5/D10 — a completed run is ``passed`` / ``failed``,
+    # ``inconclusive`` when review-relevant dependency prep failed OR a
+    # trusted-tier ``setup_script`` failed under the default policy, or
+    # ``configuration_error`` when the operator opted into ``fail``. Agent
+    # failure wins over both prep and setup-script failure (the agent
+    # genuinely couldn't do its job). S1 also adds D10's
+    # ``setup_failure_policy`` to the resolution.
+    prep_reason = await _prep_failure_reason(tool_context)
+    setup_reason = tool_state.setup_hook_failure or ""
+    outcome: RunOutcome
+    failure_reason: str | None
+    if ctx.budget_exhaustion is not None:
+        from mergecraft.utils.run_bounds import budget_exhaustion_outcome
+
+        outcome = budget_exhaustion_outcome(ctx.budget_exhaustion)
+        failure_reason = str(ctx.budget_exhaustion)
+    elif (
+        ctx.budget_tracker is not None
+        and getattr(ctx.budget_tracker, "last_exhausted", None) is not None
+    ):
+        # D12 / PR #242 finding ``aeb5d964c1d35e5a41784ded`` — tool-call
+        # budget exhaustion surfaces only from the MCP ``tools/call`` handler
+        # (which catches ``BudgetExhausted`` to return a JSON-RPC error). The
+        # tracker itself records the exception, so the orchestrator still
+        # tags the run ``inconclusive`` at finalize time rather than
+        # approving on a partial signal.
+        from mergecraft.utils.run_bounds import budget_exhaustion_outcome
+
+        outcome = budget_exhaustion_outcome(ctx.budget_tracker.last_exhausted)
+        failure_reason = str(ctx.budget_tracker.last_exhausted)
+    else:
+        outcome, failure_reason = _classify_outcome(
+            result=result,
+            setup_reason=setup_reason,
+            setup_policy=settings.setup_failure_policy,
+            prep_reason=prep_reason,
+            mode=tool_state.selected_mode,
+            verdict_protocol=settings.gates.terminal_verdict,
+            final_summary_written=tool_state.final_summary_written,
+        )
+    verdict_publish = _verdict_protocol_publish(
+        result=result,
+        mode=tool_state.selected_mode,
+        setup_reason=setup_reason,
+        setup_policy=settings.setup_failure_policy,
+        prep_reason=prep_reason,
+        final_summary_written=tool_state.final_summary_written,
+        terminal_verdict=settings.gates.terminal_verdict,
+    )
+    diagnostic_attrs = verdict_publish.attrs
+    verdict_prediction = verdict_publish.prediction
+    verdict_diagnostic_code = verdict_publish.diagnostic
+
+    selected_mode_obj = next(
+        (m for m in tool_context.modes if m.name == tool_context.tool_state.selected_mode),
+        None,
+    )
+    packet_path = await _publish(
+        ctx,
+        outcome=outcome,
+        failure_reason=failure_reason,
+        attrs_source=lambda: _publish_span_attrs(outcome, selected_mode_obj) | diagnostic_attrs,
+        verdict_prediction=verdict_prediction,
+        actual_outcome=str(outcome) if verdict_prediction is not None else None,
     )
 
-    superseded = await _superseded_head_gate(ctx)
-    if superseded is not None:
-        return _skip_without_review_diff(ctx, superseded)
-    same_head = await _same_head_skip_gate(ctx)
-    if same_head is not None:
-        return _skip_without_review_diff(ctx, same_head)
-    ignore_skip = await _ignore_paths_gate(ctx)
-    if ignore_skip is not None:
-        return _skip_without_review_diff(ctx, ignore_skip)
+    # O9 (OB4) — the verdict span at the publish convergence point. Emitted
+    # only when the agent actually submitted a terminal verdict: a run that
+    # never submitted has no verdict, and the missing span is the signal
+    # (the same diagnostic philosophy as the phase spans). The disagreement
+    # flag is derived by the emitter, never supplied here.
+    submission = tool_state.terminal_submission
+    if submission is not None:
+        try:
+            from mergecraft.tracing import get_tracer_from_settings
+            from mergecraft.tracing.signals import emit_verdict
 
-    with gha_log.group("agent-dispatch"):
-        await _prepare_agent_dispatch(ctx)
-        await _resolve_run_risk_grade(ctx)
-        dispatch_started = time.perf_counter()
-        result = await _dispatch_agent_with_deadline(ctx)
-        superseded_late = _superseded_at_checkout(ctx)
-        if superseded_late is not None:
-            return _skip_without_review_diff(ctx, superseded_late)
-        roster = await _run_server_roster_reviewers_if_needed(ctx)
-        from mergecraft.utils.llm_review_timing import snapshot_llm_review_timing
-
-        if ctx.tool_state is not None and ctx.tool_state.selected_mode in {
-            "Review",
-            "IncrementalReview",
-        }:
-            ctx.tool_state.llm_review_timing = snapshot_llm_review_timing()
-        # The review diff, ignored paths and unreviewable paths exist now, so the
-        # declared workflow can be shown untouched before the packet is assembled.
-        await ingest_red_green_after_review(
-            ctx.tool_context,
-            ctx.gh_event or {},
-            event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
-        )
-        if ctx.tool_state is not None:
-            ctx.tool_state.phase_elapsed_s["agent"] = round(
-                time.perf_counter() - dispatch_started, 3
+            fallback_reason = (result.metadata or {}).get("fallback_reason")
+            published_count = len(submission.findings)
+            emit_verdict(
+                get_tracer_from_settings(settings),
+                agent_verdict=submission.verdict,
+                structural_verdict="pass" if outcome is RunOutcome.passed else "fail",
+                published_count=published_count,
+                # Withdrawn ≈ proposed by the agent but not published.
+                withdrawn_count=max(len(tool_state.agent_findings) - published_count, 0),
+                fallback_reason=str(fallback_reason) if fallback_reason else None,
             )
-        return apply_roster_failure(result, roster)
+        except Exception as exc:
+            logger.debug("verdict span emission skipped: {}", exc)
+
+    if outcome is not RunOutcome.passed:
+        return MainResult(
+            success=False,
+            error=failure_reason or result.error or "agent execution failed",
+            evidence_packet_path=packet_path,
+            outcome=outcome,
+            verdict_diagnostic=verdict_diagnostic_code,
+        )
+
+    output = tool_state.output or result.output
+    return MainResult(
+        success=True,
+        output=output,
+        result=output,
+        evidence_packet_path=packet_path,
+        outcome=outcome,
+        verdict_diagnostic=verdict_diagnostic_code,
+    )
 
 
 def _action_review_context() -> ReviewContext:
@@ -598,15 +1440,11 @@ def _action_review_context() -> ReviewContext:
         attempt = int(attempt_raw) if attempt_raw else None
     except ValueError:
         attempt = None
-    # TBO/TB6 — do NOT record the pre-binding tier as ``trust_tier``. This
-    # entry point binds before ``_resolve_credentials`` fetches and binds the
-    # target PR (main.py:812-814), so for a comment-on-PR or a PR-naming
-    # dispatch the event carries no head and ``derive_trust_tier`` floors to
-    # ``untrusted`` — while ``resolve_trust_policy`` on the *bound* event
-    # returns ``trusted`` for a same-repo PR. Recording that floor as
-    # ``trust_tier`` would read the opposite of ``tool_state.trust_tier``.
-    # It is kept under ``raw_event_trust_floor`` instead, and ``main`` stamps
-    # the real tier once materialize has resolved it (``stamp_review_context``).
+    # Derive the tier from the same event payload `_resolve_credentials` uses
+    # (`derive_trust_tier`, fail-closed `untrusted`) — never the
+    # `MERGECRAFT_TRUST_TIER` env var, which only the CLI path sets; reading it
+    # here would omit the tier on Action runs.
+    from mergecraft.analyzers.trust import derive_trust_tier
     from mergecraft.utils.payload import read_github_event
 
     try:
@@ -625,133 +1463,16 @@ def _action_review_context() -> ReviewContext:
         head_sha=head_sha,
         mode="review",
         trigger=os.environ.get("GITHUB_EVENT_NAME") or "",
-        raw_event_trust_floor=derive_trust_tier(event=event),
-    )
-
-
-def _stamp_review_trust_tier(ctx: RunContext) -> None:
-    """Stamp the run's resolved trust tier on the bound review context (TBO/TB6).
-
-    Registered as an engine ``on_stage`` hook that fires in the entry-point
-    context (before each stage's ``wait_for`` copies it), so a tier resolved
-    during ``materialize`` reaches every span closed afterwards — including
-    the run root — as ``review.trust_tier`` / ``mergecraft.trust_tier``. Before
-    materialize the tier is unset and this is a no-op; the raw pre-binding
-    floor stays available as ``review.raw_event_trust_floor``.
-    """
-    tool_state = ctx.tool_state
-    tier = getattr(tool_state, "trust_tier", None) if tool_state is not None else None
-    if isinstance(tier, str) and tier:
-        stamp_review_context(trust_tier=tier)
-
-
-_MERGE_GROUP_PROOF_TIMEOUT_S = 120
-
-
-async def _run_merge_group() -> MainResult:
-    """Handle the native queue event with GitHub evidence only."""
-    from mergecraft.agents.gates import decide_approval
-    from mergecraft.merge_queue import bind_merge_group, prove_merge_group
-    from mergecraft.reapproval import ReapprovalUnavailableError
-    from mergecraft.utils.status_checks import (
-        APPROVAL_CHECK,
-        create_check_run,
-        create_in_progress_check_run,
-        update_check_run,
-    )
-
-    try:
-        group = bind_merge_group(read_github_event(), os.environ)
-        if (ActionInputEnv().status_checks or "").lower() != "enabled":
-            msg = "The merge group job requires status_checks: enabled"
-            raise ReapprovalUnavailableError(msg)
-        token = get_job_token()
-    except (ValueError, ReapprovalUnavailableError) as error:
-        return MainResult(success=False, error=str(error), outcome=RunOutcome.configuration_error)
-    scm = create_github_scm(token, client=GitHubClient(token))
-    failure: str | None = None
-    summary = ""
-    approvals: list[str] | None = None
-    pending_check_id: int | None = None
-    try:
-        try:
-            pending_check_id = await create_in_progress_check_run(
-                scm,
-                owner=group.owner,
-                repo=group.repo,
-                run_id=os.environ.get("GITHUB_RUN_ID"),
-                name=APPROVAL_CHECK,
-                head_sha=group.layer.head,
-                title="Merge group approval pending",
-                summary=f"Verifying the merge group approvals on {group.layer.head}.",
-            )
-        except Exception as error:
-            logger.warning(
-                "status checks: {} reset failed on {} ({})",
-                APPROVAL_CHECK,
-                group.layer.head[:7],
-                type(error).__name__,
-            )
-        try:
-            approvals = await asyncio.wait_for(
-                prove_merge_group(scm, group, os.environ.get("GITHUB_WORKFLOW_REF")),
-                timeout=_MERGE_GROUP_PROOF_TIMEOUT_S,
-            )
-            summary = "\n".join(
-                ["All queue layers match trusted pull request approvals.", *approvals]
-            )
-        except TimeoutError:
-            failure = "Merge group evidence verification timed out."
-        except ReapprovalUnavailableError as error:
-            failure = str(error)
-        except Exception as error:
-            failure = f"Merge group evidence could not be read ({type(error).__name__})."
-        try:
-            conclusion = decide_approval(
-                merge_group_proof=approvals or [],
-                run_succeeded=failure is None,
-            )
-            title = "Merge group approval unavailable" if failure else "Merge group approved"
-            final_summary = failure or summary
-            if pending_check_id is not None:
-                await update_check_run(
-                    scm,
-                    owner=group.owner,
-                    repo=group.repo,
-                    check_run_id=pending_check_id,
-                    run_id=os.environ.get("GITHUB_RUN_ID"),
-                    conclusion=conclusion,
-                    title=title,
-                    summary=final_summary,
-                )
-            else:
-                await create_check_run(
-                    scm,
-                    owner=group.owner,
-                    repo=group.repo,
-                    run_id=os.environ.get("GITHUB_RUN_ID"),
-                    name=APPROVAL_CHECK,
-                    head_sha=group.layer.head,
-                    conclusion=conclusion,
-                    title=title,
-                    summary=final_summary,
-                )
-        except Exception as error:
-            failure = f"Merge group approval could not be posted ({type(error).__name__})."
-    finally:
-        await _run_cleanup_step_async("scm.aclose", scm.aclose)
-    return MainResult(
-        success=failure is None,
-        error=failure,
-        outcome=RunOutcome.failed if failure else RunOutcome.passed,
+        trust_tier=derive_trust_tier(event=event),
     )
 
 
 async def main() -> MainResult:
-    """Orchestrates the four engine stages — materialize (setup + credentials),
-    analyze (model chain + tool context), review (setup script + payload-timed
-    agent), publish (finalize) — over a single shared :class:`RunContext`.
-    The ``try``/``except``/``finally`` below is the same completion
+    """Run the mergecraft action flow using local ``.mergecraft/config.yaml``.
+
+    Orchestrates the four G4.2 phases — ``_setup_run`` → ``_resolve_credentials``
+    → ``_execute_agent`` → ``_finalize`` — over a single shared :class:`RunContext`.
+    The ``try``/``except``/``else``/``finally`` below is the same completion
     contract ``main()`` always had: every exit path (success, agent failure,
     timeout, the ``inconclusive`` setup-script short-circuit, or an
     unclassified exception) reaches cleanup, and every path except the two
@@ -759,19 +1480,6 @@ async def main() -> MainResult:
     """
     install_loguru_redaction_filter()
     normalize_env()
-    discuss = DiscussActionEnv().discuss
-    if discuss is not None and discuss != "disabled":
-        from mergecraft.action.discuss import run_discuss
-
-        return await run_discuss(discuss)
-    if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
-        return await _run_merge_group()
-    snapshot: ReviewSnapshot = canonical_review_snapshot(
-        entry="action",
-        source=os.environ.get("GITHUB_REPOSITORY") or None,
-        replay_key=os.environ.get("GITHUB_SHA") or None,
-    )
-    engine: ReviewEngine[MainResult] = ReviewEngine(snapshot=snapshot)
     ensure_github_workspace_registered()
     workspace = os.environ.get("GITHUB_WORKSPACE", "").strip()
     if workspace:
@@ -790,242 +1498,46 @@ async def main() -> MainResult:
             )
 
     ctx = RunContext()
-    # TBO/TB6 — stamp the tier the run actually uses once materialize has
-    # bound the target PR and resolved it. ``on_stage`` runs in this
-    # (entry-point) context before each stage hook's ``wait_for`` task copies
-    # the context, so the stamp reaches every span closed afterwards — the
-    # bound ``ReviewContext`` above records only the raw pre-binding floor
-    # (``raw_event_trust_floor``), never a ``trust_tier`` that could read the
-    # opposite of ``tool_state.trust_tier``.
-    engine.set_on_stage(lambda _name: _stamp_review_trust_tier(ctx))
     # OB1 / O1 — bind the review-wide identity for the whole run so every
     # span closed in this process (and, via the exported review env, every
     # spawned agent CLI) carries the same ``review.id``.
     with bind_review_context(_action_review_context()):
         try:
-            # Tracing settings are resolved by setup. From this first usable
-            # seam onward, the run root remains open through every engine
-            # stage and failure-publication path.
-            materialize_budget = engine.timeout_s("materialize")
-            setup_started = time.monotonic()
-            try:
-                await asyncio.wait_for(_setup_run(ctx), timeout=materialize_budget)
-            except TimeoutError:
-                kill_all_active_process_groups()
-                raise
-            materialize_remaining = max(
-                0.001,
-                materialize_budget - (time.monotonic() - setup_started),
-            )
-            assert ctx.settings is not None
-            from mergecraft.tracing.tracer import get_tracer_from_settings, run_root_span
-
-            tracer = get_tracer_from_settings(ctx.settings, new_run=True)
-            with run_root_span(
-                tracer,
-                attrs_source=lambda: dict(resolve_correlation_from_env()),
-            ) as root_span:
-                try:
-                    from mergecraft.agents.resolution.credentials import (
-                        bound_credential_env_names,
-                    )
-                    from mergecraft.utils.secrets import bound_credential_env_scope
-
-                    with bound_credential_env_scope(bound_credential_env_names(ctx.settings)):
-                        staged = await engine.run(
-                            ctx,
-                            timeouts={"materialize": materialize_remaining},
-                            on_timeout=lambda _name: kill_all_active_process_groups(),
-                        )
-                    if staged.output is None:
-                        # The publish stage produced no result. A failure end
-                        # still withdraws any approval this run posted (D4).
-                        result = await _no_result_result(ctx)
-                    else:
-                        result = staged.output
-                except Exception as error:
-                    result = await _action_failure_result(ctx, error)
-                else:
-                    # Budget reporting runs outside the publish deadline (and
-                    # before cleanup closes the SCM connection).
-                    if result.outcome in {
-                        RunOutcome.passed,
-                        RunOutcome.failed,
-                        RunOutcome.inconclusive,
-                    }:
-                        from mergecraft.review.budget_trend import emit_budget_trend_advisory
-
-                        await emit_budget_trend_advisory(ctx)
-                if not result.success:
-                    root_span.set_status("error", result.error or "review failed")
-                return result
+            ctx = await _setup_run(ctx)
+            ctx = await _resolve_credentials(ctx)
+            agent_result = await _execute_agent(ctx)
+        except _ShortCircuit as short_circuit:
+            return short_circuit.result
         except Exception as error:
-            # Setup failures happen before tracing settings exist, so no run
-            # root can be created. Preserve the existing structured outcome.
-            return await _action_failure_result(ctx, error)
+            error_message = str(error) if error else "unknown error occurred"
+            logger.error("{}", error_message)
+            error_outcome = _classify_error_outcome(error)
+            if ctx.tool_context:
+                try:
+                    await persist_learnings(ctx.tool_context)
+                    await report_status_checks(
+                        ctx.tool_context,
+                        run_succeeded=run_succeeded_for_outcome(error_outcome),
+                        failure_reason=error_message,
+                        conclusion=RUN_OUTCOME_CONCLUSION[error_outcome],
+                    )
+                except Exception as cleanup_exc:
+                    logger.warning("post-failure learnings/status cleanup failed: {}", cleanup_exc)
+            return MainResult(success=False, error=error_message, outcome=error_outcome)
+        else:
+            return await _finalize(ctx, agent_result)
         finally:
             if ctx.stop_mcp is not None:
-                _run_cleanup_step("stop_mcp", ctx.stop_mcp)
-            _run_cleanup_step("cleanup_temp_directory", cleanup_temp_directory)
+                with contextlib.suppress(Exception):
+                    ctx.stop_mcp()
+            with contextlib.suppress(Exception):
+                cleanup_temp_directory()
             if ctx.token_ref is not None:
-                await _run_cleanup_step_async("token_ref.aclose", ctx.token_ref.aclose)
+                with contextlib.suppress(Exception):
+                    await ctx.token_ref.aclose()
             if ctx.scm is not None:
-                await _run_cleanup_step_async("scm.aclose", ctx.scm.aclose)
-            from mergecraft.config.settings_snapshot import reset_gateway_settings_cache
-
-            reset_gateway_settings_cache()
+                with contextlib.suppress(Exception):
+                    await ctx.scm.aclose()
 
 
-def _log_cleanup_failure(step: str, exc: Exception) -> None:
-    """One warning per failed best-effort cleanup step, never a secret (CR-D8)."""
-    logger.warning("cleanup step {} failed: {}: {}", step, type(exc).__name__, exc)
-
-
-def _run_cleanup_step(step: str, action: Callable[[], object]) -> None:
-    """Run a synchronous cleanup step, logging one warning on failure."""
-    try:
-        action()
-    except Exception as exc:
-        _log_cleanup_failure(step, exc)
-
-
-async def _run_cleanup_step_async(step: str, action: Callable[[], Awaitable[object]]) -> None:
-    """Run an async cleanup step, logging one warning on failure."""
-    try:
-        await action()
-    except Exception as exc:
-        _log_cleanup_failure(step, exc)
-
-
-_FAILURE_PUBLISH_TIMEOUT_S: float = 120.0
-"""Bound on the failure path's record and status publication (the publish stage's budget)."""
-
-
-async def _emit_packet_after_publish_failure(
-    ctx: RunContext, outcome: RunOutcome
-) -> tuple[str | None, str | None]:
-    """Write the evidence packet for a run that failed during publication.
-
-    Local work only, so it runs before any failure-path network call. The
-    written packet is sink-scanned like the normal path's; on a hit the packet
-    is removed and the scan's reason is returned. Returns ``(path, sink_error)``.
-    """
-    tool_context = ctx.tool_context
-    if tool_context is None:
-        return None, None
-    prepared = resolve_prepared_run_packet(
-        tool_context, run_succeeded=run_succeeded_for_outcome(outcome)
-    )
-    written = await asyncio.to_thread(emit_run_packet, tool_context, packet=prepared)
-    sink_error = _scan_sinks_after_run(
-        ctx, extra_paths=[written, fix_brief_path(written)] if written else []
-    )
-    if sink_error is not None or not written:
-        return None, sink_error
-    return str(written), None
-
-
-async def _dismiss_approval_best_effort(ctx: RunContext, *, reason: str) -> None:
-    """Withdraw this run's approval under the failure bound; never raises (D4)."""
-    if ctx.tool_context is None:
-        return
-    try:
-        from mergecraft.action.review_verdict import _dismiss_unpassed_approval
-
-        await asyncio.wait_for(
-            _dismiss_unpassed_approval(
-                ctx,
-                reason=reason,
-                review_before_publication=None,
-            ),
-            timeout=_FAILURE_PUBLISH_TIMEOUT_S,
-        )
-    except TimeoutError:
-        logger.warning(
-            "post-failure approval dismissal timed out after {:g}s",
-            _FAILURE_PUBLISH_TIMEOUT_S,
-        )
-    except Exception as dismiss_exc:
-        logger.warning("post-failure approval dismissal failed: {}", dismiss_exc)
-
-
-async def _no_result_result(ctx: RunContext) -> MainResult:
-    """Report a review engine that produced no published result.
-
-    The run cannot prove what it published, so it fails as an infrastructure
-    error. If this run already posted an APPROVE, the failure end still
-    withdraws it (D4); the dismissal is bounded and never raises.
-    """
-    error_message = "review engine returned no result"
-    logger.error("{}", error_message)
-    await _dismiss_approval_best_effort(ctx, reason=error_message)
-    return MainResult(
-        success=False,
-        error=error_message,
-        outcome=RunOutcome.infra_error,
-    )
-
-
-async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResult:
-    """Map one Action failure and run best-effort failure publication.
-
-    A failure after the publish stage began (a publish-stage timeout, after the
-    verdict may already be on GitHub) still writes the evidence packet first,
-    before the bounded record and status publication below.
-    """
-    error_message = str(error) if error else "unknown error occurred"
-    logger.error("{}", error_message)
-    error_outcome = _classify_error_outcome(error)
-    if isinstance(error, (TimeoutError, asyncio.TimeoutError, _AgentTimeoutError)):
-        kill_all_active_process_groups()
-    packet_path: str | None = None
-    sink_error: str | None = None
-    if ctx.tool_context and ctx.publish_started:
-        try:
-            packet_path, sink_error = await _emit_packet_after_publish_failure(ctx, error_outcome)
-        except Exception as emit_exc:
-            logger.warning("post-failure evidence packet emission failed: {}", emit_exc)
-        if sink_error is not None:
-            error_outcome = RunOutcome.failed
-            error_message = sink_error
-    if ctx.tool_context:
-        try:
-            await asyncio.wait_for(
-                _publish(
-                    ctx,
-                    outcome=error_outcome,
-                    failure_reason=error_message,
-                    emit=False,
-                    sink_scan_error=sink_error,
-                ),
-                timeout=_FAILURE_PUBLISH_TIMEOUT_S,
-            )
-        except TimeoutError:
-            logger.warning(
-                "post-failure learnings/status publication timed out after {:g}s",
-                _FAILURE_PUBLISH_TIMEOUT_S,
-            )
-        except Exception as cleanup_exc:
-            logger.warning("post-failure learnings/status cleanup failed: {}", cleanup_exc)
-        # A failure after the publish stage began may leave this run's APPROVE on
-        # the pull request with no accepted verdict behind it. Withdraw it under
-        # the same bound as the failure publication.
-        await _dismiss_approval_best_effort(ctx, reason=error_message)
-        if ctx.tool_state is not None:
-            from mergecraft.evidence.run_packet import refresh_packet_trajectory
-
-            refresh_packet_trajectory(packet_path, ctx.tool_state)
-    return MainResult(
-        success=False,
-        error=error_message,
-        outcome=error_outcome,
-        evidence_packet_path=packet_path,
-    )
-
-
-__all__ = [
-    "MainResult",
-    "RunOutcome",
-    "main",
-    "publish_deterministic_record",
-]
+__all__ = ["MainResult", "RunOutcome", "main"]

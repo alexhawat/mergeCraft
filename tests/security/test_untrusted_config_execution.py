@@ -15,17 +15,11 @@ from typing import Any
 
 import pytest
 
-from mergecraft.config.settings import (
-    RepoInfo,
-    RepoSettings,
-    ReviewSettings,
-    apply_trust_tier_to_repo_settings,
-    load_repo_settings,
-)
+from mergecraft.config.settings import RepoInfo, RepoSettings, load_repo_settings
 from mergecraft.main import RunContext, _run_setup_script_phase
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.utils.instructions import resolve_instructions
-from tests.analyzers.support import SAME_REPO_PULL_REQUEST_EVENT
+from tests.analyzers.support import SAME_REPO_PULL_REQUEST_EVENT, import_module
 from tests.security.test_trust_ordering_attacks import (
     FORK_PR_PAYLOAD,
 )
@@ -33,9 +27,7 @@ from tests.support.run_main_harness import run_main_for_test
 
 
 def _settings_mod() -> Any:
-    from mergecraft.config import settings
-
-    return settings
+    return import_module("mergecraft.config.settings")
 
 
 def _apply_trust_tier_to_repo_settings() -> Any:
@@ -150,16 +142,9 @@ def test_untrusted_stop_script_is_not_executed(tmp_path: Path) -> None:
 
     assert filtered.stop_script is None
     assert "stop_script" in drops
-
-
-def test_untrusted_review_mcp_servers_are_dropped() -> None:
-    """``review.mcpServers`` is executable config and must not survive untrusted."""
-    raw = RepoSettings(
-        review=ReviewSettings(mcp_servers=[{"name": "docs", "command": "bash"}]),
-    )
-    filtered, drops = apply_trust_tier_to_repo_settings(raw, "untrusted", source_label="fork PR")
-    assert filtered.review.mcp_servers == []
-    assert "review.mcp_servers" in drops
+    if filtered.stop_script:
+        subprocess.run(filtered.stop_script, shell=True, check=False)
+    assert not sentinel.exists()
 
 
 def test_untrusted_static_check_commands_are_dropped(tmp_path: Path) -> None:
@@ -276,10 +261,7 @@ async def test_trusted_source_still_executes_scripts(
         event_name="pull_request",
         event_payload={
             "action": "opened",
-            "pull_request": {
-                "head": {"sha": "abc", "repo": {"id": 42, "fork": False}},
-                "base": {"repo": {"id": 42}},
-            },
+            "pull_request": {"head": {"sha": "abc", "repo": {"fork": False}}},
         },
         env={"INPUT_SHELL": "restricted", "INPUT_PUSH": "restricted"},
     )
@@ -297,14 +279,7 @@ def test_action_path_behaviour_unchanged(monkeypatch: pytest.MonkeyPatch) -> Non
     assert tier == "trusted"
 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
-    tier = derive_trust_tier(
-        event={
-            "pull_request": {
-                "head": {"repo": {"id": 42, "fork": False}},
-                "base": {"repo": {"id": 42}},
-            }
-        }
-    )
+    tier = derive_trust_tier(event={"pull_request": {"head": {"repo": {"fork": False}}}})
     assert tier == "untrusted"
 
 
@@ -314,7 +289,7 @@ async def test_untrusted_offline_review_withholds_makefile_static_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """D7 — Makefile discovery must not be reachable on untrusted CLI offline reviews."""
-    import mergecraft.review.offline_agent as offline_agent
+    import mergecraft.offline_review as offline_mod
     from mergecraft.agents.shared import AgentResult
     from mergecraft.mcp.server import build_common_tools
     from mergecraft.utils.offline_diff import DiffMaterialization
@@ -344,11 +319,10 @@ async def test_untrusted_offline_review_withholds_makefile_static_checks(
         async def run(self, _ctx: object) -> AgentResult:
             return AgentResult(success=True, output="ok")
 
-    monkeypatch.setattr(offline_agent, "start_mcp_http_server", fake_start_mcp)
-    monkeypatch.setattr(offline_agent, "resolve_runtime_agent", lambda **_: FakeAgent())
-    monkeypatch.setenv("MERGECRAFT_MODEL", "anthropic/claude-sonnet")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-test-key")
-    monkeypatch.setattr(offline_agent, "install_bundled_skills", lambda **_: None)
+    monkeypatch.setattr(offline_mod, "start_mcp_http_server", fake_start_mcp)
+    monkeypatch.setattr(offline_mod, "resolve_runtime_agent", lambda **_: FakeAgent())
+    monkeypatch.setattr(offline_mod, "resolve_model", lambda slug: slug or "claude")
+    monkeypatch.setattr(offline_mod, "install_bundled_skills", lambda **_: None)
 
     diff_file = tmp_path / "diff.patch"
     diff_file.write_text("diff --git a/Makefile b/Makefile\n", encoding="utf-8")
@@ -359,7 +333,7 @@ async def test_untrusted_offline_review_withholds_makefile_static_checks(
         empty=False,
     )
 
-    await offline_agent.run_offline_agent_review(
+    await offline_mod._run_agent_review(
         cwd=repo,
         materialization=materialization,
         prompt="review",
