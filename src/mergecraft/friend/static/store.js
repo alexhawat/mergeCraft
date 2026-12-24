@@ -18,7 +18,7 @@ function same(left, right) {
 /**
  * Create the state for one workspace, starting from *original*.
  */
-export function createStore(original) {
+export function createStore(original, equivalent = same) {
   const store = {
     original: clone(original),
     history: [clone(original)],
@@ -31,7 +31,7 @@ export function createStore(original) {
     },
 
     isDirty() {
-      return !same(this.current(), this.original);
+      return !equivalent(this.current(), this.original);
     },
 
     push(document) {

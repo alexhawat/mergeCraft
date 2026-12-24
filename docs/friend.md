@@ -38,6 +38,26 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
+Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
+
+Cancelling a key prompt leaves your draft and undo history intact. Storing a
+key refreshes the names available to the editor. Saving settings acknowledges
+only the submitted changes. Later edits and changes for the other destination
+remain in the draft. A base pull request takes effect after it merges.
+
+Open a field’s **About** disclosure for its options, destination and available
+limits. Escape returns focus to the disclosure. Rejected settings stay visible
+beside their errors. Correct them before saving. For example, a timeout above
+the displayed maximum can be lowered without losing other draft edits.
+
+Filter models by provider or search the full ID. Filtering leaves the chain
+unchanged. Enter a supported `provider/model` under **Other model** for an
+unlisted ID. The base configuration only accepts registered models. Register
+those with `mergecraft model add` first. For my-ci slots, review the credential
+name when changing providers. Moving a slot keeps its own credential name.
+
+Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a
@@ -132,6 +152,16 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
+- a graph with wrapping cards. Select a card with Enter or a click. F2,
+  right-click or a second click opens its editing controls. **Back to graph**
+  returns focus. Use **Find** for a card or model. Drag an agent vertically or
+  use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
+  spacing. Moving a card never changes execution order. To make B run after
+  A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
+  the target must come earlier in the roster. **Duplicate after** inserts a
+  dependent reviewer with the same model and credential names. **Insert
+  reviewer** uses new settings. Either insertion takes one Undo. The inspector
+  appears below the graph on small screens;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
   state of its key. A separate verifier appears once after the reviewers.

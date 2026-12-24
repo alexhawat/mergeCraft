@@ -361,8 +361,19 @@ export async function render(state, context) {
     section.appendChild(notice(routeError));
   }
 
-  const blocked = refused.length > 0 || routeError !== null;
-  const blockedReason = refused.length
+  const invalid = state.settingEdits?.size > 0;
+  if (invalid) {
+    const back = element("button", "small", "Review unresolved my-ci settings");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      state.focusInvalidSetting = true;
+      context.select("my-ci");
+      window.location.hash = "#/pipeline";
+    });
+    section.appendChild(back);
+  }
+  const blocked = invalid || refused.length > 0 || routeError !== null;
+  const blockedReason = invalid ? "Resolve pending or invalid settings first" : refused.length
     ? refused.map((entry) => entry.reason).join("; ")
     : routeError;
 

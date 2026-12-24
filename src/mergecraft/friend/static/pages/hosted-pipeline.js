@@ -7,10 +7,12 @@
 
 import {
   lockFields,
+  isSlot,
   PIPELINE_LIMITS,
   reviewerIndex,
   templateCanApply,
 } from "../hosted-model.js";
+import { addModelField } from "../model-picker.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { element, issueList, notice } from "../widgets.js";
@@ -82,6 +84,12 @@ export function filledTemplate(state) {
   };
 }
 
+export function missingTemplateModels(template, catalog) {
+  const available = new Set(catalog.models.map((entry) => entry.slug));
+  const models = template.pipeline.flatMap((reviewer) => reviewer.chain.map((slot) => slot.model));
+  return [...new Set(models.filter((model) => !available.has(model)))];
+}
+
 function templateCard(state, context) {
   const card = element("div", "card catalog-tools");
   card.appendChild(element("h2", null, "Starter templates"));
@@ -101,6 +109,23 @@ function templateCard(state, context) {
   }
   card.appendChild(element("p", "muted", chosen.summary));
   const filled = filledTemplate(state);
+  const old = state.draft.pipeline.map((agent) => agent.name || agent.label || "Reviewer");
+  card.appendChild(element("p", null, old.length
+    ? "Replaces these my-ci reviewers in the draft: " + old.join(", ")
+    : "Creates a reviewer roster in this draft."));
+  const flow = element("ul", "template-flow");
+  for (const agent of filled.pipeline) {
+    const start = agent.after ? "After " + agent.after : "Start";
+    const models = agent.chain.map((slot) => slot.model).join(" → fallback ");
+    flow.appendChild(element("li", null, start + " → " + agent.name + " · " + models));
+  }
+  card.appendChild(flow);
+  const missing = missingTemplateModels(filled, state.catalog);
+  if (missing.length) {
+    card.appendChild(element("p", "error", "Unavailable models: " + missing.join(", ") + ". Choose another template or add a custom reviewer."));
+  }
+  card.appendChild(element("p", "muted", "Enter credential names only, such as TEAM_API_KEY. Applying changes the draft. Undo restores the previous roster."));
+
   filled.pipeline.forEach((reviewer, reviewerIndex) => {
     (reviewer.chain || []).forEach((slot, slotIndex) => {
       const label = element("label", "field-label", `Credential for ${slot.label}`);
@@ -123,9 +148,9 @@ function templateCard(state, context) {
   });
   const apply = element("button", "small", "Apply template");
   apply.type = "button";
-  if (!templateCanApply(filled)) {
+  if (missing.length || !templateCanApply(filled)) {
     apply.disabled = true;
-    apply.setAttribute("title", "every slot needs a credential name");
+    apply.setAttribute("title", missing.length ? "Unavailable models" : "Every slot needs a valid credential name");
   } else {
     apply.addEventListener("click", () => context.applyTemplate(filled.pipeline));
   }
@@ -148,17 +173,32 @@ function lensCard(state, context) {
   });
   let lens = "";
   let after = "";
-  card.appendChild(
-    selectField(
-      "Lens",
-      "New lens agent lens",
-      [["", "choose a lens"], ...lenses.map((entry) => [entry.id, entry.title || entry.id])],
-      "",
-      (value) => {
+  const search = element("input");
+  search.type = "search";
+  search.placeholder = "Search lenses";
+  search.setAttribute("aria-label", "Search lenses");
+  card.appendChild(search);
+  const choices = element("div");
+  card.appendChild(choices);
+  const add = element("button", "small", "Add lens agent");
+  function filterLenses() {
+    const query = (search.value || "").trim().toLowerCase();
+    const matches = lenses.filter((entry) =>
+      [entry.id, entry.title].join(" ").toLowerCase().includes(query));
+    lens = "";
+    add.disabled = true;
+    choices.replaceChildren(selectField(
+      "Lens", "New lens agent lens",
+      [["", matches.length ? "choose a lens" : "No matching lenses"], ...matches.map((entry) => [entry.id, entry.title || entry.id])],
+      "", (value) => {
         lens = value;
+        add.disabled = !value;
       },
-    ),
-  );
+    ));
+  }
+  search.addEventListener("input", filterLenses);
+  filterLenses();
+  card.appendChild(element("p", "muted", "This agent changes the base configuration. Select a reviewer to wait for its result, or choose nothing to run in parallel."));
   card.appendChild(
     selectField(
       "Runs after",
@@ -170,7 +210,6 @@ function lensCard(state, context) {
       },
     ),
   );
-  const add = element("button", "small", "Add lens agent");
   add.type = "button";
   add.addEventListener("click", () => {
     if (lens) {
@@ -194,6 +233,14 @@ function toolbar(state, context) {
       ? `A pipeline carries at most ${PIPELINE_LIMITS.reviewers} reviewers in contract 1`
       : null;
   bar.appendChild(button("+ Reviewer", () => context.beginAddReviewer(), addReason));
+  if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
+    if (state.catalog.templates?.length) {
+      bar.appendChild(button("Templates", () => context.showSetup("templates")));
+    }
+    if (state.catalog.lenses?.length) {
+      bar.appendChild(button("Add lens", () => context.showSetup("lenses")));
+    }
+  }
   bar.appendChild(button("Undo", () => context.undo(), null));
   bar.appendChild(button("Redo", () => context.redo(), null));
   if (!state.readOnly) {
@@ -204,10 +251,14 @@ function toolbar(state, context) {
   return bar;
 }
 
-function addForm({ confirmLabel, onConfirm }) {
+function addForm({ confirmLabel, onConfirm, catalog }) {
   const form = element("div", "card add-slot");
   const fields = {};
   for (const name of ["Label", "Model", "Credential"]) {
+    if (name === "Model") {
+      fields.Model = addModelField(form, catalog);
+      continue;
+    }
     const label = element("label", "field-label", name);
     const input = element("input");
     input.type = "text";
@@ -216,6 +267,9 @@ function addForm({ confirmLabel, onConfirm }) {
     form.appendChild(label);
     fields[name] = input;
   }
+  const error = element("p", "key-missing");
+  error.setAttribute("role", "alert");
+  form.appendChild(error);
   const confirm = element("button", "small", confirmLabel);
   confirm.type = "button";
   confirm.addEventListener("click", () => {
@@ -224,7 +278,9 @@ function addForm({ confirmLabel, onConfirm }) {
       model: fields.Model.value.trim(),
       credential: fields.Credential.value.trim(),
     };
-    if (!slot.label || !slot.model || !slot.credential) {
+    if (fields.Model.reportValidity?.() === false) return;
+    if (!isSlot(slot)) {
+      error.textContent = "Enter a label (1–80 characters), a model ID (1–180) and a credential name such as TEAM_API_KEY (up to 101).";
       return;
     }
     onConfirm(slot);
@@ -318,7 +374,8 @@ function drawInspector(container, state, context) {
     );
     return;
   }
-  renderInspector(container, { kind: "agent", id: agent.name }, view, null, {
+  renderInspector(container, { kind: "agent", id: agent.name }, view, state.catalog, {
+    hosted: true,
     edit: (operation) => context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
@@ -365,20 +422,158 @@ export function withCredentialNames(view, pipeline) {
   };
 }
 
+// The store is replaced on a fresh load. Coordinates never enter the draft or
+// follow another repository, including on the laptop's hosted preview screen.
+const presentations = new WeakMap();
+
+function graphWorkspace(state, context, view) {
+  const workspace = element("div", "graph-workspace");
+  const graph = element("div", "graph-pane");
+  const inspector = element("aside", "inspector-pane inspector-pane--open");
+  const feedback = element("p", "key-missing");
+  feedback.setAttribute("role", "alert");
+  inspector.setAttribute("aria-label", "Edit selection");
+  inspector.tabIndex = -1;
+  const store = state.store || state;
+  if (!presentations.has(store)) presentations.set(store, { offsets: new Map() });
+  const presentation = presentations.get(store);
+  const selected = state.selection?.id;
+  const agents = new Map((view.agents || []).map((agent) => [agent.name, agent]));
+  const pipeline = state.draft.pipeline || [];
+  const show = (id, expanded) => {
+    presentation.focus = expanded ? "inspector" : "node";
+    context.select(id);
+  };
+  const connectionError = (name, after) => {
+    const source = agents.get(name);
+    const target = agents.get(after);
+    if (!source || source.locked || source.origin === "fixed") {
+      return "This agent is fixed. Choose an editable reviewer.";
+    }
+    if (after && (!target || target.role !== source.role)) {
+      return "Choose an agent with the same role, not a stage.";
+    }
+    if (source.origin === "my-ci") {
+      const index = reviewerIndex(pipeline, name);
+      if (!context.setReviewer || !pipeline[index]?.name) return "This pipeline uses a fixed sequence.";
+      if (after && !pipeline.slice(0, index).some((other) => other.name === after)) {
+        return "Choose an earlier my-ci reviewer. A reviewer cannot depend on itself or a later reviewer.";
+      }
+    } else {
+      const seen = new Set([name]);
+      for (let item = target; item; item = agents.get(item.after)) {
+        if (seen.has(item.name)) return "That dependency would create a cycle.";
+        seen.add(item.name);
+      }
+    }
+    return "";
+  };
+  const connect = (name, after) => {
+    feedback.textContent = connectionError(name, after);
+    if (feedback.textContent) return;
+    if (agents.get(name).origin === "my-ci") {
+      context.setReviewer(reviewerIndex(pipeline, name), "after", after);
+    } else {
+      context.editBase([{ kind: "agent.set", name, field: "after", value: after }]);
+    }
+  };
+  renderGraph(graph, view, selected, {
+    presentation,
+    select: (id) => show(id, id === selected),
+    expand: (id) => show(id, true),
+    connect,
+    connectionError,
+  });
+  const card = [...graph.querySelectorAll(".graph-node")]
+    .find((node) => node.getAttribute("data-node") === selected);
+  const focus = presentation.focus;
+  presentation.focus = null;
+  if (card) {
+    const back = button("Back to graph", () => card.focus());
+    inspector.appendChild(back);
+    if (focus && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (!workspace.isConnected) return;
+        card.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (focus === "inspector" || workspace.clientWidth < 760) inspector.focus();
+        else card.focus();
+      });
+    }
+  }
+  drawInspector(inspector, state, context);
+  const agent = agents.get(selected);
+  const index = reviewerIndex(pipeline, selected);
+  const reviewer = pipeline[index];
+  if (agent?.origin === "my-ci" && !agent.locked && reviewer?.name && context.applyTemplate) {
+    const actions = element("div", "toolbar");
+    if (reviewer.after) actions.appendChild(button("Disconnect", () => connect(selected, null)));
+    const insert = (item) => {
+      // Reuse the local roster replacement operation for a single Undo entry.
+      // Only a reference to a credential is present in the draft.
+      const copy = structuredClone(item);
+      let suffix = index + 2;
+      do {
+        copy.name = "reviewer-" + suffix++;
+      } while (agents.has(copy.name) || pipeline.some((item) => item.name === copy.name));
+      copy.after = reviewer.name;
+      const next = pipeline.slice();
+      next.splice(index + 1, 0, copy);
+      context.applyTemplate(next);
+    };
+    const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
+    actions.appendChild(button("Duplicate after", () => insert(reviewer), limit));
+    const details = element("details", "insert-reviewer");
+    details.appendChild(element("summary", null, "Insert reviewer after " + reviewer.name));
+    if (limit) {
+      details.appendChild(element("p", "muted", limit));
+    } else {
+      details.appendChild(addForm({
+        catalog: state.catalog,
+        confirmLabel: "Insert reviewer",
+        onConfirm: (slot) => insert({
+          label: slot.label, chain: [slot], lens: null, required: true, timeoutSeconds: null,
+        }),
+      }));
+    }
+    inspector.appendChild(actions);
+    inspector.appendChild(details);
+    if (pipeline.length === 1) {
+      inspector.appendChild(element("p", "muted",
+        "Removing the last my-ci reviewer returns reviewer selection to the base configuration."));
+    }
+  }
+  workspace.appendChild(graph);
+  workspace.appendChild(inspector);
+  workspace.appendChild(feedback);
+  return workspace;
+}
+
 /**
  * Draw the pipeline screen for *state* and return its element.
  */
 export async function render(state, context) {
   const section = element("section", "hosted-pipeline");
   section.appendChild(toolbar(state, context));
-  if (catalogAvailable(state)) {
-    section.appendChild(templateCard(state, context));
-    section.appendChild(lensCard(state, context));
+  if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
+    if (state.setupPanel) {
+      section.appendChild(state.setupPanel === "templates"
+        ? templateCard(state, context) : lensCard(state, context));
+      section.appendChild(button("Cancel setup", () => context.showSetup("")));
+    } else if (!state.draft.pipeline.length && !state.addingReviewer) {
+      const start = element("div", "card");
+      start.appendChild(element("h2", null, "Set up your first reviewer"));
+      if (state.catalog.templates?.length) {
+        start.appendChild(button("Choose a template", () => context.showSetup("templates")));
+      }
+      start.appendChild(button("Custom reviewer", () => context.beginAddReviewer()));
+      section.appendChild(start);
+    }
   }
 
   if (state.addingReviewer) {
     section.appendChild(
       addForm({
+        catalog: state.catalog,
         confirmLabel: "Add reviewer",
         onConfirm: (slot) => context.addChain(slot),
       }),
@@ -392,15 +587,7 @@ export async function render(state, context) {
     layout: { nodes: {} },
   };
   const view = withCredentialNames(baseView, state.draft && state.draft.pipeline);
-  const graph = element("div", "graph-pane");
-  renderGraph(graph, view, state.selection && state.selection.id, {
-    select: (id) => context.select(id),
-  });
-  section.appendChild(graph);
-
-  const inspector = element("aside", "inspector-pane inspector-pane--open");
-  section.appendChild(inspector);
-  drawInspector(inspector, state, context);
+  section.appendChild(graphWorkspace(state, context, view));
 
   if (state.readOnly) {
     section.appendChild(
