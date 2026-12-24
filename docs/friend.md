@@ -132,6 +132,16 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
+- a graph with wrapping cards. Select a card with Enter or a click. F2,
+  right-click or a second click opens its editing controls. **Back to graph**
+  returns focus. Use **Find** for a card or model. Drag an agent vertically or
+  use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
+  spacing. Moving a card never changes execution order. To make B run after
+  A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
+  the target must come earlier in the roster. **Duplicate after** inserts a
+  dependent reviewer with the same model and credential names. **Insert
+  reviewer** uses new settings. Either insertion takes one Undo. The inspector
+  appears below the graph on small screens;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
   state of its key — without a model call. my-ci stores no list of changed

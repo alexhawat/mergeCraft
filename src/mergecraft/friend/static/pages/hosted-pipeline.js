@@ -7,6 +7,7 @@
 
 import {
   lockFields,
+  isSlot,
   PIPELINE_LIMITS,
   reviewerIndex,
   templateCanApply,
@@ -216,6 +217,9 @@ function addForm({ confirmLabel, onConfirm }) {
     form.appendChild(label);
     fields[name] = input;
   }
+  const error = element("p", "key-missing");
+  error.setAttribute("role", "alert");
+  form.appendChild(error);
   const confirm = element("button", "small", confirmLabel);
   confirm.type = "button";
   confirm.addEventListener("click", () => {
@@ -224,7 +228,8 @@ function addForm({ confirmLabel, onConfirm }) {
       model: fields.Model.value.trim(),
       credential: fields.Credential.value.trim(),
     };
-    if (!slot.label || !slot.model || !slot.credential) {
+    if (!isSlot(slot)) {
+      error.textContent = "Enter a label (1–80 characters), a model ID (1–180) and a credential name such as TEAM_API_KEY (up to 101).";
       return;
     }
     onConfirm(slot);
@@ -365,6 +370,131 @@ export function withCredentialNames(view, pipeline) {
   };
 }
 
+// The store is replaced on a fresh load. Coordinates never enter the draft or
+// follow another repository, including on the laptop's hosted preview screen.
+const presentations = new WeakMap();
+
+function graphWorkspace(state, context, view) {
+  const workspace = element("div", "graph-workspace");
+  const graph = element("div", "graph-pane");
+  const inspector = element("aside", "inspector-pane inspector-pane--open");
+  const feedback = element("p", "key-missing");
+  feedback.setAttribute("role", "alert");
+  inspector.setAttribute("aria-label", "Edit selection");
+  inspector.tabIndex = -1;
+  const store = state.store || state;
+  if (!presentations.has(store)) presentations.set(store, { offsets: new Map() });
+  const presentation = presentations.get(store);
+  const selected = state.selection?.id;
+  const agents = new Map((view.agents || []).map((agent) => [agent.name, agent]));
+  const pipeline = state.draft.pipeline || [];
+  const show = (id, expanded) => {
+    presentation.focus = expanded ? "inspector" : "node";
+    context.select(id);
+  };
+  const connectionError = (name, after) => {
+    const source = agents.get(name);
+    const target = agents.get(after);
+    if (!source || source.locked || source.origin === "fixed") {
+      return "This agent is fixed. Choose an editable reviewer.";
+    }
+    if (after && (!target || target.role !== source.role)) {
+      return "Choose an agent with the same role, not a stage.";
+    }
+    if (source.origin === "my-ci") {
+      const index = reviewerIndex(pipeline, name);
+      if (!context.setReviewer || !pipeline[index]?.name) return "This pipeline uses a fixed sequence.";
+      if (after && !pipeline.slice(0, index).some((other) => other.name === after)) {
+        return "Choose an earlier my-ci reviewer. A reviewer cannot depend on itself or a later reviewer.";
+      }
+    } else {
+      const seen = new Set([name]);
+      for (let item = target; item; item = agents.get(item.after)) {
+        if (seen.has(item.name)) return "That dependency would create a cycle.";
+        seen.add(item.name);
+      }
+    }
+    return "";
+  };
+  const connect = (name, after) => {
+    feedback.textContent = connectionError(name, after);
+    if (feedback.textContent) return;
+    if (agents.get(name).origin === "my-ci") {
+      context.setReviewer(reviewerIndex(pipeline, name), "after", after);
+    } else {
+      context.editBase([{ kind: "agent.set", name, field: "after", value: after }]);
+    }
+  };
+  renderGraph(graph, view, selected, {
+    presentation,
+    select: (id) => show(id, id === selected),
+    expand: (id) => show(id, true),
+    connect,
+    connectionError,
+  });
+  const card = [...graph.querySelectorAll(".graph-node")]
+    .find((node) => node.getAttribute("data-node") === selected);
+  const focus = presentation.focus;
+  presentation.focus = null;
+  if (card) {
+    const back = button("Back to graph", () => card.focus());
+    inspector.appendChild(back);
+    if (focus && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (!workspace.isConnected) return;
+        card.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (focus === "inspector" || workspace.clientWidth < 760) inspector.focus();
+        else card.focus();
+      });
+    }
+  }
+  drawInspector(inspector, state, context);
+  const agent = agents.get(selected);
+  const index = reviewerIndex(pipeline, selected);
+  const reviewer = pipeline[index];
+  if (agent?.origin === "my-ci" && !agent.locked && reviewer?.name && context.applyTemplate) {
+    const actions = element("div", "toolbar");
+    if (reviewer.after) actions.appendChild(button("Disconnect", () => connect(selected, null)));
+    const insert = (item) => {
+      // Reuse the local roster replacement operation for a single Undo entry.
+      // Only a reference to a credential is present in the draft.
+      const copy = structuredClone(item);
+      let suffix = index + 2;
+      do {
+        copy.name = "reviewer-" + suffix++;
+      } while (agents.has(copy.name) || pipeline.some((item) => item.name === copy.name));
+      copy.after = reviewer.name;
+      const next = pipeline.slice();
+      next.splice(index + 1, 0, copy);
+      context.applyTemplate(next);
+    };
+    const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
+    actions.appendChild(button("Duplicate after", () => insert(reviewer), limit));
+    const details = element("details", "insert-reviewer");
+    details.appendChild(element("summary", null, "Insert reviewer after " + reviewer.name));
+    if (limit) {
+      details.appendChild(element("p", "muted", limit));
+    } else {
+      details.appendChild(addForm({
+        confirmLabel: "Insert reviewer",
+        onConfirm: (slot) => insert({
+          label: slot.label, chain: [slot], lens: null, required: true, timeoutSeconds: null,
+        }),
+      }));
+    }
+    inspector.appendChild(actions);
+    inspector.appendChild(details);
+    if (pipeline.length === 1) {
+      inspector.appendChild(element("p", "muted",
+        "Removing the last my-ci reviewer returns reviewer selection to the base configuration."));
+    }
+  }
+  workspace.appendChild(graph);
+  workspace.appendChild(inspector);
+  workspace.appendChild(feedback);
+  return workspace;
+}
+
 /**
  * Draw the pipeline screen for *state* and return its element.
  */
@@ -392,15 +522,7 @@ export async function render(state, context) {
     layout: { nodes: {} },
   };
   const view = withCredentialNames(baseView, state.draft && state.draft.pipeline);
-  const graph = element("div", "graph-pane");
-  renderGraph(graph, view, state.selection && state.selection.id, {
-    select: (id) => context.select(id),
-  });
-  section.appendChild(graph);
-
-  const inspector = element("aside", "inspector-pane inspector-pane--open");
-  section.appendChild(inspector);
-  drawInspector(inspector, state, context);
+  section.appendChild(graphWorkspace(state, context, view));
 
   if (state.readOnly) {
     section.appendChild(
