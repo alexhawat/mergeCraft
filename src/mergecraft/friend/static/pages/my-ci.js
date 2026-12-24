@@ -13,7 +13,7 @@ import {
   ownerOf,
 } from "../hosted-model.js";
 import { stageApi } from "../bridge.js";
-import { validateSetting } from "../setting-editor.js";
+import { reconcileSave, validateSetting } from "../setting-editor.js";
 import { matchRoute } from "../router.js";
 import { createStore } from "../store.js";
 import { element, notice } from "../widgets.js";
@@ -396,27 +396,10 @@ export async function render({ api, session, previous }) {
     draw().catch(() => {});
   }
 
-  async function afterSave(keep) {
-    const log = (state.draft && state.draft.log) || [];
-    const origins = (state.effective && state.effective.origins) || { agents: {}, keys: {} };
-    const baseOps = (log || []).filter((operation) => ownerOf(operation, origins) === "base");
-    const load = checkReply("load", await host.request("load", {}));
-    applyLoad(load, { preserveEdits: true });
-    if (keep === "base" && baseOps.length) {
-      try {
-        const answer = await host.request("compute", {
-          name: "edit",
-          body: { configText: state.draft.baseText, operations: baseOps },
-        });
-        if (typeof answer.configText === "string") {
-          state.store.push({ ...state.draft, baseText: answer.configText, log: baseOps });
-          state.draft = state.store.current();
-        }
-      } catch (error) {
-        state.message = error.message;
-      }
-    }
-    await reloadView();
+  function afterSave(keep, submitted) {
+    return reconcileSave({
+      state, host, applyLoad, sendDirty, refresh, draw,
+    }, keep, submitted);
   }
 
   const context = {
@@ -490,9 +473,10 @@ export async function render({ api, session, previous }) {
         body: { configText: state.loadBaseText, operations },
       }),
     saveMyCi: async (summary) => {
-      if (state.readOnly || state.settingEdits.size) {
+      if (state.writing || state.readOnly || state.settingEdits.size) {
         return;
       }
+      state.writing = true;
       const draft = draftNow();
       try {
         const answer = await host.request("save-my-ci", {
@@ -505,15 +489,18 @@ export async function render({ api, session, previous }) {
           state.revision = answer.revision;
         }
         state.message = null;
-        await afterSave("base");
+        await afterSave("base", draft);
       } catch (error) {
         handleRefusal(error);
+      } finally {
+        state.writing = false;
       }
     },
     saveBase: async (summary) => {
-      if (state.readOnly || state.settingEdits.size) {
+      if (state.writing || state.readOnly || state.settingEdits.size) {
         return;
       }
+      state.writing = true;
       const draft = draftNow();
       try {
         await host.request("save-base", {
@@ -522,9 +509,11 @@ export async function render({ api, session, previous }) {
           summary,
         });
         state.message = null;
-        await afterSave("my-ci");
+        await afterSave("my-ci", draft);
       } catch (error) {
         handleRefusal(error);
+      } finally {
+        state.writing = false;
       }
     },
     reloadAll: async () => {

@@ -17,7 +17,7 @@ import {
   pipelinesEqual,
   toShape2,
 } from "./hosted-model.js";
-import { validateSetting } from "./setting-editor.js";
+import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
 import { element, notice } from "./widgets.js";
@@ -713,82 +713,10 @@ function applyLoad(load) {
   }
 }
 
-function operationsFor(log, origins, owner) {
-  return (log || []).filter((operation) => ownerOf(operation, origins) === owner);
-}
-
-/**
- * Reload after a save and keep the other group's edits, then draw. A
- * re-application the compute API refuses is shown with its message.
- */
-async function afterSave(keep, submitted) {
-  const store = state.store;
-  const origins = state.effective.origins;
-  const load = checkReply("load", await bridge.request("load", {}));
-  if (state.store !== store) return;
-  const live = draftNow();
-  const baseOps = operationsFor(live.log, origins, "base");
-  const myCiOps = operationsFor(live.log, origins, "my-ci");
-  const newerSettings =
-    !pipelinesEqual(live.pipeline, submitted.pipeline) ||
-    JSON.stringify(live.settings) !== JSON.stringify(submitted.settings);
-  if (
-    (keep === "my-ci" && myCiOps.length && load.revision !== state.revision) ||
-    (keep === "base" && newerSettings && load.revision !== state.revision)
-  ) {
-    state.banner = CHANGED_ELSEWHERE;
-    state.needsReload = true;
-    await draw();
-    return;
-  }
-  const retainSettings = keep === "my-ci" ? myCiOps.length > 0 : newerSettings;
-  const retainBase = keep === "base" ? baseOps.length > 0 : live.baseText !== submitted.baseText;
-
-  // Prepare the replay before replacing history. A rejected edit must leave the
-  // original draft available, and a late answer cannot replace a newer draft.
-  let baseText = load.baseText;
-  if (retainBase) {
-    const answer = await bridge.request("compute", {
-      name: "edit",
-      body: { configText: load.baseText, operations: baseOps },
-    });
-    if (state.store !== store) return;
-    if (draftNow() !== live || typeof answer.configText !== "string") {
-      state.banner = "Your draft changed during the save. Review it before reloading.";
-      state.needsReload = true;
-      await draw();
-      return;
-    }
-    baseText = answer.configText;
-  }
-  state.banner = null;
-  state.needsReload = false;
-  applyLoad(load);
-  if (retainSettings || retainBase) {
-    const log = retainBase ? [...baseOps] : [];
-    if (retainSettings) {
-      // The current pipeline is a snapshot, not an instruction to append slots
-      // already included in the acknowledged version.
-      if (keep === "my-ci") log.push(...myCiOps);
-      else {
-        log.push({ kind: "template.apply", local: true, pipeline: live.pipeline });
-        for (const [path, value] of Object.entries(live.settings)) {
-          if (JSON.stringify(value) !== JSON.stringify(load.settings[path])) {
-            log.push({ kind: "settings.set", path, value });
-          }
-        }
-      }
-    }
-    state.store.push({
-      ...state.draft,
-      baseText,
-      ...(retainSettings ? { settings: live.settings, pipeline: live.pipeline } : {}),
-      log,
-    });
-    state.draft = draftNow();
-  }
-  sendDirty();
-  await refresh();
+function afterSave(keep, submitted) {
+  return reconcileSave({
+    state, host: bridge, applyLoad, sendDirty, refresh, draw,
+  }, keep, submitted);
 }
 
 /** Handle a refused save: `stale` reloads into a side copy, the rest keep the draft. */

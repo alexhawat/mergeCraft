@@ -250,11 +250,21 @@ test("laptop validation survives save navigation, preserves newer edits and hide
   const { pipeline, effective } = fixture("request");
   const calls = [];
   let refuseFirst;
+  let acknowledge;
+  let saved;
   const api = async (path, { body } = {}) => {
     calls.push({ path, body });
     if (path === "/api/my-ci") return { state: "ok", writable: true };
     if (path === "/api/my-ci/repos") return [{ repo: REPO, mode: "run" }];
-    if (path.endsWith("/o/r")) return { ...LOAD, pipeline };
+    if (path.endsWith("/o/r")) return { ...LOAD, pipeline, ...saved };
+    if (path.endsWith("/review")) {
+      return new Promise((resolve) => {
+        acknowledge = () => {
+          saved = { ...body, revision: "changed" };
+          resolve({ revision: saved.revision });
+        };
+      });
+    }
     if (path.endsWith("/effective")) return effective;
     if (path.endsWith("/check")) return { issues: [], document: {} };
     if (path.endsWith("/view")) return fixture("answer");
@@ -333,6 +343,25 @@ test("laptop validation survives save navigation, preserves newer edits and hide
     assert.ok(!buttons().find((node) => textOf(node).startsWith("Save in my-ci")).disabled);
     assert.equal(calls.filter(({ path }) => path.endsWith("/o/r")).length, 1);
     assert.ok(!calls.some(({ path }) => /\/(preview|try|review)$/.test(path)));
+    const save = buttons().find((node) => textOf(node).startsWith("Save in my-ci"));
+    save.fire("click");
+    await flush();
+    await navigate(address);
+    await change("2800");
+    await select("reviewer");
+    const updated = shell.querySelector('[aria-label="Required"]');
+    updated.checked = true;
+    updated.fire("change");
+    await flush();
+    acknowledge();
+    await flush();
+    const latest = effectiveCalls().at(-1).body;
+    assert.equal(latest.settings.timeoutSeconds, 2800);
+    assert.equal(latest.pipeline[0].required, true);
+    assert.ok(latest.baseText.includes("# analyzer change"));
+    await navigate(address + "?save");
+    assert.ok(buttons().some((node) => textOf(node).startsWith("Save in my-ci")));
+    assert.equal(calls.filter(({ path }) => path.endsWith("/review")).length, 1);
   } finally {
     delete globalThis.window;
   }
