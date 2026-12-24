@@ -40,6 +40,7 @@ class OfflineReviewResult:
     # when no packet was produced (dry run, empty diff, emission failure).
     evidence_packet_path: str | None = None
     outcome: RunOutcome | None = None
+    dry_run: bool = False
     scope_reduction: ScopeReduction | None = None
     jev_skip_reason: str | None = None
     # Durable shadow JSONL (packet sibling when a packet exists) and the

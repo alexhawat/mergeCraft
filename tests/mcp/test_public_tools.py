@@ -166,7 +166,7 @@ def test_review_change_dry_run_reports_non_completion_without_fake_findings(
         {"dry_run": True},
     )
     assert payload.get("dry_run") is True, payload
-    assert payload.get("outcome") == RunOutcome.inconclusive.value, payload
+    assert payload["outcome"] is None, payload
     assert payload.get("outcome") != RunOutcome.passed.value, payload
     summary = payload.get("summary")
     assert isinstance(summary, str), payload

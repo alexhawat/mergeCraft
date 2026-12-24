@@ -98,7 +98,7 @@ NEAR_MISSES = [
     "public.pem.md",
     "docs/credentials.md",
     "config.json",
-    "aws/credentials",
+    "aws/credentials.py",
     "kube/config",
     "service-account.yaml",
     "netrc.py",
@@ -213,3 +213,75 @@ def test_terraform_and_packer_variable_and_state_files_are_credential_files(
 def test_tfvars_example_and_sample_names_stay_source(tmp_path: Path, rel: str) -> None:
     """Characterisation: example and sample files are not real variable files."""
     assert is_credential_file(rel, root=tmp_path) is False
+
+
+KUBECONFIG_FILES = [
+    "kubeconfig",
+    ".kubeconfig",
+    "kubeconfig.yaml",
+    "kubeconfig.yml",
+    "prod.kubeconfig",
+    "kubeconfig-prod",
+    "kubeconfig.dev",
+    "nested/PROD.KUBECONFIG",
+    "nested/KUBECONFIG-PROD",
+]
+
+KUBECONFIG_SOURCE_FILES = [
+    "kubeconfig.go",
+    "test_kubeconfig.py",
+    "kubeconfig_loader.ts",
+    "docs/kubeconfig.md",
+    "src/kubeconfig.ts",
+    "kubeconfig.py",
+    "kubeconfig.md",
+    "kubeconfig.json.md",
+    "kubeconfig_test.go",
+]
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_FILES)
+def test_kubeconfig_files_are_credential_files(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is True
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_SOURCE_FILES)
+def test_kubeconfig_source_and_document_names_stay_source(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is False
+
+
+def test_nested_stores(tmp_path: Path) -> None:
+    from mergecraft.utils.credential_files import is_credential_file
+
+    for name in [
+        ".htpasswd",
+        "kubeconfig",
+        ".kubeconfig",
+        "kubeconfig.dev",
+        "prod.env",
+        "app.env",
+        "credentials",
+        ".cargo/credentials.toml",
+        ".config/gh/hosts.yml",
+        "application_default_credentials.json",
+        "client_secret_x.json",
+        "auth.json",
+        "token.json",
+        ".m2/settings.xml",
+        "secrets.ini",
+        "secrets.properties",
+        "a.p8",
+        "a.ppk",
+        "a.pkcs12",
+        "a.ovpn",
+        ".s3cfg",
+        ".boto",
+        ".vault-token",
+        ".terraformrc",
+        ".azure/accessTokens.json",
+    ]:
+        assert is_credential_file("nested/" + name.upper(), root=tmp_path), name
+        for suffix in (".sample", ".pub", ".example", ".template"):
+            assert not is_credential_file(name + suffix, root=tmp_path)
+    for name in ("settings.xml", "hosts.yml", "credentials.toml", "secrets.py"):
+        assert not is_credential_file(name, root=tmp_path)
