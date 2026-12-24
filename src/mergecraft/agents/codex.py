@@ -1079,8 +1079,22 @@ def _run_codex_streaming(
         tool_state=ctx.tool_state,
     )
 
+    saw_turn_completed = False
+
     def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        if session is not None and event.get("type") == "thread.started":
+        nonlocal saw_turn_completed
+        event_type = event.get("type")
+        # The pre-streaming Codex single-blob payload is one untyped JSON object
+        # carrying ``result`` plus ``usage`` or ``total_cost_usd``. Only that
+        # legacy payload completes a stream without ``turn.completed``.
+        legacy_result_blob = (
+            "type" not in event
+            and isinstance(event.get("result"), str)
+            and (isinstance(event.get("usage"), dict) or "total_cost_usd" in event)
+        )
+        if event_type == "turn.completed" or legacy_result_blob:
+            saw_turn_completed = True
+        if session is not None and event_type == "thread.started":
             thread_id = event.get("thread_id")
             if isinstance(thread_id, str) and thread_id.strip():
                 session.setdefault("thread_id", thread_id.strip())
@@ -1166,6 +1180,17 @@ def _run_codex_streaming(
                     error=error,
                     usage=usage,
                     metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                ),
+                prompt,
+            )
+        if not saw_turn_completed:
+            return with_prompt(
+                AgentResult(
+                    success=False,
+                    output=output or None,
+                    error="codex stream ended before turn.completed",
+                    usage=usage,
+                    metadata={"retryable": True},
                 ),
                 prompt,
             )
