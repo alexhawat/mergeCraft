@@ -9,6 +9,12 @@ export const ROUTES = [
     nav: true,
   },
   {
+    path: "/dryrun/:workspace",
+    module: "pages/dryrun.js",
+    title: "Dry-run",
+    nav: true,
+  },
+  {
     path: "/repos",
     module: "pages/repos.js",
     title: "Repositories",

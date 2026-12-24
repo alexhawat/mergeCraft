@@ -10,6 +10,7 @@
   --warning: #8a4b00;
   --code-ground: #1c1917;
   --code-ink: #ece7e1;
+  --code-muted: #c9c1b7;
   color-scheme: light dark;
 }
 
@@ -26,6 +27,7 @@
     --warning: #e0a75a;
     --code-ground: #100f0e;
     --code-ink: #ece7e1;
+    --code-muted: #c9c1b8;
   }
 }
 
@@ -633,4 +635,56 @@ label.target .muted {
 .save-result {
   display: grid;
   gap: 8px;
+}
+
+.run-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: end;
+}
+
+.run-controls .field {
+  display: grid;
+  gap: 4px;
+}
+
+.run-controls textarea {
+  min-width: 320px;
+  min-height: 96px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.run-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.run-plan {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.run-output {
+  background: var(--code-ground);
+  color: var(--code-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  min-height: 180px;
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.run-line.muted {
+  color: var(--code-muted);
+}
+
+.run-exit {
+  margin: 8px 0 0;
 }

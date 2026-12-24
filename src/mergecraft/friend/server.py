@@ -32,6 +32,7 @@ def create_friend_app(state: FriendState) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
+        await state.runs.close()
         state.close()
 
     app = FastAPI(

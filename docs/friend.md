@@ -169,6 +169,42 @@ the config writer cannot rewrite a commented `trust` block without destroying
 the comments, so edit that block by hand. Every other stage stays editable on a
 commented file.
 
+## Dry-run
+
+The Dry-run page runs the pipeline against the checkout the editor has open and
+shows what the command prints. It is the same command a terminal runs:
+`mergecraft review --dry-run` for the dry run, or `mergecraft review` for a real
+local review. The server starts it as a child process with a fixed argument
+list (`review`, `--cwd` the workspace root, the diff choice, and `--dry-run` in
+dry-run mode) and passes no trust option and no trust environment variable: the
+tier is whatever `mergecraft review` decides on its own. Nothing is posted to
+GitHub.
+
+The pipeline being edited is what runs. An unsaved document is written to a
+temporary file the server owns and handed to the child through
+`MERGECRAFT_CONFIG`; the checkout is not modified. A real review runs only on
+the pipeline saved on disk: if the document the page holds differs from the
+file, the server answers `409` and starts nothing, and the page says to save
+first.
+
+The diff choice is the working tree (the same as a bare `review`), a branch base
+(the refs route lists the branches), or patch text pasted into the page. A patch
+is written to a temporary file that is removed when the run ends.
+
+Output arrives line by line: stdout as printed, stderr prefixed with `stderr:`.
+Every line passes through the log redactor before it is stored or sent, a line
+over 8 KiB is truncated, and after 20 000 lines one `output truncated` line is
+shown while the child keeps running. Copy copies what is on screen.
+
+One run is active at a time; a second start is refused until the first ends. A
+run can be stopped, and it is stopped when its time limit passes (120 s for a
+dry run, 1800 s for a review) or when the server shuts down. Stopping ends the
+child and the processes in its process group.
+
+A real review asks first: it runs with the keys on the machine, calls the model
+provider and may cost money. The confirmation says so, and cancelling starts
+nothing.
+
 ## Security model
 
 The server binds the literal `127.0.0.1` and refuses any request whose `Host`
@@ -211,7 +247,10 @@ operation and its CLI equivalence), `tests/friend/test_edit_route.py`, `tests/fr
 `tests/friend/test_pipeline_routes.py` (check, preview, save and staleness),
 `tests/friend/test_static_page.py` and `tests/friend/test_js_modules.py` (the
 page shell, the store, the graph, the diff classifier, the document path
-helpers and the schema-driven forms), `tests/friend/test_stages.py` and
+helpers and the schema-driven forms), `tests/friend/test_runs.py`,
+`tests/friend/test_run_routes.py`, `tests/friend/test_run_redaction.py` and
+`tests/friend/test_run_lifecycle.py` (the review child, its stream, redaction and
+stops), `tests/friend/test_stages.py` and
 `tests/friend/test_stage_schema_route.py` (the stage table, its summaries and
 the schema route), `tests/friend/test_stage_yaml_routes.py` (YAML render and
 parse), `tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
