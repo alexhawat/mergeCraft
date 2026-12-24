@@ -2,7 +2,7 @@
 
 The dry run builds a synthetic campaign at the release bar's size in a
 directory outside the checkout, then reads the fenced ``bash`` command block of
-``docs/live-captures-and-campaign.md`` § Detection campaign, substitutes
+``docs/dev/live-captures-and-campaign.md`` § Detection campaign, substitutes
 its placeholders with dry-run paths, and runs each command in order. The gate
 step must end with exactly the synthetic refusal; any other failure is a
 runbook or tooling defect.
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RUNBOOK_PATH = REPO_ROOT / "docs" / "live-captures-and-campaign.md"
+RUNBOOK_PATH = REPO_ROOT / "docs" / "dev" / "live-captures-and-campaign.md"
 DEFAULT_CAMPAIGN_ID = "synthetic-campaign-001"
 SYNTHETIC_REFUSAL = "synthetic campaign input cannot be published"
 

@@ -1,7 +1,7 @@
 """Content-capture policy for model payloads — OB2.1 RED suite.
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB2,
-sub-wave OB2.1). Test-plan doc: ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
+sub-wave OB2.1). Test-plan doc: ``docs/dev/test-plans/04-observability-eval.md``.
 
 Pins the OB2 contracts against the OB2.2 target API, which does not exist yet:
 
@@ -81,9 +81,9 @@ def test_off_emits_nothing(content_module: Any) -> None:
     content = content_module
     policy = content.ContentCapture.OFF
 
+    assert policy == "off"  # StrEnum
     assert not policy.emits_body
     assert not policy.emits_metadata
-    assert policy == "off"  # StrEnum
     result = content.capture_text(payload="prompt body", prefix=_PREFIX, policy=policy)
     assert result == {}
 

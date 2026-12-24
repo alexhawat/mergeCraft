@@ -1,4 +1,4 @@
-"""Plan 13 W1.3 — degraded review scope RED contracts (green after wave W4)."""
+"""Plan 13 W1.3 — degraded review scope RED contracts (green after W4)."""
 
 from __future__ import annotations
 

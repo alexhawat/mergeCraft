@@ -1,6 +1,6 @@
 """A primary rate limit waits for GitHub's reset within the cap or stops.
 
-New behaviour (D9, green after wave W3): ``rate_limit_wait_s`` returns the uncapped
+New behaviour (D9, green after W3): ``rate_limit_wait_s`` returns the uncapped
 wait GitHub asked for, and the client's read retry stops instead of waiting its
 cap and re-sending when the wait is above it. Characterisation kept unmarked:
 a ``Retry-After: 5`` within the cap still waits 5 s and retries.

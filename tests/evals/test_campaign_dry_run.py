@@ -1,6 +1,6 @@
 """The campaign dry run drives the runbook's commands on a synthetic campaign.
 
-The runbook commands are read from ``docs/live-captures-and-campaign.md``
+The runbook commands are read from ``docs/dev/live-captures-and-campaign.md``
 and run in order against a synthetic campaign at the release bar's size. The
 run must end on the gate's final synthetic refusal, write only outside the
 checkout, and leave the tracked tree unchanged. Every runbook defect found while

@@ -11,13 +11,13 @@ corpus case -> ``review --json`` -> findings -> ``score_findings()`` -> ``Aggreg
 None of ``mergecraft.evals.live_run``'s symbols exist yet -- this whole file fails at **collection
 time** via ``ImportError`` today, which is the correct RED signature for this PR specifically
 (unlike B1/B2, where every referenced symbol already existed and RED came from ``AttributeError``/
-``ValidationError`` at call time -- see ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/eval-benchmark-b1-metrics.md`` and
+``ValidationError`` at call time -- see ``docs/dev/test-plans/eval-benchmark-b1-metrics.md`` and
 ``eval-benchmark-b2-gate.md``). Every other imported symbol below (``BenchmarkResultSet``,
 ``run_structural_replay``, ``has_credentials_for_slug``, ``Case``, ``add_case``,
 ``AggregateScoreReport``) already exists and resolves cleanly -- confirm a red run shows exactly one
 failure reason (the missing module), not a typo against something that already exists.
 
-See ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/eval-benchmark-b3-live.md`` for the full design-gate resolution this file
+See ``docs/dev/test-plans/eval-benchmark-b3-live.md`` for the full design-gate resolution this file
 pins: why the join needs a dependency-injection seam (``review_fn``) to stay keyless and
 deterministic, the on-disk detection-corpus format this pass invents for B4 to follow, and the two
 distinct skip reasons (no credential vs. no patch-bearing cases) and their precedence.

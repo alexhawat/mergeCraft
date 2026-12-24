@@ -3,8 +3,8 @@
 ``docs/cli.md`` (generated), ``README.md`` and ``llms.txt`` must agree with
 ``command_catalog.COMMAND_TIERS``: core commands in the main table and the
 landing text, experimental commands in their own table and sentence, internal
-commands nowhere. The telemetry wording of the enterprise surface is pinned
-here too.
+commands nowhere. The audit-log and telemetry wording of the enterprise
+surface is pinned here too.
 """
 
 from __future__ import annotations
@@ -193,19 +193,25 @@ def test_telemetry_opt_out_documented_as_off() -> None:
     assert any(word in line for word in ("same", "alias", "spelling"))
 
 
-def test_docs_do_not_promise_an_enterprise_audit_log() -> None:
-    """The removed audit log is not promised by the architecture or tracing docs."""
-    for path in (TRACING, TROUBLESHOOTING, ARCHITECTURE):
-        text = _read(path).lower()
-        assert "audit log" not in text, path
-        assert "enterprise audit" not in text, path
+def test_audit_log_documented_as_local() -> None:
+    """The docs say the Action does not keep the audit log."""
+    candidates = [_read(TROUBLESHOOTING), _read(ARCHITECTURE)]
+    for text in candidates:
+        for line in text.lower().splitlines():
+            if "audit log" not in line:
+                continue
+            if "action" in line and any(
+                phrase in line for phrase in ("does not keep", "not kept", "never keeps")
+            ):
+                return
+    raise AssertionError("no doc says the Action does not keep the audit log")
 
 
 def _experimental_mention_files() -> list[Path]:
     """Return tracked product docs, skills and integrations that mention the CLI.
 
-    The former ``docs/dev/``/``docs/plans/`` working trees are
-    historical records, not product documentation, and are excluded here.
+    Process documents under ``docs/dev/`` and ``docs/plans/`` are historical
+    working records, not product documentation, and are excluded here.
     """
     files = sorted(
         path

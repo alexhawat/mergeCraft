@@ -1,4 +1,4 @@
-"""W1.2 — ``mergecraft agent`` named agents (wave plan 11, green after wave W3)."""
+"""W1.2 — ``mergecraft agent`` named agents (wave plan 11, green after W3)."""
 
 from __future__ import annotations
 

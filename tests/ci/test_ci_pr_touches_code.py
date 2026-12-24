@@ -26,7 +26,7 @@ pr_touches_code = _classifier.pr_touches_code
 
 
 def test_docs_only_markdown_and_docs_tree() -> None:
-    changed = ["README.md", "docs/guide.md", "docs/coverage-shards.md"]
+    changed = ["README.md", "docs/guide.md", "docs/dev/plans/008-coverage-shards.md"]
     assert pr_touches_code(changed) is False
     assert _matches_docs_only("CHANGELOG.md")
     assert not _matches_docs_only("evals/cases/foo.md")
@@ -72,8 +72,8 @@ def test_relocated_documents_preserve_docs_only_classification() -> None:
         [
             ".github/CONTRIBUTING.md",
             "./.github/CODE_OF_CONDUCT.md",
-            "docs/config-reference.md",
-            "docs/coverage-issue.md",
+            "docs/dev/plans/README.md",
+            "docs/dev/plans/issues/coverage.md",
         ]
     )
     assert pr_touches_code(["docs/assets/brand/build_logo.py"])

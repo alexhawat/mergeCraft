@@ -133,7 +133,7 @@ version**. A reviewer carrying its own interpreter manufactures findings: `excep
 is a `SyntaxError` under Python 3.13 and legal under 3.14 (PEP 758) — a version-dependent
 construct, not this project's floor. mergeCraft installs on Python 3.11
 (`requires-python = ">=3.11"`) and CI also runs 3.14; see
-[docs/python-version-floor.md](python-version-floor.md). The module docstring, tool
+[docs/dev/python-version-floor.md](dev/python-version-floor.md). The module docstring, tool
 description, and mode prompt all encode this rule.
 
 ## Finding fingerprints

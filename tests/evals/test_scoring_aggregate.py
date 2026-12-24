@@ -10,7 +10,7 @@ both `false_positives_per_case` and `clean_case_fp_rate` are averaged over the
 closed-world subset only — an open-world case contributing a diluting zero
 would make the metric drift with corpus composition rather than measure
 anything. This is a design choice pinned here for B1.2; see
-`https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/eval-benchmark-b1-metrics.md` for the rationale.
+`docs/dev/test-plans/eval-benchmark-b1-metrics.md` for the rationale.
 
 None of this exists yet — every test is expected to fail (AttributeError on
 `scoring.fold_score_reports`, or TypeError on the new `closed_world` keyword)

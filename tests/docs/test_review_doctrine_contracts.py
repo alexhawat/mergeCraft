@@ -25,7 +25,7 @@ from tests.ci.workflow_support import REPO_ROOT
 
 _DOCTRINE = REPO_ROOT / "docs" / "REVIEW-DOCTRINE.md"
 _PYPROJECT = REPO_ROOT / "pyproject.toml"
-_FLOOR_DOC = "docs/python-version-floor.md"
+_FLOOR_DOC = "docs/dev/python-version-floor.md"
 _VERIFICATION_HEADING = "## Verification covers every source"
 
 # The inline-budget key in any markdown shape: `analyzers.inlineBudget`,

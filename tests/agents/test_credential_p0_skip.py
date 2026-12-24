@@ -1,4 +1,4 @@
-"""W1.3 / D10 — loud p0 credential skip degradation (wave 15, green after wave W4)."""
+"""W1.3 / D10 — loud p0 credential skip degradation (wave 15, green after W4)."""
 
 from __future__ import annotations
 

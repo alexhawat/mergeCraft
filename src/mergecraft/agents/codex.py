@@ -57,7 +57,6 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     payload_shell_mode,
     provider_error_metadata,
-    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -251,7 +250,7 @@ def _render_toml(table: TomlTable, path: tuple[str, ...] = ()) -> list[str]:
     ``tomli_w.dumps`` produces byte-identical output on the real config shape;
     this stays hand-rolled on dependency grounds, written up under "Deferred
     designs the review rounds declined" in
-    ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``docs/dev/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     scalars = {key: value for key, value in table.items() if not isinstance(value, dict)}
     tables = {key: value for key, value in table.items() if isinstance(value, dict)}
@@ -828,22 +827,6 @@ def _add_mcp_server_table(config: TomlTable, ctx: AgentRunContext) -> None:
     # these tools for the primary agent either.
 
 
-def codex_isolation_config() -> TomlTable:
-    """Config keys that keep Codex from loading project docs and repository skills."""
-    return {
-        # project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
-        # skills.include_instructions=false keeps repository skills out of the
-        # model context.
-        "project_doc_max_bytes": 0,
-        "skills": {"include_instructions": False},
-    }
-
-
-def render_codex_config(config: TomlTable) -> str:
-    """Render a Codex config table to TOML text with a trailing newline."""
-    return "\n".join(_render_toml(config)) + "\n"
-
-
 def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
@@ -886,10 +869,13 @@ def write_mcp_config(
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
         # The reviewed tree is untrusted input: model_instructions_file is the
         # key Codex 0.174 reads (experimental_instructions_file was renamed and
-        # ignored); codex_isolation_config stops project docs and skills.
+        # ignored); project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
+        # skills.include_instructions=false keeps repository skills out of the
+        # model context. Codex runs refuse an older CLI in _run (version floor).
         "model_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
-        **codex_isolation_config(),
+        "project_doc_max_bytes": 0,
+        "skills": {"include_instructions": False},
         # Commands Codex starts must not inherit either broker credential.
         "shell_environment_policy": {
             "ignore_default_excludes": False,
@@ -916,7 +902,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text(render_codex_config(config), encoding="utf-8")
+    config_path.write_text("\n".join(_render_toml(config)) + "\n", encoding="utf-8")
     return str(config_path)
 
 
@@ -1229,6 +1215,16 @@ def _version_refusal(cli: str) -> str | None:
     return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
 
 
+def _refused_result(reason: str) -> AgentResult:
+    """A failed result that carries no verdict and lets the chain advance."""
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 async def _run(ctx: AgentRunContext) -> AgentResult:
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
@@ -1239,7 +1235,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
 
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return refused_result(refusal)
+        return _refused_result(refusal)
 
     credential_env = _resolved_parent_credentials(ctx)
     resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")

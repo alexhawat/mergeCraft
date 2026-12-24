@@ -209,7 +209,7 @@ def _apply_non_blocking_downgrade(
     transaction and no record of whether a row's severity is the original or a
     rewrite. The overlay design that would make it one write is declined and
     written up under "Deferred designs the review rounds declined" in
-    ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``docs/dev/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     ctx.tool_state.verified_ids.discard(fingerprint)
     if ctx.tool_state.analyzer_run is not None:

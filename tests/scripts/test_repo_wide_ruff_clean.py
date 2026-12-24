@@ -1,4 +1,24 @@
-"""Check the remaining Markdown regression fixture and lint product code."""
+"""``ruff format --check`` and ``ruff check src`` are clean repo-wide (#1570).
+
+CI scopes formatting to ``src tests scripts``, so Markdown code blocks went
+unchecked and three of them drifted out of ``ruff format`` shape:
+``docs/agents-sdk.md``, ``docs/dev/plans/audit-2026-11-05-testing.md`` and
+``docs/dev/test-plans/eval-benchmark-b3-live.md``. The issue's own verification
+commands are ``uv run ruff format --check .`` and ``uv run ruff check src``,
+and CI's format scope is not widened to cover them, so these tests run the
+same two commands for the whole repository.
+
+``ruff check src`` also warns about a literal noqa directive inside a comment
+in ``analyzers/self_silencing/markers.py``; a warning on a clean run makes
+every future warning easy to miss.
+
+Both tests spawn ``sys.executable -m ruff`` against the repository root and
+assert on the exit code and the diagnostics, so they see exactly what an
+operator running the issue's commands sees. The format test names the three
+files the issue lists; ``make lint`` and CI keep their existing narrower scope
+by decision, so a fourth drifting block is not caught here. Nothing is skipped:
+a missing ruff fails the test with the interpreter path in the message.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +28,15 @@ from pathlib import Path
 
 from tests.ci.workflow_support import REPO_ROOT
 
-_MARKDOWN_FILES = ("docs/agents-sdk.md",)
+# The Markdown files the repository-wide format check rejected when the drift
+# was reported. Only these three are checked here: ``make lint`` keeps its
+# narrower scope by decision, so a fourth drifting block is not caught by this
+# test.
+_MARKDOWN_FILES = (
+    "docs/agents-sdk.md",
+    "docs/dev/plans/audit-2026-11-05-testing.md",
+    "docs/dev/test-plans/eval-benchmark-b3-live.md",
+)
 
 # What ruff says about a marker directive written as ordinary prose. The message
 # wraps the directive in backticks; the needle is split so this source line is

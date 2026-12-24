@@ -1,4 +1,4 @@
-"""Plan 13 W1.7 — operator trust knob contracts (green after wave W9)."""
+"""Plan 13 W1.7 — operator trust knob contracts (green after W9)."""
 
 from __future__ import annotations
 

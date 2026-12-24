@@ -1,7 +1,7 @@
 """``scripts/sync_catalog_pins.py`` keeps the catalog's copies of locked pins in step.
 
 ``typos``, ``vulture`` and ``bandit`` take their version from ``uv.lock``. The
-catalog manifests and ``docs/local-analyzers.md`` carry generated copies:
+catalog manifests and ``docs/dev/local-analyzers.md`` carry generated copies:
 ``make catalog-pins`` rewrites them and ``make catalog-pins-check`` reports a
 stale one. Every case here builds a synthetic tree, so a real Dependabot bump of
 the lock never changes what these tests expect.

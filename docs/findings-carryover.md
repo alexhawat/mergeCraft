@@ -76,7 +76,7 @@ finding the review publishes is recorded as `open`; `deferred`, `unpublished` an
 verification budget, or are dropped by the verifier before publication.
 Only reviews written by an expected publisher (the reviewer App's bot login or
 the PAT the run publishes with — never the shared `github-actions[bot]`) are
-folded into the ledger; see `docs/self-review.md` for that authorship rule.
+folded into the ledger; see `docs/dev/self-review.md` for that authorship rule.
 These markers are hidden in GitHub's rendered review. A withdrawn fingerprint
 remains in the ledger for later runs, but its finding is absent from the visible
 review body and inline comments.
