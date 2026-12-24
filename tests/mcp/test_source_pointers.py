@@ -17,15 +17,9 @@ from mergecraft.utils.offline_diff import materialize_diff
     ("name", "prefix", "expected"),
     [
         ("a.py", "+", True),
-        pytest.param(
-            "a.png", "+", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)
-        ),
-        pytest.param(
-            "Gemfile", "+", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)
-        ),
-        pytest.param(
-            "tool", "+", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)
-        ),
+        ("a.png", "+", True),
+        ("Gemfile", "+", True),
+        ("tool", "+", True),
         ("a.py", " ", False),
         ("tool", " ", False),
     ],
@@ -78,7 +72,6 @@ _NAMED = ("large-file pointer not reviewed: tool",)
     ],
     ids=["older", "oldest", "crlf", "blank-first", "long", "replaces-code", "replaces-quote"],
 )
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_head_pointer_is_named_whatever_its_form(tmp_path: Path, hunk: str) -> None:
     assert _limitations(tmp_path, hunk) == _NAMED
 

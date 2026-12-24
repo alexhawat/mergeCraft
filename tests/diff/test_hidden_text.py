@@ -56,11 +56,7 @@ def _reveal(path: str, body: str) -> tuple[str, tuple[str, ...]]:
         ("libx.so.1.2", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
         ("LOGO.PNG", "+\ufffdPNG\r\n+" + "\0\ufffd" * 500 + "\n"),
         ("m.pyc", "+\ufffd\r\r\n" + "+a long docstring\n" * 50),
-        pytest.param(
-            "bun.lockb",
-            "+#!/usr/bin/env bun\n+bun-lockfile-format-v0\n+" + "\0\2" * 500 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
+        ("bun.lockb", "+#!/usr/bin/env bun\n+bun-lockfile-format-v0\n+" + "\0\2" * 500 + "\n"),
     ],
 )
 def test_opaque_content_stays_out_of_the_diff(path: str, body: str) -> None:
@@ -70,32 +66,12 @@ def test_opaque_content_stays_out_of_the_diff(path: str, body: str) -> None:
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        pytest.param(
-            "zeros.dat",
-            "+" + "\0" * 5000 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
-        pytest.param(
-            "program",
-            "+\x7fELF" + "\0\ufffd" * 500 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
-        pytest.param(
-            "Gemfile",
-            "+gem 'x'\n+__END__\n+" + "\0\ufffd" * 500 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
-        pytest.param(
-            "model.pkl",
-            "+\ufffd\4" + "\0\ufffd" * 500 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
+        ("zeros.dat", "+" + "\0" * 5000 + "\n"),
+        ("program", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("Gemfile", "+gem 'x'\n+__END__\n+" + "\0\ufffd" * 500 + "\n"),
+        ("model.pkl", "+\ufffd\4" + "\0\ufffd" * 500 + "\n"),
         ("libx.so.py", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
-        pytest.param(
-            "release.1",
-            "+\x7fELF" + "\0\ufffd" * 500 + "\n",
-            marks=pytest.mark.xfail(reason="green after W3", strict=True),
-        ),
+        ("release.1", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
     ],
 )
 def test_a_type_that_is_not_opaque_is_reported(path: str, body: str) -> None:
@@ -103,21 +79,18 @@ def test_a_type_that_is_not_opaque_is_reported(path: str, body: str) -> None:
 
 
 @pytest.mark.parametrize("path", ["logo.png", "font.woff2", "clip.mp4", "libx.so", "m.pyc"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_text_under_an_opaque_name_is_reported(path: str) -> None:
     """A little unreadable content does not turn a text file into media."""
     assert _reveal(path, "+import os\n" * 50 + "+# \0\ufffd\n") == (_binary(path), (path,))
 
 
 @pytest.mark.parametrize("path", ["logo.png", "pack.tar", "libx.so"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_script_under_an_opaque_name_is_reported(path: str) -> None:
     body = "+#!/bin/sh\n+echo one\n+" + "\0\ufffd" * 500 + "\n"
 
     assert _reveal(path, body) == (_binary(path), (path,))
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_text_that_replaces_a_real_image_is_reported() -> None:
     """The removed bytes are the old file's: they say nothing about the new one."""
     rendered = _text("logo.png").replace(

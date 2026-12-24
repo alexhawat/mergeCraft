@@ -101,14 +101,7 @@ async def test_bound_rename_requests() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "missing"),
-    [
-        pytest.param(
-            "Gemfile", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)
-        ),
-        pytest.param("tool", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)),
-        ("logo.png", False),
-    ],
+    ("name", "missing"), [("Gemfile", True), ("tool", True), ("logo.png", False)]
 )
 async def test_a_patchless_rename_of_any_reviewable_type_is_compared(
     name: str, missing: bool

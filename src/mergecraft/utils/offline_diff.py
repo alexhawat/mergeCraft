@@ -10,6 +10,7 @@ from pathlib import Path
 from loguru import logger
 
 from mergecraft.diff import DiffFile, diff_lines, parse_diff, reveal_hidden_text
+from mergecraft.diff.hidden_text import pointer_limitations, textless_limitations
 from mergecraft.diff.quoting import unquote_git_path_bytes
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
@@ -241,7 +242,7 @@ def _reveal(text: str, args: list[str], *, cwd: Path) -> tuple[str, tuple[str, .
         return result.stdout.decode("utf-8", "replace")
 
     revealed, unreadable = reveal_hidden_text(text, render)
-    return revealed, tuple(f"file without readable text not reviewed: {rel}" for rel in unreadable)
+    return revealed, textless_limitations(unreadable)
 
 
 def _undecodable_notice(raw: bytes) -> str:
@@ -661,6 +662,10 @@ def materialize_diff(
     if diff_file is not None:
         text = diff_file.read_text(encoding="utf-8")
         refuse_non_diff_text(text, source=f"--diff file {diff_file}")
+        # Nothing says which repository the file came from, so no section of it can be
+        # rendered again: a file it shows without lines is only named.
+        _, unreadable = reveal_hidden_text(text, lambda _specs: "")
+        coverage_limitations = textless_limitations(unreadable)
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
@@ -678,8 +683,6 @@ def materialize_diff(
     # Normalize trailing newline for stable line counts.
     if text and not text.endswith("\n"):
         text = f"{text}\n"
-    from mergecraft.diff.hidden_text import pointer_limitations
-
     coverage_limitations += pointer_limitations(text)
     path.write_text(text, encoding="utf-8")
     line_count = 0 if not text.strip() else text.count("\n")

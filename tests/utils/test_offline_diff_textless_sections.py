@@ -80,7 +80,6 @@ _MIXED = b"run = 1\n__END__\n" + bytes(range(256)) * 8
 
 @pytest.mark.parametrize("name", ["Gemfile", "page.erb", "deploy", "module.psm1"])
 @pytest.mark.parametrize("mode", sorted(_SPECS))
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_every_source_names_a_file_without_readable_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, name: str
 ) -> None:
@@ -97,7 +96,6 @@ def test_every_source_names_a_file_without_readable_text(
 
 
 @pytest.mark.parametrize("mode", sorted(_SPECS))
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_every_source_names_a_large_file_pointer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -114,7 +112,6 @@ def test_every_source_names_a_large_file_pointer(
     assert built.coverage_limitations == ("large-file pointer not reviewed: tool",)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_supplied_diff_names_its_files_without_readable_text(tmp_path: Path) -> None:
     from mergecraft.utils.offline_diff import materialize_diff
 

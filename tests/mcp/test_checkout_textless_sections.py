@@ -163,7 +163,6 @@ _MIXED = b"run = 1\n__END__\n" + bytes(range(256)) * 8
         ("page.cshtml", ("run = 1\n" * 9).encode("utf-16")),
     ],
 )
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_a_file_without_readable_text_is_unreviewable_whatever_its_name(
     tmp_path: Path, name: str, content: bytes
 ) -> None:
@@ -178,7 +177,6 @@ async def test_a_file_without_readable_text_is_unreviewable_whatever_its_name(
     assert name in gap
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_text_under_an_opaque_name_is_unreviewable(tmp_path: Path) -> None:
     repo, _ = _repo(tmp_path, {"logo.png": b"import os\n" * 50 + b"# \x00\xff\n"})
 
@@ -188,7 +186,6 @@ async def test_text_under_an_opaque_name_is_unreviewable(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("name", ["tool", "Gemfile", "app.py", "data.bin"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_a_large_file_pointer_is_unreviewable_whatever_its_name(
     tmp_path: Path, name: str
 ) -> None:
@@ -289,7 +286,6 @@ async def test_the_files_api_fallback_names_source_sent_without_lines(
     assert result["unreviewablePaths"] == ["app.py"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_the_files_api_fallback_names_every_file_sent_without_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
