@@ -3,28 +3,25 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 from loguru import logger
 
-from mergecraft.mcp.shared import ToolClass, execute, get_http_status, tool
+from mergecraft.mcp.shared import execute, get_http_status, tool
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
-def add_labels_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def add_labels_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         issue_number = int(params["issue_number"])
         labels = list(params["labels"])
-        result = await ctx.scm.add_labels(ctx.repo.owner, ctx.repo.name, issue_number, labels)
+        result = await ctx.github.add_labels(ctx.repo.owner, ctx.repo.name, issue_number, labels)
         logger.info("added labels {} to #{}", labels, issue_number)
         return {"success": True, "labels": [label.get("name") for label in result]}
 
     return tool(
         name="add_labels",
-        tool_class=ToolClass.GITHUB_MUTATION,
         mutates=True,
         description=(
             "Add labels to a GitHub issue or pull request. "
@@ -47,15 +44,15 @@ def add_labels_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def remove_labels_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def remove_labels_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         issue_number = int(params["issue_number"])
-        await ctx.scm.get_issue(ctx.repo.owner, ctx.repo.name, issue_number)
+        await ctx.github.get_issue(ctx.repo.owner, ctx.repo.name, issue_number)
         removed: list[str] = []
         for name in params["labels"]:
             try:
-                await ctx.scm.delete(
-                    f"/repos/{ctx.repo.owner}/{ctx.repo.name}/issues/{issue_number}/labels/{quote(name, safe='')}"
+                await ctx.github.delete(
+                    f"/repos/{ctx.repo.owner}/{ctx.repo.name}/issues/{issue_number}/labels/{name}"
                 )
                 removed.append(str(name))
             except Exception as err:
@@ -68,7 +65,6 @@ def remove_labels_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="remove_labels",
-        tool_class=ToolClass.GITHUB_MUTATION,
         mutates=True,
         description="Remove labels from a GitHub issue or pull request.",
         input_schema={

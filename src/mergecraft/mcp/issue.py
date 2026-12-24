@@ -6,16 +6,15 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.mcp.shared import ToolClass, execute, tool
+from mergecraft.mcp.shared import execute, tool
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
-def create_issue_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        result = await ctx.scm.create_issue(
+def create_issue_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        result = await ctx.github.create_issue(
             ctx.repo.owner,
             ctx.repo.name,
             title=str(params["title"]),
@@ -38,7 +37,6 @@ def create_issue_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="create_issue",
-        tool_class=ToolClass.GITHUB_MUTATION,
         mutates=True,
         description="Create a new GitHub issue",
         input_schema={
@@ -56,9 +54,9 @@ def create_issue_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def close_issue_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        result = await ctx.scm.update_issue(
+def close_issue_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        result = await ctx.github.update_issue(
             ctx.repo.owner,
             ctx.repo.name,
             int(params["issue_number"]),
@@ -77,7 +75,6 @@ def close_issue_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="close_issue",
-        tool_class=ToolClass.GITHUB_MUTATION,
         mutates=True,
         description="Close a GitHub issue with a reason.",
         input_schema={
@@ -96,9 +93,9 @@ def close_issue_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def reopen_issue_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        result = await ctx.scm.update_issue(
+def reopen_issue_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
+        result = await ctx.github.update_issue(
             ctx.repo.owner,
             ctx.repo.name,
             int(params["issue_number"]),
@@ -114,7 +111,6 @@ def reopen_issue_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="reopen_issue",
-        tool_class=ToolClass.GITHUB_MUTATION,
         mutates=True,
         description="Reopen a previously closed GitHub issue.",
         input_schema={

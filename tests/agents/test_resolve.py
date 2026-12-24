@@ -37,7 +37,7 @@ def test_resolve_agent_claude_opencode_codex_gemini_and_cursor() -> None:
     assert codex_agent.name == "codex"
     assert gemini_agent.name == "gemini"
     assert cursor_agent.name == "cursor"
-    assert set(agents) == {"agents-sdk", "claude", "codex", "cursor", "gemini", "opencode"}
+    assert set(agents) == {"claude", "codex", "cursor", "gemini", "opencode"}
 
 
 def test_resolve_agent_unknown_raises() -> None:
@@ -45,8 +45,7 @@ def test_resolve_agent_unknown_raises() -> None:
         resolve_agent("not-a-real-agent")
 
 
-def test_subagent_denied_tools_derived_from_class_complement(tmp_path: Path) -> None:
-    """H4 / D14 — subagent deny list is the complement of reviewer-allowed classes."""
+def test_subagent_denied_tools_derived_from_mutates(tmp_path: Path) -> None:
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     ctx = ToolContext(
         agent_id="claude",
@@ -63,20 +62,13 @@ def test_subagent_denied_tools_derived_from_class_complement(tmp_path: Path) -> 
         tool_state=state,
         mcp_server_url="",
         tmpdir=str(tmp_path),
-        trust_tier="trusted",
+        signed_commits=True,
     )
     denied = subagent_denied_tool_names(ctx)
-    assert "create_pull_request_review" in denied
+    assert "push_branch" in denied
     assert "create_issue_comment" in denied
-    assert "report_progress" in denied
-    # `checkout_pr` is class `scope` — reviewer-allowed, so off the subagent deny list.
-    assert "checkout_pr" not in denied
-    # Mutating tools whose class is otherwise reviewer-allowed stay denied.
-    assert "set_output" in denied
-    assert "start_dependency_installation" in denied
-    assert "select_mode" in denied
-    # Verification is not in the reviewer allow-list.
-    assert "verify_agent_findings" in denied
+    assert "checkout_pr" in denied
+    assert "commit_changes" in denied
     assert "git" not in denied
     assert "get_issue" not in denied
     assert len(denied) > 0

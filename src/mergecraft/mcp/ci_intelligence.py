@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.mcp.shared import ToolClass, execute, tool
+from mergecraft.mcp.shared import execute, tool
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
-def analyze_ci_failures_tool(ctx: ToolContext) -> ToolSpec:
+def analyze_ci_failures_tool(ctx: ToolContext):
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         from mergecraft.ci.intelligence import run_ci_intelligence
 
@@ -35,16 +34,12 @@ def analyze_ci_failures_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="analyze_ci_failures",
-        tool_class=ToolClass.ANALYSIS,
         timeout_ms=600_000,
         description=(
             "Fetch failing CI workflow logs for a check suite, cluster root causes, classify "
             "flaky and blame verdicts, and return review-ready output: section (CI failures "
-            "heading), preMergeSummary (CI pre-merge row), inline comments, and stats. Each "
-            "cluster gets one blame verdict: caused_by_pr (a failure path overlaps the PR "
-            "diff), probably_not_this_pr (a same-fingerprint base run concluded failure), or "
-            "unknown (evidence does not decide — the cluster stays unattributed and blocks). "
-            "Use this instead of manually clustering raw get_check_suite_logs output."
+            "heading), preMergeSummary (CI pre-merge row), inline comments, and stats. Use this "
+            "instead of manually clustering raw get_check_suite_logs output."
         ),
         input_schema={
             "type": "object",
@@ -61,11 +56,8 @@ def analyze_ci_failures_tool(ctx: ToolContext) -> ToolSpec:
                 "base_branch_status": {
                     "type": "string",
                     "description": (
-                        "Optional base-branch conclusion for the same fingerprint. Applies only "
-                        "to a single-cluster analysis; with two or more clusters it is ignored "
-                        "for attribution — supply base_branch_runs instead. Only `failure` "
-                        "exonerates; success and every other conclusion leave the cluster "
-                        "unknown."
+                        "Optional base-branch conclusion for the same fingerprint "
+                        "(failure/success) when known."
                     ),
                 },
                 "base_branch_runs": {

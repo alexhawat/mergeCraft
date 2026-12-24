@@ -4,17 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.mcp.shared import ToolClass, execute, tool
-from mergecraft.modes import is_write_capable_mode_name
+from mergecraft.mcp.shared import execute, tool
 from mergecraft.types import format_mcp_tool_ref
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
-def select_mode_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def select_mode_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         if ctx.tool_state.selected_mode:
             return {
                 "error": (
@@ -23,16 +21,15 @@ def select_mode_tool(ctx: ToolContext) -> ToolSpec:
                 )
             }
         mode_name = str(params["mode"])
-        selectable = [m for m in ctx.modes if not is_write_capable_mode_name(m.name)]
         selected = next(
-            (m for m in selectable if m.name.lower() == mode_name.lower()),
+            (m for m in ctx.modes if m.name.lower() == mode_name.lower()),
             None,
         )
         if selected is None:
             return {
                 "error": f'mode "{mode_name}" not found',
                 "availableModes": [
-                    {"name": m.name, "description": m.description} for m in selectable
+                    {"name": m.name, "description": m.description} for m in ctx.modes
                 ],
             }
         ctx.tool_state.selected_mode = selected.name
@@ -52,13 +49,15 @@ def select_mode_tool(ctx: ToolContext) -> ToolSpec:
             and ctx.tool_state.existing_plan_comment_id
         ):
             result["previousPlanBody"] = ctx.tool_state.previous_plan_body
-        if selected.name in {"Review", "IncrementalReview"} and ctx.tool_state.summary_file_path:
+        if (
+            selected.name in {"Review", "IncrementalReview", "Task"}
+            and ctx.tool_state.summary_file_path
+        ):
             result["summaryFilePath"] = ctx.tool_state.summary_file_path
         return result
 
     return tool(
         name="select_mode",
-        tool_class=ToolClass.SCOPE,
         mutates=True,
         description=("Select a mode and receive step-by-step guidance on how to handle the task."),
         input_schema={

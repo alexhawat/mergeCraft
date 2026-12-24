@@ -8,18 +8,16 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.mcp.shared import ToolClass, execute, tool
-from mergecraft.mcp.tool_state import primary_repo_state
+from mergecraft.mcp.shared import execute, tool
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
-def get_commit_info_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def get_commit_info_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         sha = str(params["sha"])
-        data = await ctx.scm.get_commit(ctx.repo.owner, ctx.repo.name, sha)
+        data = await ctx.github.get_commit(ctx.repo.owner, ctx.repo.name, sha)
         files = data.get("files") or []
         parts: list[str] = []
         for f in files:
@@ -31,21 +29,6 @@ def get_commit_info_tool(ctx: ToolContext) -> ToolSpec:
         diff_file = str(Path(temp) / f"commit-{sha[:7]}.diff")
         Path(diff_file).write_text(content, encoding="utf-8")
         logger.debug("wrote commit diff to {} ({} bytes)", diff_file, len(content))
-        # N3 / D10 — ``get_commit_info`` is a REPOSITORY_READ. The patch above is
-        # an *inspection artifact*: it is written to disk and returned as
-        # ``diffFile``, but it must never become the canonical review scope.
-        # Registering it used to overwrite ``primary.diff_path`` with the HEAD
-        # commit's patch, silently shrinking a whole-PR review to its last
-        # commit and corrupting admissible citations, inline anchors and blast
-        # radius downstream. Validate the artifact still (head binding + shape)
-        # but leave scope registration to the paths that legitimately own it
-        # (``checkout`` / ``api`` / ``local-diff``).
-        primary = primary_repo_state(ctx.tool_state)
-        pr_head = (primary.checkout_sha or "").strip().lower()
-        if pr_head and sha.strip().lower() == pr_head:
-            from mergecraft.mcp.verdict import validate_review_scope_evidence
-
-            await validate_review_scope_evidence(ctx, diff_path=diff_file, head_sha=sha)
         stats = data.get("stats") or {}
         return {
             "sha": data.get("sha"),
@@ -68,7 +51,6 @@ def get_commit_info_tool(ctx: ToolContext) -> ToolSpec:
 
     return tool(
         name="get_commit_info",
-        tool_class=ToolClass.REPOSITORY_READ,
         description=(
             "Retrieve commit metadata and diff via GitHub API. Returns diffFile "
             "pointing to formatted diff."

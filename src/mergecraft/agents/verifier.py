@@ -9,7 +9,7 @@ reviewing model wrote itself never were, and those are the ones most likely
 to be wrong. ``plan_agent_verifications`` closes that gap: it queues
 agent-authored ``Critical``/``Major`` findings, skips any whose fingerprint
 is already refuted under ``WITHDRAWN_FINDINGS_HEADING``, and caps dispatches
-at the repo's ``review.verificationBudget`` (independent of inline placement).
+at the run's inline budget so verification cannot cost more than publication.
 
 **The judge contract (D14, #45)** treats the verifier as what it is — an LLM
 judge, and therefore a *secondary* signal. Its model, provider, judge version
@@ -36,26 +36,23 @@ Exports:
 
 from __future__ import annotations
 
-import hashlib
 import re
-from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict
 
+from mergecraft.agents.gates import subagent_denied_tool_names
 from mergecraft.analyzers.scope import withdrawn_fingerprints
-from mergecraft.mcp.shared import VERIFIER_ALLOWED_TOOL_CLASSES
-from mergecraft.models import MODEL_ALIASES, resolve_display_alias
-from mergecraft.policy.schema import SeverityLiteral
 from mergecraft.review_taxonomy import (
     FINDING_SEVERITIES,
     WITHDRAWN_FINDINGS_HEADING,
+    finding_fingerprint,
 )
 from mergecraft.types import VERIFIER_AGENT_NAME
-from mergecraft.utils.path_confinement import resolve_confined_path
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from mergecraft.analyzers.finding import Finding
@@ -63,9 +60,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "HIGH_STAKES_LANES",
-    "JUDGE_MODEL_ENV_VAR",
     "VERIFIER_AGENT_NAME",
-    "VERIFIER_JUDGE_POLICY_ID",
     "VERIFIER_JUDGE_VERSION",
     "VERIFIER_RUBRIC",
     "VERIFIER_RUBRIC_VERSION",
@@ -77,26 +72,21 @@ __all__ = [
     "VerdictOutcome",
     "VerificationDispatch",
     "VerificationPlan",
-    "configured_judge_model",
     "judge_pin",
     "log_judge_verdict",
-    "model_reference_valid",
     "pinned_judge_model",
     "plan_agent_verifications",
     "record_verifier_verdict",
     "record_withdrawn_finding",
-    "render_judge_verdicts_section",
     "should_verify",
     "verifier_denied_tool_names",
-    "verifier_policy_parameters",
-    "verifier_prompt_sha256",
 ]
 
 # ── judge pin (D14 / #45) ─────────────────────────────────────────────────────
 
 # Bumped when the verifier's system prompt or dispatch brief changes shape, so
 # an archived verdict can be read against the contract that produced it.
-VERIFIER_JUDGE_VERSION: Final[str] = "1.1.0"
+VERIFIER_JUDGE_VERSION: Final[str] = "1.0.0"
 
 # Bumped whenever VERIFIER_RUBRIC changes. Verdicts carry it so a rubric edit
 # never silently reinterprets old judgements.
@@ -118,41 +108,7 @@ VERIFIER_RUBRIC: Final[tuple[tuple[str, str], ...]] = (
 # different family from the Opus-class orchestrator, per #45. Providers absent
 # here run the judge on the run's own model; the verdict records that the model
 # was not pinned rather than pretending otherwise.
-# The model catalog alias the Claude reviewer, recall and verifier subagents
-# run (#1330). The id comes from ``models.py``, never a literal here, so a model
-# change is one catalog edit and the recorded pin cannot drift from it.
-CLAUDE_SUBAGENT_ALIAS: Final[str] = "anthropic/claude-sonnet"
-
-
-def claude_catalog_subagent_model() -> str:
-    """Return the first-party Claude API id of :data:`CLAUDE_SUBAGENT_ALIAS`.
-
-    Raises:
-        RuntimeError: The catalog no longer defines the alias.
-    """
-    from mergecraft.models import resolve_model_slug
-
-    resolved = resolve_model_slug(CLAUDE_SUBAGENT_ALIAS)
-    if not resolved:
-        msg = f"model catalog has no {CLAUDE_SUBAGENT_ALIAS!r} alias for the Claude subagents"
-        raise RuntimeError(msg)
-    return resolved.split("/", 1)[-1]
-
-
-#
-# The map is keyed by *harness* id (``claude`` / ``codex`` / ``opencode`` / …),
-# so a rung whose harness has no entry records ``model_pinned=False``. An
-# operator pin — ``review.judgeModel`` in config or ``MERGECRAFT_JUDGE_MODEL``
-# in the environment — wins over this map (see ``judge_pin``), which is how a
-# multi-rung self-review workflow records the true judge per rung instead of a
-# static table that cannot name every provider's model.
-PINNED_JUDGE_MODELS: Final[dict[str, str]] = {
-    "claude": claude_catalog_subagent_model(),
-    "jev": "jev-1.13.0",
-}
-
-#: Environment variable that pins the judge model for one run (per-rung in CI).
-JUDGE_MODEL_ENV_VAR: Final[str] = "MERGECRAFT_JUDGE_MODEL"
+PINNED_JUDGE_MODELS: Final[dict[str, str]] = {"claude": "claude-sonnet-5"}
 
 # Lanes where one LLM judge is not enough to retire a finding (D14). A ``drop``
 # here is recorded and escalated, never written to the withdrawn section — the
@@ -180,9 +136,7 @@ VERIFIER_SYSTEM_PROMPT = (
     "- Return exactly one of: **confirm** (with a one-paragraph explanation), "
     "**downgrade** (with new severity and reason), or **drop** (with a reason the "
     "orchestrator can record as a withdrawn finding).\n"
-    "- Treat the finding as a hypothesis until you have read the code.\n"
-    "- Actively search for reasons the finding may be wrong (falsification-first); "
-    "do not confirm from narrative alone.\n\n"
+    "- Treat the finding as a hypothesis until you have read the code.\n\n"
     f"RUBRIC v{VERIFIER_RUBRIC_VERSION} — answer each with yes/no and cite the code "
     "you read. Do not score style, tone, or verbosity:\n"
     + "".join(f"- **{key}** — {text}\n" for key, text in VERIFIER_RUBRIC)
@@ -191,39 +145,13 @@ VERIFIER_SYSTEM_PROMPT = (
     "this pull request's). `not-already-refuted` no → drop, citing the entry.\n"
 )
 
-# HS2 — the policy identity and prompt digest a captured verdict is calibrated
-# against. Plan 47's judge calibration requires one prompt/policy contract per
-# candidate, so these are constant for a given verifier contract and move only
-# with a rubric/judge-version bump.
-VERIFIER_JUDGE_POLICY_ID: Final[str] = "verifier-judge"
-
-
-def verifier_prompt_sha256() -> str:
-    """Return the digest of the verifier's system prompt (the judge candidate)."""
-    return hashlib.sha256(VERIFIER_SYSTEM_PROMPT.encode("utf-8")).hexdigest()
-
-
-def verifier_policy_parameters() -> dict[str, str]:
-    """Return the explicit, constant policy parameters a captured verdict carries."""
-    return {
-        "judge_version": VERIFIER_JUDGE_VERSION,
-        "rubric_version": VERIFIER_RUBRIC_VERSION,
-    }
-
 
 def verifier_denied_tool_names(
     ctx: ToolContext,
     output_schema: object | None = None,
 ) -> list[str]:
-    """Canonical bare names denied to the verifier (H4 — independent complement)."""
-    from mergecraft.agents.gates import _denied_tool_names_for_allowed_classes
-
-    return _denied_tool_names_for_allowed_classes(
-        ctx,
-        VERIFIER_ALLOWED_TOOL_CLASSES,
-        role="verifier",
-        output_schema=output_schema,  # type: ignore[arg-type]  # — output_schema is dict[str, Any] | None; callee accepts None-narrowed variant
-    )
+    """Canonical bare names of every state-mutating MCP tool for the verifier."""
+    return subagent_denied_tool_names(ctx, output_schema)  # type: ignore[arg-type]
 
 
 def should_verify(finding: Finding) -> bool:
@@ -247,9 +175,6 @@ class AgentFinding(BaseModel):
     severity: str
     line: int | None = None
     fingerprint: str = ""
-    raised_by: str | list[str] | None = None
-    raised_by_model: str | None = None
-    raised_by_models: dict[str, str] | None = None
 
     def identity(self) -> str:
         """Return this finding's fingerprint, deriving one when absent.
@@ -259,9 +184,8 @@ class AgentFinding(BaseModel):
         body — so the identity used to skip an already-withdrawn finding is
         the same identity a drop verdict writes and a later run reads back.
         """
-        from mergecraft.findings.agent_adapter import resolved_agent_fingerprint
-
-        return resolved_agent_fingerprint(self)
+        supplied = self.fingerprint.strip()
+        return supplied or finding_fingerprint(path=self.path, body=self.body)
 
 
 class VerificationDispatch(BaseModel):
@@ -340,7 +264,6 @@ def plan_agent_verifications(
     budget: int,
     learnings_text: str = "",
     repo_root: Path | None = None,
-    changed_paths: frozenset[str] | None = None,
 ) -> VerificationPlan:
     """Queue agent-authored Critical/Major findings for verification (C6).
 
@@ -352,15 +275,12 @@ def plan_agent_verifications(
 
     Args:
         findings: The agent's drafted findings, pre-publication.
-        budget: Maximum dispatches for this run — the repo's
-            ``review.verificationBudget`` (default 24). ``0`` means unlimited
-            (no cap), not disabled. Verification depth is costed separately from
-            ``analyzers.inlineBudget`` so a placement knob cannot silently decide
-            publishability (RC3, D2).
+        budget: Maximum dispatches for this run — the repo's ``inlineBudget``.
+            Verification cannot cost more than publication; there is no second
+            knob.
         learnings_text: The learnings file contents, read for its
             ``WITHDRAWN_FINDINGS_HEADING`` section.
         repo_root: Checkout root, used to resolve each finding's cited file.
-        changed_paths: When set, citations must name a path in this set.
 
     Returns:
         A ``VerificationPlan`` naming what to dispatch and what was skipped.
@@ -382,30 +302,16 @@ def plan_agent_verifications(
         eligible.append((identity, finding))
 
     eligible.sort(key=lambda item: (_severity_rank(item[1].severity), item[1].path, item[0]))
-    if budget == 0:
-        capped = eligible
-        over_budget: list[str] = []
-    else:
-        capped = eligible[:budget]
-        over_budget = [identity for identity, _ in eligible[budget:]]
+    capped = eligible[: max(budget, 0)]
+    over_budget = [identity for identity, _ in eligible[max(budget, 0) :]]
 
     dispatch: list[VerificationDispatch] = []
     for identity, finding in capped:
         cited: str | None = None
         if repo_root is not None and finding.path:
-            try:
-                cited = resolve_confined_path(
-                    repo_root,
-                    finding.path,
-                    changed_paths=changed_paths,
-                )
-            except ValueError as exc:
-                logger.info(
-                    "verifier path confinement rejected {} — {}",
-                    finding.path,
-                    exc,
-                )
-                cited = None
+            candidate = repo_root / finding.path
+            if candidate.is_file():
+                cited = str(candidate)
         dispatch.append(
             VerificationDispatch(
                 fingerprint=identity,
@@ -416,7 +322,7 @@ def plan_agent_verifications(
         )
 
     return VerificationPlan(
-        budget=budget,
+        budget=max(budget, 0),
         dispatch=dispatch,
         skipped_withdrawn=skipped_withdrawn,
         skipped_over_budget=over_budget,
@@ -427,17 +333,6 @@ def plan_agent_verifications(
 # ── verdicts (D11 / D14) ──────────────────────────────────────────────────────
 
 JudgeVerdictName = Literal["confirm", "downgrade", "drop"]
-# One vocabulary, two views of it: the policy schema's ``Literal`` for typing and
-# ``FINDING_SEVERITIES`` for the values. Minting a twin here is how the four
-# grades come to disagree.
-JudgeSeverity = SeverityLiteral
-# cast: `FINDING_SEVERITIES` is the same four values typed `tuple[str, ...]`, and
-# narrowing it here is what keeps them one vocabulary instead of two.
-JUDGE_SEVERITIES: tuple[JudgeSeverity, ...] = cast("tuple[JudgeSeverity, ...]", FINDING_SEVERITIES)
-DOWNGRADE_SEVERITY_REQUIRED = (
-    "a downgrade verdict must name new_severity — the severity it downgrades to "
-    "is the verdict, and defaulting it silently retires findings the approve gate holds"
-)
 
 
 class JudgePin(BaseModel):
@@ -464,53 +359,8 @@ class JudgeVerdict(BaseModel):
     # Names of the deterministic checks that ran before this judge did. Empty
     # is a contract violation, not a default — see ``record_verifier_verdict``.
     deterministic_checks: list[str] = []
-    new_severity: JudgeSeverity | None = None
+    new_severity: str | None = None
     lane: str | None = None
-
-    @model_validator(mode="after")
-    def _require_severity_on_downgrade(self) -> JudgeVerdict:
-        """Refuse a ``downgrade`` that names no replacement severity.
-
-        A downgrade with no severity used to fall back to ``Minor`` at the call
-        site, so one call retired any Critical the approve gate was holding.
-        The severity a downgrade rewrites *to* is the whole content of the
-        verdict — absent, there is no verdict to record.
-        """
-        if self.verdict == "downgrade" and self.new_severity is None:
-            raise ValueError(DOWNGRADE_SEVERITY_REQUIRED)
-        return self
-
-    @staticmethod
-    def parse_severity(raw: object) -> JudgeSeverity | None:
-        """Read an untyped ``new_severity`` argument as a judge severity.
-
-        Returns ``None`` for an absent or empty value — the model validator is
-        what decides whether that is allowed for this verdict.
-
-        Raises:
-            ValueError: when a value is present but not one of the four.
-        """
-        if raw is None or raw == "":
-            return None
-        text = str(raw)
-        for candidate in JUDGE_SEVERITIES:
-            if text == candidate:
-                return candidate
-        msg = f"new_severity {text!r} is not one of {', '.join(JUDGE_SEVERITIES)}."
-        raise ValueError(msg)
-
-    @property
-    def downgrade_severity(self) -> JudgeSeverity:
-        """The severity this ``downgrade`` rewrites to.
-
-        Raises:
-            ValueError: If the verdict carries no ``new_severity`` — the
-                constructor already refuses that, so this is the typed accessor
-                rather than a second policy.
-        """
-        if self.new_severity is None:
-            raise ValueError(DOWNGRADE_SEVERITY_REQUIRED)
-        return self.new_severity
 
 
 class VerdictOutcome(BaseModel):
@@ -526,63 +376,19 @@ class VerdictOutcome(BaseModel):
     reason: str
 
 
-def pinned_judge_model(provider: str, *, resolved_model: str | None = None) -> str | None:
-    """Return the pinned judge model for ``provider``, or ``None`` if unpinned.
-
-    For ``claude`` this is the id actually dispatched to the verifier subagent,
-    which on Bedrock or Vertex is Claude Code's portable ``sonnet`` alias.
-    """
-    if provider == "claude":
-        from mergecraft.agents.claude import claude_subagent_model
-
-        return claude_subagent_model(resolved_model)
+def pinned_judge_model(provider: str) -> str | None:
+    """Return the pinned judge model for ``provider``, or ``None`` if unpinned."""
     return PINNED_JUDGE_MODELS.get(provider)
 
 
-def model_reference_valid(ref: str) -> bool:
-    """Return whether an agent binding may reference this model."""
-    if resolve_display_alias(ref) is not None:
-        return True
-    pinned = pinned_judge_model("claude")
-    if pinned is not None and ref == pinned:
-        return True
-    return any(alias.resolve == ref for alias in MODEL_ALIASES)
-
-
-def configured_judge_model(*, config_model: str | None = None) -> str | None:
-    """Resolve the operator-pinned judge model, environment over config.
-
-    ``MERGECRAFT_JUDGE_MODEL`` wins so a multi-rung CI workflow can pin the
-    judge per rung without editing the committed config; ``review.judgeModel``
-    is the durable per-repo form. Blank values are absent. An unknown model
-    leaves dispatch and verdict recording to use their normal defaults.
-    """
-    import os
-
-    model = os.environ.get(JUDGE_MODEL_ENV_VAR, "").strip() or (config_model or "").strip()
-    if not model:
-        return None
-    if model_reference_valid(model):
-        return model
-    logger.warning("Ignoring unknown judge model override {!r}", model)
-    return None
-
-
-def judge_pin(
-    *,
-    provider: str,
-    resolved_model: str | None = None,
-    configured_model: str | None = None,
-) -> JudgePin:
+def judge_pin(*, provider: str, resolved_model: str | None = None) -> JudgePin:
     """Resolve the judge identity to record with a verdict (#45).
 
-    Precedence: operator pin (``configured_model`` — env/config, already
-    resolved) over the harness map over the run's own model. A provider
-    without a pin still yields a complete pin record — with
+    A provider without a pin still yields a complete pin record — with
     ``model_pinned=False`` and the run's own model — because an unpinned judge
     is a fact worth logging, not a reason to log nothing.
     """
-    pinned = configured_model or pinned_judge_model(provider, resolved_model=resolved_model)
+    pinned = pinned_judge_model(provider)
     return JudgePin(
         provider=provider,
         model=pinned or (resolved_model or "unknown"),
@@ -613,20 +419,12 @@ def record_withdrawn_finding(
     reason: str,
     fingerprint: str,
 ) -> None:
-    """Record a withdrawn-finding reason inside the section the reader scans (D11).
-
-    ``withdrawn_fingerprints`` reads the section up to the next ``## `` heading, so a
-    marker appended at end-of-file would never be recognised once another section
-    follows. The marker is inserted as the section's last line instead, the heading
-    is created when missing, and an identical marker is never written twice.
-    """
+    """Append a withdrawn-finding reason under ``WITHDRAWN_FINDINGS_HEADING`` (D11)."""
     text = learnings_path.read_text(encoding="utf-8") if learnings_path.is_file() else ""
     marker = f"<!-- mergecraft-finding:v1:{fingerprint} -->"
     bullet = f"- {reason.strip()} {marker}".strip()
-    if marker in text:
-        return
     if WITHDRAWN_FINDINGS_HEADING in text:
-        updated = _insert_withdrawal(text, bullet)
+        updated = text.rstrip() + f"\n{bullet}\n"
     else:
         heading = f"{WITHDRAWN_FINDINGS_HEADING}\n\n"
         updated = (
@@ -634,19 +432,6 @@ def record_withdrawn_finding(
         )
     learnings_path.parent.mkdir(parents=True, exist_ok=True)
     learnings_path.write_text(updated, encoding="utf-8")
-
-
-def _insert_withdrawal(text: str, bullet: str) -> str:
-    """Insert ``bullet`` as the last line of the withdrawn section."""
-    heading_at = text.index(WITHDRAWN_FINDINGS_HEADING)
-    section_start = heading_at + len(WITHDRAWN_FINDINGS_HEADING)
-    boundary = re.search(r"\n## ", text[section_start:])
-    if boundary is None:
-        return f"{text.rstrip(chr(10))}\n{bullet}\n"
-    insert_at = section_start + boundary.start()
-    before = text[:insert_at].rstrip("\n")
-    after = text[insert_at:].lstrip("\n")
-    return f"{before}\n{bullet}\n\n{after}"
 
 
 def record_verifier_verdict(
@@ -725,73 +510,6 @@ def record_verifier_verdict(
     )
 
 
-# ── verdict rendering (advisory) ─────────────────────────────────────────────
-
-_JUDGE_ADVISORY_NOTE = (
-    "Advisory only. The LLM judge is a *secondary* signal (D14): it ran after "
-    "the deterministic checks listed in each row, and on a high-stakes lane a "
-    "single judge cannot retire a finding — such `drop` verdicts are escalated "
-    "to a human instead. A verdict here never changes the merge gate by itself."
-)
-
-_MAX_REASON_DISPLAY: Final[int] = 240
-
-
-def _judge_verdict_cell(value: object) -> str:
-    text = str(value if value is not None else "")
-    return text.replace("|", "\\|").replace("\n", " ").strip()
-
-
-def _judge_verdict_row(row: Mapping[str, Any]) -> str:
-    fingerprint = _judge_verdict_cell(row.get("fingerprint"))[:12] or "—"
-    verdict = _judge_verdict_cell(row.get("verdict")) or "—"
-    new_severity = _judge_verdict_cell(row.get("new_severity"))
-    if verdict == "downgrade" and new_severity:
-        verdict = f"downgrade → {new_severity}"
-    pin = row.get("pin")
-    pin_map: Mapping[str, Any] = pin if isinstance(pin, Mapping) else {}
-    model = _judge_verdict_cell(pin_map.get("model")) or "unknown"
-    provider = _judge_verdict_cell(pin_map.get("provider")) or "unknown"
-    pinned = "yes" if pin_map.get("model_pinned") else "no"
-    judge = f"{provider}/{model}" if provider != model else model
-    checks = row.get("deterministic_checks")
-    check_count = len(checks) if isinstance(checks, Sequence) and not isinstance(checks, str) else 0
-    publishable = "yes" if row.get("publishable", True) else "no"
-    if row.get("escalated_to_human"):
-        publishable = "escalated"
-    reason = _judge_verdict_cell(row.get("reason"))[:_MAX_REASON_DISPLAY] or "—"
-    return (
-        f"| `{fingerprint}` | {verdict} | {judge} | {pinned} | {check_count} "
-        f"| {publishable} | {reason} |"
-    )
-
-
-def render_judge_verdicts_section(verdicts: Sequence[Mapping[str, Any]]) -> str | None:
-    """Render the recorded LLM-judge verdicts as an advisory Markdown section.
-
-    Pure leaf: no I/O, no settings resolution. Returns ``None`` when the run
-    recorded no verdicts, so the review body stays byte-identical to a run
-    where the judge never fired. Every rendered section states that the judge
-    is a secondary signal — a confident ``confirm`` must never read as a gate.
-    """
-    rows = [row for row in verdicts if isinstance(row, Mapping)]
-    if not rows:
-        return None
-    counts: dict[str, int] = {}
-    for row in rows:
-        name = _judge_verdict_cell(row.get("verdict")) or "unknown"
-        counts[name] = counts.get(name, 0) + 1
-    tally = ", ".join(f"{name} x{count}" for name, count in sorted(counts.items()))
-    lines = [
-        "<details>",
-        f"<summary>LLM judge verdicts — {len(rows)} recorded ({tally}) (advisory)</summary>",
-        "",
-        "| Finding | Verdict | Judge | Pinned | Deterministic checks | Publishable | Reason |",
-        "|---------|---------|-------|--------|---------------------:|-------------|--------|",
-        *(_judge_verdict_row(row) for row in rows),
-        "",
-        _JUDGE_ADVISORY_NOTE,
-        "",
-        "</details>",
-    ]
-    return "\n".join(lines)
+def withdrawn_fingerprint_for_reason(reason: str) -> str:
+    """Stable fingerprint input for a withdrawn-finding bullet."""
+    return finding_fingerprint(path="", body=reason)
