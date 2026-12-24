@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
 _DEFAULT_BASES = ("main", "master", "develop", "trunk")
 _MAX_UNTRACKED_FILE_BYTES = 256 * 1024
+#: What ``surrogateescape`` turns a byte that is not UTF-8 into.
+_SURROGATE_RE = re.compile("[\udc80-\udcff]")
 
 
 @dataclass(slots=True)
@@ -41,7 +44,10 @@ def _run_git(
     timeout_s: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Offline git seam used by the diff helpers (patchable in unit tests)."""
-    return run_offline_git(_with_submodules(args), cwd=cwd, timeout_s=timeout_s)
+    # A diff carries file content in any encoding. Its undecodable bytes are kept
+    # as surrogates until :func:`_replace_undecodable` names the files they are in.
+    errors = "surrogateescape" if args[:1] == ["diff"] else "strict"
+    return run_offline_git(_with_submodules(args), cwd=cwd, timeout_s=timeout_s, errors=errors)
 
 
 def _with_submodules(args: list[str]) -> list[str]:
@@ -221,6 +227,41 @@ def withhold_new_credential_files(
     return "".join(kept), tuple(dict.fromkeys(withheld))
 
 
+def _replace_undecodable(text: str) -> tuple[str, tuple[str, ...]]:
+    """Show bytes that are not UTF-8 as replacement characters, and name their files.
+
+    Args:
+        text (str): A diff decoded with ``surrogateescape``.
+
+    Returns:
+        tuple[str, tuple[str, ...]]: The diff as plain text, and one
+            ``file not in UTF-8, some characters replaced: <path>`` line per file.
+    """
+    if text.isascii() or not _SURROGATE_RE.search(text):
+        return text, ()
+
+    def replaced(part: str) -> str:
+        return part.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+    names = [
+        replaced(section.path or "(unreadable path)")
+        for section in parse_diff(text).files
+        if _SURROGATE_RE.search(section.text)
+    ]
+    return replaced(text), tuple(
+        f"file not in UTF-8, some characters replaced: {name}" for name in dict.fromkeys(names)
+    )
+
+
+def _withhold_and_decode(
+    text: str, *, cwd: Path, base_commit: str | None
+) -> tuple[str, tuple[str, ...]]:
+    """Withhold new credential files, then make what is left plain text."""
+    kept, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=base_commit)
+    kept, replaced = _replace_undecodable(kept)
+    return kept, withheld + replaced
+
+
 def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
     """Run git and keep its output as bytes (path listings need not be UTF-8)."""
     return run_offline_git_bytes(_with_submodules(args), cwd=cwd)
@@ -252,19 +293,22 @@ def _undecodable_notice(raw: bytes) -> str:
 def _path_unknown(section: DiffFile) -> bool:
     """Return whether a section's file cannot be named (a deletion can be)."""
     if section.new_path is not None:
-        return False
+        return _is_undecodable(section.new_path)
     return not (section.status == "deleted" and section.old_path is not None)
 
 
 def _undecodable_section_notice(section: DiffFile) -> str:
     """Name a section whose path is not UTF-8, from its header's post-image token."""
+    if section.new_path is not None:
+        # Unquoted (``core.quotePath=false``): the bytes are in the path itself.
+        return _undecodable_notice(section.new_path.encode("utf-8", "surrogateescape"))
     header = section.text.split("\n", 1)[0].rstrip("\r")
     body = header.removeprefix("diff --git ")
     start = body.rfind(' "')
     raw = unquote_git_path_bytes(body[start + 1 :]) if start >= 0 else None
     if raw is not None and raw.startswith(b"b/"):
         return _undecodable_notice(raw[2:])
-    return f"undecodable path not reviewed: {body}"
+    return _undecodable_notice(body.encode("utf-8", "surrogateescape"))
 
 
 def _head_commit(cwd: Path) -> str | None:
@@ -322,7 +366,7 @@ def git_merge_base_diff_with_limitations(
         msg = f"failed to compute diff against {base!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
     text, unreadable = _reveal(result.stdout, ["--merge-base", "--end-of-options", base], cwd=cwd)
-    text, withheld = withhold_new_credential_files(
+    text, withheld = _withhold_and_decode(
         text, cwd=cwd, base_commit=_merge_base_of(cwd, base, "HEAD")
     )
     return text, withheld + unreadable
@@ -370,7 +414,7 @@ def git_ref_diff_with_limitations(
     text, unreadable = _reveal(
         result.stdout, ["--end-of-options", f"{resolved_base}...{head}"], cwd=cwd
     )
-    text, withheld = withhold_new_credential_files(
+    text, withheld = _withhold_and_decode(
         text, cwd=cwd, base_commit=_merge_base_of(cwd, resolved_base, head)
     )
     return text, withheld + unreadable
@@ -393,7 +437,7 @@ def git_staged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ...]
         msg = f"failed to compute staged diff: {result.stderr.strip()}"
         raise RuntimeError(msg)
     text, unreadable = _reveal(result.stdout, ["--cached"], cwd=cwd)
-    text, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=_head_commit(cwd))
+    text, withheld = _withhold_and_decode(text, cwd=cwd, base_commit=_head_commit(cwd))
     return text, withheld + unreadable
 
 
@@ -496,9 +540,7 @@ def git_unstaged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ..
     # The index is what ``git diff`` compares against, but a credential file
     # staged and then edited is still new relative to ``HEAD``.
     revealed, unreadable = _reveal(result.stdout, [], cwd=cwd)
-    tracked_text, withheld = withhold_new_credential_files(
-        revealed, cwd=cwd, base_commit=_head_commit(cwd)
-    )
+    tracked_text, withheld = _withhold_and_decode(revealed, cwd=cwd, base_commit=_head_commit(cwd))
     untracked_text, limitations = _discover_untracked_additions(cwd)
     return tracked_text + untracked_text, withheld + unreadable + limitations
 
@@ -566,7 +608,7 @@ def git_uncommitted_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str,
         )
         text += kept_text
         unreadable += kept_unreadable
-    text, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=head_commit)
+    text, withheld = _withhold_and_decode(text, cwd=cwd, base_commit=head_commit)
     # A path the index deletes can reappear untracked (a rename put back);
     # its staged patch already stands for it.
     untracked_text, limitations = _discover_untracked_additions(cwd, skip=frozenset(from_index))
@@ -602,7 +644,7 @@ def git_range_diff_with_limitations(*, cwd: Path, range_spec: str) -> tuple[str,
         msg = f"failed to compute diff for range {range_spec!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
     text, unreadable = _reveal(result.stdout, ["--end-of-options", range_spec], cwd=cwd)
-    text, withheld = withhold_new_credential_files(
+    text, withheld = _withhold_and_decode(
         text, cwd=cwd, base_commit=_range_base_commit(cwd, range_spec)
     )
     return text, withheld + unreadable
@@ -644,6 +686,21 @@ def refuse_non_diff_text(text: str, *, source: str) -> None:
     raise ValueError(msg)
 
 
+def read_diff_file(path: Path) -> str:
+    """Return the text of a ``--diff`` file, refusing one that is not a diff.
+
+    Bytes that are not UTF-8 come from the files the diff changes. They are kept
+    as surrogates, as in a diff git computes here.
+
+    Raises:
+        OSError: When the file cannot be read.
+        ValueError: As :func:`refuse_non_diff_text` raises it.
+    """
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    refuse_non_diff_text(text, source=f"--diff file {path}")
+    return text
+
+
 def materialize_diff(
     *,
     cwd: Path,
@@ -659,8 +716,8 @@ def materialize_diff(
     coverage_limitations: tuple[str, ...] = ()
 
     if diff_file is not None:
-        text = diff_file.read_text(encoding="utf-8")
-        refuse_non_diff_text(text, source=f"--diff file {diff_file}")
+        text = read_diff_file(diff_file)
+        text, coverage_limitations = _replace_undecodable(text)
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
@@ -754,6 +811,7 @@ __all__ = [
     "git_unstaged_diff",
     "git_unstaged_diff_with_limitations",
     "materialize_diff",
+    "read_diff_file",
     "refuse_non_diff_text",
     "refuse_option_like_revision",
     "summarize_diff",

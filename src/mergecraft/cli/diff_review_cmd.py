@@ -44,7 +44,7 @@ from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
 from mergecraft.utils.offline_diff import (
     display_diff_path,
-    refuse_non_diff_text,
+    read_diff_file,
     refuse_option_like_revision,
 )
 from mergecraft.utils.source_resolve import (
@@ -640,7 +640,7 @@ def run(
 
     if diff is not None:
         try:
-            refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
+            read_diff_file(diff)
         except (OSError, ValueError) as exc:
             _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     try:

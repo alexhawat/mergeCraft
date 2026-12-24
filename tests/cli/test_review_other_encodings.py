@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,6 @@ from mergecraft.cli.app import app
 from mergecraft.utils.git_hardening import run_offline_git
 
 _ENV = {"NO_COLOR": "1", "TERM": "dumb"}
-_red = pytest.mark.xfail(reason="green after W5", strict=True)
 _NOTICE = "file not in UTF-8, some characters replaced: {}"
 
 MODES = {
@@ -75,7 +76,6 @@ def _review(repo: Path, *args: str) -> tuple[int, str]:
     return result.exit_code, compact_cli_text(result.stdout + result.stderr)
 
 
-@_red
 @pytest.mark.parametrize("mode", list(MODES))
 def test_a_latin_1_file_is_reviewed_and_named(
     tmp_path: Path, built: dict[str, Any], mode: str
@@ -93,7 +93,6 @@ def test_a_latin_1_file_is_reviewed_and_named(
     assert _NOTICE.format("old.py") in output
 
 
-@_red
 def test_a_patch_file_with_a_latin_1_section_is_reviewed_and_named(
     tmp_path: Path, built: dict[str, Any]
 ) -> None:
@@ -122,7 +121,6 @@ def test_a_utf_16_file_is_named_and_does_not_stop_the_review(
     assert built["limitations"] == ("file without readable text not reviewed: wide.py",)
 
 
-@_red
 def test_a_new_credential_file_in_latin_1_is_withheld_and_named_once(
     tmp_path: Path, built: dict[str, Any]
 ) -> None:
@@ -135,6 +133,27 @@ def test_a_new_credential_file_in_latin_1_is_withheld_and_named_once(
     assert exit_code == 0, output
     assert "machine" not in built["text"]
     assert built["limitations"] == ("credential file not reviewed: .netrc",)
+
+
+def test_a_path_that_is_not_utf_8_is_left_out_when_git_prints_it_unquoted(
+    tmp_path: Path, built: dict[str, Any]
+) -> None:
+    """Such a name cannot be checked against the credential names, quoted or not."""
+    repo = _repo(tmp_path, "unstaged", {"a.py": b"value = 1\n"})
+    _git(repo, "config", "core.quotePath", "false")
+    try:
+        (repo / os.fsdecode(b".npmr\xe9")).write_text("placeholder\n", encoding="utf-8")
+    except OSError as exc:
+        if exc.errno != errno.EILSEQ:
+            raise
+        pytest.skip("this filesystem refuses file names that are not UTF-8")
+    _git(repo, "add", "-A")
+
+    exit_code, output = _review(repo, "--staged")
+
+    assert exit_code == 0, output
+    assert "placeholder" not in built["text"]
+    assert built["limitations"] == ("undecodable path not reviewed: .npmr\\xe9",)
 
 
 def test_git_output_that_is_data_is_still_read_strictly(tmp_path: Path) -> None:
