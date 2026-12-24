@@ -686,8 +686,9 @@ def run_differential_scan(
             skip_reason="invalid base supply-chain report",
         )
     if base_err and not head_findings:
+        # The base side is incomplete, so its findings are not the PR's delta.
         return AdapterRunResult(
-            findings=base_findings,
+            findings=[],
             skipped=True,
             skip_reason=base_err,
             could_not_run=True,
