@@ -67,6 +67,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
 | [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
 | [self-review](self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
+| [split-review-rollout](split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
 | [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |
@@ -82,6 +83,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [open-issues-sweep-2026-08-19](test-plans/open-issues-sweep-2026-08-19.md) | contributor | Historical test plan: open-issues-sweep-2026-08-19. |
 | [production-readiness](test-plans/production-readiness.md) | contributor | Historical test plan: production-readiness. |
 | [red-green-receipts](test-plans/red-green-receipts.md) | contributor | Historical test plan: red-green-receipts. |
+| [split-review-rollout](test-plans/split-review-rollout.md) | contributor | Test plan: split review paired boundary rollout evaluation. |
 | [tracing](test-plans/tracing.md) | contributor | Historical test plan: tracing. |
 | [trust-boundaries](test-plans/trust-boundaries.md) | contributor | Historical test plan: trust-boundaries. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |
