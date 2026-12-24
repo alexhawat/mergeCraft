@@ -556,7 +556,6 @@ def test_codex_timeout_returns_a_timeout_result(
     assert result.usage is None
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_clean_exit_with_no_events_is_an_incomplete_stream(
     tmp_path: Path,
     monkeypatch: MonkeyPatch,
@@ -970,7 +969,6 @@ def test_turn_failed_nested_error_message_is_captured() -> None:
     assert accumulator.stream_error == "boom"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_final_stream_error_wins() -> None:
     """Recorded Codex emits retry notices before the final ``turn.failed`` cause.
 

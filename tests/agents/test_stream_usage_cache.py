@@ -243,7 +243,6 @@ def _drive(events: list[dict[str, Any]], *, handler: Any, agent_name: str) -> An
     return acc
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_turn_completed_reports_inclusive_cached_tokens() -> None:
     """Consumer path: recorded ``codex exec --json`` usage reaches ``AgentResult.usage``.
 

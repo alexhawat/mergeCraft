@@ -913,7 +913,6 @@ def test_cli_streaming_names_the_exit_code_for_whitespace_only_stderr(
     assert result.error == "opencode failed (exit 3)"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_cli_streaming_empty_stream_is_an_incomplete_stream(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:

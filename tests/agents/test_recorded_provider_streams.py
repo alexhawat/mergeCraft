@@ -94,7 +94,6 @@ def _accepted_submission() -> TerminalSubmission:
 # ── Codex ────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_recorded_ok_surfaces_the_agent_message_output(tmp_path: Path) -> None:
     result, _ = _run_recorded_codex(tmp_path, "ok")
 
@@ -103,7 +102,6 @@ def test_codex_recorded_ok_surfaces_the_agent_message_output(tmp_path: Path) -> 
     assert result.output == "OK"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_recorded_ok_reports_cached_input_tokens_without_inflating_input(
     tmp_path: Path,
 ) -> None:
@@ -119,7 +117,6 @@ def test_codex_recorded_ok_reports_cached_input_tokens_without_inflating_input(
     assert result.usage.cache_read_tokens == usage["cached_input_tokens"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_recorded_auth_error_reports_the_final_error(tmp_path: Path) -> None:
     capture = load_capture("codex", "auth_error")
     events = [json.loads(line) for line in capture.stdout_lines]
@@ -138,7 +135,6 @@ def test_codex_recorded_auth_error_reports_the_final_error(tmp_path: Path) -> No
     assert may_advance_chain(result) is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_recorded_truncated_stream_fails_at_exit_zero(tmp_path: Path) -> None:
     result, _ = _run_recorded_codex(tmp_path, "truncated", code=0)
 
@@ -150,7 +146,6 @@ def test_codex_recorded_truncated_stream_fails_at_exit_zero(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_codex_truncated_stream_keeps_an_accepted_verdict(tmp_path: Path) -> None:
     ctx = make_agent_run_context(tmp_path, resolved_model="openai/gpt-5.6-sol")
     ctx.tool_state.selected_mode = "Review"
@@ -183,7 +178,6 @@ def test_opencode_recorded_ok_reports_the_text_and_usage(tmp_path: Path) -> None
     assert result.usage.cache_read_tokens == 2560
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_opencode_recorded_auth_error_status_is_auth_and_failover_eligible(
     tmp_path: Path,
 ) -> None:
@@ -198,7 +192,6 @@ def test_opencode_recorded_auth_error_status_is_auth_and_failover_eligible(
     assert may_advance_chain(result) is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_opencode_recorded_truncated_stream_fails_at_exit_zero(tmp_path: Path) -> None:
     result, _, _ = _run_recorded_opencode(tmp_path, "truncated", code=0)
 
@@ -210,7 +203,6 @@ def test_opencode_recorded_truncated_stream_fails_at_exit_zero(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("status", [429, 500, 503], ids=["429", "500", "503"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_opencode_unrecorded_error_status_shape_classifies_by_status(
     status: int, tmp_path: Path
 ) -> None:
@@ -246,7 +238,6 @@ def test_opencode_unrecorded_error_status_shape_classifies_by_status(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_opencode_truncated_stream_keeps_an_accepted_verdict(tmp_path: Path) -> None:
     ctx = make_agent_run_context(tmp_path, resolved_model="opencode/big-pickle")
     ctx.tool_state.selected_mode = "Review"
