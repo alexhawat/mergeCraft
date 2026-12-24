@@ -512,9 +512,9 @@ Before spending provider quota, exercise the tooling and runbook with
 synthetic campaign at the release bar's size, runs the runbook's campaign
 commands in order, and expects the gate's final synthetic refusal. It also
 draws each class again from its recorded population with `detection-draw` and
-fails when the seed, the size or the population differs from the manifest. It proves
-the tooling works end to end; it proves nothing about review quality and its
-output is never a result.
+fails when the seed, the size or the population differs from the manifest. It
+proves the tooling works end to end; it proves nothing about review quality and
+its output is never a result.
 
 1. Fix the repository pool and date window in a rules file and run
    `make -C evals campaign-build`. It records the query, pool and seed, checks
