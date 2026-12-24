@@ -482,7 +482,7 @@ test("a stored key is not listed as missing and only the missing key has a Set k
   }
 });
 
-test("a my-ci edit that is changed back draws no my-ci group", async () => {
+test("a my-ci edit that is changed back clears dirty and draws no my-ci group", async () => {
   const running = await start();
   try {
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
@@ -503,6 +503,7 @@ test("a my-ci edit that is changed back draws no my-ci group", async () => {
     modelBack.value = "openai/gpt-5";
     modelBack.fire("change");
     await flush();
+    assert.deepEqual(dirtyFlags(running.page), [true, false]);
     await goToSave(running);
     const text = textOf(running.dom.app);
     assert.ok(!text.includes("Saved in my-ci"), text);
@@ -1107,6 +1108,97 @@ test("cancelling guided setup neither edits the roster nor prompts for keys", as
     assert.equal(running.page.sent("set-key").length, 0);
     assert.equal(running.page.sent("save-my-ci").length, 0);
     assert.ok(!textOf(running.dom.app).includes("Starter templates"));
+  } finally {
+    running.done();
+  }
+});
+
+test("two replies to an earlier save leave the newer edit dirty", async () => {
+  const running = await start({
+    load: (_payload, count) => ({
+      ...answersFor().load(),
+      revision: count > 1 ? "rev-2" : "rev-1",
+    }),
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const { page, dom } = running;
+    page.withhold();
+    saveButton(dom.app, "my-ci").fire("click");
+    await flush();
+    const save = page.sent("save-my-ci").at(-1);
+    page.resume();
+    page.location.hash = "#/pipeline";
+    await flush();
+    dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const custom = control(dom.app, "Other model");
+    custom.value = "openai/newer";
+    custom.fire("change");
+    await flush();
+    await goToSave(running);
+    const reply = { friend: 1, id: save.id, ok: true, payload: { revision: "rev-2" } };
+    page.deliver({ data: reply });
+    page.deliver({ data: reply });
+    await flush();
+    const text = textOf(dom.app);
+    assert.ok(text.includes("openai/newer"), text);
+    assert.equal(text.split("Saved in my-ci.").length, 2);
+    assert.equal(dirtyFlags(page).at(-1), true);
+  } finally {
+    running.done();
+  }
+});
+
+test("settings help, invalid draft blocking and stale timeout refusals", async () => {
+  const state = {
+    properties: {
+      timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 },
+      failureThreshold: { type: "string", enum: ["minor", "major"] },
+    },
+  };
+  const running = await start({ state });
+  const { page, dom } = running;
+  try {
+    await makeEdits(running);
+    dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const timeout = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+    const help = dom.app.querySelector('[data-field="failureThreshold"]').querySelector("details");
+    assert.ok(textOf(help).includes("Minor, major and critical findings fail the review."));
+    help.open = true;
+    help.fire("keydown", { key: "Escape" });
+    assert.equal(help.open, false);
+
+    const change = (value) => {
+      timeout().value = value;
+      timeout().fire("change");
+    };
+    state.parseRefusal = { code: "invalid", message: "Must be at most 3000 seconds" };
+    change("3060");
+    await flush();
+    assert.equal(timeout().getAttribute("aria-invalid"), "true");
+    await goToSave(running);
+    assert.equal(saveButton(dom.app, "save in my-ci").disabled, true);
+    page.location.hash = "#/pipeline";
+    await flush();
+    assert.equal(timeout().value, "3060");
+    page.withhold();
+    change("3070");
+    await flush();
+    const pending = computeMessages(page, "stage-parse").at(-1);
+    page.resume();
+    state.parseRefusal = null;
+    change("3000");
+    await flush();
+    page.deliver({ data: { friend: 1, id: pending.id, ok: false,
+      error: { code: "invalid", message: "Stale rejection" } } });
+    await flush();
+    assert.equal(timeout().value, "3000");
+    assert.ok(!textOf(dom.app).includes("Stale rejection"));
+    await goToSave(running);
+    assert.ok(!saveButton(dom.app, "save in my-ci").disabled);
   } finally {
     running.done();
   }

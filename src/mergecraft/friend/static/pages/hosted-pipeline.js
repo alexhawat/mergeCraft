@@ -11,6 +11,7 @@ import {
   reviewerIndex,
   templateCanApply,
 } from "../hosted-model.js";
+import { addModelField } from "../model-picker.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { element, issueList, notice } from "../widgets.js";
@@ -249,10 +250,14 @@ function toolbar(state, context) {
   return bar;
 }
 
-function addForm({ confirmLabel, onConfirm }) {
+function addForm({ confirmLabel, onConfirm, catalog }) {
   const form = element("div", "card add-slot");
   const fields = {};
   for (const name of ["Label", "Model", "Credential"]) {
+    if (name === "Model") {
+      fields.Model = addModelField(form, catalog);
+      continue;
+    }
     const label = element("label", "field-label", name);
     const input = element("input");
     input.type = "text";
@@ -269,6 +274,7 @@ function addForm({ confirmLabel, onConfirm }) {
       model: fields.Model.value.trim(),
       credential: fields.Credential.value.trim(),
     };
+    if (fields.Model.reportValidity?.() === false) return;
     if (!slot.label || !slot.model || !slot.credential) {
       return;
     }
@@ -363,7 +369,8 @@ function drawInspector(container, state, context) {
     );
     return;
   }
-  renderInspector(container, { kind: "agent", id: agent.name }, view, null, {
+  renderInspector(container, { kind: "agent", id: agent.name }, view, state.catalog, {
+    hosted: true,
     edit: (operation) => context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
@@ -435,6 +442,7 @@ export async function render(state, context) {
   if (state.addingReviewer) {
     section.appendChild(
       addForm({
+        catalog: state.catalog,
         confirmLabel: "Add reviewer",
         onConfirm: (slot) => context.addChain(slot),
       }),
