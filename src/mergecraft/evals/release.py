@@ -144,6 +144,7 @@ class PublishedRunReceipt(BaseModel):
     repetition: int
     model: str
     recorded_costs: dict[str, float] = Field(default_factory=dict)
+    superseded_costs: list[float] = Field(default_factory=list)
     case_attempts: dict[str, int] = Field(default_factory=dict)
 
 
@@ -313,7 +314,13 @@ def _recomputed_error(
                         cost_usd=execution.cost_usd,
                     )
                 )
-            runs.append(RunRecords(rows=rows, recorded_costs=receipt.recorded_costs))
+            runs.append(
+                RunRecords(
+                    rows=rows,
+                    recorded_costs=receipt.recorded_costs,
+                    superseded_costs=receipt.superseded_costs,
+                )
+            )
         computed = provider_metrics(model, runs)
         stated = stated_by_model[model].model_dump()
         drift = metrics_mismatch(stated, computed)
