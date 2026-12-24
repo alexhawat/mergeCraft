@@ -305,6 +305,7 @@ async def _render_run_record(
     approval_withheld_reason: str | None,
     jev_advisory: str | None = None,
 ) -> str:
+    from mergecraft.analyzers.unfinished import analyzer_summary
     from mergecraft.findings.ledger import (
         hydrate_finding_ledger_from_progress_comment,
         render_deterministic_review_block,
@@ -313,14 +314,13 @@ async def _render_run_record(
 
     tool_state = resolved_ctx.tool_state
     await hydrate_finding_ledger_from_progress_comment(resolved_ctx)
-    analyzer_run = tool_state.analyzer_run
     block = render_deterministic_review_block(
         packet=packet,
         rejection_reason=rejection_reason,
         run_url=github_run_url(resolved_ctx),
         run_outcome=run_outcome,
         verdict_diagnostic=verdict_diagnostic,
-        analyzer_summary=analyzer_run.pre_merge_summary if analyzer_run is not None else None,
+        analyzer_summary=analyzer_summary(tool_state.analyzer_run),
         # The accepted summary already lives in the formal review body; a lite run
         # has no formal review body, so its single call's summary is the record's.
         agent_summary=_lite_record_summary(tool_state.lite_review),

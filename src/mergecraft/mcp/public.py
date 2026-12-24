@@ -251,6 +251,7 @@ def review_change_tool(ctx: ToolContext) -> ToolSpec:
                     if finding_rows
                     else f"Review {review_id} completed with no findings."
                 ),
+                "unfinished_analyzers": [item.as_record() for item in result.unfinished_analyzers],
             }
         finally:
             with contextlib.suppress(OSError):

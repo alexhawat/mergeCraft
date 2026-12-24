@@ -111,7 +111,6 @@ def _analyzer_line(text: str) -> str:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status_checks", [False, True], ids=["checks-off", "checks-on"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_the_action_names_the_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status_checks: bool
 ) -> None:
@@ -184,7 +183,6 @@ def _said(result: Any) -> str:
 
 
 @pytest.mark.parametrize("success", [True, False], ids=["finished", "failed"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_cli_text_names_the_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, success: bool
 ) -> None:
@@ -205,7 +203,6 @@ def test_the_exit_code_is_the_same_with_an_unfinished_analyzer(
 
 
 @pytest.mark.parametrize("planted", [True, False])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_cli_json_lists_the_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planted: bool
 ) -> None:
@@ -217,7 +214,6 @@ def test_the_cli_json_lists_the_analyzer(
     assert payload["schema_version"] == "1.2.0"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_findings_file_keeps_its_shape_and_the_terminal_names_the_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,7 +225,6 @@ def test_a_findings_file_keeps_its_shape_and_the_terminal_names_the_analyzer(
     assert f"analyzers: incomplete ({_TOOL}: {_REASON})" in _said(result)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_incomplete_report_lists_the_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,7 +237,6 @@ def test_an_incomplete_report_lists_the_analyzer(
     assert report.get("unfinished_analyzers") == [{"id": _TOOL, "reason": _REASON}]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_analyzer_stage_that_fails_as_a_whole_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

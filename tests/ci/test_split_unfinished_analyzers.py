@@ -5,8 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
 from mergecraft.evidence.run_packet import _deterministic_checks
 from mergecraft.mcp.tool_state import AnalyzerRunState, AnalyzerStatusRow
 from tests.ci.test_split_review import _plan, _records, _run_verdict
@@ -32,7 +30,6 @@ def _body(tmp_path: Path, checks: dict[int, Any]) -> tuple[int, str]:
     return code, posted[0]["body"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_combined_review_names_them_by_part(tmp_path: Path) -> None:
     code, body = _body(tmp_path, {1: _checks("trivy", "osv-scanner"), 2: _checks()})
 
@@ -48,7 +45,6 @@ def test_a_run_whose_analyzers_all_finished_has_no_such_section(tmp_path: Path) 
     assert "did not finish" not in body
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_malformed_check_rows_do_not_stop_the_verdict(tmp_path: Path) -> None:
     odd = [{"name": "analyzers", "status": "incomplete", "command": 7}, "x", {"name": "analyzers"}]
     code, body = _body(tmp_path, {1: odd, 2: "x"})

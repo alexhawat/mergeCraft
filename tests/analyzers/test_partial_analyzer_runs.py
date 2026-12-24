@@ -106,7 +106,6 @@ def test_the_exit_code_that_means_findings_is_a_finished_run(
     assert (result.skipped, result.could_not_run) == (False, False)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_pipeline_records_why_a_run_with_findings_did_not_finish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
