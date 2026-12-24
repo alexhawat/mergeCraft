@@ -1,4 +1,0 @@
-WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
-- To review requests yourself, run this turn from the TUI.
-- To change the thread's saved reviewer, pass `--config '<redacted>"auto_review"'` to `codex exec resume`.
-- To disable approval prompts for this and future turns, pass `--config '<redacted>"never"'` to `codex exec resume`.

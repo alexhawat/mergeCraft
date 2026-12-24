@@ -1,2 +1,0 @@
-{"type": "step_start", "timestamp": 1798115456406, "sessionID": "ses-placeholder-1", "part": {"id": "prt-placeholder-3", "sessionID": "ses-placeholder-1", "messageID": "msg-placeholder-2", "type": "step-start", "snapshot": "0000000000000000000000000000000000000001"}}
-{"type": "text", "timestamp": 1798115456506, "sessionID": "ses-placeholder-1", "part": {"id": "prt-placeholder-4", "sessionID": "ses-placeholder-1", "messageID": "msg-placeholder-2", "type": "text", "text": "OK", "time": {"start": 1798115456461, "end": 1798115456506}}}
