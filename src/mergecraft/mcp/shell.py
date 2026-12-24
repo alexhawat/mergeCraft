@@ -7,6 +7,7 @@ TERM → grace → KILL), matching agent CLI teardown (W9 / ``#14``).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import re
@@ -22,9 +23,7 @@ from loguru import logger
 from mergecraft.mcp.git_guards import shell_command_denies_credential_paths
 from mergecraft.mcp.shared import ToolClass, ToolRefusedError, execute, tool
 from mergecraft.mcp.tool_state import BackgroundProcess, primary_repo_state
-from mergecraft.utils.blocking import run_blocking
-from mergecraft.utils.process_group import kill_process_group, track_process_group
-from mergecraft.utils.process_scope import check_process_cancelled
+from mergecraft.utils.process_group import kill_process_group
 from mergecraft.utils.secrets import resolve_env
 from mergecraft.utils.workspace import (
     WorkspacePathError,
@@ -34,12 +33,9 @@ from mergecraft.utils.workspace import (
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 SandboxMethod = Literal["unshare", "sudo-unshare", "sandbox-exec", "none"]
 MAX_OUTPUT_CHARS = 5000
-_MAX_COMMAND_TIMEOUT_MS = 120_000
-_RPC_CLEANUP_HEADROOM_MS = 30_000
 
 _detected_sandbox: SandboxMethod | None = None
 _detected_netns: bool | None = None
@@ -229,23 +225,6 @@ def _is_git_command(command: str) -> bool:
     return False
 
 
-def _shown_lines(printed: str) -> tuple[int, int] | None:
-    """Return the 1-based lines of ``printed`` that :func:`_cap_output` returns whole.
-
-    ``None`` when nothing is cut. ``(1, 0)`` when no complete line survives. Lines
-    are counted before the output is stripped, so they match the command's own.
-    """
-    output = printed.strip()
-    if len(output) <= MAX_OUTPUT_CHARS:
-        return None
-    lead = printed[: len(printed) - len(printed.lstrip())].count("\n")
-    last = lead + output.count("\n") + 1
-    tail = output[-MAX_OUTPUT_CHARS:]
-    cut_at_line_start = output[-MAX_OUTPUT_CHARS - 1] == "\n"
-    whole = tail.count("\n") + (1 if cut_at_line_start else 0)
-    return (last - whole + 1, last) if whole else (1, 0)
-
-
 def _cap_output(output: str, tmpdir: str) -> str:
     if len(output) <= MAX_OUTPUT_CHARS:
         return output
@@ -253,8 +232,7 @@ def _cap_output(output: str, tmpdir: str) -> str:
     Path(full_path).write_text(output, encoding="utf-8")
     elided = len(output) - MAX_OUTPUT_CHARS
     return (
-        f"... [{elided} chars truncated; full output saved to {full_path}; only the lines "
-        "below count as read, so read the rest in smaller ranges] ...\n"
+        f"... [{elided} chars truncated; full output saved to {full_path}] ...\n"
         f"{output[-MAX_OUTPUT_CHARS:]}"
     )
 
@@ -449,14 +427,13 @@ def _run_foreground(
     timeout_s: float,
     isolate_network: bool,
 ) -> tuple[bytes | None, bytes | None, int | None, bool]:
-    """Run ``command`` with bounded process-group termination and reaping.
+    """Run ``command`` to completion or timeout; always reap the process group.
 
     Returns ``(stdout, stderr, returncode, timed_out)``. After a timeout the
-    group is killed and reaping is attempted. If that wait times out, the
-    process is killed again and the available output is returned. Final
-    cleanup closes the pipes and never waits indefinitely for an unreapable child.
+    group is killed and reaped; if even that wait times out the process is
+    killed again and whatever output was gathered so far is returned, rather
+    than letting a second ``TimeoutExpired`` escape with the child unreaped.
     """
-    check_process_cancelled()
     proc = _spawn_shell(
         command,
         env=env,
@@ -468,55 +445,26 @@ def _run_foreground(
     stdout_b: bytes | None
     stderr_b: bytes | None
     try:
-        with track_process_group(proc):
-            try:
-                stdout_b, stderr_b = proc.communicate(timeout=timeout_s)
-                check_process_cancelled()
-                return stdout_b, stderr_b, proc.returncode, False
-            except subprocess.TimeoutExpired as first:
-                kill_process_group(proc.pid)
-                stdout_b, stderr_b = first.stdout, first.stderr
-                try:
-                    stdout_b, stderr_b = proc.communicate(timeout=5)
-                except subprocess.TimeoutExpired as second:
-                    # A descendant escaped the group and holds the pipes open.
-                    stdout_b = second.stdout if second.stdout is not None else stdout_b
-                    stderr_b = second.stderr if second.stderr is not None else stderr_b
-                    with contextlib.suppress(OSError):
-                        proc.kill()
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        proc.wait(timeout=2)
-                return stdout_b, stderr_b, proc.returncode, True
-    finally:
-        # Popen.__exit__ waits without a timeout. Keep cleanup bounded even
-        # when a killed child cannot be reaped, including registration failure.
+        stdout_b, stderr_b = proc.communicate(timeout=timeout_s)
+        return stdout_b, stderr_b, proc.returncode, False
+    except subprocess.TimeoutExpired as first:
+        kill_process_group(proc.pid)
+        stdout_b, stderr_b = first.stdout, first.stderr
         try:
-            if proc.returncode is None:
-                kill_process_group(proc.pid)
-                with contextlib.suppress(OSError):
-                    proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=2)
-        finally:
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                if pipe is not None:
-                    pipe.close()
+            stdout_b, stderr_b = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired as second:
+            # A descendant escaped the group and holds the pipes open.
+            stdout_b = second.stdout if second.stdout is not None else stdout_b
+            stderr_b = second.stderr if second.stderr is not None else stderr_b
+            with contextlib.suppress(OSError):
+                proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=2)
+        return stdout_b, stderr_b, proc.returncode, True
 
 
-def shell_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        # A shell command can write anywhere in the checkout; during a Gemini
-        # CLI run what it writes cannot be checked beforehand. Register the
-        # command first, then decide on the guards seen at registration; it
-        # stays registered until a foreground command ends or a background
-        # one is recorded (a Gemini run refuses while that one lives).
-        from mergecraft.mcp.gemini_tree_guard import in_place_operation, refuse_uninspectable
-
-        with in_place_operation(ctx, operation=None) as guards:
-            refuse_uninspectable(ctx, "the shell tool", guards)
-            return await _run_registered(params)
-
-    async def _run_registered(params: dict[str, Any]) -> dict[str, Any]:
+def shell_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         command = str(params["command"])
         tmpdir = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
         if _is_git_command(command):
@@ -525,7 +473,7 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
                 "git tools instead"
             )
             raise ToolRefusedError(msg)
-        timeout_ms = min(int(params.get("timeout") or 30_000), _MAX_COMMAND_TIMEOUT_MS)
+        timeout_ms = min(int(params.get("timeout") or 30_000), 120_000)
         default_dir = primary_repo_state(ctx.tool_state).dir
         working_directory = params.get("working_directory")
         try:
@@ -537,12 +485,7 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
             raise ToolRefusedError(str(exc)) from exc
         # Checked once the working directory is known, so a relative operand
         # resolves against the directory the command will actually run in.
-        credential_refusal = shell_command_denies_credential_paths(
-            command,
-            tmpdir=tmpdir,
-            cwd=cwd,
-            checkout_roots=[state.dir for state in ctx.tool_state.repos.values()],
-        )
+        credential_refusal = shell_command_denies_credential_paths(command, tmpdir=tmpdir, cwd=cwd)
         if credential_refusal:
             raise ToolRefusedError(credential_refusal)
         env = resolve_env("inherit" if ctx.payload.shell == "enabled" else "restricted")
@@ -579,7 +522,7 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
 
         # Spawn + wait are blocking; run them off the event loop so a slow
         # command does not stall every other MCP request on this loop.
-        stdout_b, stderr_b, returncode, timed_out = await run_blocking(
+        stdout_b, stderr_b, returncode, timed_out = await asyncio.to_thread(
             _run_foreground,
             command,
             env=env,
@@ -589,9 +532,7 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
         )
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
-        printed = f"{stdout}\n{stderr}" if stderr else stdout
-        output = printed.strip()
-        shown_lines = _shown_lines(printed)
+        output = f"{stdout}\n{stderr}".strip() if stderr else stdout.strip()
         if timed_out:
             output = (
                 f"{output}\n[timed out after {timeout_ms}ms]"
@@ -599,21 +540,17 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
                 else f"[timed out after {timeout_ms}ms]"
             )
         exit_code = returncode if returncode is not None else (124 if timed_out else -1)
-        result: dict[str, Any] = {
+        return {
             "output": _cap_output(output, tmpdir),
             "exit_code": exit_code,
             "timed_out": timed_out,
         }
-        if shown_lines is not None:
-            result["shownLines"] = list(shown_lines)
-        return result
 
     return tool(
         name="shell",
         tool_class=ToolClass.SHELL,
         mutates=True,
-        # Leave time for dispatch and bounded reaping before returning partial output.
-        timeout_ms=_MAX_COMMAND_TIMEOUT_MS + _RPC_CLEANUP_HEADROOM_MS,
+        timeout_ms=120_000,
         description=(
             f"Execute shell commands securely. Environment is filtered to remove API "
             f"keys and secrets. Output capped at {MAX_OUTPUT_CHARS} chars. "
@@ -638,8 +575,8 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def kill_background_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, bool | str]:
+def kill_background_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         handle = str(params["handle"])
         proc = ctx.tool_state.background_processes.get(handle)
         if proc is None:
