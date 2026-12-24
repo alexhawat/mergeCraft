@@ -43,6 +43,11 @@ key refreshes the names available to the editor. Saving settings acknowledges
 only the submitted changes. Later edits and changes for the other destination
 remain in the draft. A base pull request takes effect after it merges.
 
+Open a field’s **About** disclosure for its options, destination and available
+limits. Escape returns focus to the disclosure. Rejected settings stay visible
+beside their errors. Correct them before saving. For example, a timeout above
+the displayed maximum can be lowered without losing other draft edits.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a

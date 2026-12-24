@@ -1117,3 +1117,56 @@ test("two replies to an earlier save leave the newer edit dirty", async () => {
     running.done();
   }
 });
+
+test("settings help, invalid draft blocking and stale timeout refusals", async () => {
+  const state = {
+    properties: {
+      timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 },
+      failureThreshold: { type: "string", enum: ["minor", "major"] },
+    },
+  };
+  const running = await start({ state });
+  const { page, dom } = running;
+  try {
+    await makeEdits(running);
+    dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const timeout = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+    const help = dom.app.querySelector('[data-field="failureThreshold"]').querySelector("details");
+    assert.ok(textOf(help).includes("Minor, major and critical findings fail the review."));
+    help.open = true;
+    help.fire("keydown", { key: "Escape" });
+    assert.equal(help.open, false);
+
+    const change = (value) => {
+      timeout().value = value;
+      timeout().fire("change");
+    };
+    state.parseRefusal = { code: "invalid", message: "Must be at most 3000 seconds" };
+    change("3060");
+    await flush();
+    assert.equal(timeout().getAttribute("aria-invalid"), "true");
+    await goToSave(running);
+    assert.equal(saveButton(dom.app, "save in my-ci").disabled, true);
+    page.location.hash = "#/pipeline";
+    await flush();
+    assert.equal(timeout().value, "3060");
+    page.withhold();
+    change("3070");
+    await flush();
+    const pending = computeMessages(page, "stage-parse").at(-1);
+    page.resume();
+    state.parseRefusal = null;
+    change("3000");
+    await flush();
+    page.deliver({ data: { friend: 1, id: pending.id, ok: false,
+      error: { code: "invalid", message: "Stale rejection" } } });
+    await flush();
+    assert.equal(timeout().value, "3000");
+    assert.ok(!textOf(dom.app).includes("Stale rejection"));
+    await goToSave(running);
+    assert.ok(!saveButton(dom.app, "save in my-ci").disabled);
+  } finally {
+    running.done();
+  }
+});

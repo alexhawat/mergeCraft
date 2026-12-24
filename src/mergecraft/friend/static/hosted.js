@@ -60,7 +60,7 @@ const state = {
   needsReload: false,
   writing: false,
   reloadAsked: false,
-  rejectedSetting: null,
+  settingEdits: new Map(),
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
@@ -232,7 +232,6 @@ async function hostWrite(type, payload) {
 /** Drop what the page said about an earlier action: the draft has moved on. */
 function clearFeedback() {
   state.status = null;
-  state.rejectedSetting = null;
 }
 
 function commit(next, logEntries) {
@@ -277,32 +276,33 @@ function commitPipeline(operation) {
   }
 }
 
-function setSetting(path, value) {
-  const draft = draftNow();
-  let candidate;
-  try {
-    candidate = applySettingsOperation(draft.settings, {
-      kind: "settings.set",
-      path,
-      value,
-    });
-  } catch (error) {
-    state.message = error.message;
-    draw();
-    return;
-  }
-  bridge
-    .request("compute", {
-      name: "stage-parse",
-      body: { stage: "my-ci", text: JSON.stringify(candidate) },
-    })
-    .then(() => commit({ settings: candidate }, [{ kind: "settings.set", path, value }]))
-    .catch(async (error) => {
-      const kept = `The draft keeps ${JSON.stringify(draft.settings[path] ?? null)}.`;
-      state.message = error.message;
-      state.rejectedSetting = { path, value, message: `${error.message}. ${kept}` };
+async function setSetting(path, value) {
+  const operation = { kind: "settings.set", path, value };
+  const entry = { path, value };
+  state.settingEdits.set(path, entry);
+  // A correction supersedes this attempt. Concurrent edits to other fields
+  // require validating the combined document before committing it.
+  while (state.settingEdits.get(path) === entry) {
+    const settings = draftNow().settings;
+    const candidate = applySettingsOperation(settings, operation);
+    try {
+      await bridge.request("compute", {
+        name: "stage-parse",
+        body: { stage: "my-ci", text: JSON.stringify(candidate) },
+      });
+      if (state.settingEdits.get(path) !== entry) return;
+      if (settings !== draftNow().settings) continue;
+      state.settingEdits.delete(path);
+      commit({ settings: candidate }, [operation]);
+    } catch (error) {
+      if (state.settingEdits.get(path) !== entry) return;
+      if (settings !== draftNow().settings) continue;
+      const kept = JSON.stringify(settings[path] ?? null);
+      entry.message = `${error.message}. The draft keeps ${kept}.`;
       await draw();
-    });
+      return;
+    }
+  }
 }
 
 function setStageValue(path, value, unset) {
@@ -554,7 +554,7 @@ const context = {
       body: { configText: state.loadBaseText, operations },
     }),
   saveMyCi: async (summary) => {
-    if (state.readOnly) {
+    if (state.readOnly || state.settingEdits.size) {
       return;
     }
     const draft = draftNow();
@@ -576,7 +576,7 @@ const context = {
     }
   },
   saveBase: async (summary) => {
-    if (state.readOnly) {
+    if (state.readOnly || state.settingEdits.size) {
       return;
     }
     const draft = draftNow();
@@ -670,7 +670,7 @@ function applyLoad(load) {
     pipelinesEqual(live.pipeline, original.pipeline) &&
     !operationsFor(live.log, state.effective?.origins || {}, "base").length,
   );
-  state.rejectedSetting = null;
+  state.settingEdits.clear();
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }

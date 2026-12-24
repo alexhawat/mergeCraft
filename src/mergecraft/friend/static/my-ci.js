@@ -370,24 +370,27 @@ export function renderMyCiPanel(container, state, handlers) {
     .then((answer) => {
       // A refused value stays in its field with the reason beside it; the draft does
       // not hold it.
-      const rejected = state.rejectedSetting;
-      const shown = rejected
-        ? applySettingsOperation(state.draft.settings, {
-            kind: "settings.set",
-            path: rejected.path,
-            value: rejected.value,
-          })
-        : state.draft.settings;
+      const edits = Array.from(state.settingEdits?.values() || []);
+      const shown = edits.reduce(
+        (settings, { path, value }) =>
+          applySettingsOperation(settings, { kind: "settings.set", path, value }),
+        state.draft.settings,
+      );
       const models = fieldModels(answer.schema || { properties: {} }, shown, "");
       renderForm(form, models, {
-        issues: rejected
-          ? [{ severity: "error", code: "not-applied", path: rejected.path, message: rejected.message }]
-          : [],
+        destination: "my-ci settings",
+        issues: edits.filter((edit) => edit.message).map(({ path, message }) => ({
+          severity: "error", code: "not-applied", path, message,
+        })),
         optionLabel,
         onChange: (path, value) => handlers.setSetting(path, value),
         onUnset: (path) => handlers.setSetting(path, null),
         onYaml: () => Promise.resolve(),
       });
+      if (state.focusInvalidSetting) {
+        state.focusInvalidSetting = false;
+        form.querySelector('[aria-invalid="true"]')?.focus?.();
+      }
     })
     .catch((error) => {
       form.replaceChildren(element("p", "error", error.message));
