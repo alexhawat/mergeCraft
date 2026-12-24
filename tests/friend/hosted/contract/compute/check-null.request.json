@@ -1,7 +1,0 @@
-{
-  "body": {
-    "configText": null
-  },
-  "method": "POST",
-  "path": "/api/hosted/check"
-}
