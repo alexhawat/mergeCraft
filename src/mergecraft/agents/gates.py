@@ -91,6 +91,10 @@ def _denied_tool_names_for_allowed_classes(
             "allowed read-only surface. refusing to start with the gate effectively disabled."
         )
         raise RuntimeError(msg)
+    # Keep the harness denial explicit even when an advisory PR has no
+    # legacy publication tool to derive it from.
+    if "create_pull_request_review" not in names:
+        names.append("create_pull_request_review")
     return names
 
 

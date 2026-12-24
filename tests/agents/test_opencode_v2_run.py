@@ -504,7 +504,12 @@ def test_a_2x_turn_sums_the_tokens_of_every_step(tmp_path: Path, monkeypatch: Mo
 def test_a_2x_turn_without_reported_tokens_carries_no_usage(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    stdout = json.dumps({"type": "text", "sessionID": "ses_9", "part": {"text": "ok"}}) + "\n"
+    stdout = (
+        json.dumps({"type": "text", "sessionID": "ses_9", "part": {"text": "ok"}})
+        + "\n"
+        + json.dumps({"type": "step_finish", "sessionID": "ses_9", "part": {}})
+        + "\n"
+    )
     monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(

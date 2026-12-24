@@ -649,6 +649,13 @@ mergeCraft separates three layers that older review flows conflated:
    terminal submission — probe or health-check strings are hard failures when
    a submission is bound.
 
+   For PRs with `review_event: comment`, the MCP server omits the legacy
+   `create_pull_request_review` tool. That adapter can itself record a verdict,
+   so calling both tools can produce conflicting submissions. Use
+   `submit_review_verdict` alone. If preflight refuses the submission, address
+   the missing evidence and retry. Once accepted, stop. The orchestrator
+   handles publication as COMMENT.
+
    The receipt binds what was published: the head, the verdict, and the
    finding markers in the body and inline comments. Publication is idempotent
    per head and verdict. Against the recorded submission, the same verdict

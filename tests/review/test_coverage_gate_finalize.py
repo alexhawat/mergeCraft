@@ -216,6 +216,7 @@ def _native_read(path: str, *, start: int = 1, end: int = 200) -> dict[str, obje
 
 
 _ANSWER = {"type": "text", "sessionID": "ses_1", "part": {"text": "done"}}
+_STEP_FINISH = {"type": "step_finish", "sessionID": "ses_1", "part": {}}
 
 
 def _set_delivered_diff(ctx: ToolContext, diff_text: str) -> None:
@@ -246,7 +247,7 @@ def _opencode_stream(
     """Run one ``opencode run`` turn that emits ``events`` through the real consumer."""
     from mergecraft.agents import opencode as oc
 
-    stream = _lines(*events, _ANSWER)
+    stream = _lines(*events, _ANSWER, _STEP_FINISH)
     monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda *_a, **_k: _Proc(stream))
     monkeypatch.setattr(cli_runner, "track_process_group", _NoopGroup)
     monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", lambda p, timeout: p.wait())

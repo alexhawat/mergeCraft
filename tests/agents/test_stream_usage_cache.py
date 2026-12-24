@@ -243,29 +243,26 @@ def _drive(events: list[dict[str, Any]], *, handler: Any, agent_name: str) -> An
     return acc
 
 
-@pytest.mark.parametrize("usage", _OPENAI_SHAPES)
-def test_codex_turn_completed_reports_inclusive_cached_tokens(usage: dict[str, Any]) -> None:
-    """Consumer path: ``codex exec --json`` usage reaches ``AgentResult.usage``.
+def test_codex_turn_completed_reports_inclusive_cached_tokens() -> None:
+    """Consumer path: recorded ``codex exec --json`` usage reaches ``AgentResult.usage``.
 
     ``_run_codex_streaming`` renders ``accumulator.to_usage()`` straight onto
     the ``AgentResult``, so the unit-level arithmetic is what the reviewer's
-    cost accounting sees. Driving the real handler proves the OpenAI shape
-    actually reaches ``replace_usage`` rather than being filtered upstream.
+    cost accounting sees. Driving the real handler over the recorded stream
+    proves Codex's flattened ``cached_input_tokens`` reaches ``replace_usage``
+    and stays inclusive of ``input_tokens``.
     """
-    acc = _drive(
-        [
-            {"type": "thread.started", "thread_id": "t1"},
-            {"type": "turn.completed", "usage": usage},
-        ],
-        handler=_codex_handler(),
-        agent_name="codex",
-    )
+    lines = recorded_stream("codex", "ok")
+    events = [json.loads(line) for line in lines]
+    usage = next(event for event in events if event.get("type") == "turn.completed")["usage"]
+    acc = StreamSpanAccumulator(agent_name="codex")
+    consume_stream(raw_stream=lines, accumulator=acc, handler=_codex_handler())
 
-    assert acc.parsed_event_count == 2
+    assert acc.parsed_event_count == len(events)
     rendered = acc.to_usage()
     assert rendered is not None
-    assert rendered.input_tokens == _INPUT
-    assert rendered.cache_read_tokens == _CACHED
+    assert rendered.input_tokens == usage["input_tokens"]
+    assert rendered.cache_read_tokens == usage["cached_input_tokens"]
 
 
 def test_claude_result_event_keeps_anthropic_accounting() -> None:

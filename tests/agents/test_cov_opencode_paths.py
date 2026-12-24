@@ -913,10 +913,10 @@ def test_cli_streaming_names_the_exit_code_for_whitespace_only_stderr(
     assert result.error == "opencode failed (exit 3)"
 
 
-def test_cli_streaming_success_with_no_events_reports_none_output(
+def test_cli_streaming_empty_stream_is_an_incomplete_stream(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """An empty stream on a clean exit is ``output=None``, not ``""``."""
+    """An empty stream on a clean exit ended before ``step_finish``; it fails."""
     monkeypatch.setattr(
         cli_runner, "spawn_agent_cli", _spawn(_FakeCliProc(stdout="\n\n", returncode=0))
     )
@@ -924,8 +924,11 @@ def test_cli_streaming_success_with_no_events_reports_none_output(
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
 
-    assert result.success is True
+    assert result.success is False
     assert result.output is None
+    assert result.error is not None
+    assert "step_finish" in result.error
+    assert result.metadata.get("retryable") is True
 
 
 # ---------------------------------------------------------------------------

@@ -124,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/isolation_canary.py` plants instruction, settings, hook, MCP and skill files in a
   scratch repository, runs Claude Code, Codex or OpenCode with mergeCraft's isolation
   arguments and reports pass (exit 0), a leaked marker (exit 1) or an inconclusive run
-  (exit 2) without printing a key or a raw log.
+  (exit 2) without printing a key or a raw log. `--model` picks the OpenCode model, and an
+  unexpected error or a scratch folder that cannot be removed no longer looks like a leak.
 
 - Hosted templates and lens creation open on demand with a roster preview and missing-model checks.
 
@@ -176,12 +177,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
   every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
   request identifiers plus organisation and project ids with placeholders and counts. The
-  operator runbook documents the capture commands and the corpus's remaining limits; Codex and
-  OpenCode recordings still require the operator's live keys.
+  operator runbook documents the capture commands and the corpus's remaining limits. The corpus
+  now holds Codex 0.179.0 and OpenCode 2.6.4 recordings of a normal run, a refused key and a cut
+  stream; neither CLI reports an unknown model at exit 0.
 - `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
   the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
   product's isolation, apart from the operator's config, plugins and stored sign-ins.
   `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
+  For Codex it accepts the ChatGPT sign-in in `CODEX_AUTH_JSON` instead of an API key, and it
+  retries the removal of the temporary Codex home, which failed while a plugin download was
+  still writing into it.
 
 ### Removed
 
@@ -222,6 +227,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
+  authentication, rate-limit and server errors are classified from the error's
+  HTTP status, Codex reports its final failure instead of an earlier reconnect
+  notice and surfaces `agent_message` output, cached input tokens are recorded
+  without inflating input totals, and a stream that ends with an unfinished step
+  or before `turn.completed` fails instead of passing at exit 0 (an already
+  accepted verdict still stands).
 - Review rejects ignored input flags, uses the default branch for head comparisons,
   and excludes more new credential files. Dry runs report no verdict outcome and the
   CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid

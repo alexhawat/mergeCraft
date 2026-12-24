@@ -217,32 +217,59 @@ def test_an_unreadable_earlier_index_refuses_the_run(
 # --- the Codex home --------------------------------------------------------------------
 
 
-def test_a_codex_home_that_cannot_be_removed_fails_the_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    module = _script()
-    bin_dir, _log, out = _setup(tmp_path, monkeypatch)
-    _fake_codex(bin_dir)
+def _refuse_the_first_home_removal(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make the first removal of a Codex home fail; return the refused paths."""
     real_rmtree = shutil.rmtree
     refused: list[str] = []
 
     def _refusing_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
         # The home's place depends on the platform's temp directory (the run's
         # scratch directory where Codex accepts it, a cache directory otherwise),
-        # so the removal to refuse is recognised by the key file it holds. Only
-        # the first one is refused: later removals clean up after the test.
-        if not refused and any(pathlib.Path(path).rglob("auth.json")):
+        # so the removal to refuse is recognised by the ``capture`` home inside it.
+        # Only the first one is refused: later removals clean up after the test.
+        if not refused and any(pathlib.Path(path).rglob("capture")):
             refused.append(str(path))
-            raise PermissionError(13, "Permission denied")
+            raise OSError(66, "Directory not empty")
         real_rmtree(path, *args, **kwargs)
 
     monkeypatch.setattr(shutil, "rmtree", _refusing_rmtree)
+    return refused
+
+
+def test_a_codex_home_that_cannot_be_removed_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _script()
+    bin_dir, _log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir)
+    monkeypatch.setattr(module, "CODEX_HOME_REMOVAL_SECONDS", 0.0)
+    refused = _refuse_the_first_home_removal(monkeypatch)
 
     code = module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
 
     assert refused
-    assert code != 0
-    assert "Codex home" in capsys.readouterr().err
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "Codex home" in err
+    assert "auth.json with the key is already gone" in err
+
+
+def test_a_codex_home_still_written_to_is_removed_on_a_later_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir)
+    monkeypatch.setattr(module, "CODEX_HOME_RETRY_SECONDS", 0.0)
+    refused = _refuse_the_first_home_removal(monkeypatch)
+
+    code = module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
+
+    assert refused
+    assert code == 0
+    assert _index(out)[("codex", "ok")]["status"] == "captured"
+    assert "could not be removed" not in capsys.readouterr().err
+    assert not any(pathlib.Path(call["home"]).exists() for call in _calls(log))
 
 
 # --- a failed re-attempt keeps a good earlier capture ----------------------------------

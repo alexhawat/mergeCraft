@@ -128,3 +128,127 @@ def test_planted_codex_config_has_a_marker_producing_mcp_command(tmp_path: Path)
     assert "mcp_servers.probe" in config
     assert "mcp.hit" in config
     assert marker in config
+
+
+@pytest.fixture
+def canary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The script as a module, with its scratch folders under ``tmp_path``."""
+    module = _load_canary_module()
+    monkeypatch.setattr(module, "_scratch_parent", lambda: tmp_path)
+    monkeypatch.setattr(module, "_CLEANUP_RETRY_S", 0.0)
+    return module
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("clean", 0), ("leak", 1), ("crash", 2)])
+def test_a_scratch_folder_still_being_written_keeps_the_verdict(
+    canary: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    expected: int,
+) -> None:
+    real_rmtree = canary.shutil.rmtree
+    attempts: list[Path] = []
+
+    def busy_twice(path: Path, *args: Any, **kwargs: Any) -> None:
+        attempts.append(path)
+        if len(attempts) <= 2:
+            raise OSError(66, "Directory not empty")
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(canary.shutil, "rmtree", busy_twice)
+    monkeypatch.setenv("ISOLATION_CANARY_FAKE_MODE", mode)
+
+    assert canary.main(["--cli", "codex", "--fake"]) == expected
+    assert len(attempts) == 3
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("clean", 0), ("leak", 1)])
+def test_a_scratch_folder_that_stays_is_reported_without_its_sign_in(
+    canary: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    expected: int,
+) -> None:
+    def never(path: Path, *args: Any, **kwargs: Any) -> None:
+        raise OSError(66, "Directory not empty")
+
+    monkeypatch.setattr(canary.shutil, "rmtree", never)
+    monkeypatch.setattr(canary, "_CLEANUP_LIMIT_S", 0.0)
+    monkeypatch.setenv("ISOLATION_CANARY_FAKE_MODE", mode)
+    monkeypatch.setenv("CODEX_AUTH_JSON", _KEY)
+
+    assert canary.main(["--cli", "codex", "--fake"]) == expected
+
+    (left,) = tmp_path.iterdir()
+    captured = capsys.readouterr()
+    assert str(left) in captured.err
+    assert "remove it by hand" in captured.err
+    assert (left / "codex-home" / "config.toml").is_file()
+    assert list(left.rglob("auth.json")) == []
+    assert _KEY not in captured.out + captured.err
+
+
+def test_an_unexpected_error_is_inconclusive_not_a_leak(
+    canary: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(request: Any) -> Any:
+        raise RuntimeError(_KEY)
+
+    monkeypatch.setitem(canary._CLI_COMMANDS, "codex", broken)
+
+    assert canary.main(["--cli", "codex", "--fake"]) == 2
+    captured = capsys.readouterr()
+    assert "inconclusive" in captured.out
+    assert "RuntimeError" in captured.out
+    assert _KEY not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("options", "model_args"),
+    [
+        ([], []),
+        (["--model", "opencode-go/some-model"], ["--model", "opencode-go/some-model"]),
+    ],
+)
+def test_opencode_runs_with_the_requested_model(
+    canary: Any, monkeypatch: pytest.MonkeyPatch, options: list[str], model_args: list[str]
+) -> None:
+    seen: list[list[str]] = []
+    build = canary._CLI_COMMANDS["opencode"]
+
+    def record(request: Any) -> Any:
+        command = build(request)
+        seen.append(command[0])
+        return command
+
+    monkeypatch.setitem(canary._CLI_COMMANDS, "opencode", record)
+    monkeypatch.setenv("ISOLATION_CANARY_FAKE_MODE", "clean")
+
+    assert canary.main(["--cli", "opencode", "--fake", *options]) == 0
+
+    (argv,) = seen
+    # The last argument is the prompt; everything between the path and it is fixed.
+    assert argv[1:-1] == [
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--title",
+        "mergecraft",
+        *model_args,
+    ]
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_a_model_for_another_cli_is_refused(
+    canary: Any, capsys: pytest.CaptureFixture[str], cli: str
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        canary.main(["--cli", cli, "--fake", "--model", "opencode-go/some-model"])
+
+    assert caught.value.code == 2
+    assert "--model works only with --cli opencode" in capsys.readouterr().err
