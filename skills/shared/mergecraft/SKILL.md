@@ -13,7 +13,7 @@ mergeCraft is an AI-powered PR reviewer: a GitHub Action plus a Python CLI
 (`mergecraft`). BYOK — the user's Claude/ChatGPT subscription or API key; no
 SaaS backend. Deterministic analyzers run first, then an LLM review agent, then
 a read-only verifier; typed findings drive inline comments and the
-`mergecraft-approval` commit status.
+`mergecraft-approval` check run.
 
 ## Setup checklist (new consumer repo)
 

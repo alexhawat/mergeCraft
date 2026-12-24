@@ -30,12 +30,25 @@ class EnterpriseSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    telemetry: TelemetryConfigName = "on"
-    https_proxy: str = Field(default="", alias="httpsProxy")
-    no_proxy: str = Field(default="", alias="noProxy")
-    ca_file: str | None = Field(default=None, alias="caFile")
-    allowed_regions: tuple[str, ...] = Field(default=(), alias="allowedRegions")
-    retention_days: int | None = Field(default=None, alias="retentionDays", gt=0)
+    telemetry: TelemetryConfigName = Field(
+        default="on", description="Control telemetry for this repository."
+    )
+    https_proxy: str = Field(
+        description="Proxy URL for HTTPS connections.", default="", alias="httpsProxy"
+    )
+    no_proxy: str = Field(description="Hosts that bypass the proxy.", default="", alias="noProxy")
+    ca_file: str | None = Field(
+        description="Path to additional trusted CA certificates.", default=None, alias="caFile"
+    )
+    allowed_regions: tuple[str, ...] = Field(
+        description="Regions allowed for provider requests.", default=(), alias="allowedRegions"
+    )
+    retention_days: int | None = Field(
+        description="Enterprise retention period in days.",
+        default=None,
+        alias="retentionDays",
+        gt=0,
+    )
 
     @field_validator("telemetry", mode="before")
     @classmethod

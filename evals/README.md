@@ -310,8 +310,8 @@ different questions and are never conflated:
 | Consumer | `mergecraft eval replay-bank`, the `gate_matrix` fields | `mergecraft eval bench`, the `detection` section |
 
 A bank case cannot answer a detection question (no patch to review) and a
-detection case cannot answer a gate question (no `expected_decision`) — see
-`docs/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
+detection case cannot answer a gate question (no `expected_decision`).
+`discover_detection_cases`
 silently ignores anything shaped like the other corpus rather than erroring.
 
 ### Live detection join (B3, #140)

@@ -10,7 +10,7 @@ Contracts:
 - W10.3: a fallback emits a structured warning visible to operators.
 
 Interpretation pinned for the impl wave (recorded in
-``docs/test-plans/production-readiness.md``): the fields land on
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/production-readiness.md``): the fields land on
 ``AgentMetadata`` as ``requested_model`` / ``executed_model`` / ``provider`` /
 ``fallback_index`` / ``fallback_occurred``.
 """
