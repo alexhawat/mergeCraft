@@ -99,9 +99,17 @@ def _listed_names(client: TestClient) -> set[str]:
 
 
 @pytest.mark.parametrize("endpoint", [MCP_ENDPOINT, MCP_REVIEWER_ENDPOINT])
-def test_advisory_pr_has_one_verdict_entrypoint(tmp_path: Path, endpoint: str) -> None:
+@pytest.mark.parametrize("native_dispatch", [False, True])
+def test_advisory_pr_has_one_verdict_entrypoint(
+    tmp_path: Path, endpoint: str, native_dispatch: bool
+) -> None:
     ctx = _tool_ctx(tmp_path)
-    ctx.payload.event = PayloadEvent(trigger="workflow_dispatch", is_pr=True, issue_number=7)
+    if native_dispatch:
+        # Native dispatch binds the target in review_prep after parsing the event.
+        ctx.payload.event = PayloadEvent(trigger="workflow_dispatch")
+        ctx.tool_state.pr_number = 7
+    else:
+        ctx.payload.event = PayloadEvent(trigger="workflow_dispatch", is_pr=True, issue_number=7)
     ctx.comment_only_review = True
     legacy = "create_pull_request_review"
     assert legacy in subagent_denied_tool_names(ctx)
