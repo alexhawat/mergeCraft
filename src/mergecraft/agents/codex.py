@@ -681,7 +681,7 @@ def user_namespace_failure_hint(
         if granting_tier is not None and granting_tier != configured_tier:
             tier_line += (
                 f"For this run, set trust.agentSandbox to {granting_tier!r} "
-                f"(mergecraft trust set-agent-sandbox {granting_tier}) to grant "
+                f"(trust.agentSandbox: {granting_tier}) to grant "
                 f"{CODEX_SANDBOX_ENV}={CODEX_SANDBOX_UNSANDBOXED}. "
             )
         elif granting_tier is None:

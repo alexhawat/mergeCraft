@@ -119,6 +119,6 @@ Adding `luacheck` is representative of the long tail:
 1. Copy a similar manifest (e.g. `rubocop.yaml`).
 2. Adjust `detect.files`, `command`, and `languages`.
 3. Add `tests/analyzers/fixtures/sarif/luacheck-minimal.sarif.json`.
-4. Run `mergecraft analyzers explain luacheck` and `make catalog-check`.
+4. Inspect the `luacheck` manifest fields and run `make catalog-check`.
 
 No Python changes required.

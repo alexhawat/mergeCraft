@@ -22,48 +22,21 @@ from mergecraft.cli.app import app
 
 CORE = ("init", "auth", "provider", "doctor", "review", "workflow")
 
-INTERNAL = ("diff-review", "eval", "gha", "version")
+INTERNAL = ("eval", "gha", "version")
 
 EXPERIMENTAL = (
     "agent",
     "agent-local",
     "agents",
-    "analyzers",
-    "ask",
-    "audit",
-    "cache",
-    "capabilities",
     "config",
-    "context",
-    "describe",
-    "evidence",
-    "explain",
     "findings",
     "friend",
-    "health",
-    "jev",
-    "learnings",
-    "lens",
     "mcp",
-    "memory",
     "model",
     "models",
     "opencode",
-    "plan",
-    "policy",
-    "profile",
-    "replay",
-    "report",
-    "requirements",
-    "run",
-    "support-bundle",
     "tracing",
-    "traces",
-    "trust",
     "update",
-    "verify-behavior",
-    "watch",
-    "xrepo",
 )
 
 ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}
@@ -156,7 +129,6 @@ def test_hidden_experimental_command_still_runs(name: str) -> None:
 def test_internal_command_still_runs(name: str) -> None:
     """An internal command keeps its own help."""
     expected = {
-        "diff-review": "Review a local git diff offline (no GitHub Action / PR posting).",
         "eval": "Manage the file-backed Failure Memory and Eval Bank. Cases live under evals/cases/ by default.",
         "gha": "Run the GitHub Action runtime flow.",
         "version": "Show the mergeCraft package version.",
@@ -174,8 +146,8 @@ def test_completion_offers_experimental_but_not_internal() -> None:
     assert isinstance(root, TyperGroup)
     with _click.Context(root) as ctx:
         names = {item.value for item in root.shell_complete(ctx, "")}
-    assert {"friend", "mcp", "audit"} <= names
-    assert names.isdisjoint({"eval", "diff-review", "gha"})
+    assert {"friend", "mcp", "agent"} <= names
+    assert names.isdisjoint({"eval", "gha"})
 
 
 def test_version_json_still_works() -> None:
@@ -202,11 +174,3 @@ def test_review_dry_run_unchanged(tmp_path: Path) -> None:
     )
     result = _invoke(["review", "--diff", str(patch), "--cwd", str(tmp_path), "--dry-run"])
     assert result.exit_code == 0, result.output
-
-
-@pytest.mark.parametrize("name", ["audit", "support-bundle"], ids=["audit", "support-bundle"])
-def test_audit_and_support_bundle_help_say_cli_only(name: str) -> None:
-    """The audit log and support bundle are documented as CLI-only experiments."""
-    result = _invoke([name, "--help"])
-    assert result.exit_code == 0, result.output
-    assert "Experimental, CLI-only" in compact_cli_text(result.output)

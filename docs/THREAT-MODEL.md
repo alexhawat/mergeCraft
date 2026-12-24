@@ -61,9 +61,9 @@ Anything that does not satisfy every condition of a shape keeps the entropy
 rule, so a credential pasted into a path segment, an image tag or a version's
 build part is still redacted.
 
-## Local editor (`mergecraft friend`)
+## Local editor (experimental `mergecraft friend`)
 
-`mergecraft friend` is a local, single-user page. The controls below hold for
+The experimental `mergecraft friend` is a local, single-user page. The controls below hold for
 every request; the test column names the test that fails if a control stops
 holding.
 
@@ -85,9 +85,9 @@ holding.
 | A pasted provider key is stored, echoed or logged by the editor | The key lives only in the request model as a `SecretStr`; the one route that accepts it hands it to `gh secret set` on stdin or to the `.env` writer and writes nothing else, logs nothing and returns names only; the field is cleared before the request | `mergecraft.friend.api.credentials:put_credential`, `mergecraft.cli.auth_cmd:set_gh_secret` | `tests/friend/test_secret_hygiene.py::test_the_value_is_in_no_response_body`, `::test_the_value_is_in_no_log_record`, `::test_the_value_is_only_in_subprocess_input`, `::test_no_file_written_by_the_editor_holds_the_value` |
 | A commented configuration is rewritten | The save goes through `save_config_dict`, which keeps comments outside the changed top-level keys and refuses to rewrite `trust` in a commented file; the preview runs the same writer on a copy | `mergecraft.friend.document:preview`, `mergecraft.friend.document:save` | `tests/friend/test_document_check.py::test_trust_change_on_commented_file_is_an_error`, `tests/friend/test_pipeline_routes.py::test_put_changes_one_key_and_keeps_every_other_line` |
 
-## Hosted editor (`mergecraft friend --hosted`)
+## Hosted editor (experimental `mergecraft friend --hosted`)
 
-`mergecraft friend --hosted` serves one Unix socket for a host such as my-ci,
+The experimental `mergecraft friend --hosted` serves one Unix socket for a host such as my-ci,
 which frames the same editor page in a sandboxed frame. The process holds no
 repository, no credential and no state between requests; my-ci owns identity,
 the repository and every write.

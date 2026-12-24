@@ -48,7 +48,7 @@ def workspaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tupl
         ["review", "--cwd", "{target}"],
         ["review", "--cwd={target}"],
         ["review", "--repo", "{target}", "--cwd", "{caller}"],
-        ["diff-review", "--repo={target}"],
+        ["review", "--repo={target}"],
         ["--quiet", "config", "show", "model", "--cwd", "{target}"],
         ["review", "--repo", "example/remote", "--cwd", "{target}"],
     ],

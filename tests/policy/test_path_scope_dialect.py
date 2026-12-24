@@ -12,10 +12,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
-import yaml
 from loguru import logger
 
 from tests.support.policy_fixtures import exception, rule, write_policy
@@ -96,28 +94,6 @@ def test_scope_paths_read_the_shared_glob_dialect(pattern: str, path: str, expec
     assert path_full_matches_glob(pattern, path) is expected
 
 
-def test_bundled_migrations_pack_fires_on_a_root_migrations_directory(tmp_path: Path) -> None:
-    """The shipped ``migrations.expand-contract`` rule covers the top-level layout."""
-    from mergecraft.policy.review import evaluate_review_policy, load_repo_policy
-
-    pack = Path(__file__).resolve().parents[2] / "src/mergecraft/policy/packs/migrations.yaml"
-    rules = yaml.safe_load(pack.read_text(encoding="utf-8"))["rules"]
-    write_policy(tmp_path, rules=rules)
-    snapshot = load_repo_policy(tmp_path)
-
-    for path in ("migrations/0001_init.py", "app/migrations/0002.py"):
-        rows = evaluate_review_policy(
-            snapshot,
-            changed_paths=[path],
-            org="acme",
-            repo="demo",
-            base_ref="main",
-            exceptions_trusted=True,
-            now=_NOW,
-        )
-        assert [str(row.rule_id) for row in rows] == ["migrations.expand-contract"], path
-
-
 def test_a_prefix_waiver_does_not_cover_a_sibling_directory(tmp_path: Path) -> None:
     """A waiver scoped ``src/legacy*`` leaves ``src/legacy_auth/login.py`` unwaived."""
     from mergecraft.policy.review import evaluate_review_policy, load_repo_policy
@@ -187,20 +163,6 @@ def test_a_rule_scoped_to_another_repository_is_logged(tmp_path: Path) -> None:
         logger.remove(sink)
     assert rows == []
     assert any("policy.elsewhere" in message for message in messages)
-
-
-def test_rule_simulation_reads_the_shared_glob_dialect() -> None:
-    from mergecraft.policy.lifecycle import simulate_rule
-
-    payload: dict[str, Any] = {"id": "r", "scope": {"path": "**/migrations/**"}}
-    report = simulate_rule(
-        rule=payload,
-        past_prs=[
-            {"number": 1, "paths": ["migrations/0001.py"]},
-            {"number": 2, "paths": ["src/app.py"]},
-        ],
-    )
-    assert report.triggered == (1,)
 
 
 def test_a_scope_that_matched_nested_paths_under_fnmatch_is_logged(tmp_path: Path) -> None:

@@ -22,7 +22,7 @@ class MergecraftTyperGroup(TyperGroup):
     by any subcommand to the configuration exit code with one error line.
 
     A group invoked with no subcommand (``mergecraft provider``,
-    ``mergecraft analyzers``) prints help for scripts and CI. On a TTY it
+    ``mergecraft config``) prints help for scripts and CI. On a TTY it
     offers an interactive menu of the group's commands instead.
     """
 

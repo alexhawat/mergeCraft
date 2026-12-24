@@ -382,8 +382,8 @@ def explain_finding_tool(ctx: ToolContext) -> ToolSpec:
         name="explain_finding",
         tool_class=ToolClass.REVIEW_READ,
         description=(
-            "Explain one finding using the same payload shape as `mergecraft explain`. "
-            "Do not use for whole-change summaries — call without a finding id on the CLI."
+            "Explain one finding with its evidence packet and verifier state. "
+            "Do not use for whole-change summaries."
         ),
         input_schema={
             **_OBJECT_SCHEMA,
