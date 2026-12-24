@@ -914,11 +914,12 @@ class CacheReadTokens(NamedTuple):
 
 
 def _extract_openai_cached_tokens(usage_payload: Mapping[str, Any]) -> int:
-    """Return the cached-input count from an OpenAI Responses / Chat Completions usage dict.
+    """Return the cached-input count from an OpenAI-style usage dict.
 
-    The two recognised shapes are ``prompt_tokens_details.cached_tokens``
-    (Chat Completions) and ``input_tokens_details.cached_tokens`` (Responses).
-    Returns ``0`` when neither is present or the payload is not a mapping — the
+    The recognised shapes are ``prompt_tokens_details.cached_tokens`` (Chat
+    Completions), ``input_tokens_details.cached_tokens`` (Responses) and the
+    flattened ``cached_input_tokens`` Codex emits on ``turn.completed``.
+    Returns ``0`` when none is present or the payload is not a mapping — the
     helper is intentionally non-raising so a malformed stream event cannot
     poison an accumulator.
     """
@@ -930,7 +931,8 @@ def _extract_openai_cached_tokens(usage_payload: Mapping[str, Any]) -> int:
             cached = details.get("cached_tokens")
             if isinstance(cached, (int, float)):
                 return int(cached)
-    return 0
+    flattened = usage_payload.get("cached_input_tokens")
+    return int(flattened) if isinstance(flattened, (int, float)) else 0
 
 
 def resolve_cache_read(usage_payload: Mapping[str, Any]) -> CacheReadTokens:

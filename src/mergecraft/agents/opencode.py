@@ -653,7 +653,7 @@ def _run_opencode_cli_streaming(
     except Exception as exc:
         logger.debug("opencode stream tracer resolution failed: {}", exc)
 
-    handler = (
+    base_handler = (
         _session_event_handler(
             session,
             tool_state=ctx.tool_state,
@@ -669,6 +669,13 @@ def _run_opencode_cli_streaming(
             stream_charges=ctx.stream_charges,
         )
     )
+    saw_step_finish = False
+
+    def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        nonlocal saw_step_finish
+        if event.get("type") == "step_finish":
+            saw_step_finish = True
+        base_handler(acc, event)
 
     def classify(returncode: int, stderr_text: str) -> AgentResult:
         if accumulator.halt_reason:
@@ -715,6 +722,14 @@ def _run_opencode_cli_streaming(
                 success=False,
                 error=failure_error or f"opencode failed (exit {returncode})",
                 metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                usage=_priced_stream_usage(accumulator, ctx=ctx),
+            )
+        if not saw_step_finish:
+            return AgentResult(
+                success=False,
+                output=accumulator.final_output or None,
+                error="opencode stream ended before step_finish",
+                metadata={"retryable": True},
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         return AgentResult(
@@ -894,13 +909,20 @@ def _session_event_handler(
             if isinstance(detail, dict):
                 data = detail.get("data")
                 if isinstance(data, dict):
-                    # OpenCode 2.x: the message, HTTP status and retry hint live
-                    # under ``error.data``; the wrapper carries only the name.
+                    # Older wrapper shape: message, HTTP status and retry hint
+                    # live under ``error.data``; the wrapper carries only the name.
                     message = data.get("message") or detail.get("message") or detail
                     status = data.get("statusCode")
                     retryable = data.get("isRetryable")
                 else:
-                    message = detail.get("message") or data or detail
+                    # OpenCode 2.6.4: error carries message and status directly.
+                    message = detail.get("message") or detail
+                if status is None:
+                    status = detail.get("statusCode")
+                if status is None:
+                    status = detail.get("status")
+                if retryable is None:
+                    retryable = detail.get("isRetryable")
             else:
                 message = detail
             session["error"] = str(message or event)[:1000]

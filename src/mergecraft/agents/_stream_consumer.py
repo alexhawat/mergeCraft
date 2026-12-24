@@ -124,6 +124,12 @@ class StreamSpanAccumulator:
         if text and self.stream_error is None:
             self.stream_error = text
 
+    def replace_stream_error(self, message: str | None) -> None:
+        """Record the latest provider-reported error, replacing an earlier notice."""
+        text = (message or "").strip()
+        if text:
+            self.stream_error = text
+
     def clear_stream_error(self) -> None:
         """Forget a reported error the provider itself recovered from."""
         self.stream_error = None

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from loguru import logger
 
-from mergecraft.agents.shared import AgentUsage, log_token_table
+from mergecraft.agents.shared import AgentUsage, log_token_table, resolve_cache_read
 from mergecraft.agents.stream_bookkeeping import sync_open_pair_bookkeeping
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
@@ -52,24 +52,22 @@ def parse_codex_payload(data: dict[str, Any]) -> tuple[str, AgentUsage | None]:
     if usage_raw or data.get("total_cost_usd") is not None:
         input_tokens = int(usage_raw.get("input_tokens") or usage_raw.get("inputTokens") or 0)
         output_tokens = int(usage_raw.get("output_tokens") or usage_raw.get("outputTokens") or 0)
-        cache_read = int(
-            usage_raw.get("cache_read_input_tokens") or usage_raw.get("cacheReadTokens") or 0
-        )
+        cache_read = resolve_cache_read(usage_raw)
         cache_write = int(
             usage_raw.get("cache_creation_input_tokens") or usage_raw.get("cacheWriteTokens") or 0
         )
         cost = data.get("total_cost_usd")
         usage = AgentUsage(
             agent="codex",
-            input_tokens=input_tokens + cache_read + cache_write,
+            input_tokens=input_tokens + cache_read.additive + cache_write,
             output_tokens=output_tokens,
-            cache_read_tokens=cache_read or None,
+            cache_read_tokens=cache_read.reported or None,
             cache_write_tokens=cache_write or None,
             cost_usd=float(cost) if cost is not None else None,
         )
         log_token_table(
             input_tokens=input_tokens,
-            cache_read=cache_read,
+            cache_read=cache_read.reported,
             cache_write=cache_write,
             output=output_tokens,
             cost_usd=usage.cost_usd,
@@ -217,6 +215,19 @@ def codex_stream_event_handler(
             attrs=dict(span._attrs),
         )
 
+    def capture_assistant_output(accumulator: StreamSpanAccumulator, text: Any) -> None:
+        if not isinstance(text, str) or not text:
+            return
+        accumulator.set_output(text)
+        if capture_policy is not None:
+            llm_span = _sole_open_llm_span(open_pairs)
+            if llm_span is not None:
+                for attr_key, attr_value in output_messages_attrs(
+                    [{"role": "assistant", "content": text}],
+                    policy=capture_policy,
+                ).items():
+                    llm_span.set_attribute(attr_key, attr_value)
+
     def handler(
         accumulator: StreamSpanAccumulator,
         event: dict[str, Any],
@@ -253,7 +264,7 @@ def codex_stream_event_handler(
             )
             if not message:
                 message = event.get("message")
-            accumulator.set_stream_error(str(message) if message else None)
+            accumulator.replace_stream_error(str(message) if message else None)
             return
 
         if event_type == "thread.started":
@@ -318,6 +329,9 @@ def codex_stream_event_handler(
             if not isinstance(item, dict):
                 return
             item_type = item.get("type")
+            if item_type == "agent_message":
+                capture_assistant_output(accumulator, item.get("text"))
+                return
             if item_type == "mcp_tool_call":
                 tool_id = str(item.get("id") or "")
                 entry = open_tool_spans.get(tool_id)
@@ -414,16 +428,7 @@ def codex_stream_event_handler(
         if event_type == "message.completed":
             message = event.get("message") or {}
             content = message.get("content") if isinstance(message, dict) else None
-            if isinstance(content, str) and content:
-                accumulator.set_output(content)
-                if capture_policy is not None:
-                    llm_span = _sole_open_llm_span(open_pairs)
-                    if llm_span is not None:
-                        for attr_key, attr_value in output_messages_attrs(
-                            [{"role": "assistant", "content": content}],
-                            policy=capture_policy,
-                        ).items():
-                            llm_span.set_attribute(attr_key, attr_value)
+            capture_assistant_output(accumulator, content)
             return
 
         if event_type == "turn.completed":
