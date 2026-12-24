@@ -67,7 +67,7 @@ _CORPUS_ID_PREFIX: Final[tuple[tuple[str, str], ...]] = (
 
 # `decide_approval()`'s closed verdict vocabulary, split by direction. A
 # decision outside `_BLOCK_LIKE_DECISIONS` is treated as wave-through — see
-# `https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
+# `docs/dev/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
 # why this can't be derived from the decision string alone for "neutral".
 _BLOCK_LIKE_DECISIONS: Final[frozenset[str]] = frozenset(
     {
@@ -232,9 +232,6 @@ class BenchmarkMetrics(BaseModel):
     by_corpus_class: dict[str, CorpusClassRollup]
 
 
-ReviewVerdict = Literal["approve", "request_changes", "comment", "none"]
-
-
 class DetectionCase(BaseModel):
     """One patch-bearing detection-corpus case discovered on disk (B3, N5)."""
 
@@ -259,9 +256,6 @@ class DetectionExecutionReceipt(BaseModel):
     elapsed_seconds: float = Field(ge=0.0, allow_inf_nan=False)
     cost_known: bool
     cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
-    # The terminal verdict the review submitted. ``none``
-    # when the run recorded no verdict; older receipts load as ``none``.
-    verdict: ReviewVerdict = "none"
 
     @model_validator(mode="after")
     def _cost_fields_agree(self) -> DetectionExecutionReceipt:
@@ -335,7 +329,7 @@ class DetectionMetrics(BaseModel):
     """Live finding-location metrics for one provider/model (B3, N5).
 
     The join `run_structural_replay()`'s own docstring named as a future
-    path: corpus case → `review` findings → `score_findings()` →
+    path: corpus case → `diff-review` findings → `score_findings()` →
     folded here. Optional on `BenchmarkResultSet` — see `skipped_reason`
     for why a run may carry neither `detection` nor a fabricated one.
     """
@@ -392,10 +386,6 @@ class BenchmarkResultSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: str = RESULT_SET_SCHEMA_VERSION
-    # Fixture provenance: a result set produced from synthetic cases (never a
-    # provider run on real pull requests) says so, and publication refuses it.
-    # Defaulted so every committed result set keeps loading unchanged.
-    synthetic: bool = False
     pins: VersionPins
     metrics: BenchmarkMetrics
     case_results: list[CaseReplayRow]

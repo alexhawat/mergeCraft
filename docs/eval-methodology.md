@@ -180,64 +180,6 @@ hypotheses until a live result set fills them.
 
 ## Reproducible live campaign
 
-### Case selection protocol
-
-Case selection is frozen before the first provider call, so nobody — not the
-operator, not an agent — can choose the cases after seeing the results.
-
-**Pool.** Public GitHub repositories are fixed in advance, covering at least
-four languages. mergeCraft, `sevn-bot/tripll`, and every repository whose pull
-requests mergeCraft has reviewed are excluded: a case the reviewer has already
-seen is contamination. The licence is read from GitHub's licence API at the
-pinned commit and must be permissive — MIT, Apache-2.0, BSD-2-Clause,
-BSD-3-Clause, ISC or MPL-2.0. Copyleft licences are excluded because the
-campaign redistributes patches and pre-patch context.
-
-**Window and size.** Merged pull requests in a fixed date window, 5–400 changed
-lines, at most 10 files, and not documentation-only, lockfile-only, generated
-or vendored.
-
-**Defective case.** A merged pull request P with a later commit F (within 180
-days) that repairs lines P added or changed. The repair is identified by a
-revert of P, or by a `Fixes`/linked issue describing the bug plus `git blame` of
-F's removed lines pointing at P. The defect is the location in P's diff.
-
-**Clean case.** A merged pull request with no revert and no later commit
-touching its changed lines within 180 days.
-
-**Sampling and exclusions.** Candidates are enumerated by a recorded query and
-sampled with a recorded seed. Every exclusion is decided and written with a
-reason before any review run. After the first run receipt no case is added,
-dropped or relabelled; a defect discovered later belongs to the next campaign.
-
-## Live detection eval (off gate)
-
-The live detection eval measures whether `mergecraft review` finds real
-defects when replayed at a merged PR's merge commit, using cases under
-`evals/live_detection/cases/` (YAML). It reuses labeled-PR accuracy semantics
-(file match within line slack; closed-world false positives on clean cases).
-Results land in `evals/results/live_detection_*.json` with a short markdown
-summary. This workflow is **not** part of `make eval-gate` or PR CI.
-
-**Mining.** `mergecraft eval detection mine` classifies recent merged PRs using
-the defective/clean window from the reproducible live campaign section below
-(default 30 days, configurable). `mergecraft eval detection add-case` records a
-single case. Bug rows store merge and fix/revert SHAs plus file/line locations;
-`human_confirmed` stays false in automation (operators may set it by hand in
-YAML only).
-
-**Dry vs live.** `mergecraft eval detection run` is model-free by default: it
-exercises mining/replay plumbing with stub findings from
-`evals/live_detection/stub/`, enforces the leakage guard (the replay workspace
-must not reach the fix commit), and prints the cost estimate a live run would
-require. Live detection is not available in this build: `--live` always refuses with `live mergecraft review integration is not enabled in this build`.
-
-**Split and compare.** A seeded hold-out (~⅓ of cases) is excluded from the
-default run; use `--include-holdout` for a final check.
-`mergecraft eval detection compare` runs a duplicated baseline to estimate the
-noise floor, then accepts exactly one `.mergecraft` learnings change only when
-recall rises more than that floor and clean PR false positives do not rise.
-
 `make eval-gate` and `make eval-replay` check structural case integrity and
 replay expected decisions without a provider. They do not measure live detection.
 Use `make bench-detect BENCH_DETECT_ARGS='--model PROVIDER/IMMUTABLE_MODEL_ID --model-pin PROVIDER/IMMUTABLE_MODEL_ID --detection-corpus PATH --results-dir PATH --json'`

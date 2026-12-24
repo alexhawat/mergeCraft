@@ -16,15 +16,11 @@ from mergecraft.evals import permanent_test_path
 from mergecraft.evals.adversarial_corpora import eval_adversarial_gate
 from mergecraft.evals.gate import (
     DEFAULT_GATE_TOLERANCE,
-    StructuralReplayGateReport,
     eval_gate,
-    eval_structural_replay_gate,
     format_delta_value,
     format_pr_gate_summary,
-    format_structural_replay_gate_summary,
     load_result_set,
 )
-from mergecraft.evals.release import check_published_detection
 from mergecraft.evals.store import (
     CASE_FILE_SUFFIX,
     DEFAULT_BANK_DIR,
@@ -75,38 +71,12 @@ def register_gate_command(app: typer.Typer) -> None:
                 "metrics; structural replay is deterministic and always exact."
             ),
         ),
-        structural_zero_regression: bool = typer.Option(
-            False,
-            "--structural-zero-regression",
-            help=(
-                "Compare structural replay by case id: every baseline-passing "
-                "case must still pass; no percentage tolerance."
-            ),
-        ),
         require_halves: bool = typer.Option(
             False,
             "--require-halves",
             help=(
                 "Fail when the candidate drops a result-set half the baseline "
                 "carries (release mode); the PR check keeps the skip."
-            ),
-        ),
-        require_published_detection: Path | None = typer.Option(
-            None,
-            "--require-published-detection",
-            help=(
-                "Fail unless this campaign results directory holds a publishable "
-                "live detection result (summary, three complete runs per provider, "
-                "release-bar counts, not synthetic)."
-            ),
-        ),
-        published_manifest_root: Path | None = typer.Option(
-            None,
-            "--published-manifest-root",
-            help=(
-                "Directory holding the sealed campaign inputs (manifest, cases, "
-                "label sets, resolution) for --require-published-detection; "
-                "defaults to the results directory itself."
             ),
         ),
         json_output: bool = typer.Option(
@@ -146,58 +116,19 @@ def register_gate_command(app: typer.Typer) -> None:
         candidate drops a half the baseline carries (e.g. its detection join);
         without it the absent half is skipped, which is what the PR check wants
         because its candidate never carries detection.
-
-        ``--require-published-detection`` adds the release bar for the live
-        detection campaign: the named directory's summary, manifest, two-rater
-        label receipt and run result sets must validate, every input hash must
-        match, each provider must have three complete runs, the case counts must
-        reach the bar, and no input may be synthetic. Without the flag the gate
-        behaves exactly as before.
         """
         if (baseline is None) != (candidate is None):
             cli_bail("--baseline and --candidate must be given together")
 
-        if published_manifest_root is not None and require_published_detection is None:
-            cli_bail("--published-manifest-root requires --require-published-detection")
-        if require_published_detection is not None:
-            published = check_published_detection(
-                require_published_detection, manifest_root=published_manifest_root
-            )
-            if not published.passed:
-                cli_bail(published.reason)
-            if not wants_json_output(ctx, json_flag=json_output):
-                console.print(f"published detection: {published.reason}")
-
         gate_report = None
-        structural_gate_report: StructuralReplayGateReport | None = None
         if baseline is not None and candidate is not None:
-            loaded_baseline = load_result_set(baseline)
-            loaded_candidate = load_result_set(candidate)
-            if structural_zero_regression:
-                structural_gate_report = eval_structural_replay_gate(
-                    candidate=loaded_candidate,
-                    baseline=loaded_baseline,
-                )
-                append_step_summary(format_structural_replay_gate_summary(structural_gate_report))
-                if require_halves and loaded_baseline.detection is not None:
-                    half_check = eval_gate(
-                        candidate=loaded_candidate,
-                        baseline=loaded_baseline,
-                        tolerance=tolerance,
-                        require_halves=True,
-                    )
-                    if not half_check.passed:
-                        structural_gate_report = structural_gate_report.model_copy(
-                            update={"passed": False}
-                        )
-            else:
-                gate_report = eval_gate(
-                    candidate=loaded_candidate,
-                    baseline=loaded_baseline,
-                    tolerance=tolerance,
-                    require_halves=require_halves,
-                )
-                append_step_summary(format_pr_gate_summary(gate_report))
+            gate_report = eval_gate(
+                candidate=load_result_set(candidate),
+                baseline=load_result_set(baseline),
+                tolerance=tolerance,
+                require_halves=require_halves,
+            )
+            append_step_summary(format_pr_gate_summary(gate_report))
 
         bank_dir = _bank_dir(bank)
         permanent_dir = default_permanent_dir()
@@ -215,14 +146,9 @@ def register_gate_command(app: typer.Typer) -> None:
                 )
             else:
                 console.print(f"[yellow]eval bank {bank_dir} does not exist yet[/yellow]")
-            structural_failed = (
-                structural_gate_report is not None and not structural_gate_report.passed
-            )
             if (
-                (gate_report is not None and not gate_report.passed)
-                or structural_failed
-                or not adversarial_report.passed
-            ):
+                gate_report is not None and not gate_report.passed
+            ) or not adversarial_report.passed:
                 raise typer.Exit(code=CLI_CONFIGURATION_EXIT_CODE)
             return
 
@@ -246,8 +172,6 @@ def register_gate_command(app: typer.Typer) -> None:
                 unpromoted.append(case.id)
 
         gate_failed = gate_report is not None and not gate_report.passed
-        if structural_gate_report is not None and not structural_gate_report.passed:
-            gate_failed = True
 
         failures = len(broken) + len(duplicates)
         if require_promoted:
@@ -270,8 +194,6 @@ def register_gate_command(app: typer.Typer) -> None:
             }
             if gate_report is not None:
                 payload["regression_gate"] = gate_report.model_dump(mode="json")
-            if structural_gate_report is not None:
-                payload["structural_replay_gate"] = structural_gate_report.model_dump(mode="json")
             emit_cli_json(payload)
         else:
             console.print(f"eval bank: {bank_dir}")
@@ -291,32 +213,7 @@ def register_gate_command(app: typer.Typer) -> None:
                 "adversarial corpora gate: "
                 + ("[green]passed[/green]" if adversarial_report.passed else "[red]failed[/red]")
             )
-            if structural_gate_report is not None:
-                summary = (
-                    "[green]passed[/green]"
-                    if structural_gate_report.passed
-                    else "[red]failed[/red]"
-                )
-                console.print(f"structural replay gate (zero regression): {summary}")
-                console.print(
-                    f"  baseline cases: {structural_gate_report.cases_total_baseline} "
-                    f"({structural_gate_report.baseline_passing} passed on baseline)"
-                )
-                console.print(f"  candidate cases: {structural_gate_report.cases_total_candidate}")
-                console.print(f"  regressions: {len(structural_gate_report.regressions)}")
-                for case_id in structural_gate_report.regressions:
-                    console.print(f"    - {case_id}")
-                if structural_gate_report.missing:
-                    console.print(f"  missing: {len(structural_gate_report.missing)}")
-                    for case_id in structural_gate_report.missing:
-                        console.print(f"    - {case_id}")
-                if structural_gate_report.fixes:
-                    console.print(
-                        "  fixes: "
-                        + ", ".join(structural_gate_report.fixes)
-                        + " (refresh baseline when intentional)"
-                    )
-            elif gate_report is not None:
+            if gate_report is not None:
                 console.print(
                     f"release regression gate (tolerance {gate_report.tolerance:.2%}): "
                     + ("[green]passed[/green]" if gate_report.passed else "[red]failed[/red]")

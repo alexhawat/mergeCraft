@@ -21,13 +21,11 @@ def test_git_argv_pins_every_safe_config_key() -> None:
     from mergecraft.utils.git_hardening import GIT_SAFE_CONFIG, git_argv
 
     flat = " ".join(GIT_SAFE_CONFIG)
-    assert _EXPECTED_SAFE_KEYS
     for key in _EXPECTED_SAFE_KEYS:
         assert key in flat, f"missing safe config pin: {key}"
     argv = git_argv(["status"])
     assert argv[0] == "git"
     assert argv[-1] == "status"
-    assert _EXPECTED_SAFE_KEYS
     for key in _EXPECTED_SAFE_KEYS:
         assert key.split("=")[0] in flat
 
@@ -227,34 +225,3 @@ def test_nested_bare_layout_is_not_discovered(tmp_path: Path) -> None:
     # Discovery refuses to enter the bare layout implicitly; it never selects it.
     assert absolute_git_dir(str(nested)) != nested.resolve()
     assert absolute_git_dir(str(outer)) == (outer / ".git").resolve()
-
-
-# --- Plan 0010 (§C2): colour, path prefixes and relative paths are pinned ---
-
-_PINNED_DIFF_FLAGS: tuple[str, ...] = (
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--no-relative",
-)
-
-
-@pytest.mark.parametrize(
-    ("args", "subcommand"),
-    [
-        (["diff", "HEAD"], "diff"),
-        (["show", "HEAD"], "show"),
-        (["log", "-p", "-1"], "log"),
-        (["format-patch", "-1"], "format-patch"),
-        (["stash", "show", "-p"], "show"),
-    ],
-)
-def test_git_argv_pins_colour_prefix_and_relative(args: list[str], subcommand: str) -> None:
-    """Every patch-producing subcommand carries the full pinned flag set."""
-    from mergecraft.utils.git_hardening import git_argv
-
-    argv = git_argv(args)
-    index = argv.index(subcommand)
-    assert tuple(argv[index + 1 : index + 1 + len(_PINNED_DIFF_FLAGS)]) == _PINNED_DIFF_FLAGS

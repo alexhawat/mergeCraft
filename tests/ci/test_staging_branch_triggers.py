@@ -4,10 +4,10 @@ Dependency and refactor pull requests land on ``dep_test`` under CI only; a
 promotion pull request carries them into ``main`` with the full review. Two
 facts keep that lane safe and useful, and both live in workflow trigger lists:
 
-* the CI workflows (``ci.yml``, ``integration.yml``, ``codeql.yml``)
-  list ``dep_test`` literally in their ``pull_request`` and ``push`` branch
-  filters — the push runs are what give a lane pull request its coverage
-  baseline — and ``ci-matrix.yml`` lists it in its ``pull_request`` filter;
+* the CI workflows (``ci.yml``, ``integration.yml``, ``codeql.yml``,
+  ``ci-matrix.yml``) list ``dep_test`` literally in their ``pull_request`` and
+  ``push`` branch filters — the push runs are what give a lane pull request its
+  coverage baseline;
 * no ``pull_request_target`` workflow (which runs with repository secrets)
   lists ``dep_test`` or a pattern matching it. Every ``pull_request_target``
   workflow is discovered by parsing ``.github/workflows/``, so a workflow added
@@ -45,12 +45,13 @@ _LANE_TRIGGERS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("codeql.yml", "pull_request"): frozenset({"main", "pre-0.0.1", "codex/audit-remediation"}),
     ("codeql.yml", "push"): frozenset({"main", "pre-0.0.1"}),
     ("ci-matrix.yml", "pull_request"): frozenset({"main"}),
+    ("ci-matrix.yml", "push"): frozenset({"main"}),
 }
 
 # The review workflow's bases. ``main`` keeps its review; the staging branch never gets one.
 _REVIEW_WORKFLOW: Final = "mergecraft.yml"
 _REVIEW_BASES: Final = frozenset(
-    {"main", "develop", "test-pre", "pre-*", "fix/review-pipeline-hardening", "test"}
+    {"main", "develop", "test-pre", "pre-*", "fix/review-pipeline-hardening"}
 )
 
 # ``pull_request_target`` workflows with no branch filter, so they run for a
