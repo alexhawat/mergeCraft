@@ -77,8 +77,7 @@ def test_the_scan_finds_each_way_to_call_pyyaml(source: str, expected: int) -> N
     assert _direct_loads(source) == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
-def test_only_shipped_files_are_read_by_a_direct_pyyaml_load() -> None:
+def test_only_shipped_files_use_a_direct_load() -> None:  # honesty: allow text-only call sites
     found = {}
     for path in sorted(_PACKAGE.rglob("*.py")):
         count = _direct_loads(path.read_text(encoding="utf-8"))

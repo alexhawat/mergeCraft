@@ -14,7 +14,6 @@ BAD_VALUES = [pytest.param(_BAD_DATE, id="date"), pytest.param(_DEEP, id="nestin
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_policy_readers_raise_a_policy_error(value: str) -> None:
     from mergecraft.policy.exceptions import parse_exception, parse_exceptions_document
     from mergecraft.policy.schema import PolicyConfigError, parse_rule, parse_rules_document
@@ -25,7 +24,6 @@ def test_policy_readers_raise_a_policy_error(value: str) -> None:
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_workflow_readers_raise_a_workflow_error(tmp_path: Path, value: str) -> None:
     from mergecraft.workflow.auth_manifest import WorkflowAuthManifestError, parse_auth_manifest
     from mergecraft.workflow.yaml_edit import LogfireWorkflowError, ensure_yaml_loadable
@@ -40,7 +38,6 @@ def test_workflow_readers_raise_a_workflow_error(tmp_path: Path, value: str) -> 
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_analyzer_manifest_reader_raises_a_manifest_error(value: str) -> None:
     from mergecraft.analyzers.manifest import ManifestValidationError, load_manifest_yaml
 
@@ -49,7 +46,6 @@ def test_the_analyzer_manifest_reader_raises_a_manifest_error(value: str) -> Non
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_linked_repository_reader_raises_a_value_error(value: str) -> None:
     from mergecraft.xrepo.linked_repos import parse_manifest_text
 
@@ -58,7 +54,6 @@ def test_the_linked_repository_reader_raises_a_value_error(value: str) -> None:
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_unparseable_analyzer_record_reads_as_empty(tmp_path: Path, value: str) -> None:
     from mergecraft.analyzers.lockfile import read_lock
 
@@ -83,7 +78,6 @@ def test_a_repeated_key_in_a_workflow_keeps_its_last_value(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("value", BAD_VALUES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_skill_with_unparseable_front_matter_is_still_scanned(tmp_path: Path, value: str) -> None:
     from mergecraft.analyzers.agentsec import scan_manifests
 
@@ -100,7 +94,6 @@ def test_a_skill_with_unparseable_front_matter_is_still_scanned(tmp_path: Path, 
 
 @pytest.mark.parametrize("command", [["doctor"], ["models", "set", "anthropic/claude-sonnet"]])
 @pytest.mark.parametrize("value", [*BAD_VALUES, pytest.param("!!bool canary", id="tag")])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_command_ends_as_a_configuration_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str], value: str
 ) -> None:

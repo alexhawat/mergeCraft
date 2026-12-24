@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 from loguru import logger
 
+from mergecraft.config.yaml_unique import YamlLoadError, safe_load_bounded
 from mergecraft.utils.file_lock import acquire_file_lock
 
 if TYPE_CHECKING:
@@ -181,7 +182,7 @@ def _coerce_entries(raws: Any) -> list[LockEntry]:
 
 
 def _parse_lock_text(text: str) -> list[LockEntry]:
-    data = yaml.safe_load(text)
+    data = safe_load_bounded(text)
     if not isinstance(data, dict):
         return []
     tools = data.get("tools")
@@ -204,7 +205,8 @@ def read_lock(path: Path) -> list[LockEntry]:
 
     A record directory or file that is a symbolic link, or a record that is not
     a regular file, is refused with a warning and reads as empty. Other I/O
-    failures also warn and read as empty; this record is only informational.
+    failures, and a record that cannot be parsed, also warn and read as empty;
+    this record is only informational.
     """
     try:
         dir_fd = _open_record_dir(path, create=False)
@@ -214,8 +216,8 @@ def read_lock(path: Path) -> list[LockEntry]:
             return _read_in(dir_fd, path.name)
         finally:
             os.close(dir_fd)
-    except OSError as exc:
-        logger.warning("{}", exc)
+    except (OSError, YamlLoadError) as exc:
+        logger.warning("analyzer record {}: {}", path, exc)
         return []
 
 
@@ -269,7 +271,7 @@ def write_lock(
                 handle.write(text)
             _require_regular_or_absent(dir_fd, path.name)
             os.replace(staging, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-    except OSError as exc:
+    except (OSError, YamlLoadError) as exc:
         # The record is never an authenticator (binaries are verified against
         # pin-bound receipts), so a refused record skips the write, not the run.
         logger.warning("{}; lock record not written", exc)

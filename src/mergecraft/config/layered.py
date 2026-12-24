@@ -7,15 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from mergecraft.config.compat import migrate_config
 from mergecraft.config.env import ConfigLocatorEnv
 from mergecraft.config.io import config_path_for_root
 from mergecraft.config.yaml_unique import (
     ConfigParseError,
-    DuplicateKeyError,
-    YamlLimitError,
+    YamlLoadError,
     safe_load_unique,
 )
 
@@ -51,11 +48,12 @@ def config_parse_error(path: Path, exc: Exception) -> ConfigParseError:
     """Build the fail-closed parse error for *path* without echoing YAML values.
 
     Parser exception text can echo source lines (and so credentials); name the
-    file and error type only. A duplicate-key error is the exception: it carries
-    just the key name and line number.
+    file, the error type and the position only. A duplicate-key error is the
+    exception: it also carries the key name.
     """
-    detail = str(exc) if isinstance(exc, DuplicateKeyError) else type(exc).__name__
-    return ConfigParseError(f"config parse error: {path} ({detail})")
+    if isinstance(exc, YamlLoadError):
+        return ConfigParseError(f"config parse error: {path} ({exc.reason}){exc.position}")
+    return ConfigParseError(f"config parse error: {path} ({type(exc).__name__})")
 
 
 def _read_yaml_mapping(path: Path) -> dict[str, Any]:
@@ -68,7 +66,7 @@ def _read_yaml_mapping(path: Path) -> dict[str, Any]:
         return {}
     try:
         loaded = safe_load_unique(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
+    except (OSError, UnicodeDecodeError, YamlLoadError) as exc:
         raise config_parse_error(path, exc) from exc
     if loaded is None:
         return {}

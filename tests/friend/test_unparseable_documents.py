@@ -72,7 +72,6 @@ REFUSED_ROUTES: list[Any] = [
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
 @pytest.mark.parametrize("request_route", REFUSED_ROUTES)
-@pytest.mark.xfail(reason="green after W3", strict=False)
 def test_a_route_that_reads_the_document_refuses_it(
     friend_repo: Path,
     library_dir: Path,
@@ -93,7 +92,6 @@ def test_a_route_that_reads_the_document_refuses_it(
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS[:4])
 @pytest.mark.parametrize("route", ["check", "preview"])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_route_that_reports_issues_names_the_unparseable_file(
     friend_repo: Path, library_dir: Path, payload: str, route: str
 ) -> None:
@@ -110,8 +108,21 @@ def test_a_route_that_reports_issues_names_the_unparseable_file(
     assert "canary" not in errors[0]["message"]
 
 
+@pytest.mark.parametrize("path", [CONFIG_PATH, WORKFLOW_PATH])
+def test_a_file_that_is_not_utf8_is_refused(
+    friend_repo: Path, library_dir: Path, path: str
+) -> None:
+    (friend_repo / path).write_bytes(b"canary: \xff\n")
+
+    response = _client(friend_repo, library_dir).post(
+        f"{_LOCAL}/pipeline/preview", json={"document": {"agents": {}}}
+    )
+
+    assert response.status_code == 422, response.text[:200]
+    assert response.json()["error"]["message"] == "the document is not valid YAML"
+
+
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W3", strict=False)
 def test_an_unparseable_workflow_leaves_the_pipeline_readable(
     friend_repo: Path, library_dir: Path, payload: str
 ) -> None:
@@ -124,7 +135,6 @@ def test_an_unparseable_workflow_leaves_the_pipeline_readable(
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS[:4])
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_repository_with_an_unparseable_config_is_shown_as_unreadable(
     friend_repo: Path, library_dir: Path, payload: str
 ) -> None:
@@ -138,7 +148,6 @@ def test_a_repository_with_an_unparseable_config_is_shown_as_unreadable(
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_library_lists_good_entries_and_marks_the_bad_one(
     friend_repo: Path, library_dir: Path, payload: str
 ) -> None:
@@ -159,6 +168,19 @@ def test_the_library_lists_good_entries_and_marks_the_bad_one(
     assert good["summary"] == "2 reviewers · verifier"
 
 
+@pytest.mark.parametrize("roster", ["5", "[{reviewer: 1}]"])
+def test_a_saved_roster_that_is_not_a_mapping_does_not_fail_the_list(
+    friend_repo: Path, library_dir: Path, roster: str
+) -> None:
+    library_dir.mkdir()
+    (library_dir / "odd.yaml").write_text(f"agents: {roster}\n", encoding="utf-8")
+
+    response = _client(friend_repo, library_dir).get("/api/library")
+
+    assert response.status_code == 200, response.text[:200]
+    assert [(row["name"], row["usedBy"]) for row in response.json()] == [("odd", [])]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -171,7 +193,6 @@ def test_the_library_lists_good_entries_and_marks_the_bad_one(
         ("lens", "no-such-lens"),
     ],
 )
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_save_and_an_edit_refuse_the_same_agent_value(
     friend_repo: Path, library_dir: Path, field: str, value: object
 ) -> None:

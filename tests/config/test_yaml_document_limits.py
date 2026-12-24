@@ -71,7 +71,6 @@ def _load_error(path: Path, *, layered: bool) -> str:
 
 @pytest.mark.parametrize("layered", [True, False], ids=["settings", "mapping"])
 @pytest.mark.parametrize(("text", "position"), UNPARSEABLE)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_unparseable_value_names_the_file_and_the_position(
     tmp_path: Path, text: str, position: str, layered: bool
 ) -> None:
@@ -87,7 +86,6 @@ def test_an_unparseable_value_names_the_file_and_the_position(
 
 
 @pytest.mark.parametrize("text", OVER_LIMIT)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_document_over_a_limit_is_refused_within_bounds(tmp_path: Path, text: str) -> None:
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
@@ -126,7 +124,6 @@ def test_an_earlier_merged_mapping_wins_over_a_later_one() -> None:
 
 
 @pytest.mark.parametrize("version", ["6.0.3", "6.0.4"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_declared_pyyaml_range_leaves_out_unsuitable_releases(version: str) -> None:
     """6.0.3 expands merge chains without a bound; 6.0.4 lets a later merge win."""
     project = tomllib.loads((_REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
