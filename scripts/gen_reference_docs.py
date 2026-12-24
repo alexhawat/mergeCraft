@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate CLI and Action reference tables in dedicated docs pages.
+"""Regenerate CLI, Action, workflow and configuration references.
 
 Module: scripts.gen_reference_docs
 Depends: argparse, difflib, inspect, re, sys, typing, pathlib, yaml,
@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import fnmatch
 import inspect
+import json
 import re
 import sys
 import typing
@@ -313,6 +315,129 @@ def _generate_reference_docs(
     return action_doc, cli_doc
 
 
+def _selects_test(trigger: dict[str, Any]) -> bool:
+    selected = "branches" not in trigger
+    for pattern in trigger.get("branches", []):
+        if fnmatch.fnmatchcase("test", pattern.removeprefix("!")):
+            selected = not pattern.startswith("!")
+    return selected and not any(
+        fnmatch.fnmatchcase("test", pattern) for pattern in trigger.get("branches-ignore", [])
+    )
+
+
+def render_test_workflows(directory: Path) -> str:
+    """List matching triggers, even when jobs carry additional conditions."""
+    rows = ["| Workflow | Event | Activity types | Changed paths |", "|---|---|---|---|"]
+    for path in sorted(directory.iterdir()):
+        if path.suffix not in {".yml", ".yaml"}:
+            continue
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        triggers = doc.get("on", doc.get(True, {}))
+        if isinstance(triggers, str):
+            triggers = [triggers]
+        if isinstance(triggers, list):
+            triggers = dict.fromkeys(triggers)
+        for event in ("pull_request", "pull_request_target"):
+            if event not in triggers:
+                continue
+            block = triggers[event] or {}
+            if not _selects_test(block):
+                continue
+            types = ", ".join(block.get("types", ["opened", "synchronize", "reopened"]))
+            paths = ", ".join(block.get("paths", [])) or "any"
+            if "paths-ignore" in block:
+                paths = "except " + ", ".join(block["paths-ignore"])
+            rows.append(f"| `{path.name}` | `{event}` | {types} | {_md_cell(paths)} |")
+    return "\n".join(rows) + "\n"
+
+
+def _type_label(field: dict[str, Any]) -> str:
+    if "anyOf" in field:
+        return " or ".join(_type_label(option) for option in field["anyOf"])
+    if "enum" in field:
+        return " / ".join(map(str, field["enum"]))
+    if "$ref" in field:
+        return "object"
+    if "items" in field:
+        return "list of " + _type_label(field["items"])
+    return str(field.get("type", "any"))
+
+
+def _defaults(model: str) -> dict[str, Any]:
+    """Include values from default_factory, which JSON Schema omits."""
+    from pydantic import BaseModel
+
+    from mergecraft.config import settings
+
+    cls = getattr(settings, model, None)
+    if isinstance(cls, type) and issubclass(cls, BaseModel):
+        return cls.model_construct().model_dump(mode="json", by_alias=True)
+    return {}
+
+
+def render_config(schema: dict[str, Any]) -> str:
+    """Expand referenced models at their YAML paths, including arrays and maps."""
+    public: list[str] = []
+    internal: list[str] = []
+
+    def visit(model: str, definition: dict[str, Any], prefix: str, *, hidden: bool = False) -> None:
+        defaults = _defaults(model)
+        for key, field in definition.get("properties", {}).items():
+            path = prefix + key
+            if not field.get("description", "").strip():
+                msg = f"Missing configuration description for {path}"
+                raise ValueError(msg)
+            is_internal = hidden or field.get("internal", False)
+            rows = internal if is_internal else public
+            default = "required" if key in definition.get("required", []) else "omitted"
+            if key in defaults or "default" in field:
+                value = defaults.get(key, field.get("default"))
+                default = (
+                    "see below"
+                    if isinstance(value, dict) and "$ref" in field
+                    else json.dumps(value, ensure_ascii=False)
+                )
+            rows.append(
+                f"| `{path}` | {_md_cell(_type_label(field))} | `{_md_cell(default)}` | {_md_cell(field['description'])} |"
+            )
+            for option in field.get("anyOf", [field]):
+                child = option
+                suffix = ""
+                if "items" in option:
+                    child = option["items"]
+                    suffix = "[]"
+                elif isinstance(option.get("additionalProperties"), dict):
+                    child = option["additionalProperties"]
+                    suffix = ".*"
+                if "$ref" in child:
+                    name = child["$ref"].split("/")[-1]
+                    visit(name, schema["$defs"][name], path + suffix + ".", hidden=is_internal)
+
+    visit("RepoSettings", schema, "")
+    headings = ["| Key | Type or choices | Default | Description |", "|---|---|---|---|"]
+    return "\n".join(
+        [
+            "# Repository configuration reference",
+            "",
+            "Generated from the configuration schema by `make docs`. In `.mergecraft/config.yaml`, use nested mappings for dotted paths. "
+            "`[]` denotes a list item and `*` a name you supply. Defaults apply inside each configured object.",
+            "",
+            "A surviving mutant is evidence of a weak test. Finding zero survivors is not proof of correct behavior.",
+            "",
+            *headings,
+            *public,
+            "",
+            "## Internal keys",
+            "",
+            "mergeCraft maintains these values. Leave them unchanged.",
+            "",
+            *headings,
+            *internal,
+            "",
+        ]
+    )
+
+
 def _display_path(path: Path) -> str:
     try:
         return str(path.relative_to(REPO_ROOT))
@@ -349,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from mergecraft.cli.app import app as root_app
+    from mergecraft.config.settings import RepoSettings
 
     action_data = _load_action_yml()
     commands = _walk_typer_commands(root_app)
@@ -358,8 +484,26 @@ def main(argv: list[str] | None = None) -> int:
         action_data, action_doc_text, cli_doc_text, commands
     )
 
+    workflow_path = REPO_ROOT / "docs/workflows.md"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    config_path = REPO_ROOT / "docs/config-reference.md"
+    pages = {
+        workflow_path: _splice(
+            workflow_text,
+            "<!-- BEGIN:test-workflows -->",
+            "<!-- END:test-workflows -->",
+            render_test_workflows(REPO_ROOT / ".github/workflows"),
+            doc_path=workflow_path,
+        ),
+        config_path: render_config(RepoSettings.model_json_schema()),
+    }
     if args.check:
         drifted = False
+        for path, generated in pages.items():
+            current = path.read_text(encoding="utf-8") if path.exists() else ""
+            if current != generated:
+                _emit_check_diff(path, current, generated)
+                drifted = True
         if generated_action != action_doc_text:
             _emit_check_diff(ACTION_DOC_PATH, action_doc_text, generated_action)
             drifted = True
@@ -375,6 +519,8 @@ def main(argv: list[str] | None = None) -> int:
         print("reference docs match action.yml / the live CLI")
         return 0
 
+    for path, generated in pages.items():
+        path.write_text(generated, encoding="utf-8")
     ACTION_DOC_PATH.write_text(generated_action, encoding="utf-8")
     CLI_DOC_PATH.write_text(generated_cli, encoding="utf-8")
     print(f"wrote {_display_path(ACTION_DOC_PATH)}")

@@ -2,7 +2,7 @@
 
 RED suite for PR EV1 (sub-wave EV1.1; implementation EV1.2). Wave plan:
 ``.ignorelocal/waves/04-observability-eval-wave-plan.md``; test-plan doc:
-``docs/test-plans/04-observability-eval.md``.
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
 
 Today the production ``ReviewFn`` (``_default_review_fn``) runs ``diff-review``
 in a fresh *empty* scratch directory per case, so the reviewer sees none of the

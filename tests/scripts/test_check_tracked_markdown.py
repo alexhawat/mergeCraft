@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import subprocess
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "scripts" / "check_tracked_markdown.py"
-_ALLOWLIST = "docs/changelog-archive.md"
+_ALLOWLIST = "CHANGELOG.md"
 
 
 def _load_checker() -> Any:
@@ -105,7 +106,7 @@ def test_main_fails_on_tracked_wave_dot_token(tmp_path: Path) -> None:
     assert module.main() != 0
 
 
-def test_allowlisted_changelog_archive_is_not_an_offense() -> None:
+def test_allowlisted_changelog_is_not_an_offense() -> None:
     module = _load_checker()
     text = "Historical note (D14) and Wave plan: archived.\n"
     offenses = module.scan_markdown(text, relpath=_ALLOWLIST)
@@ -151,11 +152,16 @@ def test_checker_never_walks_a_gitignored_directory(
     walked: list[str] = []
     real_walk = os.walk
 
-    def _guarded_walk(top: str | os.PathLike[str], *args: object, **kwargs: object) -> Any:
+    def _guarded_walk(
+        top: str | os.PathLike[str],
+        topdown: bool = True,
+        onerror: Callable[[OSError], object] | None = None,
+        followlinks: bool = False,
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
         walked.append(str(top))
         if ".ignorelocal" in Path(top).parts or ".claude" in Path(top).parts:
             pytest.fail(f"checker walked gitignored tree: {top}")
-        return real_walk(top, *args, **kwargs)
+        return real_walk(top, topdown, onerror, followlinks)
 
     monkeypatch.setattr(os, "walk", _guarded_walk)
     module = _load_checker()
