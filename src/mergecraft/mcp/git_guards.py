@@ -228,6 +228,12 @@ _SUBCOMMAND_OWNS_DASH_C: frozenset[str] = frozenset(
 # ``ls-files`` and writes nothing.
 _OUTPUT_FLAG_SPELLINGS: frozenset[str] = frozenset({"--out", "--outp", "--outpu", "--output"})
 
+# Verbs for which ``-o`` is a read-only option of its own, not the output-file
+# family: ``ls-files -o`` is ``--others`` and ``ls-remote -o`` is
+# ``--server-option``. ``_reject_file_writing_flags`` must not call either a
+# write; ``ls-remote``'s ``-o`` is refused for its own reason by the option table.
+_DASH_O_IS_NOT_OUTPUT: frozenset[str] = frozenset({"ls-files", "ls-remote"})
+
 # ---------------------------------------------------------------------------
 # Q5 — Which ``git grep`` spellings execute an arbitrary pager command?
 # ---------------------------------------------------------------------------
@@ -1012,7 +1018,10 @@ def _reject_file_writing_flags(command: str, args: list[str]) -> None:
     refuses those before they can write anything. ``-o`` is judged against the
     subcommand: it is ``--others`` to ``ls-files`` and writes nothing there.
     """
-    writes_dash_o = "o" not in _SUBCOMMAND_SHORT_FLAGS.get(command, frozenset())
+    writes_dash_o = (
+        "o" not in _SUBCOMMAND_SHORT_FLAGS.get(command, frozenset())
+        and command not in _DASH_O_IS_NOT_OUTPUT
+    )
     for arg in args:
         name = arg.split("=", 1)[0]
         if name in _OUTPUT_FLAG_SPELLINGS or (writes_dash_o and name == "-o"):
