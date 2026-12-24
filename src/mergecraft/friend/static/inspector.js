@@ -5,6 +5,8 @@
  * posts that operation to the server.
  */
 
+import { modelPicker } from "./model-picker.js";
+
 const PRIMARY_NAMES = ["reviewer", "verifier", "orchestrator"];
 
 function element(tag, className, text) {
@@ -51,12 +53,17 @@ function select(options, value, onChange) {
   return control;
 }
 
-function chainRows(agent, handlers) {
+function chainRows(agent, catalog, handlers) {
   const chain = agent.modelChain || [];
   const list = element("ul", "chain-rows");
   chain.forEach((entry, index) => {
     const row = element("li", "chain-row");
     row.appendChild(element("span", "mono", `${entry.slot} ${entry.slug}`));
+    if (catalog?.models || handlers.hosted) {
+      row.appendChild(modelPicker(catalog, entry.slug, (slug) =>
+        handlers.edit?.({ kind: "chain.assign", name: agent.name, slot: `p${index}`, slug }),
+      { base: true }));
+    }
     row.appendChild(
       button(
         "Move up",
@@ -99,6 +106,21 @@ function chainRows(agent, handlers) {
 }
 
 function addFallback(agent, catalog, handlers) {
+  if (catalog?.models || handlers.hosted) {
+    const row = element("div", "chain-add");
+    const add = button("+ Add fallback model", () =>
+      handlers.edit?.({ kind: "chain.assign", name: agent.name,
+        slot: `p${agent.modelChain?.length || 0}`, slug: add.value }),
+    );
+    add.disabled = true;
+    row.appendChild(modelPicker(catalog, "", (slug) => {
+      add.value = slug;
+      add.disabled = false;
+      add.textContent = `+ Add ${slug}`;
+    }, { base: true, label: "Fallback model" }));
+    row.appendChild(add);
+    return row;
+  }
   const slugs = [];
   for (const provider of (catalog && catalog.providers) || []) {
     for (const slug of provider.models || []) {
@@ -175,7 +197,7 @@ function agentSection(agent, view, catalog, handlers) {
   const timeout = element("input");
   timeout.type = "number";
   timeout.min = "1";
-  timeout.max = String((catalog && catalog.limits && catalog.limits.timeoutS.max) || 900);
+  timeout.max = String((catalog && catalog.limits && catalog.limits.timeoutS?.max) || 900);
   timeout.value = String(agent.timeoutS);
   timeout.addEventListener("change", () =>
     handlers.edit?.({
@@ -201,7 +223,7 @@ function agentSection(agent, view, catalog, handlers) {
   section.appendChild(field("Required", required));
 
   section.appendChild(element("h3", null, "Model chain"));
-  section.appendChild(chainRows(agent, handlers));
+  section.appendChild(chainRows(agent, catalog, handlers));
   section.appendChild(addFallback(agent, catalog, handlers));
 
   section.appendChild(element("h3", null, "Agent"));

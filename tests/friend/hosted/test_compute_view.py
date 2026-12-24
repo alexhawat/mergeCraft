@@ -446,7 +446,7 @@ def test_credential_env_is_accepted_and_in_no_answer(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
     effective = _effective(
-        config=BASE_ONLY_CONFIG,
+        config=copy.deepcopy(BASE_ONLY_CONFIG),
         origins={"agents": {"reviewer": "my-ci"}, "keys": {}},
         secretNames=["OPENAI_API_KEY"],
     )

@@ -379,6 +379,61 @@ function controlNode(model, handlers, wrapper) {
   return input;
 }
 
+const SETTING_HELP = {
+  review: "Turn mergeCraft review on or off for this repository.",
+  ciRequiresReview: "Wait for the review result before completing CI.",
+  timeoutSeconds: "Maximum review time in seconds. For example, 600 allows ten minutes.",
+  tokenCeiling: "Limit the number of tokens a review may consume.",
+  publishWorkflowReview: "Publish a review from the workflow on the pull request.",
+  runBotPrs: "Include pull requests opened by bots.",
+  skipPaths: "Skip review when every changed path matches these patterns.",
+};
+
+const THRESHOLD_HELP = {
+  minor: "Minor, major and critical findings fail the review.",
+  major: "Major and critical findings fail the review.",
+  critical: "Only critical findings fail the review.",
+  trivial: "Any finding fails the review.",
+};
+
+function fieldHelp(wrapper, control, model, handlers) {
+  const key = model.path.split(".").at(-1);
+  const threshold = key === "failureThreshold";
+  const effect = (value) => {
+    if (threshold && Object.hasOwn(THRESHOLD_HELP, value)) return THRESHOLD_HELP[value];
+    if (Object.hasOwn(SETTING_HELP, key)) return SETTING_HELP[key];
+    return model.description || `Custom setting for ${model.label}. Check the configuration reference for supported values.`;
+  };
+  const short = element("p", "field-description", effect(model.value ?? model.default));
+  short.id = controlId(model.path) + "-help";
+  control.setAttribute("aria-describedby", short.id);
+  wrapper.appendChild(short);
+  const details = element("details", "field-help");
+  const summary = element("summary", null, `About ${model.label}`);
+  details.appendChild(summary);
+  if (threshold) {
+    details.appendChild(element("p", null, "CI waits for review only when the separate CI requires review setting is enabled."));
+  }
+  for (const value of model.options) {
+    const label = handlers.optionLabel?.(model.path, value) ?? value;
+    details.appendChild(element("p", null, `${label} — ${effect(value)}`));
+  }
+  const facts = [];
+  if (model.default !== undefined) facts.push(`Default: ${JSON.stringify(model.default)}`);
+  if (model.minimum !== undefined) facts.push(`Minimum: ${model.minimum}`);
+  if (model.maximum !== undefined) facts.push(`Maximum: ${model.maximum}`);
+  if (model.locked) facts.push(model.locked.reason);
+  else facts.push(`Destination: ${handlers.destination || "configuration file"}`);
+  details.appendChild(element("p", "muted", facts.join(" · ")));
+  details.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    details.open = false;
+    summary.focus?.();
+    event.stopPropagation?.();
+  });
+  wrapper.appendChild(details);
+}
+
 function fieldNode(model, handlers) {
   const wrapper = element("div", "field");
   wrapper.setAttribute("data-field", model.path);
@@ -403,13 +458,21 @@ function fieldNode(model, handlers) {
     control.disabled = true;
     wrapper.appendChild(element("p", "field-locked", model.locked.reason));
   }
-  if (model.description) {
-    wrapper.appendChild(element("p", "field-description", model.description));
-  }
+  fieldHelp(wrapper, control, model, handlers);
   if (model.isDefault && model.placeholder) {
     wrapper.appendChild(element("span", "field-default", "default"));
   }
-  appendIssues(wrapper, issuesFor(handlers.issues, model.path));
+  const issues = issuesFor(handlers.issues, model.path);
+  if (issues.some((issue) => issue.severity === "error")) {
+    const errors = element("div", "field-errors");
+    errors.id = controlId(model.path) + "-errors";
+    control.setAttribute("aria-invalid", "true");
+    control.setAttribute("aria-describedby", controlId(model.path) + "-help " + errors.id);
+    appendIssues(errors, issues);
+    wrapper.appendChild(errors);
+  } else {
+    appendIssues(wrapper, issues);
+  }
   return wrapper;
 }
 

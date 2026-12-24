@@ -204,8 +204,7 @@ def test_docs_do_not_promise_an_enterprise_audit_log() -> None:
 def _experimental_mention_files() -> list[Path]:
     """Return tracked product docs, skills and integrations that mention the CLI.
 
-    Process documents under ``docs/test-plans/``, the historical changelog
-    archive and the former ``docs/dev/``/``docs/plans/`` working trees are
+    The former ``docs/dev/``/``docs/plans/`` working trees are
     historical records, not product documentation, and are excluded here.
     """
     files = sorted(
@@ -219,10 +218,7 @@ def _experimental_mention_files() -> list[Path]:
             path
             for path in (REPO_ROOT / "docs").rglob("*.md")
             if path.is_file()
-            and not path.relative_to(REPO_ROOT)
-            .as_posix()
-            .startswith(("docs/dev/", "docs/plans/", "docs/test-plans/"))
-            and path.relative_to(REPO_ROOT).as_posix() != "docs/changelog-archive.md"
+            and not path.relative_to(REPO_ROOT).as_posix().startswith(("docs/dev/", "docs/plans/"))
         )
     )
     files.extend([README, LLMS, REPO_ROOT / "AGENTS-mergecraft.md"])

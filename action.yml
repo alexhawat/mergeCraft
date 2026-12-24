@@ -46,7 +46,7 @@ inputs:
     description: "Shell permission: disabled, restricted, or enabled."
     required: false
   status_checks:
-    description: "Post mergecraft and mergecraft-approval commit-status checks: disabled (default) or enabled."
+    description: "Post mergecraft and mergecraft-approval check runs: disabled (default) or enabled."
     required: false
   review_event:
     description: >-

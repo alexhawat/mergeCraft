@@ -330,23 +330,32 @@ for a documentation-only change). A new push to the pull request cancels the
 run for the previous head. A documentation-only change is classified the way
 `ci.yml` classifies it, and the work jobs then report success without running
 the steps while the aggregate still reports.
-No other workflow with a `pull_request` or `push` trigger selects `test`:
-`ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
-and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
-the promotion pull request. The review normally waits for the required
-`Verify (…)` jobs of `main` so it can read their results; for a `test` base it
-does not wait when none exist on the head commit. A test in `tests/ci/` fails
-if another workflow starts selecting `test`.
 
-Four other workflows still start for a `test` pull request, and none of them
-does CI work for it:
+The full matrix runs on promotion. The review normally waits for the required
+`Verify (…)` jobs of `main` so it can read their results. For a `test` base it
+does not wait when none exist on the head commit.
 
-| Workflow | When it runs | What it does for a `test` pull request |
-|---|---|---|
-| `changelog-preview.yml` | opened, synchronized, edited, labelled | Nothing: its one job is skipped when the base is `test`. The preview is posted on the promotion pull request |
-| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, closes the issues its body names with a closing keyword. This happens before the change reaches `main` |
-| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved |
-| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*`. For that branch it checks out `test` and opens the action-pin pull request against it |
+These pull request triggers select `test`. Individual jobs may still be skipped.
+
+<!-- BEGIN:test-workflows -->
+| Workflow | Event | Activity types | Changed paths |
+|---|---|---|---|
+| `auto-close-fixed-issues.yml` | `pull_request_target` | closed | any |
+| `bump-action-pin.yml` | `pull_request` | closed | any |
+| `changelog-preview.yml` | `pull_request_target` | opened, synchronize, reopened, edited, labeled, unlabeled | any |
+| `ci-test.yml` | `pull_request` | opened, synchronize, reopened | any |
+| `deps-lowest.yml` | `pull_request` | opened, synchronize, reopened | pyproject.toml, uv.lock |
+| `findings-carryover.yml` | `pull_request_target` | closed | any |
+| `mergecraft.yml` | `pull_request_target` | opened, synchronize, reopened, ready_for_review | any |
+<!-- END:test-workflows -->
+
+On close, merged pull requests can close linked issues before promotion.
+The carryover workflow files unresolved review findings. The pin workflow
+opens a pull request only for a merged `chore/action-manifest-*` branch.
+The changelog preview job waits for promotion.
+
+For an evaluation of disposable runners, see the
+[Railway sandbox evaluation](railway-sandbox-evaluation.md).
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
 request, a passing `mergecraft review` and a passing `Verify (test tier)`, both

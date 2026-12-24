@@ -366,3 +366,38 @@ test("dirty is sent once per flip", async () => {
     running.done();
   }
 });
+
+test("template requirements use exact catalog slugs including backup slots", async () => {
+  const { missingTemplateModels } = await import("../../../src/mergecraft/friend/static/pages/hosted-pipeline.js");
+  const template = {pipeline: [{chain: [{model: "a/M"}, {model: "b/M"}]}]};
+  assert.deepEqual(missingTemplateModels(template, {models: [{slug: "a/M"}, {slug: "b/m"}]}), ["b/M"]);
+});
+test("duplicate after creates one undoable reviewer and an explicit dependency", async () => {
+  const running = await start();
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="reviewer"]').fire("contextmenu");
+    await flush();
+    buttonByText(app, "Duplicate after").fire("click");
+    await flush();
+    const effective = running.page.sent("effective").at(-1).payload.pipeline;
+    assert.equal(effective[1].after, effective[0].name);
+    assert.notEqual(effective[1].name, effective[0].name);
+    assert.deepEqual(effective[1].chain, effective[0].chain);
+    buttonByText(app, "Undo").fire("click");
+    await flush();
+    assert.deepEqual(running.page.sent("dirty").map((m) => m.payload.dirty), [true, false]);
+  } finally {
+    running.done();
+  }
+});
+
+test("template requirements include models registered in the base document", async () => {
+  const { missingTemplateModels, catalogAvailable } = await import(
+    "../../../src/mergecraft/friend/static/pages/hosted-pipeline.js"
+  );
+  const catalog = { models: [], providers: [{ label: "Acme", models: ["acme/only"] }] };
+  const template = { pipeline: [{ chain: [{ model: "acme/only" }] }] };
+  assert.equal(catalogAvailable({ catalog }), true);
+  assert.deepEqual(missingTemplateModels(template, catalog), []);
+});

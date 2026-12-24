@@ -113,6 +113,8 @@ test("the page plays the recorded session and sends the two saves", async () => 
     // ---- a template with a name per slot, then a parallel reviewer --------
     page.location.hash = "#/pipeline";
     await flush();
+    buttonByText(app(), "Templates").fire("click");
+    await flush();
     const template = byAria(app(), "Starter template");
     assert.ok(template, "the pipeline page offers the starter templates");
     template.value = "two-reviewers";
