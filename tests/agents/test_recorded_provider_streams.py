@@ -237,6 +237,28 @@ def test_opencode_unrecorded_error_status_shape_classifies_by_status(
     assert may_advance_chain(result) is True
 
 
+def test_opencode_legacy_error_data_string_stays_the_message(tmp_path: Path) -> None:
+    """Legacy OpenCode ``error.data`` may be the message string itself."""
+    capture = load_capture("opencode", "auth_error")
+    events = [json.loads(line) for line in capture.stdout_lines]
+    error = next(event for event in events if event.get("type") == "error")
+    error["error"] = {"name": "APIError", "data": "rate limited"}
+    lines = tuple(json.dumps(event) for event in events)
+    cli = _write_stream_cli(tmp_path, "fake-opencode-legacy-data", lines, 1)
+    ctx = make_agent_run_context(tmp_path, resolved_model="opencode/big-pickle")
+
+    result = opencode._run_opencode_cli_streaming(
+        cmd=[cli],
+        ctx=ctx,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        session={},
+    )
+
+    assert result.success is False
+    assert result.error == "opencode reported an error: rate limited"
+    assert result.metadata.get("retryable") is True
+
+
 @pytest.mark.asyncio
 async def test_opencode_truncated_stream_keeps_an_accepted_verdict(tmp_path: Path) -> None:
     ctx = make_agent_run_context(tmp_path, resolved_model="opencode/big-pickle")
