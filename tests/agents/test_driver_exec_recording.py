@@ -121,6 +121,7 @@ def test_codex_records_a_failing_then_passing_command(
         _codex_exec("pytest -q", 1, "1 failed"),
         _codex_exec("pytest -q", 0, "1 passed"),
         {"type": "message.completed", "message": {"content": "done"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
     )
 
     rows = _shell_rows(ctx)
@@ -171,6 +172,7 @@ def test_codex_recording_failure_never_changes_the_review_result(
         monkeypatch,
         _codex_exec("pytest -q", 1, "1 failed"),
         {"type": "message.completed", "message": {"content": "still reviewed"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
     )
 
     assert result.success is True
@@ -803,6 +805,7 @@ def test_opencode_cli_stream_records_a_failing_then_passing_command(
         _opencode_bash("pytest -q", exit_code=1, status="completed", output="1 failed"),
         _opencode_bash("pytest -q", exit_code=0, status="completed", output="1 passed"),
         {"type": "text", "sessionID": "ses_1", "part": {"text": "done"}},
+        {"type": "step_finish", "sessionID": "ses_1", "part": {}},
     )
     monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda *_a, **_k: _Proc(stream))
     monkeypatch.setattr(cli_runner, "track_process_group", _NoopGroup)

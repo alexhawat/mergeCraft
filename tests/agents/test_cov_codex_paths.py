@@ -556,20 +556,24 @@ def test_codex_timeout_returns_a_timeout_result(
     assert result.usage is None
 
 
-def test_clean_exit_with_no_events_reports_success_and_no_output(
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_clean_exit_with_no_events_is_an_incomplete_stream(
     tmp_path: Path,
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """An empty-but-clean stream yields ``output=None``, never an empty-string review."""
+    """An empty-but-clean stream ended before ``turn.completed``; it is a failure."""
     result, _ = _run_once(
         make_agent_run_context(tmp_path, resolved_model=None),
         monkeypatch,
         _FakeProcess(stdout="\n \n", stderr="", returncode=0),
     )
 
-    assert result.success is True
+    assert result.success is False
     assert result.output is None
     assert result.usage is None
+    assert result.error is not None
+    assert "turn.completed" in result.error
+    assert result.metadata.get("retryable") is True
 
 
 def test_resume_argv_omits_model_and_carries_the_sandbox_flag(
@@ -966,9 +970,12 @@ def test_turn_failed_nested_error_message_is_captured() -> None:
     assert accumulator.stream_error == "boom"
 
 
-def test_the_first_stream_error_wins() -> None:
-    """A turn emits ``error`` then ``turn.failed`` for the same cause; the
-    run's reason should not be overwritten by the echo.
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_the_final_stream_error_wins() -> None:
+    """Recorded Codex emits retry notices before the final ``turn.failed`` cause.
+
+    The reported error must be the final cause, not the first ``Reconnecting``
+    notice; ``turn.completed`` still clears a recovered notice.
     """
     handler, _close_all = codex_stream_event_handler(
         tracer=None,
@@ -979,7 +986,7 @@ def test_the_first_stream_error_wins() -> None:
     handler(accumulator, {"type": "error", "message": "first"})
     handler(accumulator, {"type": "turn.failed", "error": {"message": "second"}})
 
-    assert accumulator.stream_error == "first"
+    assert accumulator.stream_error == "second"
 
 
 def test_a_captured_quota_error_classifies_as_retryable() -> None:

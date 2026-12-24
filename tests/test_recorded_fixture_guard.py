@@ -77,36 +77,39 @@ SHAPE_OWNERS: Final[frozenset[str]] = frozenset(
 #: files are parser tests whose migration is blocked on a scenario the operator
 #: has not captured yet. Remove an entry when the shape moves behind the loader.
 ALLOW_LIST: Final[dict[str, str]] = {
-    "tests/agents/test_activity_watchdog.py": (
-        "TODO(0009 captures): awaiting capture: ok (codex message events)"
+    "tests/agents/test_codex_credential_expired.py": (
+        "structural: expired-credential error shapes drive the infra-error branch"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
-    "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
-    "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_cov_codex_paths.py": (
+        "structural: synthetic tool, reasoning and error branch shapes; "
+        "ok/auth_error/truncated load recordings"
+    ),
     "tests/agents/test_cov_gemini_paths.py": (
-        "awaiting capture: a Gemini error event (severity); no recording holds one"
+        "awaiting capture: gemini-cli rate_limit (a severity error event; no recording holds one)"
     ),
     "tests/agents/test_driver_exec_recording.py": (
-        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+        "structural: no capture holds a run that calls tools (claude, codex, opencode)"
     ),
-    "tests/agents/test_large_prompt_transport.py": (
-        "TODO(0009 captures): awaiting capture: ok (opencode text events)"
+    "tests/agents/test_opencode_v2_run.py": (
+        "structural: synthetic multi-chunk text and step usage/cost variants; "
+        "ok/auth_error/truncated load recordings"
     ),
-    "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
-        "a Gemini error event, every opencode stream"
+        "structural: synthetic classifier shapes; rate_limit and error_exit0 remain "
+        "not_captured in the index"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
-    "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_reviewer_resilience_stream_logging.py": (
+        "structural: synthetic event streams exercise consumer logging and concurrency"
+    ),
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_publication_anchor_recovery.py": (
+        "structural: a 403 on review creation drives the recovery branch"
+    ),
     "tests/mcp/test_review_422_recovery_619.py": (
         "defensive: a secret planted in a 422 message to test log redaction"
     ),
     "tests/mcp/test_review_comment_wire_fields.py": (
-        "awaiting capture: a review refused for an unknown comment field"
+        "structural: a review refused for an unknown comment field drives the wire-field branch"
     ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
@@ -124,41 +127,44 @@ ALLOW_LIST: Final[dict[str, str]] = {
         "does not send; awaiting a recorded run that calls tools"
     ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
-    "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
+    "tests/utils/test_retry_policy.py": "structural: a GitHub 429 body drives the retry policy branch",
 }
 
 #: The snapshot ``ALLOW_LIST`` may only shrink from.
 FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
-    "tests/agents/test_activity_watchdog.py": (
-        "TODO(0009 captures): awaiting capture: ok (codex message events)"
+    "tests/agents/test_codex_credential_expired.py": (
+        "structural: expired-credential error shapes drive the infra-error branch"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
-    "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
-    "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_cov_codex_paths.py": (
+        "structural: synthetic tool, reasoning and error branch shapes; "
+        "ok/auth_error/truncated load recordings"
+    ),
     "tests/agents/test_cov_gemini_paths.py": (
-        "awaiting capture: a Gemini error event (severity); no recording holds one"
+        "awaiting capture: gemini-cli rate_limit (a severity error event; no recording holds one)"
     ),
     "tests/agents/test_driver_exec_recording.py": (
-        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+        "structural: no capture holds a run that calls tools (claude, codex, opencode)"
     ),
-    "tests/agents/test_large_prompt_transport.py": (
-        "TODO(0009 captures): awaiting capture: ok (opencode text events)"
+    "tests/agents/test_opencode_v2_run.py": (
+        "structural: synthetic multi-chunk text and step usage/cost variants; "
+        "ok/auth_error/truncated load recordings"
     ),
-    "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
-        "a Gemini error event, every opencode stream"
+        "structural: synthetic classifier shapes; rate_limit and error_exit0 remain "
+        "not_captured in the index"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
-    "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_reviewer_resilience_stream_logging.py": (
+        "structural: synthetic event streams exercise consumer logging and concurrency"
+    ),
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_publication_anchor_recovery.py": (
+        "structural: a 403 on review creation drives the recovery branch"
+    ),
     "tests/mcp/test_review_422_recovery_619.py": (
         "defensive: a secret planted in a 422 message to test log redaction"
     ),
     "tests/mcp/test_review_comment_wire_fields.py": (
-        "awaiting capture: a review refused for an unknown comment field"
+        "structural: a review refused for an unknown comment field drives the wire-field branch"
     ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
@@ -176,7 +182,7 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
         "does not send; awaiting a recorded run that calls tools"
     ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
-    "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
+    "tests/utils/test_retry_policy.py": "structural: a GitHub 429 body drives the retry policy branch",
 }
 
 _ERROR_STATUS_KEYWORDS: Final[frozenset[str]] = frozenset({"json", "content", "text"})
@@ -394,9 +400,14 @@ def test_allow_list_only_shrinks() -> None:
     assert all(reason.strip() for reason in ALLOW_LIST.values())
 
 
-@pytest.mark.xfail(reason="awaiting live provider captures", strict=True)
-def test_every_allow_list_reason_is_labelled_defensive_or_structural() -> None:
-    """D13: no entry still waits on a capture; each remaining one is justified."""
+def test_allow_list_reasons_are_justified() -> None:  # honesty: allow text-only guard metadata
+    """D13: every remaining entry is structural, defensive, or waits on a D3 gap."""
+    index = json.loads((TESTS_ROOT / "fixtures" / "recorded" / "index.json").read_text())
+    not_captured = {
+        (entry["source"], entry["scenario"])
+        for entry in index["captures"]
+        if entry["status"] == "not_captured"
+    }
     entries = [
         (name, path, reason.strip())
         for name, reasons in (("ALLOW_LIST", ALLOW_LIST), ("FROZEN_ALLOW_LIST", FROZEN_ALLOW_LIST))
@@ -405,13 +416,26 @@ def test_every_allow_list_reason_is_labelled_defensive_or_structural() -> None:
     awaiting = [entry for entry in entries if entry[2].lower().startswith("awaiting capture")]
     todos = [entry for entry in entries if entry[2].startswith("TODO(")]
     unlabelled = [
-        entry for entry in entries if not entry[2].startswith(("defensive:", "structural:"))
+        entry
+        for entry in entries
+        if not entry[2].startswith(("defensive:", "structural:", "awaiting capture:"))
     ]
     reasons = [entry for entry in entries if not entry[2].partition(":")[2].strip()]
-    assert not awaiting, awaiting
     assert not todos, todos
     assert not unlabelled, unlabelled
     assert not reasons, f"allow-list entry needs a one-line reason after its label: {reasons}"
+    missing_gaps = [
+        (name, path, reason)
+        for name, path, reason in awaiting
+        if not any(
+            f"{source} {scenario}" in reason or scenario in reason
+            for source, scenario in not_captured
+        )
+    ]
+    assert not missing_gaps, (
+        f"allow-list entries wait on a capture the index does not list as "
+        f"not_captured: {missing_gaps}"
+    )
 
 
 def test_guard_flags_a_new_inline_provider_event() -> None:

@@ -51,12 +51,12 @@ _SUBSCRIPTION_JSON = json.dumps(
 def _subscription_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """Put the run on the subscription login, the only mode that can report this."""
     monkeypatch.setenv("CODEX_AUTH_JSON", _SUBSCRIPTION_JSON)
-    monkeypatch.delenv("OPENAI_API_KEY", None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 def _api_key_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """Put the run on an API key: the refresh-token message means nothing here."""
-    monkeypatch.delenv("CODEX_AUTH_JSON", None)
+    monkeypatch.delenv("CODEX_AUTH_JSON", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-api-key-not-a-real-secret")
 
 
@@ -169,10 +169,11 @@ def test_a_successful_run_that_mentions_the_phrase_is_not_an_expired_credential(
         "type": "message.completed",
         "message": {"content": f"The doc says: {_REFRESH_USED}"},
     }
+    stdout = json.dumps(message) + "\n" + json.dumps({"type": "turn.completed"}) + "\n"
     result, _ = _run_once(
         make_agent_run_context(tmp_path, resolved_model=None),
         monkeypatch,
-        _FakeProcess(stdout=json.dumps(message), returncode=0),
+        _FakeProcess(stdout=stdout, returncode=0),
     )
 
     assert result.success is True

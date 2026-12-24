@@ -83,15 +83,15 @@ def _invoke_driver(backend: str, ctx: Any) -> Any:
     return getattr(module, f"_run_{backend}_streaming")(cmd=[backend], ctx=ctx, model=None)
 
 
-def _recorded_result_line(source: str) -> str:
-    """Return the terminal ``result`` line of the recorded ``ok`` run of ``source``."""
+def _recorded_event_line(source: str, event_type: str) -> str:
+    """Return the first recorded ``ok`` line of ``source`` with ``event_type``."""
     return next(
-        line for line in recorded_stream(source, "ok") if json.loads(line).get("type") == "result"
+        line for line in recorded_stream(source, "ok") if json.loads(line).get("type") == event_type
     )
 
 
 def _claude_recorded_tokens() -> tuple[int, int]:
-    usage = json.loads(_recorded_result_line("claude-code"))["usage"]
+    usage = json.loads(_recorded_event_line("claude-code", "result"))["usage"]
     # Anthropic counts cache reads and writes outside ``input_tokens``.
     tokens_in = (
         usage["input_tokens"]
@@ -102,28 +102,34 @@ def _claude_recorded_tokens() -> tuple[int, int]:
 
 
 def _gemini_recorded_tokens() -> tuple[int, int]:
-    stats = json.loads(_recorded_result_line("gemini-cli"))["stats"]
+    stats = json.loads(_recorded_event_line("gemini-cli", "result"))["stats"]
     # ``total_tokens - input_tokens`` counts the thinking tokens ``output_tokens`` leaves out.
     return stats["input_tokens"], stats["total_tokens"] - stats["input_tokens"]
 
 
-# One usage-bearing stdout line per driver and the tokens it must yield. Claude
-# and Gemini are the recorded ``ok`` runs' ``result`` lines; no Codex or
-# OpenCode run is recorded yet, so theirs are written in the shape the driver
-# assumes.
+def _codex_recorded_tokens() -> tuple[int, int]:
+    usage = json.loads(_recorded_event_line("codex", "turn.completed"))["usage"]
+    # ``cached_input_tokens`` is already inside ``input_tokens`` for Codex.
+    return usage["input_tokens"], usage["output_tokens"]
+
+
+def _opencode_recorded_tokens() -> tuple[int, int]:
+    tokens = json.loads(_recorded_event_line("opencode", "step_finish"))["part"]["tokens"]
+    cache = tokens.get("cache") or {}
+    # OpenCode's counters are disjoint: cache is added, reasoning joins output.
+    return (
+        tokens["input"] + cache.get("read", 0) + cache.get("write", 0),
+        tokens["output"] + tokens.get("reasoning", 0),
+    )
+
+
+# One usage-bearing stdout line per driver and the tokens it must yield, all
+# loaded from the recorded ``ok`` runs.
 _USAGE_LINES: dict[str, tuple[str, tuple[int, int]]] = {
-    "claude": (_recorded_result_line("claude-code"), _claude_recorded_tokens()),
-    "codex": (
-        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}),
-        (7, 3),
-    ),
-    "gemini": (_recorded_result_line("gemini-cli"), _gemini_recorded_tokens()),
-    "opencode": (
-        json.dumps(
-            {"type": "step_finish", "part": {"tokens": {"input": 7, "output": 3}, "cost": 0.1}}
-        ),
-        (7, 3),
-    ),
+    "claude": (_recorded_event_line("claude-code", "result"), _claude_recorded_tokens()),
+    "codex": (_recorded_event_line("codex", "turn.completed"), _codex_recorded_tokens()),
+    "gemini": (_recorded_event_line("gemini-cli", "result"), _gemini_recorded_tokens()),
+    "opencode": (_recorded_event_line("opencode", "step_finish"), _opencode_recorded_tokens()),
 }
 
 

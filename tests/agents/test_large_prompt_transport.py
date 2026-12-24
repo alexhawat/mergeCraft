@@ -125,11 +125,13 @@ def test_a_200_kib_prompt_reaches_the_cli(
 def test_the_opencode_1x_fallback_keeps_the_answer(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """AGT-F15 — the ``run`` fallback reads ``text`` events, so the answer survives."""
+    """AGT-F15 — the ``run`` fallback reads the recorded ``text`` event, so the answer survives."""
+    from tests.support.recorded import recorded_stream
+
     import mergecraft.agents.opencode as module
 
-    event = '{"type": "text", "sessionID": "ses_1", "part": {"type": "text", "text": "the answer"}}'
-    script = f"import sys; sys.stdout.write({event!r} + chr(10))"
+    payload = "".join(line + "\n" for line in recorded_stream("opencode", "ok"))
+    script = f"import sys; sys.stdout.write({payload!r})"
     real_spawn = shared.spawn_agent_cli
 
     def _spawn(cmd: list[str], **kwargs: Any) -> Any:
@@ -142,4 +144,4 @@ def test_the_opencode_1x_fallback_keeps_the_answer(
     result = _opencode(module, ctx, tmp_path)
 
     assert result.success is True
-    assert result.output == "the answer"
+    assert result.output == "OK"

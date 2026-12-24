@@ -7,6 +7,8 @@ import threading
 import time
 from typing import Any
 
+from tests.support.recorded import recorded_stream
+
 from mergecraft.agents import cli_runner
 from mergecraft.agents import codex as codex_module
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -247,6 +249,7 @@ class _StreamingStream:
         self._count = count
         self._delay = delay
         self._index = 0
+        self._lines = [line + "\n" for line in recorded_stream("codex", "ok")]
 
     def __iter__(self) -> _StreamingStream:
         return self
@@ -254,9 +257,10 @@ class _StreamingStream:
     def __next__(self) -> str:
         if self._index >= self._count:
             raise StopIteration
+        line = self._lines[self._index % len(self._lines)]
         self._index += 1
         time.sleep(self._delay)
-        return '{"type":"message.completed","text":"working"}\n'
+        return line
 
 
 class _FakeProcess:
