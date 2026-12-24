@@ -703,6 +703,14 @@ that returns process success without a usable terminal submission maps to
 `RunOutcome.inconclusive` (`neutral` check conclusion), not `passed`. Build and
 other non-review modes are unchanged.
 
+**Split review recovery.** If OpenCode 2.x finishes its first turn successfully
+without selecting a mode or using a tool, a bound workflow-dispatched split
+part can resume the same session once. The follow-up asks for checkout and
+the originally assigned reads before submission. Both turns count toward
+usage. This recovery requires a session ID and remaining budget. It does
+not retry provider failures or substitute a verdict for missing evidence.
+A second empty turn remains inconclusive.
+
 **Fallback.** The semantic-fallback chain advances on
 `not terminal_submission_received`, not on verdict content. A valid
 `request_changes` with confirmed findings is a usable review result; a missing
