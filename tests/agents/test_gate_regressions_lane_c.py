@@ -27,7 +27,6 @@ import typing
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.support.publication import record_accepted
 
 from mergecraft.analyzers.run import PASSING_CHECK_STATUSES, AnalyzerOutcome, CheckStatus
 
@@ -44,7 +43,7 @@ def test_the_passing_set_is_drawn_from_the_check_status_vocabulary() -> None:
 
 
 @pytest.mark.parametrize("status", _VOCABULARY)
-def test_both_readers_agree_on_every_status(status: CheckStatus) -> None:
+def test_both_readers_agree_on_every_status(status: str) -> None:
     """The analyzer view and the gate view of "passing" cannot diverge again.
 
     This is the regression guard, and it is parametrised over the whole closed
@@ -142,11 +141,6 @@ def test_low_risk_passing_is_reachable_from_build_run_packet(tmp_path: Path) -> 
     # auditor raises ``no-post-edit-verification`` at ``Major``, which is a
     # blocker and would mask the reachability this test is about.
     record_tool_call(ctx.tool_state, tool="run_static_checks", arguments={}, ok=True)
-    from mergecraft.evidence.trajectory import record_driver_read
-    from mergecraft.mcp.tool_state import primary_repo_state
-
-    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
-    record_accepted(ctx)
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
     assert packet.findings, "a success verdict requires attested findings"

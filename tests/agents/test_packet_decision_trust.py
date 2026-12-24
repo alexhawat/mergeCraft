@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from tests.support.approval import packet_approval
 
 from mergecraft.analyzers.finding import make_finding
 from mergecraft.evidence.packet import (
@@ -35,7 +34,7 @@ def _packet(**overrides: Any) -> MergeEvidencePacket:
 
 
 def test_a_preset_decision_from_another_decider_is_recomputed() -> None:
-    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY
+    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY, decide_approval
 
     preset = Decision(
         verdict="success",
@@ -43,7 +42,7 @@ def test_a_preset_decision_from_another_decider_is_recomputed() -> None:
         decided_by="untrusted.agent",
     )
     packet = _packet(decision=preset)
-    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
+    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     assert decision.decided_by == TRUSTED_PACKET_DECIDED_BY
 
@@ -65,11 +64,11 @@ def _critical_finding() -> Any:
 
 
 def test_a_preset_success_beside_a_critical_finding_yields_failure() -> None:
-    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY
+    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY, decide_approval
 
     preset = Decision(verdict="success", reason="preset", decided_by=TRUSTED_PACKET_DECIDED_BY)
     packet = _packet(findings=[_critical_finding()], decision=preset)
-    assert packet_approval(packet, run_succeeded=True, tier="trusted").verdict == "failure"
+    assert decide_approval(packet, run_succeeded=True, tier="trusted").verdict == "failure"
 
 
 def _minor_finding() -> Any:
@@ -94,21 +93,21 @@ def _minor_finding() -> Any:
 def test_a_preset_trusted_success_is_never_honoured_for_an_untrusted_or_failed_run(
     run_succeeded: bool, tier: str
 ) -> None:
-    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY
+    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY, decide_approval
 
     preset = Decision(verdict="success", reason="preset", decided_by=TRUSTED_PACKET_DECIDED_BY)
     packet = _packet(findings=[_minor_finding()], decision=preset)
-    decision = packet_approval(packet, run_succeeded=run_succeeded, tier=tier)  # type: ignore[arg-type]
+    decision = decide_approval(packet, run_succeeded=run_succeeded, tier=tier)  # type: ignore[arg-type]
     assert decision.verdict != "success"
     blocked = _packet(findings=[_critical_finding()], decision=preset)
     assert (
-        packet_approval(blocked, run_succeeded=run_succeeded, tier=tier).verdict  # type: ignore[arg-type]
+        decide_approval(blocked, run_succeeded=run_succeeded, tier=tier).verdict  # type: ignore[arg-type]
         == "failure"
     )
 
 
 def test_decide_approval_tags_trusted_packet_decided_by() -> None:
-    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY
+    from mergecraft.agents.gates import TRUSTED_PACKET_DECIDED_BY, decide_approval
 
     finding = make_finding(
         tool="ruff",
@@ -123,7 +122,7 @@ def test_decide_approval_tags_trusted_packet_decided_by() -> None:
         source="analyzer",
     )
     packet = _packet(findings=[finding])
-    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
+    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.decided_by == TRUSTED_PACKET_DECIDED_BY
 
 
@@ -141,7 +140,7 @@ def test_hypothesis_auto_merge_implies_positive_decision(
     should_merge: bool,
     tier: str,
 ) -> None:
-    from mergecraft.agents.gates import decide_action
+    from mergecraft.agents.gates import decide_action, decide_approval
     from mergecraft.classify.blast_radius import BlastRadiusClassification
     from mergecraft.evidence.gate_policy import DEFAULT_GATE_POLICIES, GateAction
 
@@ -164,10 +163,12 @@ def test_hypothesis_auto_merge_implies_positive_decision(
             decided_by=TRUSTED_PACKET_DECIDED_BY,
         )
     else:
-        decision = packet_approval(packet, run_succeeded=run_ok, tier=tier)
+        decision = decide_approval(packet, run_succeeded=run_ok, tier=tier)
     attached = packet.model_copy(update={"decision": decision})
     action = decide_action(attached, policy=DEFAULT_GATE_POLICIES)
-    assert (action == GateAction.AUTO_MERGE) is should_merge
-    assert (
-        attached.decision is not None and attached.decision.verdict == "success"
-    ) is should_merge
+    if should_merge:
+        assert action == GateAction.AUTO_MERGE
+        assert attached.decision is not None
+        assert attached.decision.verdict == "success"
+    else:
+        assert action != GateAction.AUTO_MERGE

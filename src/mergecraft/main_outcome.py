@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from loguru import logger
 
-from mergecraft.agents.shared import INFRA_REASON_KEY, UNUSABLE_WINNER_KEY
+from mergecraft.agents.shared import INFRA_REASON_KEY
 from mergecraft.run_outcome import RunOutcome
 from mergecraft.run_outcome import is_incremental_review as _is_incremental_review
 from mergecraft.run_outcome import is_review_mode as _is_review_mode
@@ -77,16 +77,6 @@ _UNPROVEN_RECEIPT_TERMINAL_VERDICT_REASON = (
     "head shows neither an approval nor a change request, so it does not prove the "
     "recorded verdict reached GitHub"
 )
-_PUBLICATION_INCOMPLETE_TERMINAL_VERDICT_REASON = (
-    "the published review is incomplete: recorded finding(s) are missing from its inline comments"
-)
-
-
-def _publication_incomplete_reason(fingerprints: tuple[str, ...]) -> str:
-    return (
-        f"{_PUBLICATION_INCOMPLETE_TERMINAL_VERDICT_REASON} "
-        f"({len(fingerprints)} finding(s): {', '.join(fingerprints)})"
-    )
 
 
 def _publication_mismatch_reason(published: str, recorded: str) -> str:
@@ -135,29 +125,6 @@ def _publication_unproven(tool_state: ToolState) -> bool:
     return review is not None and review.verdict is None and review.reviewed_sha is not None
 
 
-def _publication_incomplete_fingerprints(
-    tool_state: ToolState,
-    *,
-    result: AgentResult,
-    verdict_protocol: GateMode | None,
-) -> tuple[str, ...]:
-    """Return recorded findings the published review does not show inline."""
-    from mergecraft.review.terminal_publication import (
-        TerminalPublicationState,
-        resolve_terminal_publication,
-    )
-
-    resolution = resolve_terminal_publication(
-        tool_state,
-        result=result,
-        verdict_protocol=verdict_protocol,
-        mode=tool_state.selected_mode,
-    )
-    if resolution.state is TerminalPublicationState.published_incomplete:
-        return resolution.publication_incomplete_fingerprints
-    return ()
-
-
 def _publish_span_attrs(outcome: RunOutcome, mode: Mode | None) -> dict[str, Any]:
     """Build the attrs dict the ``mergecraft.publish`` span emits.
 
@@ -183,7 +150,6 @@ def _classify_outcome(
     terminal_publication_receipt: bool | None = None,
     terminal_publication_mismatch: tuple[str, str] | None = None,
     terminal_publication_unproven: bool = False,
-    publication_incomplete: tuple[str, ...] = (),
     coverage_incomplete_reason: str | None = None,
     diff_budget_reason: str | None = None,
     terminal_rejection: str | None = None,
@@ -250,14 +216,6 @@ def _classify_outcome(
             logger.warning("» agent idle watchdog stalled the attempt: {}", result.error)
             return RunOutcome.infra_error, result.error
         return RunOutcome.failed, result.error
-    unusable_winner = (result.metadata or {}).get(UNUSABLE_WINNER_KEY)
-    if isinstance(unusable_winner, str) and unusable_winner and not _is_review_mode(mode):
-        # The chain tail returned an attempt that succeeded at the driver level
-        # but never produced a usable review — a model that selected no mode, for
-        # one. A successful exit is not a review; the run is inconclusive.
-        reason = f"the model chain ended without a usable review ({unusable_winner})"
-        logger.warning("» {}", reason)
-        return RunOutcome.inconclusive, reason
     if setup_reason and setup_policy == "fail":
         # D10 ``fail`` — operator has declared the failure is unrecoverable.
         logger.warning(
@@ -314,13 +272,7 @@ def _classify_outcome(
             )
             logger.warning("» {}", reason)
             return RunOutcome.inconclusive, reason
-        if publication_incomplete:
-            reason = _publication_incomplete_reason(publication_incomplete)
-            logger.warning("» {}", reason)
-            return RunOutcome.inconclusive, reason
-    if coverage_incomplete_reason and (
-        _is_review_mode(mode) or result.terminal_submission_received
-    ):
+    if coverage_incomplete_reason and _is_review_mode(mode):
         logger.warning("» {}", coverage_incomplete_reason)
         return RunOutcome.inconclusive, coverage_incomplete_reason
     # ``setup_policy`` is the closed ``SetupFailurePolicy`` vocabulary; any

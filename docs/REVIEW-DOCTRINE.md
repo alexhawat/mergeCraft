@@ -84,8 +84,7 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines and their removed lines are visible only in the diff, so they stay
-in scope until an observed read shows their section of the diff. Absent read evidence
+no added lines but stay in scope until their path is read. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 
@@ -133,7 +132,7 @@ version**. A reviewer carrying its own interpreter manufactures findings: `excep
 is a `SyntaxError` under Python 3.13 and legal under 3.14 (PEP 758) — a version-dependent
 construct, not this project's floor. mergeCraft installs on Python 3.11
 (`requires-python = ">=3.11"`) and CI also runs 3.14; see
-[docs/python-version-floor.md](python-version-floor.md). The module docstring, tool
+[docs/dev/python-version-floor.md](dev/python-version-floor.md). The module docstring, tool
 description, and mode prompt all encode this rule.
 
 ## Finding fingerprints
@@ -181,15 +180,10 @@ by `review.roundBudgets`**, and spent on `Critical` before `Major`. **Cost:** on
 more than the round budget of blocking findings, the overflow publishes unverified — the
 alternative (unbounded judge dispatches on the worst diffs) is worse.
 
-**A `drop` is durable only when its learnings file is committed to the base branch.** It writes
-the verifier's reason under `## Withdrawn review findings (known non-issues)` with the finding's
-own fingerprint, so the same claim is skipped before verification on every later run that reads
-that learnings file — the same section, parser and identity analyzer suppression already uses.
-On a pull-request event the learnings file comes from the base commit (the pull request's own
-copy never steers the review), and the run's write is workspace-local and ephemeral: it is
-returned as a learnings delta in the review body. The drop therefore survives on later runs
-only once the updated learnings file is committed to the base branch; verifying a finding the
-author refuted last month is the failure this prevents.
+**A `drop` is durable.** It writes the verifier's reason under `WITHDRAWN_FINDINGS_HEADING` with
+the finding's own fingerprint, so the same claim is skipped before verification on every later
+run — the same section, parser and identity analyzer suppression already uses. Verifying a
+finding the author refuted last month is the failure this prevents.
 
 ## Recall pass — the verifier's mirror
 
@@ -300,18 +294,6 @@ attestation metadata is available there. Absent read evidence stays
 *unknown*, not zero: `read_coverage=False` never attests (#1056 — unknown
 is never green).
 
-Attestation is necessary but not sufficient. Every form above also needs an
-**accepted review verdict**: a `submit_review_verdict` `approve` that was
-accepted for the run's current attempt and is bound to the commit the packet
-reviewed, recorded under the `enforce` terminal-verdict protocol. Without it
-the conclusion is capped at `neutral`, with a reason that names the missing
-verdict. That is the same rule for every mode and protocol, so a run in Plan
-mode, a run in which the model selected no mode, an incremental review that
-wrote only a summary, and a shadow-protocol run all end `neutral` — each
-produced evidence, none approved the change. A `Critical` or `Major` finding
-still yields `failure`, and the re-approval carry-over (#1284) remains the one
-path that reuses an approval proved on an earlier commit.
-
 The gate-action routing table gained the matching pair of named rules:
 
 - **`clean_pass` → `auto_merge`** — a blocker-free packet with a trusted
@@ -388,16 +370,13 @@ covered part of it. Unknown is not a state — absence of read evidence is
 because this check gates the verdict. Receiving a diff only means being handed a
 path, so a run with no observed read at all has nothing vouching for it, and this
 rule is what keeps it off green: a run-health row is enough to attest a run. Reads
-are observed through MCP, recorded shell commands, OpenCode reads, Claude
-numbered results and Gemini read results (a file returned in full, or the line
-range the CLI reports). A read by a Claude Code subagent is not the reviewer's
-own and is not counted. Cursor Cloud must provide observable MCP reads for
-coverage. The pre-submit
+are observed through MCP, a driver's recorded shell commands, and OpenCode's `read`
+tool. Claude's, Gemini's and Cursor's native reads are not, so a reviewer that reads
+only that way ends `not_observed`, a false negative the gate accepts. The pre-submit
 nudge hands every unread range back before the verdict is accepted (once, or up to
-three times while a large share of the change, removed lines included, is still
-unread; on a re-review it asks for the whole pull request, as the gate does), including
-every range of an unobserved run when the driver reports its reads (OpenCode, Codex,
-Claude Code and Gemini CLI), where a read now would be seen; there is no second turn.
+three times while a large share of the added lines is still unread), including
+every range of an unobserved run when the driver reports its reads (OpenCode's and
+Codex's CLI streams), where a read now would be seen; there is no second turn.
 
 When any hunk is still uncovered at finalize (policy exclusions such as
 generated files are listed but do not count), the run outcome is
@@ -405,19 +384,9 @@ generated files are listed but do not count), the run outcome is
 masked: the monotone rule in `decide_approval` is unchanged, so a Critical or
 Major finding still yields `failure`. `review.coverage.onIncomplete`
 (`inconclusive`, the default, or `warn`) is read from the pinned settings
-snapshot. With `warn` the run keeps its outcome, but a fresh approval still
-requires complete coverage: `mergecraft-approval` concludes `neutral` and an
-`approve` verdict is published as a comment, not as an APPROVE review. A change
-with no hunk to read (a rename, a binary file) still needs one observed read of
-the diff or of a changed file; a read of an unrelated file does not count. The packet's `coverage` section (see
+snapshot. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
-
-A promotion sums pull requests that were each reviewed already. With
-`review.promotionCredit` on, a hunk nothing read is credited instead of uncovered
-when every merge that touched its file is proven clean and carries a trusted pass.
-Credited hunks are counted apart from read ones, need at least one observed read in
-the run, and never stand in for the verdict.
 
 ### Deterministic triage
 
@@ -442,10 +411,9 @@ it reuses a trusted earlier pass, never invents one. The same-head skip carries
 only a block: it reuses requested changes from the newest verified review of the
 same head SHA as a failing check, and a head whose newest review passed is
 reviewed again. A run whose pull request has moved past the head it was started
-for is superseded and reviews nothing: before dispatch it skips, and once the
-agent runs `checkout_pr` refuses any head but the one the run was started for, so
-an older run still in flight never reviews or publishes on the newer head in
-place of that head's own run. The re-approval path applies only when the new
+for is superseded and reviews nothing: checkout follows the pull request, so
+without this an older run still in flight would review and publish on the newer
+head in place of that head's own run. The re-approval path applies only when the new
 head's PR-authored changes are the reviewed ones byte for byte plus changelog
 prose, proven against the base, the reviewed head and the new head, and it says
 on the check which pass it reused and what it skipped.
@@ -474,7 +442,11 @@ What the merge-evidence packet carries, and how each signal weights:
 What is **never** an input to the verdict: the agent's prose narrative,
 the PR title / body / comment text (fenced), `result.output`, the model
 slag in tool output, or any other string that was not produced by a
-deterministic check on the diff. The merge-evidence packet is the
+deterministic check on the diff. A behaviour-verification report is
+evidence about a running app, not a substitute for diff review and not a
+typed `Finding`. `skipped` or `blocked` is not a pass: blocked names the
+missing input; skipped means the run did not execute. The report is
+fenced before it reaches any prompt. The merge-evidence packet is the
 single artifact a human or a later tool reads to reconstruct why a PR
 was auto-merged, blocked, or escalated; it is durable, versioned, and
 the schema is derived from the Pydantic models (`mergecraft.evidence.
@@ -633,11 +605,7 @@ mergeCraft separates three layers that older review flows conflated:
    is idempotent, a conflicting payload is rejected.
 2. **Structural verdict** — `decide_approval(findings, *, run_succeeded, tier)`
    is a pure function of typed findings and run state. It never reads agent
-   prose, `result.output`, or `ApprovalRecord.would_approve`. The packet
-   overload takes one more input, `accepted_verdict`: the terminal verdict the
-   run accepted, bound to the commit it reviewed. `success` additionally
-   requires an accepted `approve` for that commit under the `enforce`
-   protocol; without one the conclusion is capped at `neutral`.
+   prose, `result.output`, or `ApprovalRecord.would_approve`.
 3. **Publication** — `publish_pull_request_review` is the internal publisher
    (not an MCP tool), and the run calls it: once the final attempt's
    submission is accepted, the orchestrator publishes it before classifying

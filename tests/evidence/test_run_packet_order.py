@@ -11,7 +11,6 @@ from mergecraft.evidence.packet import (
     AgentMetadata,
     MergeEvidencePacket,
 )
-from tests.support.approval import packet_approval
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,7 +35,7 @@ def _packet(**overrides: Any) -> MergeEvidencePacket:
 
 
 def test_decide_action_sees_the_attached_decision(tmp_path: Path) -> None:
-    from mergecraft.agents.gates import decide_action
+    from mergecraft.agents.gates import decide_action, decide_approval
     from mergecraft.evidence.gate_policy import DEFAULT_GATE_POLICIES
 
     blocker = make_finding(
@@ -53,7 +52,7 @@ def test_decide_action_sees_the_attached_decision(tmp_path: Path) -> None:
         introduced_by_pr="true",
     )
     packet = _packet(findings=[blocker])
-    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
+    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
     attached = packet.model_copy(update={"decision": decision})
 
     # If decide_action ran before attach, low_risk/null decision could skew the action.

@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from mergecraft.prep.types import PrepResult
     from mergecraft.requirements.ingest import ScopeDeclaration
     from mergecraft.review.lens_routing import LensRoutingDecision
-    from mergecraft.review.promotion_credit import PromotionCredit
     from mergecraft.scm.types import LinkedIssue
     from mergecraft.xrepo.review import BaseManifestLookup, XrepoReview
 
@@ -95,13 +94,6 @@ class RepoToolState:
     last_reviewed_sha: str | None = None
     incremental_diff_path: str | None = None
     incremental_changed_paths: list[str] | None = None
-    # Every path the pull request changes, recorded by ``checkout_pr`` before the
-    # review diff loses files to the ignore globs or the diff-line budget: both
-    # images of every ``diff --git`` header of the full merge-base diff, plus the
-    # paths the files API could not deliver. Policy rules judge this list; the
-    # reviewer's diff stays exactly as it was. ``None`` means the checkout did not
-    # record one (a caller-supplied scope, the CLI, an older state).
-    full_changed_paths: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -115,14 +107,11 @@ class CoverageRecord:
     deliver. Coverage is accounted at packet time from the delivered diff and the
     observed reads; nothing here tracks a follow-up, because the pre-submit nudge
     hands the unread ranges back before the verdict is accepted.
-    ``promotion_credit`` is the :class:`~mergecraft.review.promotion_credit.PromotionCredit`
-    a promotion earned from its own pull requests' reviews, else ``None``.
     """
 
     authoritative_diff: str | None = None
     unreviewable_paths: list[str] = field(default_factory=list)
     diff_truncated: bool = False
-    promotion_credit: PromotionCredit | None = None
 
 
 @dataclass(slots=True)
@@ -146,7 +135,6 @@ class TerminalSubmission:
     payload_hash: str
     submitted_at: str
     attempt_id: int
-    reviewed_sha: str | None = None
 
 
 @dataclass(slots=True)
@@ -163,12 +151,6 @@ class ReviewRecord:
     state proves no verdict and leaves it unset), and ``inline_fingerprints`` from
     its listed inline comments, or ``None`` when that list could not be read (the
     inline set is unknown, so no publication gap is claimed from it).
-
-    ``requested_event`` and ``published_event`` name the review event this run
-    asked GitHub for and the one GitHub accepted. When they differ, the receipt
-    is not a receipt for the recorded verdict: ``verdict`` holds the verdict the
-    published event proves (``None`` for a ``COMMENT``), and the run reads
-    ``inconclusive``.
     """
 
     id: int
@@ -177,9 +159,6 @@ class ReviewRecord:
     verdict: str | None = None
     payload_hash: str | None = None
     inline_fingerprints: tuple[str, ...] | None = ()
-    requested_event: str | None = None
-    published_event: str | None = None
-    author_login: str | None = None
 
 
 @dataclass(slots=True)
@@ -233,7 +212,6 @@ class AnalyzerStatusRow:
     status: str
     reason: str | None = None
     finding_count: int = 0
-    could_not_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,9 +424,6 @@ class ToolState:
     # confirmed receipt or matching scope-checked replay clears the flag;
     # trajectory records retain the failed-attempt history.
     terminal_publication_failed: bool = False
-    # D11 — the last terminal publication exception, including a rate-limit
-    # reset time in UTC, so the run record and step summary name why it stopped.
-    terminal_publication_failure: str | None = None
     # Set when this run's receipt on the current head carries a different
     # verdict than the recorded terminal submission (a fallback attempt
     # changed its mind after an earlier attempt published). GitHub cannot
@@ -465,22 +440,11 @@ class ToolState:
     reviewer_dispatch_errors: dict[str, str] = field(default_factory=dict)
     # D7 / #574 — per-reviewer findings recorded before terminal submission.
     reviewer_dispatch_runs: list[Any] = field(default_factory=list)
-    # A bound reviewer's running position: agent id -> slug of the attempt in
-    # flight. Per run and per agent id, so concurrent peers never share it.
-    reviewer_running_models: dict[str, str] = field(default_factory=dict)
-    # One lock per provider target variable, created only when the run's
-    # registry has at least one bound reviewer. Peers that share a target
-    # variable take the same lock for the length of one attempt.
-    slot_credential_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     # File-group fan-out: group agent ids dispatched right now, and which group
     # recorded each finding row (fingerprint -> ``file-group/<group-id>``).
     active_file_groups: list[str] = field(default_factory=list)
     file_group_row_owners: dict[str, str] = field(default_factory=dict)
     approval: ApprovalRecord | None = None
-    # Retained from the run-start ``mergecraft-approval`` in-progress post so the
-    # final status check PATCHes that same check-run instead of leaving it pending.
-    approval_check_run_id: int | None = None
-    approval_check_run_head: str | None = None
     review_replies: dict[int, ReviewReplyRecord] = field(default_factory=dict)
     dependency_installation: DependencyInstallationState | None = None
     progress_comment: ProgressComment | Literal[False] | None = None
@@ -504,27 +468,6 @@ class ToolState:
     learnings_seed: str | None = None
     learnings_persist_attempted: bool = False
     learnings_review_delta: str | None = None
-    # The base-pinned operator inputs (``.mergecraft/learnings.md``,
-    # ``xrepo-*.md``, ``memory.json``, ``feedback.json``) resolved at run start.
-    # ``None`` means the run has no pinned copy (the CLI/offline path), which
-    # reads its own workspace instead.
-    operator_inputs_root: Path | None = None
-    # The instruction and review-skill paths this pull request added or changed,
-    # relative to the repository root, or ``"*"`` when the run cannot prove which
-    # files it changed. Listed files are rendered as fenced evidence on every tier.
-    pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
-    # Working directories of the Gemini CLI runs in progress, each with the
-    # number of runs using it (roster peers share this state). mergeCraft's own
-    # tools that would change such a tree check the result against the Gemini
-    # context-file rule first (``mcp/gemini_tree_guard.py``).
-    gemini_tree_guards: dict[str, int] = field(default_factory=dict)
-    # Operations that may write into the checkout and are running now (a peer's
-    # in-place gates or analyzers, a checkout, a shell command). A Gemini run
-    # waits for them before its pre-run check.
-    in_place_operations: int = 0
-    # Why a Gemini run was refused by a check during or after the run; once set,
-    # every later Gemini attempt of this run is refused too.
-    gemini_tree_refusal: str | None = None
     # D10 / W6.2 — provenance + quarantine gate for new learning entries.
     # New entries land in a ``## Staging`` section by default; only entries
     # whose provenance chain contains an ``OWNER``/``MEMBER``/``COLLABORATOR``
@@ -638,9 +581,6 @@ class ToolState:
     unselected_proxy_default: bool | None = None
     model_clamped: dict[str, str] | None = None
     sha_pinned: bool | None = None
-    # A skip gate could not bind the commit it judged. The checks are not posted
-    # at all rather than attached to whatever head the pull request has now.
-    skip_unbound: bool = False
     oss: bool | None = None
     todo_tracker: Any = None
     agent_diagnostic: Any = None
@@ -746,10 +686,6 @@ class ToolState:
     # Pre-dispatch triage (#890): the ``TriageDecision`` when ``review.fastPath`` was
     # evaluated for this run; ``None`` when the fast path is off.
     triage: Any = None
-    # The ``supersededHead`` ``TriageDecision`` when ``checkout_pr`` refused because the
-    # pull request moved past the head this run was started for (#1704), else ``None``.
-    # The orchestrator turns it into the superseded skip once the agent returns.
-    superseded_at_checkout: Any = None
     # The ``LiteOutcome`` of the triage ``lite`` tier's single capped call (#1010);
     # ``None`` unless that call ran. Its usage is copied onto the packet's ``triage``.
     lite_review: Any = None

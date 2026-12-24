@@ -100,7 +100,6 @@ class RecordingScm:
 
     def __init__(self) -> None:
         self.check_runs: list[dict[str, Any]] = []
-        self.patch_calls: list[tuple[str, dict[str, Any]]] = []
 
     async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
         return {"head": {"sha": "0" * 40}}
@@ -111,26 +110,17 @@ class RecordingScm:
             self.check_runs.append(dict(body))
         return {}
 
-    async def patch(self, path: str, **kwargs: Any) -> Any:
-        body = kwargs.get("json")
-        if "/check-runs/" in path and isinstance(body, dict):
-            self.patch_calls.append((path, dict(body)))
-        return {}
-
 
 @dataclass(slots=True)
 class FakeAgent:
     """Scripted agent: records the run, returns (or raises) as configured."""
 
     name: str = "claude"
-    result: AgentResult | BaseException = field(
+    result: AgentResult = field(
         default_factory=lambda: AgentResult(success=True, output="fake-agent-output")
     )
     delay_s: float = 0.0
     calls: list[str] = field(default_factory=list)
-    # The mode a real reviewer selects with ``select_mode``. A scripted agent
-    # that leaves the run modeless is, by definition, not a usable review.
-    selected_mode: str | None = None
 
     async def install(self, token: str | None = None) -> str:
         return self.name
@@ -139,9 +129,6 @@ class FakeAgent:
         self.calls.append(self.name)
         if self.delay_s:
             await asyncio.sleep(self.delay_s)
-        state = getattr(ctx, "tool_state", None)
-        if state is not None and self.selected_mode is not None:
-            state.selected_mode = self.selected_mode
         if isinstance(self.result, BaseException):
             raise self.result
         return self.result
@@ -162,7 +149,6 @@ class MainRunRecord:
     token_ref: FakeTokenRef | None
     report_status_calls: list[dict[str, Any]]
     status_check_runs: list[dict[str, Any]]
-    status_check_patches: list[tuple[str, dict[str, Any]]]
     tracer_settings: list[RepoSettings]
 
     def index(self, event: str) -> int:
@@ -268,7 +254,6 @@ async def run_main_for_test(
     setup_script_commands: list[str] = []
     report_status_calls: list[dict[str, Any]] = []
     status_check_runs: list[dict[str, Any]] = []
-    status_check_patches: list[tuple[str, dict[str, Any]]] = []
     tracer_settings: list[RepoSettings] = []
     github_holder: list[FakeGitHubClient] = []
     token_holder: list[FakeTokenRef] = []
@@ -496,7 +481,6 @@ async def run_main_for_test(
                 ctx.payload.status_checks = original_status
                 ctx.payload.event = original_event
             status_check_runs.extend(recording_scm.check_runs)
-            status_check_patches.extend(recording_scm.patch_calls)
 
     monkeypatch.setattr(review_publish, "report_status_checks", _fake_report_status)
 
@@ -558,7 +542,6 @@ async def run_main_for_test(
         token_ref=token_holder[-1] if token_holder else None,
         report_status_calls=report_status_calls,
         status_check_runs=status_check_runs,
-        status_check_patches=status_check_patches,
         tracer_settings=tracer_settings,
     )
     if cleanup_tmpdir and created_tmpdir:

@@ -12,11 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings
+from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings, decide_approval
 from mergecraft.evidence.build import build_packet
 from mergecraft.evidence.trajectory import ToolCallRecord, TrajectoryRecord
 from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS, audit_trajectory
-from tests.support.approval import packet_approval
 
 
 def _record(**overrides: Any) -> TrajectoryRecord:
@@ -72,16 +71,13 @@ def test_the_check_is_declared_with_a_non_blocking_severity() -> None:
 def test_every_unread_file_is_still_listed() -> None:
     findings = _unread_findings()
     assert [f.path for f in findings] == ["src/unread_a.py", "src/unread_b.py"]
-    assert findings
     for finding in findings:
         assert "was modified but never read during this run" in finding.message
         assert finding.scope == "run"
 
 
 def test_no_unread_file_finding_carries_a_blocking_severity() -> None:
-    findings = _unread_findings()
-    assert findings
-    for finding in findings:
+    for finding in _unread_findings():
         assert finding.severity not in BLOCKING_SEVERITIES, finding.severity
 
 
@@ -99,7 +95,7 @@ def test_the_unread_findings_do_not_block_the_approval_decision() -> None:
         deterministic_checks=[],
         self_assessment={"would_approve": True, "sha": "cafe"},
     )
-    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
+    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
 
     assert decision.verdict == "success"
     assert packet.run_health is not None

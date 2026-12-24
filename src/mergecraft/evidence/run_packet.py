@@ -17,7 +17,6 @@ Exports:
     prepare_run_packet: Assemble once with enforce-mode fail-closed fallback.
     resolve_prepared_run_packet: Return the cached packet snapshot (D7).
     emit_run_packet: Write a pre-assembled packet; never rebuilds.
-    refresh_packet_trajectory: Rewrite an emitted packet's trajectory from current state.
     resolve_evidence_dir: Resolve the run's evidence directory (shared policy).
     resolve_packet_path: Resolve the stable on-disk destination.
 """
@@ -58,21 +57,15 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from mergecraft.agents.gates import AcceptedVerdict
     from mergecraft.classify import BlastRadiusClassification
     from mergecraft.classify.blast_radius import FixProofSignal, ScopeSignal
-    from mergecraft.config.settings import RepoSettings
     from mergecraft.evidence.gate_policy import GateActionPolicy
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import RepoToolState, ToolState
     from mergecraft.modes import Mode
 
-
-DIFF_PARSER_TOOL = "diff-parser"
-"""The run-health row's tool for the review diff the parser could not read."""
-
-UNPARSEABLE_DIFF_RULE_ID = "unparseable-diff-paths"
-"""The run-health row's rule id for an unparseable review diff."""
+TRIAGE_SKIP_REASON = "no LLM review ran (triage tier skip)"
+TRIAGE_LITE_REASON = "a lite review is one capped LLM call, not a full review (triage tier lite)"
 
 PACKET_FILENAME = "merge-evidence-packet.json"
 """Stable basename for the emitted packet, under whichever directory wins."""
@@ -393,11 +386,7 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     """
     run_state = state.analyzer_run
     rows = list(run_state.analyzers) if run_state is not None else []
-    from mergecraft.analyzers.pipeline import (
-        CatalogScanStatus,
-        catalog_scan_status,
-        incomplete_analyzers,
-    )
+    from mergecraft.analyzers.pipeline import CatalogScanStatus, catalog_scan_status
     from mergecraft.analyzers.registry import get_manifest
 
     checks: list[DeterministicCheck] = []
@@ -406,13 +395,6 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     elif not rows:
         return []
 
-    missing = incomplete_analyzers(rows)
-    if missing:
-        checks.append(
-            DeterministicCheck(
-                name="analyzers", status="incomplete", command=f"catalog ({', '.join(missing)})"
-            )
-        )
     for row in rows:
         try:
             command = " ".join(get_manifest(row.id).command)
@@ -630,16 +612,32 @@ def _finalize_packet_with_gate(
 
     gate_mode = _resolve_gate_mode(ctx, pinned=pinned)
     gate_policy = _resolve_gate_policy(ctx, pinned=pinned)
-    reapproval = packet.triage.reapproval if packet.triage is not None else None
-    decision = decide_approval(
-        packet,
-        run_succeeded=run_succeeded,
-        tier=ctx.authority_trust,
-        accepted_verdict=_accepted_verdict(ctx, pinned=pinned),
-        carry_over=reapproval,
-    )
+    decision = decide_approval(packet, run_succeeded=run_succeeded, tier=ctx.authority_trust)
     triage_tier = packet.triage.tier if packet.triage is not None else None
+    reapproval = packet.triage.reapproval if packet.triage is not None else None
     if (
+        triage_tier == "skip"
+        and reapproval is not None
+        and decision.verdict != "failure"
+        and run_succeeded
+        and ctx.authority_trust == "trusted"
+        and packet.reviewed_head_sha == reapproval.head_sha
+    ):
+        # A re-approval (#1284) reuses a trusted pass on a head whose only PR-authored
+        # change since is proven changelog prose. No new finding exists to attest to,
+        # so the verdict is the prior one, carried over and stated as such. A
+        # ``failure`` (any blocker) is never softened, and an untrusted, crashed or
+        # unbound run falls through to the skip clamp below.
+        decision = decision.model_copy(
+            update={
+                "verdict": "success",
+                "reason": (
+                    f"re-approved: the mergeCraft pass on {reapproval.prior_head_sha} "
+                    f"carries over ({reapproval.prior_url})"
+                ),
+            }
+        )
+    elif (
         triage_tier == "skip"
         and packet.triage is not None
         and packet.triage.recognizer == SAME_HEAD_RECOGNIZER
@@ -656,6 +654,16 @@ def _finalize_packet_with_gate(
                     f"changes requested on this head still stand ({prior}); push a commit "
                     "or dispatch a review to get a new one"
                 ),
+            }
+        )
+    elif triage_tier in {"skip", "lite"} and decision.verdict == "success":
+        # No full review ran (none at all for ``skip``, one capped call for ``lite``), so
+        # mergeCraft never grants approval for it; a human does. A ``failure`` is kept.
+        lead = TRIAGE_SKIP_REASON if triage_tier == "skip" else TRIAGE_LITE_REASON
+        decision = decision.model_copy(
+            update={
+                "verdict": "neutral",
+                "reason": f"{lead}; approval is left to a human",
             }
         )
     packet_with_decision = packet.model_copy(update={"decision": decision})
@@ -864,57 +872,6 @@ def _run_bound_progress_comment_id(state: ToolState) -> int | None:
         return None
 
 
-def _review_reached_a_result(state: ToolState, *, run_succeeded: bool) -> bool:
-    """Whether the reviewer's own claims stand as findings for this run (#1623).
-
-    A run that passed did. So did a review that recorded a terminal verdict,
-    published a review itself, or handed back its structured output: each is
-    the reviewer stating its result, whatever the run's outcome turned out to
-    be afterwards. A run that did none of these stopped part-way (a budget ran
-    out, the provider failed, the attempt was killed), and what it had drafted
-    by then is not a result.
-    """
-    return (
-        run_succeeded
-        or state.terminal_submission is not None
-        or state.approval is not None
-        or bool(state.output)
-    )
-
-
-def _is_reviewer_claim(finding: Finding) -> bool:
-    """A change-scoped row the reviewer itself wrote, not a tool, CI or policy."""
-    return finding.tool == "agent" and finding.source == "agent" and finding.scope != "run"
-
-
-def _with_draft_notes(
-    packet: MergeEvidencePacket, state: ToolState, *, run_succeeded: bool
-) -> MergeEvidencePacket:
-    """Move an unfinished review's own claims from ``findings`` to ``draft_notes`` (#1623).
-
-    A review that reached no result leaves behind whatever the reviewer had
-    filed for verification. Those rows were never carried into a verdict, and
-    one of them has already been wrong in a way a finished review would have
-    caught (a line number read off the diff packet, not the file). Left in
-    ``findings`` they are counted by ``decide_approval`` and rendered as
-    findings by every reader of the packet. Analyzer, CI, policy and
-    run-health rows stay where they are: a tool reported them, the reviewer
-    did not draft them.
-
-    The split is recomputed from both lists on every call, so a cached shell
-    partitioned under one ``run_succeeded`` reads correctly under another.
-    """
-    rows = [*packet.findings, *packet.draft_notes]
-    if _review_reached_a_result(state, run_succeeded=run_succeeded):
-        findings, drafts = rows, []
-    else:
-        findings = [row for row in rows if not _is_reviewer_claim(row)]
-        drafts = [row for row in rows if _is_reviewer_claim(row)]
-    if len(drafts) == len(packet.draft_notes) and len(findings) == len(packet.findings):
-        return packet
-    return packet.model_copy(update={"findings": findings, "draft_notes": drafts})
-
-
 def build_run_packet(
     ctx: ToolContext,
     *,
@@ -994,8 +951,8 @@ def build_run_packet(
     if invalid_diff:
         run_health_findings.append(
             make_finding(
-                tool=DIFF_PARSER_TOOL,
-                rule_id=UNPARSEABLE_DIFF_RULE_ID,
+                tool="diff-parser",
+                rule_id="unparseable-diff-paths",
                 category="Data Integrity & Atomicity",
                 severity="Major",
                 confidence="certain",
@@ -1034,13 +991,13 @@ def build_run_packet(
         analyzers=analyzers_evidence,
         run_metrics=run_metrics,
     )
-    packet = _with_draft_notes(packet, state, run_succeeded=run_succeeded)
-    gate_succeeded, gate_suffix = _gate_run_inputs(packet, run_succeeded)
     finalized = _finalize_packet_with_gate(
         packet,
         ctx=ctx,
-        run_succeeded=gate_succeeded,
-        decision_reason_suffix=gate_suffix,
+        run_succeeded=run_succeeded and not orphaned_hits and not invalid_diff,
+        decision_reason_suffix=(
+            "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphaned_hits)
+        ),
     )
     from mergecraft.merge_attention.compose import attach_merge_attention_to_packet
 
@@ -1129,49 +1086,6 @@ def _provider_for_model_evidence(
     return "unknown"
 
 
-def _accepted_verdict(ctx: ToolContext, *, pinned: bool = False) -> AcceptedVerdict | None:
-    """Return the verdict this run accepted for the reviewed commit, else ``None``.
-
-    An acceptance is a terminal submission that is unconflicted, belongs to the
-    live model-chain attempt, was recorded under a review mode, and was accepted
-    by a run whose terminal-verdict protocol is ``enforce``. Anything else is
-    not an approval this run may carry: the gate caps the conclusion at
-    ``neutral`` rather than inferring consent.
-    """
-    from mergecraft.agents.gates import AcceptedVerdict
-    from mergecraft.mcp.verdict import verdict_satisfies_attempt
-    from mergecraft.run_outcome import is_review_mode
-
-    state = ctx.tool_state
-    submission = state.terminal_submission
-    if submission is None or state.terminal_submission_conflict:
-        return None
-    if not verdict_satisfies_attempt(submission, current_attempt_id=state.attempt_id):
-        return None
-    if not is_review_mode(state.selected_mode):
-        return None
-    if _gate_settings(ctx, pinned=pinned).gates.terminal_verdict != "enforce":
-        return None
-    return AcceptedVerdict(verdict=submission.verdict, commit_sha=submission.reviewed_sha)
-
-
-def _gate_settings(ctx: ToolContext, *, pinned: bool = False) -> RepoSettings:
-    """Return the repo settings every gate input reads.
-
-    ``pinned`` uses the snapshotted value without re-checking disk (fail-closed
-    assembly paths); otherwise the live run-scope snapshot is read.
-    """
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
-
-    if pinned:
-        return pinned_repo_settings_from_context(ctx) or default_settings()
-    return repo_settings_from_context(ctx)
-
-
 def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
     """Return the gate mode (``shadow`` / ``enforce``) for this run.
 
@@ -1183,14 +1097,36 @@ def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
     When ``pinned`` is true, use the snapshotted value without re-checking
     disk — for fail-closed assembly paths that must not throw on config drift.
     """
-    return _gate_settings(ctx, pinned=pinned).gates.gate_action
+    from mergecraft.config import default_settings
+    from mergecraft.config.settings_snapshot import (
+        pinned_repo_settings_from_context,
+        repo_settings_from_context,
+    )
+
+    if pinned:
+        settings = pinned_repo_settings_from_context(ctx)
+        if settings is not None:
+            return settings.gates.gate_action
+        return default_settings().gates.gate_action
+    return repo_settings_from_context(ctx).gates.gate_action
 
 
 def _resolve_gate_policy(ctx: ToolContext, *, pinned: bool = False) -> GateActionPolicy:
     """Merge repo ``gates.override`` onto the default gate-action policy."""
+    from mergecraft.config import default_settings
+    from mergecraft.config.settings_snapshot import (
+        pinned_repo_settings_from_context,
+        repo_settings_from_context,
+    )
     from mergecraft.evidence.gate_policy import resolve_effective_gate_policies
 
-    return resolve_effective_gate_policies(_gate_settings(ctx, pinned=pinned).gates.override)
+    if pinned:
+        settings = pinned_repo_settings_from_context(ctx)
+        if settings is None:
+            settings = default_settings()
+    else:
+        settings = repo_settings_from_context(ctx)
+    return resolve_effective_gate_policies(settings.gates.override)
 
 
 def _shadow_run_id(ctx: ToolContext) -> str:
@@ -1275,32 +1211,6 @@ def _open_ledger_reason(orphans: list[str]) -> str | None:
     return f"analyzer disposition ledger open ({len(orphans)} orphaned hit(s)) — inconclusive"
 
 
-def _has_unparseable_diff_row(packet: MergeEvidencePacket) -> bool:
-    """True when the packet's run-health rows record an unparseable review diff."""
-    health = packet.run_health
-    if health is None:
-        return False
-    return any(
-        finding.tool == DIFF_PARSER_TOOL and finding.rule_id == UNPARSEABLE_DIFF_RULE_ID
-        for finding in health.findings
-    )
-
-
-def _gate_run_inputs(packet: MergeEvidencePacket, run_succeeded: bool) -> tuple[bool, str | None]:
-    """Return the gate's ``run_succeeded`` input and reason suffix from stored facts.
-
-    Both stored facts that make a run inconclusive are re-read from the packet:
-    the analyzer disposition ledger's orphaned hits (#941) and the run-health row
-    an unparseable diff records. Reading them here — rather than passing
-    assembly-time locals — is what makes a cached re-finalisation reach the same
-    verdict the first assembly would.
-    """
-    orphans = _orphaned_hit_ids(packet)
-    invalid_diff = _has_unparseable_diff_row(packet)
-    suffix = "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphans)
-    return run_succeeded and not orphans and not invalid_diff, suffix
-
-
 def resolve_prepared_run_packet(
     ctx: ToolContext,
     *,
@@ -1326,18 +1236,15 @@ def resolve_prepared_run_packet(
         )
         if shell is not cached:
             ctx.tool_state.prepared_run_packet = shell
-        # The shell may have been assembled under another ``run_succeeded``; an
-        # unfinished review's own claims are draft notes under this one (#1623).
-        shell = _with_draft_notes(shell, ctx.tool_state, run_succeeded=run_succeeded)
         # A re-finalization must reach the same verdict the first assembly would:
-        # both stored facts — the open ledger's orphans and the run-health row an
-        # unparseable diff records — are re-read from the cached shell here (#941).
-        gate_succeeded, gate_suffix = _gate_run_inputs(shell, run_succeeded)
+        # the cached shell already names an open ledger's orphans, so the
+        # correction below cannot live only on the assembly path (#941).
+        orphans = _orphaned_hit_ids(shell)
         return _finalize_packet_with_gate(
             shell,
             ctx=ctx,
-            run_succeeded=gate_succeeded,
-            decision_reason_suffix=gate_suffix,
+            run_succeeded=run_succeeded and not orphans,
+            decision_reason_suffix=_open_ledger_reason(orphans),
         )
     packet = prepare_run_packet(
         ctx,
@@ -1538,34 +1445,6 @@ def emit_run_packet(
     return written
 
 
-def refresh_packet_trajectory(packet_path: str | Path | None, state: ToolState) -> None:
-    """Refresh an emitted packet's trajectory after a late orchestrator call.
-
-    Reloads the full packet through its model and writes it with the canonical
-    packet writer. Best-effort: a refresh failure never changes a run's outcome.
-    """
-    if not packet_path:
-        return
-    path = Path(packet_path)
-    if not path.is_file():
-        return
-    try:
-        from mergecraft.evidence.trajectory import build_trajectory_record
-
-        packet = MergeEvidencePacket.model_validate_json(path.read_text(encoding="utf-8"))
-        existing = packet.trajectory
-        if existing is None:
-            return
-        refreshed = build_trajectory_record(
-            state,
-            files_modified=existing.files_modified,
-            external_trace=existing.external_trace,
-        )
-        write_packet(packet.model_copy(update={"trajectory": refreshed}), output_path=path)
-    except Exception as exc:
-        logger.warning("evidence packet trajectory refresh failed: {}", exc)
-
-
 __all__ = [
     "PACKET_FILENAME",
     "build_run_packet",
@@ -1576,7 +1455,6 @@ __all__ = [
     "fix_proof_signal_for_context",
     "fix_proof_signal_for_state",
     "prepare_run_packet",
-    "refresh_packet_trajectory",
     "resolve_evidence_dir",
     "resolve_packet_path",
     "resolve_prepared_run_packet",

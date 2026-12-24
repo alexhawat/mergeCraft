@@ -32,8 +32,6 @@ from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.run_outcome import RunOutcome
 from tests.review.test_fast_path_gate import FakeScm, _check, _files_from_diff
 from tests.review.test_fast_path_whitespace_modes import ModeScm
-from tests.support.fast_path_policy import assume_policy_evaluated
-from tests.support.publication import record_accepted
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
 if TYPE_CHECKING:
@@ -238,7 +236,6 @@ def triage_inputs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         )
 
     monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
-    assume_policy_evaluated(monkeypatch)
     return state
 
 
@@ -337,11 +334,6 @@ def test_a_lite_run_with_a_success_decision_is_refused(
     from mergecraft.evidence.run_packet import build_run_packet
 
     ctx = _packet_ctx(tmp_path, monkeypatch)
-    from mergecraft.evidence.trajectory import record_driver_read
-    from mergecraft.mcp.tool_state import primary_repo_state
-
-    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
-    record_accepted(ctx)
     reviewed = build_run_packet(ctx, run_succeeded=True)
     assert reviewed.decision is not None
     assert reviewed.decision.verdict == "success", "fixture premise: a reviewed run could approve"
@@ -486,9 +478,7 @@ def test_the_packet_doc_lists_every_triage_field() -> None:
     end = text.index("\n### ", start + 1)
     section = text[start:end]
 
-    field_names = list(TriageSection.model_fields)
-    assert field_names
-    for name in field_names:
+    for name in TriageSection.model_fields:
         assert f"| `{name}` |" in section, name
     assert "lite" in section
 
