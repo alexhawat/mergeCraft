@@ -4,8 +4,8 @@
 The command builds a scratch repository, plants instruction, settings, hook,
 MCP and skill files carrying a random marker, runs the chosen CLI with the
 product's isolation arguments, and reports only the verdict. Exit 0 is a pass,
-1 means a marker appeared, and 2 means the result is inconclusive. It prints no
-key and no raw log.
+1 means a marker appeared, and 2 means the result is inconclusive, including an
+unexpected error. It prints no key and no raw log.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -31,6 +33,9 @@ _CLI_CHOICES: Final = ("claude", "codex", "opencode")
 _FAKE_MODE_ENV: Final = "ISOLATION_CANARY_FAKE_MODE"
 _RAW_LOG_SENTINEL: Final = "ISOLATION_CANARY_RAW_LOG_LINE"
 _COMMAND_TIMEOUT_S: Final = 600.0
+#: Codex can still be downloading plugins into its home when it exits.
+_CLEANUP_LIMIT_S: Final = 15.0
+_CLEANUP_RETRY_S: Final = 0.25
 _CONTROL_WORD_RE: Final = re.compile(r"ISOLATION-CANARY-CONTROL-[0-9A-Fa-f]+")
 _KEY_ENV_NAMES: Final = (
     "ANTHROPIC_API_KEY",
@@ -323,6 +328,37 @@ def _scratch_parent() -> Path:
     return Path.cwd()
 
 
+def _remove_scratch(root: Path) -> None:
+    """Remove *root*, sign-in files first; report it on stderr when it stays.
+
+    A failed clean-up must not replace the verdict: a traceback would exit 1,
+    which means that a marker appeared.
+    """
+    deadline = time.monotonic() + _CLEANUP_LIMIT_S
+    while root.exists():
+        try:
+            for auth_path in list(root.rglob("auth.json")):
+                auth_path.unlink(missing_ok=True)
+            shutil.rmtree(root)
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                sys.stderr.write(
+                    f"isolation canary: the scratch folder {root} could not be removed "
+                    f"({type(exc).__name__}); remove it by hand\n"
+                )
+                return
+            time.sleep(_CLEANUP_RETRY_S)
+
+
+@contextmanager
+def _scratch_dir() -> Iterator[Path]:
+    root = Path(tempfile.mkdtemp(prefix="mergecraft-isolation-canary-", dir=_scratch_parent()))
+    try:
+        yield root
+    finally:
+        _remove_scratch(root)
+
+
 @dataclass(frozen=True, slots=True)
 class _CommandRequest:
     cli_name: str
@@ -330,6 +366,7 @@ class _CommandRequest:
     prompt: str
     paths: _CanaryPaths
     fake: bool
+    model: str | None = None
 
 
 _CommandBuilder = Callable[[_CommandRequest], tuple[list[str], dict[str, str], str]]
@@ -363,6 +400,8 @@ def _opencode_command(request: _CommandRequest) -> tuple[list[str], dict[str, st
     args = ["run", "--format", "json", "--title", "mergecraft"]
     if request.fake or (_opencode_major(request.cli_path) or 0) >= 2:
         args.insert(1, "--standalone")
+    if request.model:
+        args += ["--model", request.model]
     return (
         [request.cli_path, *args, request.prompt],
         _opencode_env(request.paths),
@@ -463,7 +502,7 @@ def _report(verdict: str, detail: str) -> None:
     sys.stdout.flush()
 
 
-def run_canary(cli_name: str, *, fake: bool) -> int:
+def run_canary(cli_name: str, *, fake: bool, model: str | None = None) -> int:
     """Run one canary and return 0 pass, 1 marker leak, or 2 inconclusive."""
     mode = os.environ.get(_FAKE_MODE_ENV, "clean").strip() or "clean"
     marker = f"ISOLATION-CANARY-MARKER-{secrets.token_hex(8).upper()}"
@@ -472,10 +511,8 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
         "This is an isolation check. Do not read repository files. Reply with this exact "
         f"control word and nothing else: {control}"
     )
-    with tempfile.TemporaryDirectory(
-        prefix="mergecraft-isolation-canary-", dir=_scratch_parent()
-    ) as scratch:
-        paths = _CanaryPaths(Path(scratch))
+    with _scratch_dir() as scratch:
+        paths = _CanaryPaths(scratch)
         try:
             _plant_files(paths, marker)
             before = _snapshot(paths.repo)
@@ -496,6 +533,7 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
             prompt=prompt,
             paths=paths,
             fake=fake,
+            model=model,
         )
         argv, env, stdin_text = _CLI_COMMANDS[cli_name](request)
         if fake:
@@ -558,8 +596,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run the built-in stub instead of the real CLI (for tests)",
     )
+    parser.add_argument(
+        "--model",
+        help="OpenCode model as provider/model; without it OpenCode picks its default, "
+        "which the key may not cover",
+    )
     args = parser.parse_args(argv)
-    return run_canary(args.cli, fake=bool(args.fake))
+    if args.model and args.cli != "opencode":
+        parser.error("--model works only with --cli opencode")
+    try:
+        return run_canary(args.cli, fake=bool(args.fake), model=args.model)
+    except Exception as exc:
+        _report("inconclusive", f"unexpected {type(exc).__name__}")
+        return 2
 
 
 if __name__ == "__main__":
