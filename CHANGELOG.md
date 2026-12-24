@@ -178,6 +178,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request identifiers plus organisation and project ids with placeholders and counts. The
   operator runbook documents the capture commands and the corpus's remaining limits; Codex and
   OpenCode recordings still require the operator's live keys.
+- `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
+  the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
+  product's isolation, apart from the operator's config, plugins and stored sign-ins.
+  `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
 
 ### Removed
 
