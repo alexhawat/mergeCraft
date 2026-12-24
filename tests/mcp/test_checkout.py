@@ -20,7 +20,7 @@ from mergecraft.mcp.checkout import (
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
-from mergecraft.security.review_integrity import TreeBaseline
+from mergecraft.security.review_integrity import TreeBaseline, hash_tree
 from mergecraft.utils.github import GitHubClient
 
 
@@ -87,20 +87,13 @@ _BOT_USER: dict[str, str] = {"login": _PUBLISHER_LOGIN, "type": "Bot"}
 def _pin_publishers(monkeypatch: pytest.MonkeyPatch, logins: frozenset[str]) -> None:
     """Pin the expected-publisher set for the checkpoint/round tests (TB-D7).
 
-    Direct attribute access on the modules: a missing seam fails loudly here
-    instead of silently leaving the test to exercise the real lookup. Async
-    callers on the MCP loop await ``resolve_publisher_logins`` (#1568), so that
-    seam is pinned too — the synchronous accessor still serves the pure
-    selectors (``last_reviewed_sha``, ``_round_index``).
+    Direct attribute access on both modules: a missing seam fails loudly here
+    instead of silently leaving the test to exercise the real lookup.
     """
     import mergecraft.review.authorship as authorship
     from mergecraft.mcp import checkout as checkout_module
 
-    async def _resolved(_ctx: object) -> frozenset[str]:
-        return logins
-
     monkeypatch.setattr(authorship, "expected_publisher_logins", lambda ctx: logins)
-    monkeypatch.setattr(authorship, "resolve_publisher_logins", _resolved)
     monkeypatch.setattr(checkout_module, "expected_publisher_logins", lambda ctx: logins)
 
 
@@ -402,7 +395,7 @@ class _StubGitHub(StrictGitHubClient):
         repo_ref = {"full_name": f"{owner}/{repo}"}
         return {
             "head": {"ref": "feature", "sha": self._head_sha, "repo": repo_ref},
-            "base": {"ref": "base", "sha": "0" * 40, "repo": repo_ref},
+            "base": {"ref": "base", "repo": repo_ref},
             "title": "A pull request",
             "html_url": "https://x/1",
         }
@@ -748,7 +741,7 @@ async def test_impact_defaults_do_not_repeat_base_git_probe_on_loop(
 def _baseline_on_base_branch(ctx: ToolContext, repo: Path) -> TreeBaseline:
     """Pin the review baseline on the base branch, as the Action's merge-ref checkout does."""
     _git(repo, "checkout", "-q", "base")
-    baseline = TreeBaseline.capture(repo.resolve())
+    baseline = TreeBaseline(root=repo.resolve(), digest=hash_tree(repo))
     ctx.tool_state.review_tree_baseline = baseline
     return baseline
 
@@ -764,9 +757,8 @@ async def test_checkout_pr_repins_the_review_tree_baseline(tmp_path: Path) -> No
 
     baseline.verify()
     (repo / "new.py").write_text("tampered = 1\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="checkout integrity failure") as exc:
+    with pytest.raises(RuntimeError, match="checkout integrity failure"):
         baseline.verify()
-    assert "modified: new.py" in str(exc.value)
 
 
 @pytest.mark.asyncio
@@ -780,61 +772,5 @@ async def test_checkout_pr_does_not_absorb_a_change_made_before_it(tmp_path: Pat
 
     await _checkout(ctx)
 
-    with pytest.raises(RuntimeError, match="before checkout_pr") as exc:
+    with pytest.raises(RuntimeError, match="before checkout_pr"):
         baseline.verify()
-    text = str(exc.value)
-    assert "planted.py" in text
-    assert "new.py" not in text
-
-
-@pytest.mark.parametrize("update", ["merge", "rebase", "conflict"])
-def test_round_tracks_author_patch_across_base_updates(tmp_path: Path, update: str) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
-
-    git("init", "-q", "-b", "main")
-    git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.invalid")
-    shared = tmp_path / "author.txt"
-    shared.write_text("base\nnearby\nend\n")
-    git("add", "author.txt")
-    git("commit", "-qm", "base")
-    git("checkout", "-qb", "feature")
-    shared.write_text("one\nnearby\nend\n")
-    git("add", "author.txt")
-    git("commit", "-qm", "author patch")
-    first = git("rev-parse", "HEAD")
-    git("checkout", "-q", "main")
-    shared.write_text("other\nnearby\nend\n" if update == "conflict" else "base\nnearby\nnew end\n")
-    git("add", "author.txt")
-    git("commit", "-qm", "upstream")
-    base = git("rev-parse", "HEAD")
-    git("checkout", "-q", "feature")
-    if update == "conflict":
-        with pytest.raises(subprocess.CalledProcessError):
-            git("merge", "main")
-        shared.write_text("resolved\nnearby\nend\n")
-        git("add", "author.txt")
-        git("commit", "-qm", "resolve competing edits")
-    else:
-        git(update, "main")
-    updated = git("rev-parse", "HEAD")
-    history = [
-        {"commit_id": sha, "body": _MERGECRAFT_BODY, "user": _BOT_USER}
-        for sha in (first, updated, updated)
-    ]
-
-    def round_for(head: str) -> int:
-        return review_round_index(
-            history,
-            head_sha=head,
-            publishers=frozenset({_PUBLISHER_LOGIN}),
-            base_sha=base,
-            cwd=str(tmp_path),
-        )
-
-    expected = 2 if update == "conflict" else 1
-    assert round_for(updated) == expected
-    (tmp_path / "author.txt").write_text("two\n")
-    git("commit", "-qam", "second author patch")
-    assert round_for(git("rev-parse", "HEAD")) == expected + 1

@@ -37,6 +37,7 @@ Exports:
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
@@ -51,7 +52,7 @@ from mergecraft.classify.path_globs import path_full_matches_glob
 from mergecraft.diff import parse_diff
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Sequence
 
     from mergecraft.config.settings import RepoSettings, ReviewSettings
     from mergecraft.scm.protocol import ScmProvider
@@ -241,11 +242,12 @@ def filter_diff(
     so a pull request cannot take a file out of scope by renaming it into an ignored
     name. ``ignored_paths`` and ``kept_paths`` report post-image paths.
 
-    ``changed_paths`` is accepted for callers that pass the pull request's change set;
-    this name-only matcher does not read it. The generated-file rule runs later, after
-    diff scoping, in :func:`mergecraft.analyzers.scope.filter_generated_scope`. A
-    section whose header cannot be parsed is kept: an unreadable header is never a
-    reason to review less.
+    ``changed_paths`` is the whole pull request's change set, used by the generated-file
+    rule (a generated file stays in scope when its generator config changed anywhere in
+    the PR). Pass it whenever ``diff_text`` covers less than the full PR, such as an
+    incremental range; without it the diff's own paths are the change set. A section
+    whose header cannot be parsed is kept: an unreadable header is never a reason to
+    review less.
     """
     prefix, sections = _split_sections(str(diff_text))
     posts = list(dict.fromkeys(paths[0] for paths, _ in sections if paths))
@@ -271,6 +273,12 @@ def filter_diff(
     )
 
 
+def _http_status(err: BaseException) -> int | None:
+    response = getattr(err, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 def _repo_settings_from_text(text: str) -> RepoSettings:
     from mergecraft.analyzers.settings_pin import repo_settings_from_text
 
@@ -280,36 +288,30 @@ def _repo_settings_from_text(text: str) -> RepoSettings:
 async def _base_repo_settings(
     scm: ScmProvider, owner: str, repo: str, base_sha: str
 ) -> tuple[RepoSettings | None, str, str | None]:
-    """Share one parsed base config or fail-closed outcome for this run."""
-    from mergecraft.scm.run_data import read_run_data
-
-    return await read_run_data(
-        scm,
-        ("base-settings", owner, repo, base_sha),
-        lambda: _read_base_repo_settings(scm, owner, repo, base_sha),
-    )
-
-
-async def _read_base_repo_settings(
-    scm: ScmProvider, owner: str, repo: str, base_sha: str
-) -> tuple[RepoSettings | None, str, str | None]:
     """Read the base commit's whole config through the contents API.
 
     A base without the file is the defaults; an unreadable, oversized or invalid one
     is ``None`` with the reason, so each caller fails toward its own safe side.
     """
     from mergecraft.config.settings import default_settings
-    from mergecraft.review_policy.base_inputs import read_base_file
 
-    base_file = await read_base_file(
-        scm, owner, repo, base_sha, _CONFIG_REL, max_bytes=_MAX_CONFIG_BYTES
-    )
-    if base_file.status == "absent":
-        return default_settings(), "base_sha", f"the PR base has no {_CONFIG_REL}"
-    if base_file.status == "unreadable":
-        return None, "defaults", base_file.detail or f"{_CONFIG_REL} at the PR base is unusable"
     try:
-        return _repo_settings_from_text(base_file.text), "base_sha", None
+        payload = await scm.get(
+            f"/repos/{owner}/{repo}/contents/{_CONFIG_REL}", params={"ref": base_sha}
+        )
+    except Exception as err:  # an unreadable base config drops the YAML half, never the review
+        if _http_status(err) == 404:
+            return default_settings(), "base_sha", f"the PR base has no {_CONFIG_REL}"
+        return None, "defaults", f"the PR base config could not be read ({type(err).__name__})"
+    if not isinstance(payload, dict) or payload.get("type") != "file":
+        return None, "defaults", f"{_CONFIG_REL} at the PR base is not a regular file"
+    if payload.get("encoding") != "base64":
+        return None, "defaults", f"{_CONFIG_REL} at the PR base has no inline content"
+    try:
+        raw = base64.b64decode(str(payload.get("content") or ""))
+        if len(raw) > _MAX_CONFIG_BYTES:
+            return None, "defaults", f"{_CONFIG_REL} at the PR base is too large"
+        return _repo_settings_from_text(raw.decode("utf-8")), "base_sha", None
     except Exception as err:  # a malformed base config fails toward reviewing more
         return None, "defaults", f"{_CONFIG_REL} at the PR base is invalid ({err})"
 
@@ -322,11 +324,11 @@ async def _base_review_settings(
     return (settings.review if settings is not None else None), source, detail
 
 
-def _event_base_sha(event: Mapping[str, Any] | None) -> str:
-    """Return the bound event's ``pull_request.base.sha``, or ``""`` when absent."""
-    from mergecraft.review_policy.base_inputs import event_base_sha
-
-    return event_base_sha(event)
+def _event_base_sha(event: dict[str, Any] | None) -> str:
+    pull = event.get("pull_request") if isinstance(event, dict) else None
+    base = pull.get("base") if isinstance(pull, dict) else None
+    sha = base.get("sha") if isinstance(base, dict) else None
+    return sha.strip() if isinstance(sha, str) else ""
 
 
 async def resolve_review_ignore(
@@ -369,13 +371,7 @@ async def resolve_review_ignore(
 
 
 async def list_pull_request_paths(
-    scm: ScmProvider,
-    owner: str,
-    repo: str,
-    pull_number: int,
-    *,
-    head_sha: str | None = None,
-    base_sha: str | None = None,
+    scm: ScmProvider, owner: str, repo: str, pull_number: int
 ) -> list[str] | None:
     """Return every path a pull request changes, or ``None`` on any doubt.
 
@@ -385,37 +381,26 @@ async def list_pull_request_paths(
     ``None`` (a failed read, or the listing hit its page cap) means the caller cannot
     prove every file is ignored and must run the review.
     """
-    from mergecraft.scm.pull_files import list_pull_files
-
+    endpoint = f"/repos/{owner}/{repo}/pulls/{pull_number}/files"
     paths: list[str] = []
     try:
-        listing = await list_pull_files(
-            scm,
-            owner,
-            repo,
-            pull_number,
-            head_sha=head_sha,
-            base_sha=base_sha,
-            page_size=_FILES_PAGE_SIZE,
-            max_pages=_FILES_MAX_PAGES,
-        )
-        if listing.incomplete:
-            return None
-        for entry in listing.items:
-            name = entry.get("filename")
-            previous_name = entry.get("previous_filename")
-            if not isinstance(name, str) or not name:
-                return None
-            if previous_name is not None and (
-                not isinstance(previous_name, str) or not previous_name
-            ):
-                return None
-            paths.append(name)
-            if previous_name is not None:
-                paths.append(previous_name)
-        return list(dict.fromkeys(paths))
+        for page in range(1, _FILES_MAX_PAGES + 1):
+            batch = list(
+                await scm.get(endpoint, params={"per_page": _FILES_PAGE_SIZE, "page": page}) or []
+            )
+            for entry in batch:
+                if not isinstance(entry, dict):
+                    continue
+                # A rename names its source too: it is in scope unless both are ignored.
+                for key in ("filename", "previous_filename"):
+                    name = str(entry.get(key) or "").strip()
+                    if name:
+                        paths.append(name)
+            if len(batch) < _FILES_PAGE_SIZE:
+                return list(dict.fromkeys(paths))
     except Exception as err:  # a failed listing proves nothing; the review runs
         logger.info("ignore_paths: PR #{} file listing failed: {}", pull_number, err)
+        return None
     return None
 
 

@@ -6,10 +6,7 @@ import asyncio
 import contextlib
 import os
 import time
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
-from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -26,7 +23,6 @@ from mergecraft.utils.retry_policy import (
     is_safe_http_method,
     is_transient_http_error,
 )
-from mergecraft.utils.run_memo import RunMemo
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -226,10 +222,9 @@ def usable_github_token(token: str) -> str:
 
 
 # GitHub answers a primary or secondary rate limit with 403 (or 429), and says
-# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. The client's
-# read retry stops rather than waiting and re-sending when the requested wait is
-# above this cap (D9); the uncapped wait is still reported by
-# ``rate_limit_wait_s`` so callers with their own budget can decide.
+# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. A wait it asks
+# for is honoured up to this cap, so a reset an hour away fails the call rather
+# than stalling the run.
 # https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 RATE_LIMIT_MAX_WAIT_S: Final[float] = 60.0
 # A secondary limit without ``Retry-After``: GitHub asks for at least a minute.
@@ -260,76 +255,25 @@ def is_rate_limited_response(exc: BaseException) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class RateLimitWait:
-    """The wait GitHub asked for: seconds, UTC reset time, and whether it is a primary reset."""
-
-    wait_s: float
-    reset_at: datetime
-    primary: bool
-
-
-class GitHubRateLimitExceeded(httpx.HTTPStatusError):
-    """A GitHub rate limit the caller stops on instead of waiting or re-sending (D9).
-
-    Subclasses ``httpx.HTTPStatusError`` so existing publication failure handling
-    keeps its HTTP refusal path; the message and attributes name the reset time
-    in UTC and why the call stopped.
-    """
-
-    def __init__(
-        self,
-        *,
-        request: httpx.Request,
-        response: httpx.Response,
-        reset_at: datetime,
-        wait_s: float,
-        budget_s: float,
-        reason: str = "budget",
-    ) -> None:
-        reset_utc = reset_at.astimezone(UTC)
-        rendered = reset_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if reason == "resends":
-            detail = f"resend limit reached after waiting {wait_s:.1f}s"
-        else:
-            detail = f"wait {wait_s:.1f}s exceeds budget {budget_s:.1f}s"
-        message = f"GitHub rate limit exceeded: reset at {rendered} (UTC); {detail}"
-        super().__init__(message, request=request, response=response)
-        self.reset_at = reset_utc
-        self.wait_s = wait_s
-        self.budget_s = budget_s
-        self.reason = reason
-
-
-def rate_limit_wait_details(exc: BaseException | None) -> RateLimitWait | None:
-    """Return the uncapped wait, UTC reset time and source for a rate-limited response."""
+def rate_limit_wait_s(exc: BaseException | None) -> float | None:
+    """Return the wait GitHub asked for on a rate-limited response, capped, or ``None``."""
     if exc is None or not is_rate_limited_response(exc):
         return None
     assert isinstance(exc, httpx.HTTPStatusError)  # narrowed by is_rate_limited_response
     headers = exc.response.headers
-    now = datetime.now(tz=UTC)
+    wait: float | None = None
     retry_after = headers.get("retry-after")
     if retry_after is not None:
         with contextlib.suppress(ValueError):
-            wait = max(float(retry_after), 0.0)
-            return RateLimitWait(wait, now + timedelta(seconds=wait), False)
-    if headers.get("x-ratelimit-remaining") == "0":
-        raw_reset = headers.get("x-ratelimit-reset")
-        if raw_reset is not None:
-            with contextlib.suppress(ValueError, OverflowError):
-                epoch = float(raw_reset)
-                reset_at = datetime.fromtimestamp(epoch, tz=UTC)
-                return RateLimitWait(max(epoch - time.time(), 0.0), reset_at, True)
-    if _is_secondary_rate_limit(exc.response):
+            wait = float(retry_after)
+    if wait is None and headers.get("x-ratelimit-remaining") == "0":
+        with contextlib.suppress(ValueError):
+            wait = float(headers.get("x-ratelimit-reset", "")) - time.time()
+    if wait is None and _is_secondary_rate_limit(exc.response):
         wait = _SECONDARY_RATE_LIMIT_WAIT_S
-        return RateLimitWait(wait, now + timedelta(seconds=wait), False)
-    return None
-
-
-def rate_limit_wait_s(exc: BaseException | None) -> float | None:
-    """Return the uncapped wait GitHub asked for on a rate-limited response, or ``None``."""
-    details = rate_limit_wait_details(exc)
-    return None if details is None else details.wait_s
+    if wait is None:
+        return None
+    return min(max(wait, 0.0), RATE_LIMIT_MAX_WAIT_S)
 
 
 class _WaitRateLimitOrExponentialJitter(wait_exponential_jitter):
@@ -363,21 +307,7 @@ class _RetryGitHubTransient(retry_base):
             method = retry_state.args[1]
         if not isinstance(method, str):
             return False
-        eligible = is_safe_http_method(method) or _is_graphql_query_request(retry_state)
-        if not eligible:
-            return False
-        if is_rate_limited_response(exc):
-            details = rate_limit_wait_details(exc)
-            if details is not None and details.wait_s > RATE_LIMIT_MAX_WAIT_S:
-                assert isinstance(exc, httpx.HTTPStatusError)
-                raise GitHubRateLimitExceeded(
-                    request=exc.request,
-                    response=exc.response,
-                    reset_at=details.reset_at,
-                    wait_s=details.wait_s,
-                    budget_s=RATE_LIMIT_MAX_WAIT_S,
-                )
-        return True
+        return is_safe_http_method(method) or _is_graphql_query_request(retry_state)
 
 
 def _is_graphql_query_request(retry_state: RetryCallState) -> bool:
@@ -425,7 +355,6 @@ class GitHubClient:
         user_agent: str = "mergeCraft",
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.run_memo = RunMemo()
         self.token = usable_github_token(token)
         self.base_url = (base_url or _default_api_base_url()).rstrip("/")
         # GHES exposes REST at /api/v3 and GraphQL at /api/graphql. An explicit
@@ -494,7 +423,6 @@ class GitHubClient:
         raises the very error this class exists to avoid. At most one such
         transport is ever left over, and the process exits at the end of a run.
         """
-        self.run_memo.close()
         if not self._owns_client:
             return
         running = None
@@ -577,29 +505,15 @@ class GitHubClient:
 
         Safe methods (GET/HEAD/OPTIONS) retry on transient 429/5xx/transport
         errors and on rate-limit 403s, with bounded exponential backoff + jitter
-        or the wait ``Retry-After`` / ``x-ratelimit-reset`` asks for. A wait over
-        ``RATE_LIMIT_MAX_WAIT_S`` is not waited out: the request stops with
-        ``GitHubRateLimitExceeded``. Mutations (POST/PATCH/PUT/DELETE) are never
+        or the wait ``Retry-After`` / ``x-ratelimit-reset`` asks for (capped at
+        ``RATE_LIMIT_MAX_WAIT_S``). Mutations (POST/PATCH/PUT/DELETE) are never
         retried blindly (W9.3 / ``#34``); the one POST that retries is a
         read-only GraphQL query to :attr:`graphql_url`.
         """
-        changes_workflows = method.upper() not in {"GET", "HEAD", "OPTIONS"} and "/actions/" in path
-        if changes_workflows:
-            self._invalidate_workflow_snapshots()
-        try:
-            response = await self._send(method, path, params=params, json=json, headers=headers)
-        finally:
-            # A failed response can follow a successful server-side mutation.
-            # Also evict readers that started while the mutation was in flight.
-            if changes_workflows:
-                self._invalidate_workflow_snapshots()
+        response = await self._send(method, path, params=params, json=json, headers=headers)
         if response.status_code == 204 or not response.content:
             return None
         return response.json()
-
-    def _invalidate_workflow_snapshots(self) -> None:
-        self.run_memo.clear(category="workflow-runs")
-        self.run_memo.clear(category="workflow-artifacts")
 
     async def get(self, path: str, **kwargs: Any) -> Any:
         return await self.request("GET", path, **kwargs)
@@ -921,43 +835,6 @@ class GitHubClient:
             )
         )
 
-    async def put_pull_artifact(
-        self,
-        owner: str,
-        repo: str,
-        pull_number: int,
-        name: str,
-        *,
-        body: str,
-        artifact_type: str = "generic",
-        commit_oid: str | None = None,
-    ) -> dict[str, Any]:
-        """Create or replace one pull request artifact (public-preview REST API).
-
-        Sends ``PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}``
-        with the JSON body GitHub's ``gh-pr-artifact`` client sends: ``type``
-        (``generic`` for Markdown or ``embedded_html`` for raw HTML), ``body``
-        and, when given, the full ``commit_oid`` the artifact describes. A
-        ``PUT`` is a mutation, so the client's retry wrapper never replays it
-        automatically. Errors propagate for the caller to degrade gracefully.
-        """
-        if artifact_type not in {"generic", "embedded_html"}:
-            msg = f"unsupported pull request artifact type: {artifact_type!r}"
-            raise ValueError(msg)
-        if not name.strip():
-            msg = "pull request artifact name must not be blank"
-            raise ValueError(msg)
-        payload: dict[str, Any] = {"type": artifact_type, "body": body}
-        if commit_oid:
-            payload["commit_oid"] = commit_oid
-        data = await self.put(
-            f"/repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{quote(name, safe='')}",
-            json=payload,
-        )
-        if data is None:
-            return {}
-        return _as_dict(data)
-
     async def delete_pending_review(
         self,
         owner: str,
@@ -1075,7 +952,7 @@ class GitHubClient:
             total_count=total,
         )
 
-    async def _fetch_workflow_runs(
+    async def _list_workflow_runs(
         self,
         owner: str,
         repo: str,
@@ -1106,21 +983,6 @@ class GitHubClient:
 
         return await paginate_github_list_pages(_fetch_page, item_key="workflow_runs")
 
-    async def _list_workflow_runs(
-        self,
-        owner: str,
-        repo: str,
-        *,
-        check_suite_id: int | None = None,
-        head_sha: str | None = None,
-    ) -> ListedItems:
-        return await self.run_memo.read(
-            ("workflow-runs", owner, repo, check_suite_id, head_sha),
-            lambda: self._fetch_workflow_runs(
-                owner, repo, check_suite_id=check_suite_id, head_sha=head_sha
-            ),
-        )
-
     async def list_workflow_runs_for_check_suite(
         self,
         owner: str,
@@ -1130,7 +992,7 @@ class GitHubClient:
         """List workflow runs for a check suite (every page, not only the first 100)."""
         return await self._list_workflow_runs(owner, repo, check_suite_id=check_suite_id)
 
-    async def _fetch_workflow_runs_for_branch(
+    async def list_workflow_runs_for_branch(
         self,
         owner: str,
         repo: str,
@@ -1166,24 +1028,6 @@ class GitHubClient:
             total_count=total if isinstance(total, int) else None,
         )
 
-    async def list_workflow_runs_for_branch(
-        self,
-        owner: str,
-        repo: str,
-        branch: str,
-        *,
-        workflow_id: int | None = None,
-        event: str | None = None,
-        per_page: int = 10,
-    ) -> ListedItems:
-        """Share bounded base-branch history with matching query parameters."""
-        return await self.run_memo.read(
-            ("workflow-runs", owner, repo, branch, workflow_id, event, per_page),
-            lambda: self._fetch_workflow_runs_for_branch(
-                owner, repo, branch, workflow_id=workflow_id, event=event, per_page=per_page
-            ),
-        )
-
     async def list_workflow_runs_for_head_sha(
         self,
         owner: str,
@@ -1193,7 +1037,7 @@ class GitHubClient:
         """List workflow runs for a commit SHA (every page, not only the first 100)."""
         return await self._list_workflow_runs(owner, repo, head_sha=head_sha)
 
-    async def _fetch_workflow_run_artifacts(
+    async def list_workflow_run_artifacts(
         self,
         owner: str,
         repo: str,
@@ -1208,18 +1052,6 @@ class GitHubClient:
             )
 
         return await paginate_github_list_pages(_fetch_page, item_key="artifacts")
-
-    async def list_workflow_run_artifacts(
-        self,
-        owner: str,
-        repo: str,
-        run_id: int,
-    ) -> ListedItems:
-        """Share the run's complete artifact listing across evidence consumers."""
-        return await self.run_memo.read(
-            ("workflow-artifacts", owner, repo, run_id),
-            lambda: self._fetch_workflow_run_artifacts(owner, repo, run_id),
-        )
 
     async def download_artifact_zip(
         self,

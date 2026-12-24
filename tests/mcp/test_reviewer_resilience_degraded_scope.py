@@ -1,4 +1,4 @@
-"""Plan 13 W1.3 — degraded review scope RED contracts (green after wave W4)."""
+"""Plan 13 W1.3 — degraded review scope RED contracts (green after W4)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class _StubGitHub(GitHubClient):
         repo_ref = {"full_name": f"{owner}/{repo}"}
         return {
             "head": {"ref": "feature", "sha": self._head_sha, "repo": repo_ref},
-            "base": {"ref": "main", "sha": "0" * 40, "repo": repo_ref},
+            "base": {"ref": "main", "repo": repo_ref},
             "title": "PR",
             "html_url": "https://x/1",
         }
@@ -214,9 +214,9 @@ async def test_auth_class_fetch_does_not_retry(
 
 
 def _establish_review_scope_tool(ctx: ToolContext):
+    import importlib
 
-    import mergecraft.mcp.verdict as mod
-
+    mod = importlib.import_module("mergecraft.mcp.verdict")
     factory = getattr(mod, "establish_review_scope_tool", None)
     assert factory is not None, "establish_review_scope_tool is not implemented yet"
     return factory(ctx)
