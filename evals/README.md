@@ -509,11 +509,11 @@ commands in order, and expects the gate's final synthetic refusal. It proves
 the tooling works end to end; it proves nothing about review quality and its
 output is never a result.
 
-1. Fix the repository pool, date window and sampling seed; run the candidate
-   query and record the query, pool and seed.
-2. Screen candidates and write an exclusion reason for each; check each
-   licence against the allow-list; fill the case list and run
-   `make -C evals campaign-cases-check CASES=… MANIFEST=…`.
+1. Fix the repository pool and date window in a rules file and run
+   `make -C evals campaign-build`. It records the query, pool and seed, checks
+   each licence against the allow-list and draws the cases.
+2. Leave out a drawn case only with `make -C evals campaign-exclude` and a
+   written reason. `campaign-cases-check CASES=… MANIFEST=…` checks the list.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
    alone and blind, without reviewer output; `adjudication-compare` lists the
    disagreements with the agreement before discussion. The two raters settle
@@ -521,14 +521,15 @@ output is never a result.
    `adjudication-freeze` writes the `1.1.0` receipt with the matching
    `label_status` and `make -C evals campaign-pin-receipt` pins its hash in the
    manifest and refreshes the protocol.
-4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
-   context digests with `make -C evals detection-context-sha256`; write the
-   manifest (`repetitions: 3`, `scoring: location`, two providers with
-   immutable pins) and the repeat protocol.
+4. `make -C evals campaign-build` builds each case's patch and `repo/` tree;
+   after labelling, `make -C evals campaign-manifest` writes each
+   `baseline.json`, the manifest (`repetitions: 3`, `scoring: location`, two
+   providers with immutable pins) and the repeat protocol with its context
+   digests. See [the runbook](../docs/live-captures-and-campaign.md#building-the-cases).
 5. Pilot on two non-campaign cases, record the reported cost per review, set
    `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
    ceiling approved. Pilot cases are not campaign cases.
-6. Record the draw in the manifest: fix `campaign_id` and each class's
+6. `campaign-build` records the draw. By hand: fix `campaign_id` and each class's
    population first, then let `make -C evals detection-draw POPULATION=…
    CAMPAIGN_ID=… SIZE=…` write the class's `samples` entry with the seed
    derived from the population and the campaign id; add the written

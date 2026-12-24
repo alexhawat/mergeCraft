@@ -353,6 +353,64 @@ request body.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
   bar in [evals/release-criteria.md](../evals/release-criteria.md).
 
+### Building the cases
+
+`campaign-build` selects the candidates, draws the cases and writes them. The
+rules file fixes everything the operator decides:
+
+```json
+{
+  "campaign_id": "published-2027-01",
+  "repositories": ["<owner>/<repo>"],
+  "merged_from": "2025-07-01",
+  "merged_to": "2026-06-27",
+  "cases_per_class": 36
+}
+```
+
+```bash
+make -C evals campaign-build RULES=<rules.json> OUT=<inputs> CLONES=<clones>
+```
+
+It reads GitHub with the operator's `gh` login and keeps the clones for a
+second run. `OUT` must not exist: a campaign is drawn once. The rules are those
+of [the selection protocol](eval-methodology.md#case-selection-protocol), read
+as follows:
+
+- A pull request landed as a merge, a squash or a rebase whose line totals match
+  GitHub's record. Its base and head are commits of the default branch.
+- *Defective*: a later change reverted it, or a merged pull request that closes
+  an issue marked as a bug (its type or a label), opened after the merge,
+  replaced source lines `git blame` attributes to it. Test files do not count.
+- *Clean*: after 180 days every line it added is still there, with nothing
+  inserted between them. Any other pull request is not a candidate.
+- Each repository adds at most a quarter of a class to that class's population,
+  counted after the most exclusions a draw allows: 8 for 36 cases. Which ones
+  follows from the SHA-256 of their URLs. A class of 36 needs 72 candidates, so
+  at least nine repositories with eight each. Choose busy ones that mark their
+  bug issues: a quiet repository often has no defective candidate at all.
+- A pull request is skipped when it changes a binary file, a link or a dotenv
+  file, or when its repository uses mergeCraft or is larger than
+  `max_context_bytes` (10 MB unless the rules say otherwise). Links, submodules
+  and dotenv files are left out of `repo/`.
+
+`OUT` then holds `cases/<id>/task.patch` and `repo/`, `cases.json`,
+`selection.json` (the rules, the queries, each default-branch commit and both
+populations) and `sheet.md`. The case ids are in mixed order and nothing printed
+names a case's class. `cases.json` and `selection.json` do, so a rater opens
+only `sheet.md` until both label files are finished.
+
+`campaign-exclude` leaves out a drawn case before the manifest exists, and
+`campaign-manifest` writes the answer keys, `manifest.json` and `protocol.json`
+from the settled `resolution.json`, before `adjudication-freeze`:
+
+```bash
+make -C evals campaign-exclude INPUTS=<inputs> CASE=case-001 \
+    REASON="labelling-impossible: the raters could not agree"
+make -C evals campaign-manifest INPUTS=<inputs> MODEL_A=<provider/model> \
+    MODEL_B=<provider/model> REVIEW_BUDGET_USD=0.50 CEILING_USD=216
+```
+
 ### Commands
 
 Inputs live in `evals/campaigns/<id>/`; results in
