@@ -341,6 +341,37 @@ def test_ca_bundle_lives_in_the_run_temp_dir_and_is_removed_at_the_end(
         assert not run_temp.exists()
 
 
+@pytest.mark.parametrize("ambient", [0o077, 0o000])
+def test_bundle_directory_mode_does_not_depend_on_the_umask(tmp_path: Path, ambient: int) -> None:
+    from mergecraft.enterprise.runtime import _create_bundle_dir
+
+    previous = os.umask(ambient)
+    try:
+        first = _create_bundle_dir(tmp_path)
+        second = _create_bundle_dir(tmp_path)
+        after = os.umask(ambient)
+    finally:
+        os.umask(previous)
+
+    assert after == ambient, "the caller's umask must be restored"
+    assert first != second
+    assert stat.S_IMODE(first.stat().st_mode) == 0o755
+    assert stat.S_IMODE(second.stat().st_mode) == 0o755
+
+
+def test_bundle_directory_never_adopts_an_existing_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.enterprise import runtime
+
+    monkeypatch.setattr(runtime.secrets, "token_hex", lambda _size: "taken")
+    existing = tmp_path / "mergecraft-ca-taken"
+    existing.mkdir()
+
+    with pytest.raises(FileExistsError, match="mergecraft-ca-taken"):
+        runtime._create_bundle_dir(tmp_path)
+
+
 def test_an_unreadable_ca_file_is_a_configuration_error(tmp_path: Path) -> None:
     from mergecraft.enterprise.certificates import CustomCAError
     from mergecraft.enterprise.controls import EnterpriseSettings
