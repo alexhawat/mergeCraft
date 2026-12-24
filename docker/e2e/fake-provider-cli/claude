@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Run real MCP protocol operations; fail immediately on any rejected step.
-set -euo pipefail
-exec python3 "$(dirname "$0")/fake_provider.py" "$@"

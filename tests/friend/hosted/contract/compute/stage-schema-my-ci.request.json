@@ -1,7 +1,0 @@
-{
-  "body": {
-    "id": "my-ci"
-  },
-  "method": "POST",
-  "path": "/api/hosted/stages/schema"
-}
