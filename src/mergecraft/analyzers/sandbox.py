@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -23,7 +22,6 @@ from loguru import logger
 from mergecraft.analyzers._resource_limits import resource_limited_argv
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.config.env import ALLOW_UNSANDBOXED_SHELL_ENV, ControlSwitches
-from mergecraft.errors import ConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -443,26 +441,8 @@ def _capabilities_without_linux_probe() -> SandboxCapabilities:
     )
 
 
-_CAPABILITY_PROBE_LOCK = threading.Lock()
-
-
-def probe_capabilities() -> SandboxCapabilities:
-    """Share one lazy capability probe across analyzer workers."""
-    with _CAPABILITY_PROBE_LOCK:
-        return _probe_capabilities_cached()
-
-
-def _clear_capabilities_cache() -> None:
-    with _CAPABILITY_PROBE_LOCK:
-        _probe_capabilities_cached.cache_clear()
-
-
-# Preserve the reset hook exposed by the previous cached public function.
-probe_capabilities.__dict__["cache_clear"] = _clear_capabilities_cache
-
-
 @functools.lru_cache(maxsize=1)
-def _probe_capabilities_cached() -> SandboxCapabilities:
+def probe_capabilities() -> SandboxCapabilities:
     """Probe isolation primitives; record every unavailable capability by name."""
     if sys.platform != "linux":
         caps = _capabilities_without_linux_probe()
@@ -518,7 +498,7 @@ def sandbox_skip_findings(plan: SandboxPlan) -> list[Finding]:
 
 def reset_detection_cache() -> None:
     """Clear cached sandbox probes (xdist isolation / #421)."""
-    _clear_capabilities_cache()
+    probe_capabilities.cache_clear()
     from mergecraft.analyzers.egress import reset_filtered_egress_cache
     from mergecraft.mcp.shell import _reset_shell_detection_globals
 
@@ -836,18 +816,9 @@ def egress_trusted_for_host_networking(
 
     if event_name == "pull_request_target":
         return False
-    if event_name == "workflow_dispatch":
-        # Same rule as derive_trust_tier: a bound pull request takes its tier
-        # (fork floor included), an unbound named pull request is untrusted,
-        # and a dispatch naming none stays trusted.
-        from mergecraft.analyzers.trust import derive_trust_tier
-
-        return (
-            derive_trust_tier(event=event, event_name=event_name, shell="restricted") == "trusted"
-        )
     if is_fork_pull_request(event):
         return False
-    if event_name == "push":
+    if event_name in {"workflow_dispatch", "push"}:
         return True
     return event_name == "pull_request"
 
@@ -983,9 +954,11 @@ _CAPABILITY_DROP_FLAGS = (
 _PDEATHSIG_FLAGS = ("--pdeathsig", "KILL")
 
 
-def _privilege_configuration_error(message: str) -> ConfigurationError:
-    """Build the configuration error reported when a sandbox privilege drop is refused."""
-    return ConfigurationError(message)
+def _privilege_configuration_error(message: str) -> Exception:
+    """Return a ``main._ConfigurationError`` (imported lazily; no import cycle)."""
+    from mergecraft.main import _ConfigurationError
+
+    return _ConfigurationError(message)
 
 
 def _require_hardened_setpriv() -> None:
@@ -1071,7 +1044,7 @@ def build_privilege_drop_argv(*, to_orchestrator: bool = False) -> list[str]:
       2. otherwise — the agent user, through
          :func:`mergecraft.utils.privilege.wrap_agent_command`, reusing its
          fail-closed resolution (missing ``setpriv``, missing user, or a user
-         resolving to UID/GID 0 all raise ``ConfigurationError``).
+         resolving to UID/GID 0 all raise ``main._ConfigurationError``).
 
     Every returned prefix carries ``--no-new-privs --inh-caps=-all
     --ambient-caps=-all --bounding-set=-all`` and re-arms the parent-death signal
@@ -1114,7 +1087,7 @@ def build_privilege_drop_argv(*, to_orchestrator: bool = False) -> list[str]:
     from mergecraft.utils.privilege import wrap_agent_command
 
     # wrap_agent_command validates setpriv, the user record and the UID/GID and
-    # raises ConfigurationError when the drop cannot land.
+    # raises main._ConfigurationError when the drop cannot land.
     resolved = wrap_agent_command([_DROP_SENTINEL])
     if _DROP_SENTINEL not in resolved:
         return []
@@ -1361,7 +1334,7 @@ def process_limit_for_drop(
     candidate, so it can always fork, and the ``RLIMIT_NPROC`` cap is still
     finite — never removed.
 
-    Fails closed with ``ConfigurationError`` when no candidate within the
+    Fails closed with ``main._ConfigurationError`` when no candidate within the
     bound is accepted — the drop must not be attempted with a cap that cannot
     carry it. When the probe cannot run at all (no ``setpriv``) the drop path
     already fails closed with a named configuration error, so this falls back to

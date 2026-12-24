@@ -4,21 +4,18 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlparse
 
 from loguru import logger
 
-from mergecraft.analyzers.provision import (
-    MissingProvenanceError,
-    ProvisionError,
-    resolve_baked_binary,
-    resolve_with_lock,
-)
-from mergecraft.analyzers.redact import redacted_diagnostic_text
+from mergecraft.analyzers.provision import ProvisionError, resolve_baked_binary, resolve_with_lock
+from mergecraft.analyzers.redact import redact_secrets
 from mergecraft.analyzers.registry import filter_lint_targets_for_manifest
 from mergecraft.analyzers.resolve import (
     FILES_TOKEN,
@@ -40,11 +37,26 @@ _NO_LINT_TARGETS_REASON = "no source files to lint after dropping enablement mar
 _PROVISION_MAX_ATTEMPTS = 3
 _PROVISION_RETRY_DELAY_S = 1.0
 _PROVISION_FAILURE_MAX_CHARS = 512
+_URL_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def _safe_url_marker(match: re.Match[str]) -> str:
+    """Retain only a safe origin class needed for transient-outage handling."""
+    try:
+        parsed = urlparse(match.group(0).rstrip(".,);]"))
+    except ValueError:
+        return "<redacted-url>"
+    if parsed.hostname == "github.com" and "/releases/" in parsed.path:
+        return "<github-release-url>"
+    return "<redacted-url>"
 
 
 def _provisioning_error_detail(error: BaseException) -> str:
     """Return bounded, redacted diagnostic text safe for logs and results."""
-    return redacted_diagnostic_text(str(error), limit=_PROVISION_FAILURE_MAX_CHARS)
+    raw = str(error).strip() or "unspecified error"
+    without_urls = _URL_RE.sub(_safe_url_marker, raw)
+    redacted = " ".join(redact_secrets(without_urls).split()) or "unspecified error"
+    return redacted[:_PROVISION_FAILURE_MAX_CHARS]
 
 
 def provisioning_failure_reason(tool_id: str, error: BaseException) -> str:
@@ -108,12 +120,6 @@ def finalize_plan(
     event: dict[str, object] | None = None,
 ) -> AnalyzerPlan:
     scoped_files = filter_lint_targets_for_manifest(manifest, changed_files)
-    # A command such as ruff with an empty file list scans its working directory.
-    # Resolve the targets before deciding whether the plan can run.
-    if FILES_TOKEN in plan.argv and not expand_analyzer_argv(
-        (FILES_TOKEN,), repo_root=repo_root, changed_files=scoped_files
-    ):
-        return replace(plan, mode="skip", argv=(), reason=marker_only_lint_skip_reason(manifest))
     if manifest.detect.lint_files and _uses_files_token(plan, manifest) and not scoped_files:
         reason = marker_only_lint_skip_reason(manifest)
         logger.info("{}", reason)
@@ -373,11 +379,6 @@ def scanner_config_change_findings(
     return findings
 
 
-#: Manifest ids mergeCraft installs from PyPI at the pinned version, with no
-#: lock hash recorded. ``provision_managed_argv`` routes these through
-#: ``provision_pip_script``; every other managed manifest uses a pinned download.
-PIP_PROVISIONED_IDS: frozenset[str] = frozenset({"semgrep"})
-
 #: TruffleHog ships a self-updater that rewrites its own binary in place, which
 #: would silently replace the sha-pinned binary mergeCraft provisioned. ``--no-update``
 #: ("Don't check for updates") disables it; confirmed on the pinned 3.96.0 binary.
@@ -412,15 +413,15 @@ def provision_managed_argv(
     manifest: AnalyzerManifest,
     repo_root: Path,
 ) -> AnalyzerPlan | None:
-    if manifest.id in PIP_PROVISIONED_IDS:
+    if manifest.id == "semgrep":
         from mergecraft.analyzers.pattern import provision_pip_script
 
         cache_dir = trusted_analyzer_cache_dir(repo_root)
         try:
             script = provision_pip_script(
-                package=manifest.id,
+                package="semgrep",
                 version=manifest.version,
-                script=manifest.id,
+                script="semgrep",
                 cache_dir=cache_dir,
             )
         except OSError as exc:
@@ -458,10 +459,6 @@ def provision_managed_argv(
                 platform=platform_key,
             )
             break
-        except MissingProvenanceError as exc:
-            # No pinned build exists for this platform; a retry cannot find one.
-            logger.info("{}: not provisioned — {}", manifest.id, _provisioning_error_detail(exc))
-            raise
         except ProvisionError as exc:
             detail = _provisioning_error_detail(exc)
             logger.warning(
@@ -510,7 +507,6 @@ class ArgvRun:
     ``raw`` is the persisted parse surface: ``""`` when the tool wrote nothing,
     ``None`` when it never ran (then ``reason`` says why). It is never the
     human-readable display string, which carries version-note prose.
-    ``tool_error`` marks a run that started and was stopped before it reported.
     """
 
     raw: str | None
@@ -518,7 +514,6 @@ class ArgvRun:
     findings: list[Finding] = field(default_factory=list)
     exit_code: int | None = None
     pass_reason: str | None = None
-    tool_error: bool = False
 
 
 def run_argv(
@@ -550,29 +545,21 @@ def run_argv_result(
     changed_files: list[str],
     tier: TrustTier,
     scratch_suffix: str = "",
-    provisioned_plan: AnalyzerPlan | None = None,
 ) -> ArgvRun:
-    """Provision, sandbox, run, and return the raw output with the exit code.
-
-    Internal adapters may reuse a plan provisioned for this manifest and checkout
-    during the same invocation. Configuration and sandbox checks still run for
-    every command; no plan is cached across trust tiers or review invocations.
-    """
+    """Provision, sandbox, run, and return the raw output with the exit code."""
     from mergecraft.analyzers.sandbox import sandbox_skip_findings
 
-    provisioned = provisioned_plan
+    plan = resolve_analyzer(
+        manifest=manifest, repo_root=repo_root, managed_available=True, tier=tier
+    )
+    try:
+        provisioned = provision_resolved_plan(plan, manifest=manifest, repo_root=repo_root)
+    except ProvisionError as exc:
+        return ArgvRun(raw=None, reason=provisioning_failure_reason(manifest.id, exc))
     if provisioned is None:
-        plan = resolve_analyzer(
-            manifest=manifest, repo_root=repo_root, managed_available=True, tier=tier
+        return ArgvRun(
+            raw=None, reason=plan.reason or f"skipped {manifest.id}: provisioning failed"
         )
-        try:
-            provisioned = provision_resolved_plan(plan, manifest=manifest, repo_root=repo_root)
-        except ProvisionError as exc:
-            return ArgvRun(raw=None, reason=provisioning_failure_reason(manifest.id, exc))
-        if provisioned is None:
-            return ArgvRun(
-                raw=None, reason=plan.reason or f"skipped {manifest.id}: provisioning failed"
-            )
 
     finalized = finalize_plan(
         replace(provisioned, argv=argv, cwd=repo_root),
@@ -601,11 +588,7 @@ def run_argv_result(
         return ArgvRun(raw=None, reason=outcome.output)
     if outcome.exit_code is None:
         # Ran but never finished (timeout): there is no report to read.
-        from mergecraft.analyzers.adapters import timed_out_reason
-
-        return ArgvRun(
-            raw=None, reason=timed_out_reason(manifest.id, outcome.output), tool_error=True
-        )
+        return ArgvRun(raw=None, reason=outcome.output or f"skipped {manifest.id}")
 
     # Only the persisted output is a parse surface; ``outcome.output`` is the
     # display string and carries ``plan.version_note`` prose on managed runs.

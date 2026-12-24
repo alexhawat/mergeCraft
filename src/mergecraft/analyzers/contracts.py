@@ -133,7 +133,6 @@ def _run_argv(
     changed_files: list[str],
     tier: TrustTier,
     scratch_suffix: str = "",
-    provisioned_plan: AnalyzerPlan | None = None,
 ) -> ArgvRun:
     run = run_argv_result(
         manifest=manifest,
@@ -142,7 +141,6 @@ def _run_argv(
         changed_files=changed_files,
         tier=tier,
         scratch_suffix=scratch_suffix,
-        provisioned_plan=provisioned_plan,
     )
     benign = manifest.benign_exit_reason(run.exit_code, run.raw or "")
     if benign is not None:
@@ -153,11 +151,7 @@ def _run_argv(
 
 
 def _unparsable_result(tool_id: str, exc: ValueError, *, exit_code: int | None) -> AdapterRunResult:
-    """Typed result for contract-tool output that does not parse (never raw bytes).
-
-    Either way it is a tool error: an analyzer whose output could not be read
-    gave no verdict, so the run must not read as a clean scan.
-    """
+    """Typed result for contract-tool output that does not parse (never raw bytes)."""
     if exit_code:
         logger.info("{}: output did not parse: {}", tool_id, exc)
         return tool_error_result(tool_id, exit_code)
@@ -165,7 +159,7 @@ def _unparsable_result(tool_id: str, exc: ValueError, *, exit_code: int | None) 
         f"skipped {tool_id}: failed to parse analyzer output; unparsable analyzer output omitted"
     )
     logger.info("{}: {}", reason, exc)
-    return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, tool_error=True)
+    return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
 
 def _reported_json_rows(raw: str) -> bool:
@@ -222,7 +216,6 @@ def _run_oasdiff(
 
     findings: list[Finding] = []
     pass_reason: str | None = None
-    provisioned: AnalyzerPlan | None = None
     for head_rel in scoped:
         base_path = _resolve_base_file(repo_root, head_rel, base_ref)
         if base_path is None:
@@ -235,31 +228,27 @@ def _run_oasdiff(
             return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
         head_path = repo_root / head_rel
+        plan = resolve_analyzer(
+            manifest=manifest,
+            repo_root=repo_root,
+            managed_available=True,
+            allow_repo_binaries=allow_repo_binaries,
+        )
+        provisioned, provision_failure = _provision_plan(
+            plan, manifest=manifest, repo_root=repo_root
+        )
         if provisioned is None:
-            plan = resolve_analyzer(
-                manifest=manifest,
-                repo_root=repo_root,
-                managed_available=True,
-                allow_repo_binaries=allow_repo_binaries,
-                tier=tier,
+            reason = (
+                provision_failure or plan.reason or f"skipped {manifest.id}: provisioning failed"
             )
-            provisioned, provision_failure = _provision_plan(
-                plan, manifest=manifest, repo_root=repo_root
-            )
-            if provisioned is None:
-                reason = (
-                    provision_failure
-                    or plan.reason
-                    or f"skipped {manifest.id}: provisioning failed"
-                )
-                return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+
         binary = provisioned.argv[0] if provisioned.argv else "oasdiff"
         argv = (binary, "breaking", "--format", "json", str(base_path), str(head_path))
         run = _run_argv(
             manifest=manifest,
             repo_root=repo_root,
             argv=argv,
-            provisioned_plan=provisioned,
             changed_files=[head_rel],
             tier=tier,
             scratch_suffix=f"-{Path(head_rel).stem}",
@@ -267,12 +256,7 @@ def _run_oasdiff(
         if run.raw is None:
             reason = run.reason or f"skipped {manifest.id}: analyzer did not run"
             logger.info("{}", reason)
-            return AdapterRunResult(
-                findings=[*findings, *run.findings],
-                skipped=True,
-                skip_reason=reason,
-                tool_error=run.tool_error,
-            )
+            return AdapterRunResult(findings=run.findings, skipped=True, skip_reason=reason)
         if not run.raw.strip():
             if run.exit_code:
                 return tool_error_result(manifest.id, run.exit_code, findings=findings)
@@ -320,7 +304,6 @@ def _run_squawk(
         repo_root=repo_root,
         managed_available=True,
         allow_repo_binaries=allow_repo_binaries,
-        tier=tier,
     )
     provisioned, provision_failure = _provision_plan(plan, manifest=manifest, repo_root=repo_root)
     if provisioned is None:
@@ -333,19 +316,13 @@ def _run_squawk(
         manifest=manifest,
         repo_root=repo_root,
         argv=argv,
-        provisioned_plan=provisioned,
         changed_files=scoped,
         tier=tier,
     )
     if run.raw is None:
         reason = run.reason or f"skipped {manifest.id}: analyzer did not run"
         logger.info("{}", reason)
-        return AdapterRunResult(
-            findings=run.findings,
-            skipped=True,
-            skip_reason=reason,
-            tool_error=run.tool_error,
-        )
+        return AdapterRunResult(findings=run.findings, skipped=True, skip_reason=reason)
     if not run.raw.strip():
         if run.exit_code:
             return tool_error_result(manifest.id, run.exit_code)
@@ -386,7 +363,6 @@ def _run_buf(
 
     findings: list[Finding] = []
     pass_reason: str | None = None
-    provisioned: AnalyzerPlan | None = None
     for head_rel in scoped:
         base_path = _resolve_base_file(repo_root, head_rel, base_ref)
         if base_path is None:
@@ -399,24 +375,21 @@ def _run_buf(
             return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
         head_path = repo_root / head_rel
+        plan = resolve_analyzer(
+            manifest=manifest,
+            repo_root=repo_root,
+            managed_available=True,
+            allow_repo_binaries=allow_repo_binaries,
+        )
+        provisioned, provision_failure = _provision_plan(
+            plan, manifest=manifest, repo_root=repo_root
+        )
         if provisioned is None:
-            plan = resolve_analyzer(
-                manifest=manifest,
-                repo_root=repo_root,
-                managed_available=True,
-                allow_repo_binaries=allow_repo_binaries,
-                tier=tier,
+            reason = (
+                provision_failure or plan.reason or f"skipped {manifest.id}: provisioning failed"
             )
-            provisioned, provision_failure = _provision_plan(
-                plan, manifest=manifest, repo_root=repo_root
-            )
-            if provisioned is None:
-                reason = (
-                    provision_failure
-                    or plan.reason
-                    or f"skipped {manifest.id}: provisioning failed"
-                )
-                return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+
         binary = provisioned.argv[0] if provisioned.argv else "buf"
         breaking_argv = (
             binary,
@@ -431,7 +404,6 @@ def _run_buf(
             manifest=manifest,
             repo_root=repo_root,
             argv=breaking_argv,
-            provisioned_plan=provisioned,
             changed_files=[head_rel],
             tier=tier,
             scratch_suffix=f"-breaking-{Path(head_rel).stem}",
@@ -439,12 +411,7 @@ def _run_buf(
         if breaking.raw is None:
             reason = breaking.reason or f"skipped {manifest.id}: analyzer did not run"
             logger.info("{}", reason)
-            return AdapterRunResult(
-                findings=[*findings, *breaking.findings],
-                skipped=True,
-                skip_reason=reason,
-                tool_error=breaking.tool_error,
-            )
+            return AdapterRunResult(findings=breaking.findings, skipped=True, skip_reason=reason)
         # buf exits non-zero both for reported annotations and for a failed
         # build; only JSON annotation rows mean the comparison actually ran.
         if breaking.exit_code and not _reported_json_rows(breaking.raw):
@@ -464,17 +431,12 @@ def _run_buf(
             manifest=manifest,
             repo_root=repo_root,
             argv=lint_argv,
-            provisioned_plan=provisioned,
             changed_files=[head_rel],
             tier=tier,
             scratch_suffix=f"-lint-{Path(head_rel).stem}",
         )
         if lint.raw is None:
             logger.info("{} lint did not run: {}", manifest.id, lint.reason)
-            if lint.tool_error:
-                return AdapterRunResult(
-                    findings=findings, skipped=True, skip_reason=lint.reason, tool_error=True
-                )
             continue
         if lint.exit_code and not _reported_json_rows(lint.raw):
             return tool_error_result(manifest.id, lint.exit_code, findings=findings)
@@ -559,7 +521,7 @@ def resolve_analyzer_base_ref(
 
     Prefers an explicit ``base_ref``, then fixture ``*.base.*`` companions used
     by ``tests/analyzers/fixtures/repo``, then a git-detectable merge base for
-    offline review and PR checkouts.
+    offline diff-review and PR checkouts.
     """
     if base_ref:
         return base_ref
