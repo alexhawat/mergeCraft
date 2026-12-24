@@ -10,20 +10,13 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.mcp.git import _git_env, _run_git
-from mergecraft.mcp.shared import (
-    EMPTY_SCHEMA,
-    ToolClass,
-    bind_local_review_git_mode,
-    execute,
-    tool,
-)
+from mergecraft.mcp.shared import EMPTY_SCHEMA, ToolClass, execute, tool
 from mergecraft.mcp.tool_state import RepoAccess, ensure_repo_state, repo_key
 from mergecraft.utils.git_setup import scrub_clone_credentials
 from mergecraft.utils.workspace import register_workspace_root
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
 def _assert_valid_repo_name(name: str) -> None:
@@ -44,8 +37,8 @@ def _access_for(ctx: ToolContext, name: str) -> RepoAccess:
     return "read"
 
 
-def list_repos_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(_params: dict[str, Any]) -> dict[str, Any]:
+def list_repos_tool(ctx: ToolContext):
+    async def _run(_params: dict[str, Any]):
         if not ctx.xrepo:
             return {
                 "repos": [],
@@ -80,8 +73,8 @@ def list_repos_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, str]:
+def checkout_repo_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         if not ctx.xrepo:
             msg = "cross-repo is not enabled for this run (no --xrepo)."
             raise RuntimeError(msg)
@@ -111,69 +104,63 @@ def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
             }
         access = _access_for(ctx, repo)
         dir_path = Path(ctx.tmpdir) / "xrepo" / repo
-        # Registered as an in-place operation before deciding on the guards seen
-        # at registration, and held through the clone.
-        from mergecraft.mcp.gemini_tree_guard import in_place_operation, refuse_checkout_into_tree
-
-        with in_place_operation(ctx, operation=None) as guards:
-            refuse_checkout_into_tree(ctx, dir_path, guards)
-            dir_path.mkdir(parents=True, exist_ok=True)
-            register_workspace_root(str(dir_path))
-            state = ensure_repo_state(
-                ctx.tool_state,
-                owner=owner,
-                name=repo,
-                dir=str(dir_path),
-                access=access,
+        dir_path.mkdir(parents=True, exist_ok=True)
+        register_workspace_root(str(dir_path))
+        state = ensure_repo_state(
+            ctx.tool_state,
+            owner=owner,
+            name=repo,
+            dir=str(dir_path),
+            access=access,
+        )
+        try:
+            info = await ctx.github.get_repo(owner, repo)
+            default_branch = info["default_branch"]
+            state.default_branch = default_branch
+            url = f"https://github.com/{owner}/{repo}.git"
+            _run_git(["init", "-q"], cwd=str(dir_path))
+            _run_git(["remote", "add", "origin", url], cwd=str(dir_path))
+            token = ctx.read_token if access == "read" else ctx.git_token
+            _run_git(
+                [
+                    "-c",
+                    "http.followRedirects=false",
+                    "fetch",
+                    "--depth=1",
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "origin",
+                    default_branch,
+                ],
+                cwd=str(dir_path),
+                env=_git_env(token or ctx.git_token),
             )
-            try:
-                info = await ctx.scm.get_repo(owner, repo)
-                default_branch = info["default_branch"]
-                state.default_branch = default_branch
-                url = f"https://github.com/{owner}/{repo}.git"
-                _run_git(["init", "-q"], cwd=str(dir_path))
-                _run_git(["remote", "add", "origin", url], cwd=str(dir_path))
-                token = ctx.read_token if access == "read" else ctx.git_token
-                _run_git(
-                    [
-                        "-c",
-                        "http.followRedirects=false",
-                        "fetch",
-                        "--depth=1",
-                        "--no-tags",
-                        "--no-recurse-submodules",
-                        "origin",
-                        default_branch,
-                    ],
-                    cwd=str(dir_path),
-                    env=_git_env(token or ctx.git_token),
-                )
-                _run_git(
-                    ["checkout", "-B", default_branch, "FETCH_HEAD"],
-                    cwd=str(dir_path),
-                )
+            _run_git(
+                ["checkout", "-B", default_branch, "FETCH_HEAD"],
+                cwd=str(dir_path),
+            )
+            scrub_clone_credentials(dir_path)
+            state.push_url = url
+            logger.info(
+                "checked out secondary repo {}/{} ({}) → {}",
+                owner,
+                repo,
+                access,
+                dir_path,
+            )
+            return {
+                "path": str(dir_path),
+                "access": access,
+                "defaultBranch": default_branch,
+            }
+        except Exception:
+            if dir_path.exists():
                 scrub_clone_credentials(dir_path)
-                state.push_url = url
-                logger.info(
-                    "checked out secondary repo {}/{} ({}) → {}",
-                    owner,
-                    repo,
-                    access,
-                    dir_path,
-                )
-                return {
-                    "path": str(dir_path),
-                    "access": access,
-                    "defaultBranch": default_branch,
-                }
-            except Exception:
-                if dir_path.exists():
-                    scrub_clone_credentials(dir_path)
-                ctx.tool_state.repos.pop(repo_key(owner, repo), None)
-                shutil.rmtree(dir_path, ignore_errors=True)
-                raise
+            ctx.tool_state.repos.pop(repo_key(owner, repo), None)
+            shutil.rmtree(dir_path, ignore_errors=True)
+            raise
 
-    spec = tool(
+    return tool(
         name="checkout_repo",
         tool_class=ToolClass.SCOPE,
         description=(
@@ -188,4 +175,3 @@ def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
         },
         execute=execute(_run, "checkout_repo"),
     )
-    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

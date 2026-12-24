@@ -6,16 +6,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.findings.ledger import (
-    fetch_sticky_progress_comment,
-    hydrate_finding_ledger_from_progress_comment,
-    merge_ledger_into_comment,
-)
-from mergecraft.findings.ledger_io import run_sticky_scope
 from mergecraft.mcp.shared import ToolClass, execute, tool
 from mergecraft.mcp.tool_state import ProgressComment, ReviewReplyRecord, primary_repo_state
-from mergecraft.types import INCREMENTAL_REVIEW_MODE
-from mergecraft.utils.github import _default_server_url
 from mergecraft.utils.learnings import (
     ensure_learnings_review_delta,
     merge_learnings_delta_into_review_body,
@@ -23,7 +15,6 @@ from mergecraft.utils.learnings import (
 
 if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
 
 
 def _footer(ctx: ToolContext) -> str:
@@ -31,9 +22,9 @@ def _footer(ctx: ToolContext) -> str:
     if ctx.tool_state.model:
         parts.append(f" · `{ctx.tool_state.model}`")
     if ctx.run_id is not None:
-        server = _default_server_url()
         parts.append(
-            f" · [run]({server}/{ctx.repo.owner}/{ctx.repo.name}/actions/runs/{ctx.run_id})"
+            f" · [run](https://github.com/{ctx.repo.owner}/{ctx.repo.name}"
+            f"/actions/runs/{ctx.run_id})"
         )
     return "".join(parts)
 
@@ -45,11 +36,11 @@ def add_footer(ctx: ToolContext, body: str) -> str:
     return f"{cleaned}{_footer(ctx)}"
 
 
-def create_issue_comment_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def create_issue_comment_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         issue_number = int(params["issueNumber"])
         body = add_footer(ctx, str(params["body"]))
-        result = await ctx.scm.create_issue_comment(
+        result = await ctx.github.create_issue_comment(
             ctx.repo.owner, ctx.repo.name, issue_number, body
         )
         ctx.tool_state.was_updated = True
@@ -58,7 +49,7 @@ def create_issue_comment_tool(ctx: ToolContext) -> ToolSpec:
         if comment_type == "Plan" and result.get("id"):
             link = f"[Implement plan ➔](#implement-plan-{issue_number}-{result['id']})"
             plan_body = f"{str(params['body']).rstrip()}{_footer(ctx)} · {link}"
-            result = await ctx.scm.update_issue_comment(
+            result = await ctx.github.update_issue_comment(
                 ctx.repo.owner, ctx.repo.name, int(result["id"]), plan_body
             )
         return {
@@ -94,11 +85,13 @@ def create_issue_comment_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def edit_issue_comment_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def edit_issue_comment_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         comment_id = int(params["commentId"])
         body = add_footer(ctx, str(params["body"]))
-        result = await ctx.scm.update_issue_comment(ctx.repo.owner, ctx.repo.name, comment_id, body)
+        result = await ctx.github.update_issue_comment(
+            ctx.repo.owner, ctx.repo.name, comment_id, body
+        )
         ctx.tool_state.was_updated = True
         return {
             "success": True,
@@ -125,8 +118,8 @@ def edit_issue_comment_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def reply_to_review_comment_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def reply_to_review_comment_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         pull_number = int(params["pull_number"])
         comment_id = int(params["comment_id"])
         body_with_footer = add_footer(ctx, str(params["body"]))
@@ -144,7 +137,7 @@ def reply_to_review_comment_tool(ctx: ToolContext) -> ToolSpec:
                 "url": existing.url,
             }
         _ = pull_number  # API reply endpoint is comment-scoped
-        result = await ctx.scm.create_review_comment_reply(
+        result = await ctx.github.create_review_comment_reply(
             ctx.repo.owner,
             ctx.repo.name,
             comment_id,
@@ -183,14 +176,10 @@ def reply_to_review_comment_tool(ctx: ToolContext) -> ToolSpec:
     )
 
 
-def report_progress_tool(ctx: ToolContext) -> ToolSpec:
-    async def _run(params: dict[str, Any]) -> dict[str, Any]:
+def report_progress_tool(ctx: ToolContext):
+    async def _run(params: dict[str, Any]):
         body = str(params["body"])
         target_plan = bool(params.get("target_plan_comment"))
-        if ctx.tool_state.selected_mode in {"Review", INCREMENTAL_REVIEW_MODE} and not target_plan:
-            ctx.tool_state.last_progress_body = body
-            ctx.tool_state.final_summary_written = True
-            return {"success": True, "action": "recorded_in_review"}
         if ctx.tool_state.progress_comment is False and not target_plan:
             return {
                 "success": True,
@@ -212,12 +201,10 @@ def report_progress_tool(ctx: ToolContext) -> ToolSpec:
 
         await ensure_learnings_review_delta(ctx.tool_state)
         body_with_delta = merge_learnings_delta_into_review_body(ctx.tool_state, body)
-        ledger = await hydrate_finding_ledger_from_progress_comment(ctx)
-        body_with_ledger = merge_ledger_into_comment(body_with_delta, records=ledger.records())
-        body_with_footer = add_footer(ctx, body_with_ledger)
+        body_with_footer = add_footer(ctx, body_with_delta)
 
         if target_plan and ctx.tool_state.existing_plan_comment_id:
-            result = await ctx.scm.update_issue_comment(
+            result = await ctx.github.update_issue_comment(
                 ctx.repo.owner,
                 ctx.repo.name,
                 ctx.tool_state.existing_plan_comment_id,
@@ -225,7 +212,7 @@ def report_progress_tool(ctx: ToolContext) -> ToolSpec:
             )
             action = "updated"
         elif isinstance(ctx.tool_state.progress_comment, ProgressComment):
-            result = await ctx.scm.update_issue_comment(
+            result = await ctx.github.update_issue_comment(
                 ctx.repo.owner,
                 ctx.repo.name,
                 int(ctx.tool_state.progress_comment.id),
@@ -233,56 +220,13 @@ def report_progress_tool(ctx: ToolContext) -> ToolSpec:
             )
             action = "updated"
         else:
-            # A fresh Action run starts with no pinned comment. Look up the
-            # PR's trusted sticky so the first call reuses it instead of posting
-            # a second comment (P6). A lookup failure falls back to create: the
-            # tool must never raise for want of an issue-comment listing.
-            #
-            # The lookup runs under the run's sticky scope (HS1, #1011): the
-            # run-bound comment id, then the expected-publisher set, never a
-            # bare Bot-type match. This path *overwrites* what it selects, and
-            # on a job-token-only run ``github-actions[bot]`` is shared by every
-            # same-repo workflow, so an unscoped match could adopt theirs.
-            existing_sticky: dict[str, Any] | None = None
-            if not target_plan:
-                try:
-                    async with run_sticky_scope(ctx):
-                        existing_sticky = await fetch_sticky_progress_comment(
-                            ctx.scm,
-                            ctx.repo.owner,
-                            ctx.repo.name,
-                            int(issue_number),
-                        )
-                except Exception as err:
-                    logger.warning(
-                        "report_progress: could not read the existing progress "
-                        "comment, creating a new one: {}",
-                        err,
-                    )
-            if existing_sticky is not None:
-                result = await ctx.scm.update_issue_comment(
-                    ctx.repo.owner,
-                    ctx.repo.name,
-                    int(existing_sticky["id"]),
-                    body_with_footer,
-                )
-                ctx.tool_state.progress_comment = ProgressComment(
-                    id=str(existing_sticky["id"]), type="issue"
-                )
-                action = "updated"
-            else:
-                result = await ctx.scm.create_issue_comment(
-                    ctx.repo.owner, ctx.repo.name, issue_number, body_with_footer
-                )
-                ctx.tool_state.progress_comment = ProgressComment(
-                    id=str(result["id"]), type="issue"
-                )
-                action = "created"
+            result = await ctx.github.create_issue_comment(
+                ctx.repo.owner, ctx.repo.name, issue_number, body_with_footer
+            )
+            ctx.tool_state.progress_comment = ProgressComment(id=str(result["id"]), type="issue")
+            action = "created"
 
-        # Snapshot exactly what we posted, footer aside: the deterministic
-        # record writer rebuilds the sticky from this base, so it must carry the
-        # learnings delta and the hydrated ledger rather than the raw argument.
-        ctx.tool_state.last_progress_body = body_with_ledger
+        ctx.tool_state.last_progress_body = body
         ctx.tool_state.was_updated = True
         if not target_plan:
             ctx.tool_state.final_summary_written = True
@@ -301,8 +245,7 @@ def report_progress_tool(ctx: ToolContext) -> ToolSpec:
         mutates=True,
         description=(
             "Share progress on the associated GitHub issue/PR. "
-            "Reuses the PR's existing progress comment when one is present, "
-            "otherwise creates it; later calls update it in place."
+            "The first call creates a comment; subsequent calls update it in place."
         ),
         input_schema={
             "type": "object",

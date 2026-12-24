@@ -27,8 +27,7 @@ from mergecraft.mcp.context import (
 )
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
-from tests.support.github_fakes import StrictGitHubClient
-from tests.support.tool_context import bind_github_client
+from mergecraft.utils.github import GitHubClient
 
 _PHASES: tuple[str, ...] = (
     "INIT",
@@ -46,7 +45,7 @@ _PHASES: tuple[str, ...] = (
 _SPAN_PHASE_KEYS: tuple[str, ...] = ("review.phase", "mergecraft.review.phase")
 
 
-class _RecordingGitHub(StrictGitHubClient):
+class _RecordingGitHub(GitHubClient):
     """GitHub client that captures review payloads instead of sending them."""
 
     def __init__(self) -> None:
@@ -61,7 +60,7 @@ class _RecordingGitHub(StrictGitHubClient):
         return {"id": 1, "node_id": "n1", "html_url": "https://x/1", "state": "COMMENTED"}
 
 
-class _StubGitHub(StrictGitHubClient):
+class _StubGitHub(GitHubClient):
     """Serves one PR without touching the network."""
 
     def __init__(self, *, head_sha: str) -> None:
@@ -126,7 +125,7 @@ def _ctx(tmp_path: Path, *, repo_dir: Path | None = None) -> ToolContext:
             event=PayloadEvent(trigger="pull_request", issue_number=1, is_pr=True),
             shell="restricted",
         ),
-        github=StrictGitHubClient(token=""),
+        github=GitHubClient(token=""),
         github_installation_token="",
         git_token="",
         api_token="",
@@ -134,7 +133,6 @@ def _ctx(tmp_path: Path, *, repo_dir: Path | None = None) -> ToolContext:
         tool_state=state,
         mcp_server_url="",
         tmpdir=str(artifacts),
-        trust_tier="trusted",
     )
 
 
@@ -187,11 +185,9 @@ async def test_create_pull_request_review_before_scope_is_rejected(tmp_path: Pat
 
     github = _RecordingGitHub()
     ctx = _ctx(tmp_path)
-    bind_github_client(ctx, github)
+    ctx.github = github
     assert ctx.tool_state.selected_mode == "Review"
-    # W5: fresh ``init_tool_state`` leaves ``review_phase`` empty; scope gate
-    # still treats it as INIT via ``_current_review_phase``.
-    assert ctx.tool_state.review_phase == ""
+    assert str(getattr(ctx.tool_state, "review_phase", "INIT")) == "INIT"
 
     result = await create_pull_request_review_tool(ctx).execute(
         {"pull_number": 1, "body": "Looks good.", "approved": True},
@@ -223,7 +219,7 @@ async def test_phase_reaches_the_trace(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.delenv("MERGECRAFT_TEMP_DIR", raising=False)
     clone, head = _pr_clone(tmp_path)
     ctx = _ctx(tmp_path, repo_dir=clone)
-    bind_github_client(ctx, _StubGitHub(head_sha=head))
+    ctx.github = _StubGitHub(head_sha=head)
 
     sink = MemorySink()
     tracer = Tracer(sink=sink, session_id="vp4-phase", run_id="vp4-phase-run")
@@ -244,43 +240,3 @@ async def test_phase_reaches_the_trace(tmp_path: Path, monkeypatch: pytest.Monke
         f"review.phase missing from span attrs after checkout_pr; events="
         f"{[getattr(e, 'attrs', None) for e in sink.events]!r}"
     )
-
-
-@pytest.mark.asyncio
-async def test_offline_scope_lets_the_terminal_verdict_be_recorded(tmp_path: Path) -> None:
-    """#470: an offline run has no PR, so its diff is what establishes scope."""
-    from mergecraft.mcp.tool_state import primary_repo_state
-    from mergecraft.mcp.verdict import (
-        ReviewPhase,
-        establish_offline_review_scope,
-        submit_review_verdict_tool,
-    )
-
-    ctx = _ctx(tmp_path)
-    diff_path = tmp_path / "review.diff"
-    diff_path.write_text("diff --git a/a.py b/a.py\n", encoding="utf-8")
-
-    establish_offline_review_scope(ctx.tool_state, diff_path=str(diff_path))
-
-    assert ctx.tool_state.review_phase == ReviewPhase.ESTABLISH_SCOPE.value
-    assert primary_repo_state(ctx.tool_state).diff_path == str(diff_path)
-
-    result = await submit_review_verdict_tool(ctx).execute(_valid_payload())
-    assert result.is_error is not True, _error_text(result)
-    assert ctx.tool_state.terminal_submission is not None
-
-
-def test_scope_gate_accepts_a_materialized_diff_without_a_phase_transition(
-    tmp_path: Path,
-) -> None:
-    """The gate's requirement is scope, not ``checkout_pr`` specifically (#470)."""
-    from mergecraft.mcp.tool_state import primary_repo_state
-    from mergecraft.mcp.verdict import ensure_review_scope_for_terminal
-
-    ctx = _ctx(tmp_path)
-    assert ctx.tool_state.review_phase == ""
-    with pytest.raises(ValueError, match="review scope"):
-        ensure_review_scope_for_terminal(ctx.tool_state, "submit_review_verdict")
-
-    primary_repo_state(ctx.tool_state).diff_path = str(tmp_path / "review.diff")
-    ensure_review_scope_for_terminal(ctx.tool_state, "submit_review_verdict")

@@ -10,14 +10,11 @@ from typing import Any
 
 import httpx
 import pytest
-from tests.support.tool_context import bind_github_client
 
-from mergecraft.ci.log_excerpt import analyze_log
-from mergecraft.mcp.check_suite import get_check_suite_logs_tool
+from mergecraft.mcp.check_suite import _analyze_log, get_check_suite_logs_tool
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
-from mergecraft.scm.types import ListedItems
 from mergecraft.utils.github import GitHubClient
 
 # Frozen contract shape
@@ -71,7 +68,6 @@ def _ctx(tmp_path: Path) -> ToolContext:
         tool_state=init_tool_state(owner="acme", name="demo", dir=str(tmp_path)),
         mcp_server_url="",
         tmpdir=str(tmp_path),
-        trust_tier="trusted",
     )
 
 
@@ -81,7 +77,7 @@ def test_analyze_log_indexes_error_and_builds_excerpt() -> None:
         "##[error]Process completed with exit code 2.\n"
         "FAILED tests/ci/test_pipeline.py::test_normalize - AssertionError"
     )
-    analysis = analyze_log(logs)
+    analysis = _analyze_log(logs)
     assert analysis["totalLines"] == 3
     assert analysis["index"]
     assert analysis["index"][0]["type"] in {"error", "failure"}
@@ -90,7 +86,7 @@ def test_analyze_log_indexes_error_and_builds_excerpt() -> None:
 
 def test_analyze_log_tail_excerpt_when_no_error_marker() -> None:
     logs = "\n".join(f"line {index}" for index in range(1, 120))
-    analysis = analyze_log(logs, excerpt_lines=80)
+    analysis = _analyze_log(logs, excerpt_lines=80)
     assert analysis["excerpt"]["startLine"] == 40
     assert analysis["excerpt"]["endLine"] == 119
 
@@ -108,14 +104,9 @@ def test_get_check_suite_logs_tool_schema_unchanged(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_get_check_suite_logs_no_failures_message(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
-    bind_github_client(
-        ctx,
-        _FakeGitHub(
-            runs=[
-                {"id": 1, "conclusion": "success", "name": "ci", "html_url": "https://example.com"}
-            ],
-            log_bytes=b"",
-        ),
+    ctx.github = _FakeGitHub(
+        runs=[{"id": 1, "conclusion": "success", "name": "ci", "html_url": "https://example.com"}],
+        log_bytes=b"",
     )
     payload = json.loads(
         (await get_check_suite_logs_tool(ctx).execute({"check_suite_id": 42})).content[0]["text"]
@@ -124,68 +115,6 @@ async def test_get_check_suite_logs_no_failures_message(tmp_path: Path) -> None:
     assert payload["check_suite_id"] == 42
     assert "no failed workflow runs" in payload["message"]
     assert payload["jobs"] == []
-    assert "skipped" not in payload
-
-
-@pytest.mark.asyncio
-async def test_get_check_suite_logs_skips_when_github_client_unavailable(tmp_path: Path) -> None:
-    ctx = _ctx(tmp_path)
-    object.__setattr__(ctx, "scm", type("_NonGitHubScm", (), {})())
-    payload = json.loads(
-        (await get_check_suite_logs_tool(ctx).execute({"check_suite_id": 42})).content[0]["text"]
-    )
-    assert payload["check_suite_id"] == 42
-    assert payload["jobs"] == []
-    assert payload["skipped"] is True
-    assert payload["available"] is False
-    assert "unavailable" in payload["message"]
-    assert "no failed workflow runs" not in payload["message"]
-
-
-@pytest.mark.asyncio
-async def test_get_check_suite_logs_listing_failure_is_unavailable_not_an_error(
-    tmp_path: Path,
-) -> None:
-    class _ListingFailGitHub(GitHubClient):
-        async def list_workflow_runs_for_check_suite(
-            self, *_args: object, **_kwargs: object
-        ) -> ListedItems:
-            msg = "boom"
-            raise RuntimeError(msg)
-
-    ctx = _ctx(tmp_path)
-    bind_github_client(ctx, _ListingFailGitHub(token="test-token"))
-    result = await get_check_suite_logs_tool(ctx).execute({"check_suite_id": 42})
-    assert result.is_error is False
-    payload = json.loads(result.content[0]["text"])
-    assert payload["available"] is False
-    assert payload["jobs"] == []
-    assert payload["check_suite_id"] == 42
-    assert payload["skipped"] is False
-    assert "boom" in payload["message"]
-
-
-@pytest.mark.asyncio
-async def test_get_check_suite_logs_incomplete_listing_is_unavailable(
-    tmp_path: Path,
-) -> None:
-    class _IncompleteGitHub(GitHubClient):
-        async def list_workflow_runs_for_check_suite(
-            self, *_args: object, **_kwargs: object
-        ) -> ListedItems:
-            return ListedItems(
-                items=[{"id": 1, "conclusion": "failure", "name": "ci"}],
-                incomplete=True,
-            )
-
-    ctx = _ctx(tmp_path)
-    bind_github_client(ctx, _IncompleteGitHub(token="test-token"))
-    result = await get_check_suite_logs_tool(ctx).execute({"check_suite_id": 42})
-    payload = json.loads(result.content[0]["text"])
-    assert result.is_error is False
-    assert payload["available"] is False
-    assert payload["jobs"] == []
-    assert "incomplete" in payload["message"]
 
 
 @pytest.mark.asyncio
@@ -206,7 +135,7 @@ async def test_get_check_suite_logs_return_shape_and_three_run_cap(tmp_path: Pat
         for index in range(1, 6)
     ]
     ctx = _ctx(tmp_path)
-    bind_github_client(ctx, _FakeGitHub(runs=runs, log_bytes=log_bytes))
+    ctx.github = _FakeGitHub(runs=runs, log_bytes=log_bytes)
 
     payload = json.loads(
         (await get_check_suite_logs_tool(ctx).execute({"check_suite_id": 99})).content[0]["text"]
@@ -214,9 +143,7 @@ async def test_get_check_suite_logs_return_shape_and_three_run_cap(tmp_path: Pat
     assert payload["check_suite_id"] == 99
     assert payload["count"] == 3
     assert len(payload["jobs"]) == 3
-    jobs = payload["jobs"]
-    assert jobs
-    for job in jobs:
+    for job in payload["jobs"]:
         assert set(job.keys()) == EXPECTED_JOB_KEYS
         assert set(job["excerpt"].keys()) == EXPECTED_EXCERPT_KEYS
         assert job["excerpt"]["content"]

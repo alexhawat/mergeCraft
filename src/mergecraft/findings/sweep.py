@@ -41,7 +41,6 @@ from mergecraft.findings.select import (
 from mergecraft.findings.threads import fetch_review_threads
 
 if TYPE_CHECKING:
-    from mergecraft.findings.lifecycle import LifecycleRecord
     from mergecraft.utils.github import GitHubClient
 
 _ISSUE_PAGE_SIZE: Final[int] = 100
@@ -104,8 +103,7 @@ class CarryoverPlan(BaseModel):
         pull_number: The pull request swept.
         to_file: Findings with no issue yet.
         already_filed: Findings skipped because an issue already carries them.
-        truncated: Whether the thread listing was incomplete — a page cap was hit,
-            or some thread's comments were not all read.
+        truncated: Whether the pull request had more threads than one page holds.
     """
 
     pull_number: int
@@ -155,67 +153,15 @@ async def filed_carryover_keys(
     return frozenset(seen)
 
 
-async def carryover_publishers(
-    github: GitHubClient, owner: str, repo: str, pull_number: int
-) -> frozenset[str]:
-    """Resolve which logins mergeCraft publishes as, for a sweep with no run context.
-
-    The sweep runs after merge, so it cannot read a run's credentials. It uses what
-    the read-side ledger uses: the configured reviewer App login
-    (``MERGECRAFT_REVIEWER_BOT_LOGIN`` / ``reviewerBotLogin``), then the app slug of
-    the ``mergecraft-approval`` check on the head. The shared ``github-actions[bot]``
-    login is never a publisher. With none, the set is empty, nothing is swept, and one
-    warning says why.
-    """
-    from mergecraft.findings.ledger_io import (
-        configured_publisher_login,
-        publisher_logins_from_approval_checks,
-    )
-    from mergecraft.review_resolution import effective_publishers
-    from mergecraft.scm.github import GitHubScmAdapter
-
-    logins: set[str] = set()
-    configured = configured_publisher_login()
-    if configured:
-        logins.add(configured)
-    logins |= set(
-        await publisher_logins_from_approval_checks(
-            GitHubScmAdapter(github), owner, repo, pull_number
-        )
-    )
-    publishers = effective_publishers(frozenset(logins))
-    if not publishers:
-        logger.warning(
-            "carryover: no expected publisher identity could be resolved for PR #{} "
-            "(no MERGECRAFT_REVIEWER_BOT_LOGIN / reviewerBotLogin, and no mergecraft-approval "
-            "check from a reviewer App), so no thread can be attributed to mergeCraft and "
-            "nothing is swept",
-            pull_number,
-        )
-    return publishers
-
-
-async def _pull_is_open(github: GitHubClient, owner: str, repo: str, pull_number: int) -> bool:
-    """Return whether ``pull_number`` is still open on GitHub.
-
-    A read failure propagates: guessing "open" would skip every ledger-tracked
-    finding, and guessing "closed" would file findings the review still owns.
-    """
-    pull = await github.get_pull(owner, repo, pull_number)
-    return str(pull.get("state") or "").strip().lower() == "open"
-
-
 async def plan_carryover(
     github: GitHubClient,
     owner: str,
     repo: str,
     pull_number: int,
     *,
-    publishers: frozenset[str] | None = None,
     label: str = DEFAULT_LABEL,
     include_resolved: bool = False,
     include_answered: bool = False,
-    ledger_records: list[LifecycleRecord] | None = None,
 ) -> CarryoverPlan:
     """Decide which findings to file for ``pull_number`` without writing anything.
 
@@ -227,58 +173,35 @@ async def plan_carryover(
         label: Label used to find issues already filed.
         include_resolved: Carry over threads the author resolved.
         include_answered: Carry over threads a human replied to.
-        publishers: Logins mergeCraft publishes as. Derived with
-            :func:`carryover_publishers` when omitted.
-        ledger_records: The pull request's finding-ledger rows. While the pull
-            request is still open, a fingerprint the ledger tracks is not filed
-            (D5): the review lifecycle still owns it. Once it is closed or merged
-            the ledger no longer suppresses anything — the publish path records
-            every inline finding as ``open``, so skipping on a ledger row after
-            merge would bury every surviving thread.
 
     Returns:
         A :class:`CarryoverPlan`; ``to_file`` is empty when nothing survives or
         everything was already filed.
     """
-    from mergecraft.scm.github import GitHubScmAdapter
-
     page = await fetch_review_threads(
-        GitHubScmAdapter(github), owner, repo, pull_number, include_resolved=include_resolved
+        github, owner, repo, pull_number, include_resolved=include_resolved
     )
-    if page.incomplete:
+    if page.truncated:
         logger.warning(
-            "carryover: PR #{} has {} review threads and the listing is incomplete — "
+            "carryover: PR #{} has {} review threads, more than one page — "
             "some findings were not examined",
             pull_number,
             page.total_count,
         )
 
-    if publishers is None:
-        publishers = await carryover_publishers(github, owner, repo, pull_number)
     findings = carryover_findings(
         page.threads,
-        publishers=publishers,
         include_resolved=include_resolved,
         include_answered=include_answered,
     )
     known = (
         await filed_carryover_keys(github, owner, repo, label=label) if findings else frozenset()
     )
-    ledger_fps = {record.fingerprint for record in (ledger_records or [])}
-    if (
-        ledger_fps
-        and any(finding.fingerprint in ledger_fps for finding in findings)
-        and not await _pull_is_open(github, owner, repo, pull_number)
-    ):
-        ledger_fps = set()
 
     to_file: list[CarryoverFinding] = []
     already: list[CarryoverFinding] = []
     planned: set[str] = set()
     for finding in findings:
-        if finding.fingerprint in ledger_fps:
-            already.append(finding)
-            continue
         key = carryover_key(pull_number=pull_number, fingerprint=finding.fingerprint)
         # `planned` also guards the within-run case: two threads whose text and
         # path match normalize to one fingerprint, and one issue is the point.
@@ -292,7 +215,7 @@ async def plan_carryover(
         pull_number=pull_number,
         to_file=to_file,
         already_filed=already,
-        truncated=page.incomplete,
+        truncated=page.truncated,
     )
 
 
@@ -393,7 +316,6 @@ __all__ = [
     "FailedIssue",
     "FiledIssue",
     "apply_carryover",
-    "carryover_publishers",
     "filed_carryover_keys",
     "plan_carryover",
 ]
