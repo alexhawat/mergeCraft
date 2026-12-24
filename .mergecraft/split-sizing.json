@@ -5,15 +5,15 @@
   "rows": [
     {
       "action_image": "sha256:b9cd0ece3e6d9278c0cf3cd8f0555930849b02b34bb64cbace5e533b7668f83c",
-      "completed_parts": 197,
+      "completed_parts": 234,
       "coverage_implementation": "mergecraft-coverage-v1",
       "date": "2026-12-24",
       "harness": "opencode",
       "harness_version": "2.6.4",
-      "lower_bound": 0.9630634820076377,
+      "lower_bound": 0.9687522142194157,
       "max_part_diff_lines": 2914,
-      "max_part_hunks": 54,
-      "measured_parts": 200,
+      "max_part_hunks": 136,
+      "measured_parts": 237,
       "method": "wilson-one-sided-95",
       "model": "opencode-go/deepseek-v4.1-flash"
     }
