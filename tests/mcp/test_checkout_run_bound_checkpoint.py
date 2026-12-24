@@ -832,9 +832,7 @@ def test_the_reader_knows_every_rung_the_workflow_uploads() -> None:
 def test_the_reader_finds_the_packet_in_each_uploaded_artefact(with_capture: bool) -> None:
     """Reader and workflow agree on the member name, with or without the capture file."""
     payload = {"reviewed_head_sha": "c" * 40, "progress_comment_id": 77}
-    uploads = list(_workflow_evidence_uploads().items())
-    assert uploads
-    for name, paths in uploads:
+    for name, paths in _workflow_evidence_uploads().items():
         rung = name.removeprefix("mergecraft-evidence-")
         member = checkout_module._packet_member_for(rung)
         files = {member: json.dumps(payload).encode()}

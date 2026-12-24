@@ -22,9 +22,7 @@ _EGRESS: Final = REPO_ROOT / "src" / "mergecraft" / "security" / "egress.py"
 def _runtime_dependency_names() -> set[str]:
     data = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
     names: set[str] = set()
-    dependencies = data["project"]["dependencies"]
-    assert dependencies
-    for entry in dependencies:
+    for entry in data["project"]["dependencies"]:
         match = re.match(r"^([A-Za-z0-9._-]+)", entry.strip())
         assert match is not None, f"cannot parse dependency {entry!r}"
         names.add(match.group(1).lower().replace("_", "-"))

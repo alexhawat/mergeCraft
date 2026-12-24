@@ -60,7 +60,6 @@ def test_mergecraft_review_steps_reference_declared_attempt_timeout(
         f"expected {MAX_SEQUENTIAL_REVIEW_ATTEMPTS} mergeCraft review steps, got {len(steps)}"
     )
     declared = declared_attempt_timeout_minutes(workflow_doc)
-    assert steps
     for step in steps:
         with_block = step.get("with") or {}
         assert isinstance(with_block, dict)
@@ -89,9 +88,7 @@ def test_review_job_timeout_composes_from_attempt_budget(
         f"expected one mergeCraft attempt per cascade job, got {budgets!r}"
     )
     assert review_job_timeout_minutes(workflow_doc) == budgets["review"][0]
-    budget_items = list(budgets.items())
-    assert budget_items
-    for name, (job_minutes, attempts) in budget_items:
+    for name, (job_minutes, attempts) in budgets.items():
         floor = minimum_composed_job_minutes(attempt, sequential_attempts=attempts)
         assert job_timeout_composes(job_minutes, attempt, sequential_attempts=attempts), (
             f"{name} job timeout-minutes={job_minutes} must be > "

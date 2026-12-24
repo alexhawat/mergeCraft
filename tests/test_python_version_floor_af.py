@@ -113,13 +113,12 @@ def find_unparenthesized_except_violations(
 
 def _find_pep750_t_string_lines(source: str) -> list[int]:
     """Return 1-based line numbers that contain PEP 750 t-string tokens."""
-    tstring_start = getattr(tokenize, "TSTRING_START", None)
-    if tstring_start is None:
+    if not hasattr(tokenize, "TSTRING_START"):
         return []
     tstring_types = {
-        tstring_start,
-        getattr(tokenize, "TSTRING_MIDDLE", None),
-        getattr(tokenize, "TSTRING_END", None),
+        tokenize.TSTRING_START,
+        tokenize.TSTRING_MIDDLE,
+        tokenize.TSTRING_END,
     }
     hits: list[int] = []
     try:
@@ -251,17 +250,15 @@ def test_af_src_compiles_under_python_311_syntax() -> None:
             error = _py_compile_with_interpreter(python311, path)
             if error is not None:
                 failures.append(f"{rel}: {error.splitlines()[-1]}")
-        ok = not failures
-        detail = "\n".join(failures[:20])
-    else:
-        # Host may be 3.14 — fall back to the static PEP 758 inventory (same failure surface).
-        violations = _filter_skipped_except_violations(find_unparenthesized_except_violations())
-        ok = not violations
-        detail = (
-            "python3.11 not on PATH; static PEP 758 scan found bare except tuples:\n"
-            + _format_violation_lines(violations)
-        )
-    assert ok, detail
+        assert not failures, "\n".join(failures[:20])
+        return
+
+    # Host may be 3.14 — fall back to the static PEP 758 inventory (same failure surface).
+    violations = _filter_skipped_except_violations(find_unparenthesized_except_violations())
+    assert not violations, (
+        "python3.11 not on PATH; static PEP 758 scan found bare except tuples:\n"
+        + _format_violation_lines(violations)
+    )
 
 
 def test_af_no_python_314_only_apis_block_floor() -> None:

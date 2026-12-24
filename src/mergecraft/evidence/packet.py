@@ -157,10 +157,7 @@ from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC00
 #   structured output). They are partitioned out of ``findings`` at assembly, the
 #   way run-scoped rows go to ``run_health``, so no gate, count or record reads a
 #   claim from an unfinished review as a finding. Additive; defaults to ``[]``.
-# - 1.25.0 — ``coverage.hunks_credited`` and ``coverage.credited_pulls``: on a promotion,
-#   the hunks no read covered but a trusted review of the pull request that brought them
-#   did (``review.promotionCredit``). Additive; default to ``0`` and ``[]``.
-PACKET_SCHEMA_VERSION = "1.25.0"
+PACKET_SCHEMA_VERSION = "1.24.0"
 
 
 class _PinnedRequiredFieldInfo(FieldInfo):  # type: ignore[misc]  # — FieldInfo.__init_subclass__ is not typed in pydantic stubs; subclassing is intentional
@@ -377,10 +374,6 @@ class CoverageSection(BaseModel):
     they differ, because a hunk inside the delivered diff counts as covered once any
     read was observed. They are ``None`` when no read was observed, where the count
     is unknown rather than zero.
-
-    ``hunks_credited`` counts the hunks of a promotion that this run did not read but
-    the trusted review of one of ``credited_pulls`` did. They are never part of
-    ``hunks_covered``, so a credited hunk cannot be mistaken for one read here.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -393,8 +386,6 @@ class CoverageSection(BaseModel):
     complete: bool
     added_lines_total: int | None = None
     added_lines_read: int | None = None
-    hunks_credited: int = 0
-    credited_pulls: list[int] = Field(default_factory=list)
 
 
 class ReapprovalSection(BaseModel):

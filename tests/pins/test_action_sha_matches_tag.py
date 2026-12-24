@@ -1,6 +1,6 @@
 """The `action_sha_minimal` key must name the commit its release tag points to.
 
-The minimal example installs mergeCraft by the release tag (`action_pin_minimal`), while
+Harbor installs mergeCraft by the release tag (`action_pin_minimal`), while
 workflows `uses:` the immutable commit (`action_sha_minimal`). The two are
 updated by hand, so they rot independently; `make pins-check` runs the live
 `git ls-remote` comparison. This test replays the same comparison against a
@@ -18,16 +18,13 @@ _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "git_ls_remote_tags.tx
 
 def _recorded_tag_commits() -> dict[str, str]:
     """Parse recorded ``git ls-remote --tags`` rows into ``tag -> commit``."""
-    rows = [
-        raw_line.strip()
-        for raw_line in _FIXTURE.read_text(encoding="utf-8").splitlines()
-        if raw_line.strip()
-    ]
     commits: dict[str, str] = {}
-    assert rows
-    for line in rows:
+    for raw_line in _FIXTURE.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
         fields = line.split()
-        assert len(fields) >= 2, f"unexpected ls-remote fixture row: {line!r}"
+        assert len(fields) >= 2, f"unexpected ls-remote fixture row: {raw_line!r}"
         sha, ref = fields[0], fields[1]
         tag = ref.removeprefix("refs/tags/").removesuffix("^{}")
         commits[tag] = sha

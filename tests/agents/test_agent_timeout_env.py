@@ -188,21 +188,19 @@ def test_numeric_knobs_do_not_turn_an_empty_value_into_a_default(
     model = getattr(env_package, model_name)
     field_name = _field_for(model, knob)
 
-    raises_on_empty = empty_rule == "raise"
-    value: object = None
-    raise_message = ""
-    if raises_on_empty:
+    if empty_rule == "raise":
         with pytest.raises(ValueError, match=knob) as raised:
             getattr(model.from_env({knob: ""}), field_name)
-        raise_message = str(raised.value)
-    else:
-        value = getattr(model.from_env({knob: ""}), field_name)
+        assert knob in str(raised.value)
+        return
 
-    assert raises_on_empty or value is None, f"{knob}= is absent today, not a resolved value"
-    assert (knob in raise_message) is raises_on_empty
-    assert model_name != "RunBoundsEnv" or resolve_run_bounds(env={knob: ""}) == resolve_run_bounds(
-        env={}
-    ), f"{knob}= must resolve exactly like unset"
+    assert getattr(model.from_env({knob: ""}), field_name) is None, (
+        f"{knob}= is absent today, not a resolved value"
+    )
+    if model_name == "RunBoundsEnv":
+        assert resolve_run_bounds(env={knob: ""}) == resolve_run_bounds(env={}), (
+            f"{knob}= must resolve exactly like unset"
+        )
 
 
 def test_agent_timeout_reads_nothing_from_the_process_environment(

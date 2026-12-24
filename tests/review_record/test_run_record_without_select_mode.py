@@ -266,12 +266,12 @@ def test_recorded_cost_keeps_all_usage_across_token_overruns(charge_second: bool
     unpriced = AgentUsage(
         agent="codex", input_tokens=100, output_tokens=10, cost_note="subscription"
     )
-    usage: list[Any] = [first, second, unpriced]
+    usage = [first, second, unpriced]
     record_agent_usage(tracker, first)
     if charge_second:
         record_agent_usage(tracker, second)
-    assert tracker.tokens_used == (270 if charge_second else 110)
-    assert tracker.over_target is charge_second
+        assert tracker.tokens_used == 270
+        assert tracker.over_target is True
     assert tracker.cost_used == (0.75 if charge_second else 0.25)
 
     cost = recorded_run_cost(usage, budget_tracker=tracker)
@@ -308,7 +308,7 @@ def test_recorded_cost_keeps_a_valid_zero_among_unavailable_values(
     from mergecraft.utils.review_cost import recorded_run_cost
     from mergecraft.utils.run_bounds import BudgetTracker, resolve_run_bounds
 
-    usage: list[Any] = [
+    usage = [
         AgentUsage(agent="gemini", input_tokens=100, output_tokens=10, cost_usd=0.0),
         AgentUsage(agent="codex", input_tokens=100, output_tokens=10, cost_usd=invalid),
     ]

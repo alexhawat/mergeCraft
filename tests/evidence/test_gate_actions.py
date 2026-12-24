@@ -338,7 +338,7 @@ def test_unknown_action_in_policy_is_rejected() -> None:
     from mergecraft.agents.gates import decide_action
     from mergecraft.evidence.gate_policy import DEFAULT_GATE_POLICIES
 
-    bogus: dict[str, Any] = dict(DEFAULT_GATE_POLICIES)
+    bogus = dict(DEFAULT_GATE_POLICIES)
     bogus["schema_failure"] = ("banana", "this is not a real action")
     with pytest.raises((ValueError, KeyError, TypeError)):
         decide_action(_schema_failure_packet(), policy=bogus)
@@ -358,15 +358,20 @@ def test_numeric_score_never_appears_without_findings_and_decision() -> None:
     from mergecraft.evidence.packet import MergeEvidencePacket
 
     schema = MergeEvidencePacket.model_json_schema()
-    properties = schema.get("properties", {})
-    score_field = properties.get("numeric_score")
-    # Whether or not a score field exists, the packet has decision and findings.
-    # No score field is the strongest form of "not a dashboard"; a score field
-    # (if one is ever added) must require findings and decision alongside it.
-    assert "decision" in properties
-    assert "findings" in properties
-    assert score_field is None or "decision" in schema.get("required", [])
-    assert score_field is None or "findings" in schema.get("required", [])
+    score_field = schema.get("properties", {}).get("numeric_score")
+    if score_field is None:
+        # No score field exists — the anti-pattern is structurally
+        # prevented at the schema level, which is the strongest form of
+        # "not a dashboard". Document that.
+        assert "decision" in schema["properties"]
+        assert "findings" in schema["properties"]
+        return
+
+    # If a score field *does* exist, the schema must require findings
+    # and decision to be present alongside it. The WA-T.4 invariant
+    # (findings + decision are required) is the upstream half of this.
+    assert "decision" in schema.get("required", [])
+    assert "findings" in schema.get("required", [])
 
 
 # ── WD-T.4 — shadow mode records without blocking ───────────────────────────

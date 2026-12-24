@@ -19,7 +19,6 @@ from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from tests.agents.conftest import make_agent_run_context
 from tests.cli.support_agent_roster import two_reviewer_config, write_config
-from tests.support.waiting import await_until
 
 
 class _FakeAgent:
@@ -59,7 +58,7 @@ async def test_run_pending_roster_reviewers_dispatches_secondary(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),
@@ -177,7 +176,7 @@ async def _dispatch_one_secondary(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),
@@ -283,6 +282,7 @@ async def test_a_timed_out_secondary_is_killed_not_abandoned(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1326 — the roster timeout kills the reviewer's CLI and refuses a later spawn."""
+    import asyncio
     import time
 
     spawned: list[Any] = []
@@ -296,13 +296,17 @@ async def test_a_timed_out_secondary_is_killed_not_abandoned(
     assert "timed out" in tool_state.reviewer_dispatch_errors["reviewer2"]
     assert len(spawned) == 1
     child = spawned[0]
-    assert await await_until(lambda: child.poll() is not None, timeout_s=5.0), (
-        "the timed-out reviewer's CLI is still running"
-    )
+    for _ in range(50):
+        if child.poll() is not None:
+            break
+        await asyncio.sleep(0.1)
+    assert child.poll() is not None, "the timed-out reviewer's CLI is still running"
     assert time.monotonic() - started < 10.0
-    assert await await_until(lambda: bool(refused), timeout_s=5.0), (
-        "a spawn after the timeout must be refused"
-    )
+    for _ in range(50):
+        if refused:
+            break
+        await asyncio.sleep(0.1)
+    assert refused, "a spawn after the timeout must be refused"
     assert len(spawned) == 1
 
 
@@ -488,7 +492,7 @@ async def test_extra_reviewer_local_review_status_never_runs_filter(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),

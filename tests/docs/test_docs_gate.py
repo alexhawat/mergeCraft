@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -136,7 +135,6 @@ def _manifest_paths(manifest: dict[str, Any]) -> list[str]:
     pages = manifest.get("pages")
     assert isinstance(pages, list), "docs/manifest.yaml must define a pages: list"
     paths: list[str] = []
-    assert pages
     for row in pages:
         assert isinstance(row, dict), "each manifest row must be a mapping"
         path = row.get("path")
@@ -207,35 +205,43 @@ def test_consumer_release_metadata_and_all_surfaces_stay_synchronized() -> None:
     )
 
 
-def test_llms_full_matches_generator(tmp_path: Path) -> None:
-    """``scripts/gen_llms_full.py`` writes to a directory and ``--check`` validates output."""
-    out_dir = tmp_path / "out"
-    write = subprocess.run(
-        [sys.executable, str(GEN_LLMS_FULL), "--output-dir", str(out_dir)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    assert write.returncode == 0, write.stdout + write.stderr
-    assert (out_dir / "llms-full.txt").is_file()
-
-    check = subprocess.run(
-        [sys.executable, str(GEN_LLMS_FULL), "--check", "--output-dir", str(tmp_path / "check")],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    assert check.returncode == 0, check.stdout + check.stderr
-
-
-def test_llms_full_includes_agents_and_readme() -> None:  # honesty: allow text-only docs
-    """The generator concatenates README and AGENTS with file headers."""
+def test_llms_full_matches_generator(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """``scripts/gen_llms_full.py --check`` exits 0; a scratch mutation fails."""
     module = load_script_module(GEN_LLMS_FULL)
-    text = module._render_llms_full()
+    output_path = tmp_path / "llms-full.txt"
+    assert hasattr(module, "main"), "gen_llms_full.py must expose main(argv) -> int"
+
+    if hasattr(module, "OUTPUT_PATH"):
+        module.OUTPUT_PATH = output_path  # type: ignore[attr-defined]
+
+    write_exit = module.main([])
+    assert write_exit == 0, "default (write) mode must exit 0"
+
+    check_exit = module.main(["--check"])
+    assert check_exit == 0, "--check must exit 0 immediately after a write pass"
+
+    generated = output_path.read_text(encoding="utf-8")
+    mutated = generated.replace(
+        "===== FILE: README.md =====",
+        "===== FILE: README.md =====\n<!-- drift injected by test_llms_full_matches_generator -->",
+        1,
+    )
+    assert mutated != generated, "llms-full header marker missing; cannot inject drift"
+    output_path.write_text(mutated, encoding="utf-8")
+
+    capsys.readouterr()
+    drift_exit = module.main(["--check"])
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert drift_exit != 0, "--check must exit non-zero when llms-full.txt drifts"
+    assert any(line.startswith(("---", "+++", "@@")) for line in output.splitlines()), (
+        "--check must emit a unified diff on llms-full drift; got:\n" + output
+    )
+
+
+def test_llms_full_includes_agents_and_readme() -> None:
+    """``llms-full.txt`` concatenates README and AGENTS with file headers."""
+    text = _read(LLMS_FULL)
     headers = _LLMS_FULL_HEADER.findall(text)
     assert "README.md" in headers, "llms-full.txt must include a README.md section header"
     assert "AGENTS-mergecraft.md" in headers, (

@@ -162,9 +162,7 @@ def _cli_doc_documented_cli_paths() -> set[tuple[str, ...]]:
 
 def _auth_registry_providers() -> set[str]:
     providers: set[str] = set()
-    commands = list(auth_app.registered_commands)
-    assert commands
-    for command in commands:
+    for command in auth_app.registered_commands:
         assert command.name, "unnamed command under auth"
         providers.add(command.name)
     return providers
@@ -174,14 +172,14 @@ def _cli_doc_auth_providers() -> set[str]:
     """Return provider names documented for ``mergecraft auth`` in ``docs/cli.md``."""
     text = _cli_doc_text()
     row_match = re.search(r"^\|\s*`mergecraft auth <provider>`.*$", text, re.MULTILINE)
-    if row_match is None:
-        documented_paths = _cli_doc_documented_cli_paths()
-        return {path[1] for path in documented_paths if len(path) >= 2 and path[0] == "auth"}
-    paren_match = re.search(r"\(([^)]*)\)", row_match.group(0))
-    assert paren_match, (
-        f"CLI doc auth row has no parenthetical provider list: {row_match.group(0)!r}"
-    )
-    return {name.strip().strip("`") for name in paren_match.group(1).split(",") if name.strip()}
+    if row_match:
+        paren_match = re.search(r"\(([^)]*)\)", row_match.group(0))
+        assert paren_match, (
+            f"CLI doc auth row has no parenthetical provider list: {row_match.group(0)!r}"
+        )
+        return {name.strip().strip("`") for name in paren_match.group(1).split(",") if name.strip()}
+    documented_paths = _cli_doc_documented_cli_paths()
+    return {path[1] for path in documented_paths if len(path) >= 2 and path[0] == "auth"}
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +195,12 @@ def _load_gen_reference_docs() -> Any:
 def _patch_module_doc_paths(module: Any, *, cli_doc: Path, action_doc: Path) -> None:
     module.CLI_DOC_PATH = cli_doc
     module.ACTION_DOC_PATH = action_doc
+
+
+def _generator_splices_doc_paths() -> bool:
+    """True once RD1.2 retargets the generator off ``README.md`` sentinels."""
+    source = (REPO_ROOT / "scripts" / "gen_reference_docs.py").read_text(encoding="utf-8")
+    return "CLI_DOC_PATH" in source and "ACTION_DOC_PATH" in source
 
 
 _SCRATCH_ACTION_YML = """\
@@ -255,11 +259,6 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
     cli_doc.write_text(_SCRATCH_CLI_DOC, encoding="utf-8")
     action_doc.write_text(_SCRATCH_ACTION_REF, encoding="utf-8")
 
-    module.REPO_ROOT = tmp_path
-    (tmp_path / ".github/workflows").mkdir(parents=True)
-    (cli_doc.parent / "workflows.md").write_text(
-        "<!-- BEGIN:test-workflows -->\n<!-- END:test-workflows -->\n", encoding="utf-8"
-    )
     module.ACTION_YML_PATH = action_yml
     module.README_PATH = readme
     _patch_module_doc_paths(module, cli_doc=cli_doc, action_doc=action_doc)
@@ -323,19 +322,18 @@ def test_generator_check_fails_on_cli_doc_drift(
     assert module.main([]) == 0
 
     cli_doc = paths["cli_doc"]
-    assert cli_doc.is_file()
-    original_render = module._render_cli_section
+    generated = cli_doc.read_text(encoding="utf-8")
+    mutated = generated.replace(
+        "<!-- END:cli-commands -->",
+        "| `mergecraft bogus` | drift injected by test_generator_check_fails_on_cli_doc_drift |\n"
+        "<!-- END:cli-commands -->",
+    )
+    assert mutated != generated, "fixture CLI sentinel marker not found; cannot inject drift"
+    cli_doc.write_text(mutated, encoding="utf-8")
 
-    def _drifted_cli(commands: Any) -> str:
-        return original_render(commands) + "| `mergecraft bogus` | drift injected |\n"
-
-    module._render_cli_section = _drifted_cli
-    try:
-        capsys.readouterr()
-        check_exit = module.main(["--check"])
-        captured = capsys.readouterr()
-    finally:
-        module._render_cli_section = original_render
+    capsys.readouterr()
+    check_exit = module.main(["--check"])
+    captured = capsys.readouterr()
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/cli.md drifts"
@@ -351,19 +349,20 @@ def test_generator_check_fails_on_action_doc_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    assert action_doc.is_file()
-    original_render = module._render_action_inputs
+    generated = action_doc.read_text(encoding="utf-8")
+    mutated = generated.replace(
+        "<!-- END:action-inputs -->",
+        "| `bogus_input` | `nope` | drift injected by test_generator_check_fails_on_action_doc_drift |\n"
+        "<!-- END:action-inputs -->",
+    )
+    assert mutated != generated, (
+        "fixture action-input sentinel marker not found; cannot inject drift"
+    )
+    action_doc.write_text(mutated, encoding="utf-8")
 
-    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
-        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
-
-    module._render_action_inputs = _drifted_actions
-    try:
-        capsys.readouterr()
-        check_exit = module.main(["--check"])
-        captured = capsys.readouterr()
-    finally:
-        module._render_action_inputs = original_render
+    capsys.readouterr()
+    check_exit = module.main(["--check"])
+    captured = capsys.readouterr()
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/action-reference.md drifts"
@@ -475,19 +474,20 @@ def test_generator_check_mode_detects_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    assert action_doc.is_file()
-    original_render = module._render_action_inputs
+    generated = action_doc.read_text(encoding="utf-8")
+    mutated = generated.replace(
+        "<!-- END:action-inputs -->",
+        "| `bogus_input` | `nope` | drift injected by test_generator_check_mode_detects_drift |\n"
+        "<!-- END:action-inputs -->",
+    )
+    assert mutated != generated, (
+        "fixture action-input sentinel marker not found; cannot inject drift"
+    )
+    action_doc.write_text(mutated, encoding="utf-8")
 
-    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
-        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
-
-    module._render_action_inputs = _drifted_actions
-    try:
-        capsys.readouterr()
-        check_exit = module.main(["--check"])
-        captured = capsys.readouterr()
-    finally:
-        module._render_action_inputs = original_render
+    capsys.readouterr()
+    check_exit = module.main(["--check"])
+    captured = capsys.readouterr()
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when generated docs drift"
@@ -498,13 +498,17 @@ def test_generator_check_mode_detects_drift(
 
 
 def test_generator_fails_when_a_sentinel_pair_is_removed(tmp_path: Path) -> None:
+    assert _generator_splices_doc_paths(), (
+        "gen_reference_docs.py must splice docs/action-reference.md (RD1.2)"
+    )
     module = _load_gen_reference_docs()
     paths = _write_scratch_repo(tmp_path, module)
     action_doc = paths["action_doc"]
-    stripped = _SCRATCH_ACTION_REF.replace(
-        "<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1
-    )
-    assert stripped != _SCRATCH_ACTION_REF
+
+    text = action_doc.read_text(encoding="utf-8")
+    assert "<!-- BEGIN:action-outputs -->" in text
+    stripped = text.replace("<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1)
+    assert stripped != text, "fixture action-output sentinel pair not found; cannot remove it"
     action_doc.write_text(stripped, encoding="utf-8")
 
     with pytest.raises(SystemExit):

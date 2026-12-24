@@ -99,7 +99,8 @@ def test_type_ignore_reason_rule(tmp_path: Path, line: str, ok: bool) -> None:
     assert inventory.ignore_count == 1
     assert inventory.cast_count == 0
     assert (inventory.allowed_count == 0) is ok
-    assert ok or inventory.allowed_violations[0].kind == "ignore"
+    if not ok:
+        assert inventory.allowed_violations[0].kind == "ignore"
 
 
 @pytest.mark.parametrize(
@@ -121,10 +122,9 @@ def test_cast_reason_rule(tmp_path: Path, text: str, ok: bool, cast_sites: int) 
     inventory = module.scan_tree(tmp_path)
     assert inventory.cast_count == cast_sites
     assert (inventory.allowed_count == 0) is ok
-    assert ok or (
-        inventory.allowed_violations[0].kind == "cast"
-        and inventory.allowed_violations[0].detail == "missing # reason"
-    )
+    if not ok:
+        assert inventory.allowed_violations[0].kind == "cast"
+        assert inventory.allowed_violations[0].detail == "missing # reason"
 
 
 def test_d6_file_without_reason_is_excluded_from_fail(tmp_path: Path) -> None:
@@ -204,7 +204,8 @@ def test_main_exits_zero_when_justified(tmp_path: Path) -> None:
 def test_scan_tree_skips_d6_from_allowed_on_live_src() -> None:
     module = _load_check_type_ignores()
     inventory = module.scan_tree(REPO_ROOT)
-    assert all(not module.is_d6_src(item.path) for item in inventory.allowed_violations)
+    for item in inventory.allowed_violations:
+        assert not module.is_d6_src(item.path), item
     assert inventory.ignore_count >= inventory.d6_ignore_count
     assert inventory.cast_count >= inventory.d6_cast_count
 

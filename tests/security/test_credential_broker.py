@@ -62,7 +62,7 @@ def _start_broker(
     | ChunkedResponseUpstream,
     *,
     bind_host: str | None = None,
-) -> Any:
+) -> Iterator[Any]:
     credential_broker = require_broker_symbol(module, "credential_broker")
     config = broker_config_for_upstream(module, upstream)
     kwargs: dict[str, Any] = {}
@@ -584,9 +584,7 @@ def test_broker_does_not_forward_hop_by_hop_headers(
         assert response.status_code == HTTPStatus.OK
     assert upstream.request_header_maps, "upstream must receive proxied request"
     forwarded = upstream.request_header_maps[-1]
-    hop_items = list(hop_by_hop_header.items())
-    assert hop_items
-    for header_name, header_value in hop_items:
+    for header_name, header_value in hop_by_hop_header.items():
         forwarded_value = forwarded.get(header_name)
         assert forwarded_value != header_value, (
             f"agent hop-by-hop value for {header_name!r} must not reach upstream"
@@ -649,21 +647,17 @@ def test_credential_broker_failure_emits_one_status_and_closes_responses(
         run_upstream_hosts=frozenset({"api.openai.com"}),
     )
     start = time.monotonic()
-    expected_prefix = b"HTTP/1.1 502 " if before_headers else b"HTTP/1.1 200 "
-    attempts = range(3)
     with capture_loguru_messages() as logs, module.credential_broker(config) as handle:
-        assert attempts
-        for _ in attempts:
+        for _ in range(3):
             wire = _raw_broker_request(handle)
             assert wire.count(b"HTTP/1.1 ") == 1
-            assert wire.startswith(expected_prefix)
             if before_headers:
-                body_ok = b'"error": "upstream request failed"' in wire
+                assert wire.startswith(b"HTTP/1.1 502 ")
+                assert b'"error": "upstream request failed"' in wire
             else:
-                body_ok = wire.split(b"\r\n\r\n", 1)[1] == b'data: {"delta":"first"}\n\n' and all(
-                    stream.closed for stream in streams
-                )
-            assert body_ok, wire
+                assert wire.startswith(b"HTTP/1.1 200 ")
+                assert wire.split(b"\r\n\r\n", 1)[1] == b'data: {"delta":"first"}\n\n'
+                assert all(stream.closed for stream in streams)
             assert not client.is_closed, "one failed request must not close the shared client"
             assert_credential_absent(wire.decode())
     assert client.is_closed

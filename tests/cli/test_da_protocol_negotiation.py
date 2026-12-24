@@ -101,7 +101,6 @@ def test_run_started_wire_stamps_protocol_budget_fields() -> None:
     """Happy: ``run_started`` JSONL includes every ``PROTOCOL_BUDGET_FIELDS`` name."""
     event = json.loads(format_event_line("run_started", **protocol_budget_payload()))
     assert event["event"] == "run_started"
-    assert PROTOCOL_BUDGET_FIELDS
     for name in PROTOCOL_BUDGET_FIELDS:
         assert name in event
 

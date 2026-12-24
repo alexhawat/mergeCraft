@@ -65,7 +65,6 @@ def test_start_agent_protocol_negotiates_default_offer(
     lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
     started = json.loads(lines[0])
     assert started["event"] == "run_started"
-    assert PROTOCOL_BUDGET_FIELDS
     for field in PROTOCOL_BUDGET_FIELDS:
         assert field in started
     phase_names = [

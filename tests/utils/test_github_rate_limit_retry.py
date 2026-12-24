@@ -110,16 +110,12 @@ async def test_a_secondary_rate_limit_message_is_retried(waits: list[float]) -> 
     assert len(waits) == 1
 
 
-async def test_a_retry_after_wait_above_the_cap_stops_without_resending(
-    waits: list[float],
-) -> None:
-    client, seen = _client([_rate_limited(**{"retry-after": "86400"}), _ok_graphql()])
+async def test_a_retry_after_wait_is_capped(waits: list[float]) -> None:
+    client, _seen = _client([_rate_limited(**{"retry-after": "86400"}), _ok_graphql()])
 
-    with pytest.raises(httpx.HTTPStatusError):
-        await client.graphql("query { viewer { login } }")
+    await client.graphql("query { viewer { login } }")
 
-    assert len(seen) == 1
-    assert waits == []
+    assert waits == [github_mod.RATE_LIMIT_MAX_WAIT_S]
 
 
 async def test_a_plain_permission_403_is_not_retried(waits: list[float]) -> None:

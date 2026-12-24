@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from tests.ci.workflow_support import load_workflow
 
 _WORKFLOW = "mergecraft.yml"
@@ -20,21 +18,21 @@ def test_dogfood_review_steps_label_traces_mergecraft_dev() -> None:
     ``eu``: dropping it would post an EU write token to the US ingest host.
     """
     jobs = load_workflow(_WORKFLOW).get("jobs") or {}
-    labeled: list[tuple[str, dict[str, Any]]] = [
-        (f"{job_name}/{step.get('name', '<unnamed>')}", env)
-        for job_name, job in jobs.items()
-        if isinstance(job, dict)
-        for step in job.get("steps") or []
-        if isinstance(step, dict)
-        and isinstance(step.get("env"), dict)
-        and "MERGECRAFT_TRACING_PROJECT" in step["env"]
-        for env in [step["env"]]
-    ]
+    labeled: list[str] = []
+    for job_name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            env = step.get("env") or {}
+            if not isinstance(env, dict) or "MERGECRAFT_TRACING_PROJECT" not in env:
+                continue
+            labeled.append(f"{job_name}/{step.get('name', '<unnamed>')}")
+            assert env["MERGECRAFT_TRACING_PROJECT"] == _DOGFOOD_PROJECT, (
+                f"{labeled[-1]} MERGECRAFT_TRACING_PROJECT={env['MERGECRAFT_TRACING_PROJECT']!r}"
+            )
+            assert env.get("MERGECRAFT_TRACING_REGION") == _DOGFOOD_REGION, (
+                f"{labeled[-1]} MERGECRAFT_TRACING_REGION={env.get('MERGECRAFT_TRACING_REGION')!r}"
+            )
     assert labeled, "expected at least one review step to set MERGECRAFT_TRACING_PROJECT"
-    for label, env in labeled:
-        assert env["MERGECRAFT_TRACING_PROJECT"] == _DOGFOOD_PROJECT, (
-            f"{label} MERGECRAFT_TRACING_PROJECT={env['MERGECRAFT_TRACING_PROJECT']!r}"
-        )
-        assert env.get("MERGECRAFT_TRACING_REGION") == _DOGFOOD_REGION, (
-            f"{label} MERGECRAFT_TRACING_REGION={env.get('MERGECRAFT_TRACING_REGION')!r}"
-        )

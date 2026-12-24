@@ -163,12 +163,11 @@ class TestCoverageDeltaScript:
         inherited = getattr(result, "inherited", None)
         message = getattr(result, "message", None)
         if inherited is not None:
-            attribution_ok = inherited is True
+            assert inherited is True
         elif isinstance(message, str):
-            attribution_ok = "inherited" in message.lower()
+            assert "inherited" in message.lower()
         else:
-            attribution_ok = False
-        assert attribution_ok, "compare_to_base must expose inherited or message for attribution"
+            pytest.fail("compare_to_base must expose inherited or message for attribution")
 
     def test_compare_to_base_marks_caused_drop(self, tmp_path: Path) -> None:
         if not _DELTA_SCRIPT.is_file():
@@ -185,14 +184,13 @@ class TestCoverageDeltaScript:
         caused = getattr(result, "caused_by_change", None)
         message = getattr(result, "message", None)
         if caused is not None:
-            attribution_ok = caused is True
+            assert caused is True
         elif inherited is not None:
-            attribution_ok = inherited is False
+            assert inherited is False
         elif isinstance(message, str):
-            attribution_ok = "inherited" not in message.lower()
+            assert "inherited" not in message.lower()
         else:
-            attribution_ok = False
-        assert attribution_ok, "compare_to_base must distinguish caused vs inherited drops"
+            pytest.fail("compare_to_base must distinguish caused vs inherited drops")
 
 
 __all__ = [

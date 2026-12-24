@@ -402,9 +402,7 @@ def test_prepare_bump_refuses_a_missing_or_empty_new_version(
     assert completed.returncode != 0, (
         f"invocation with args={args!r} must exit non-zero: {completed.stdout}"
     )
-    items = list(before.items())
-    assert items
-    for rel, original in items:
+    for rel, original in before.items():
         assert (root / rel).read_bytes() == original, f"{rel} changed on args={args!r}"
 
 
@@ -474,9 +472,7 @@ def test_prepare_bump_fails_loudly_when_uv_lock_lacks_the_package_block(tmp_path
         f"{completed.stdout}{completed.stderr}"
     )
     assert "mergecraft-action" in completed.stderr
-    items = list(before.items())
-    assert items
-    for rel, original in items:
+    for rel, original in before.items():
         assert (root / rel).read_bytes() == original, f"{rel} changed despite the failed lock"
 
 

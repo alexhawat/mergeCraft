@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import yaml
 
@@ -60,7 +60,7 @@ def workflow_on(doc: dict[str, Any]) -> Any:
     """Return the ``on:`` block. PyYAML may parse the key ``on`` as ``True``."""
     if "on" in doc:
         return doc["on"]
-    return cast("Any", doc).get(True)
+    return doc.get(True)
 
 
 def as_list(value: Any) -> list[Any]:
@@ -113,9 +113,7 @@ def self_review_steps(doc: dict[str, Any] | None = None) -> list[dict[str, Any]]
     """Return every step of the self-review cascade jobs, in rung order."""
     loaded = doc if doc is not None else load_workflow("mergecraft.yml")
     found: list[dict[str, Any]] = []
-    job_names = list(SELF_REVIEW_JOBS)
-    assert job_names
-    for name in job_names:
+    for name in SELF_REVIEW_JOBS:
         steps = job(loaded, name).get("steps")
         assert isinstance(steps, list), f"{name} job steps must be a list"
         found.extend(step for step in steps if isinstance(step, dict))

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -29,7 +28,7 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 async def test_files_api_rename_roundtrips_scope(
     previous: str, filename: str, patch: str | None
 ) -> None:
-    ctx: Any = SimpleNamespace(
+    ctx = SimpleNamespace(
         repo=SimpleNamespace(owner="acme", name="demo"),
         scm=SimpleNamespace(
             get=AsyncMock(
@@ -38,7 +37,6 @@ async def test_files_api_rename_roundtrips_scope(
                         "filename": filename,
                         "previous_filename": previous,
                         "status": "renamed",
-                        "sha": "same",
                         "patch": patch,
                         "additions": int(patch is not None),
                         "deletions": int(patch is not None),
@@ -50,51 +48,11 @@ async def test_files_api_rename_roundtrips_scope(
     required, allowed = await pull_request_path_expectations(ctx, pull_number=42)
     assert required == {filename}
     assert allowed == {previous, filename}
-    ctx.scm.get.side_effect = [
-        ctx.scm.get.return_value,
-        {"merge_base_commit": {"sha": "common"}},
-        {"sha": "same"},
-    ]
-    diff = await _diff_from_pull_files(ctx, pull_number=42, base_sha="base", head_sha="head")
+    diff = await _diff_from_pull_files(ctx, pull_number=42)
     assert set(changed_paths_from_diff(diff)) == {previous, filename}
     assert "rename from " in diff
     assert "rename to " in diff
-    assert parse_diff_scope(diff).hunk_ranges == ({filename: [(1, 1)]} if patch else {})
+    if patch:
+        assert parse_diff_scope(diff).hunk_ranges == {filename: [(1, 1)]}
     assert not diff.unreviewable_paths
     assert not diff.truncated
-
-
-@pytest.mark.parametrize(("old", "missing"), [("same", False), ("edited", True), (None, True)])
-async def test_compare_patchless_rename(old: str | None, missing: bool) -> None:
-    files = [
-        {"filename": "new.py", "previous_filename": "old.py", "status": "renamed", "sha": "same"}
-    ]
-    get = AsyncMock(side_effect=[files, {"merge_base_commit": {"sha": "common"}}, {"sha": old}])
-    ctx: Any = SimpleNamespace(
-        repo=SimpleNamespace(owner="owner", name="repo"), scm=SimpleNamespace(get=get)
-    )
-    diff = await _diff_from_pull_files(ctx, pull_number=1, base_sha="base", head_sha="head")
-    assert diff.unreviewable_paths == (["new.py"] if missing else [])
-    get.assert_called_with("/repos/owner/repo/contents/old.py", params={"ref": "common"})
-    assert diff.comparison_failed is (old is None)
-
-
-async def test_bound_rename_requests() -> None:
-    files = [
-        {
-            "filename": f"new{i}.py",
-            "previous_filename": f"old{i}.py",
-            "status": "renamed",
-            "sha": "same",
-        }
-        for i in range(52)
-    ]
-    get = AsyncMock(
-        side_effect=[files, {"merge_base_commit": {"sha": "common"}}, *[{"sha": "same"}] * 50]
-    )
-    ctx: Any = SimpleNamespace(
-        repo=SimpleNamespace(owner="owner", name="repo"), scm=SimpleNamespace(get=get)
-    )
-    diff = await _diff_from_pull_files(ctx, pull_number=1, base_sha="base", head_sha="head")
-    assert diff.unreviewable_paths == ["new50.py", "new51.py"]
-    assert get.await_count == 52

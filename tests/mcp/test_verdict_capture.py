@@ -406,11 +406,9 @@ def test_capture_dir_and_packet_dir_share_one_resolution_policy(
         "workflow uploads one of them, so the other is discarded"
     )
     assert capture_dir == resolve_evidence_dir(tmpdir=str(tmp_path))
-    expected_capture_dir = (
-        Path(override)
-        if override is not None
-        else (
-            Path(runner_temp) / "mergecraft" if runner_temp is not None else tmp_path / "evidence"
-        )
-    )
-    assert capture_dir == expected_capture_dir
+    if override is not None:
+        assert capture_dir == Path(override)
+    elif runner_temp is not None:
+        assert capture_dir == Path(runner_temp) / "mergecraft"
+    else:
+        assert capture_dir == tmp_path / "evidence"

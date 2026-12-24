@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from tests.scm.test_run_data_memo import _BASE, _HEAD, _contents
-from tests.support.waiting import await_until
 
 from mergecraft.review_policy import ignore_paths
 from mergecraft.scm.github import GitHubScmAdapter
@@ -182,11 +181,8 @@ async def test_client_close_settles_shared_inflight_readers() -> None:
         waiter = asyncio.create_task(client.list_workflow_run_artifacts("acme", "demo", 7))
         await asyncio.sleep(0)
         await client.aclose()
+        await asyncio.sleep(0.02)
         try:
-            assert await await_until(
-                lambda: producer.done() and waiter.done(),
-                timeout_s=1.0,
-            ), "close left work unsettled"
             assert producer.done(), "close left a producer waiting"
             assert waiter.done(), "close left a waiter on an abandoned future"
         finally:
@@ -294,21 +290,12 @@ async def test_memo_coalesces_requests_across_worker_event_loops(
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    loop = asyncio.get_running_loop()
-    request_started = threading.Event()
-    release_response = threading.Event()
-    waiters_lock = threading.Lock()
-    readers = 0
-    both_readers = threading.Event()
+    barrier = threading.Barrier(2)
     requests: list[httpx.Request] = []
 
     async def response(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        request_started.set()
-        try:
-            assert await asyncio.to_thread(release_response.wait, 5), "response was never released"
-        finally:
-            release_response.set()
+        await asyncio.sleep(0.1)
         return httpx.Response(200, json={"artifacts": [{"id": 7}], "total_count": 1})
 
     client = GitHubClient("test-token")
@@ -319,17 +306,6 @@ async def test_memo_coalesces_requests_across_worker_event_loops(
             transport=httpx.MockTransport(response), base_url="https://api.github.com"
         ),
     )
-    original_read = client.run_memo.read
-
-    async def watched_read(*args: Any, **kwargs: Any) -> Any:
-        nonlocal readers
-        with waiters_lock:
-            readers += 1
-            if readers == 2:
-                both_readers.set()
-        return await original_read(*args, **kwargs)
-
-    monkeypatch.setattr(client.run_memo, "read", watched_read)
 
     async def read() -> Any:
         try:
@@ -338,20 +314,14 @@ async def test_memo_coalesces_requests_across_worker_event_loops(
             await client.aclose_loop_transport()
 
     def worker() -> Any:
+        barrier.wait(timeout=5)
         return asyncio.run(read())
 
     with ThreadPoolExecutor(max_workers=2) as workers:
-        try:
-            first_future = loop.run_in_executor(workers, worker)
-            assert await asyncio.to_thread(request_started.wait, 5), "first request never started"
-            second_future = loop.run_in_executor(workers, worker)
-            assert await asyncio.to_thread(both_readers.wait, 5), (
-                "second worker never joined the in-flight read"
-            )
-            release_response.set()
-            first, second = await asyncio.gather(first_future, second_future)
-        finally:
-            release_response.set()
+        loop = asyncio.get_running_loop()
+        first, second = await asyncio.gather(
+            loop.run_in_executor(workers, worker), loop.run_in_executor(workers, worker)
+        )
     assert first.items == second.items == [{"id": 7}]
     assert len(requests) == 1
     # Temporary-loop transport cleanup preserves the run snapshot.

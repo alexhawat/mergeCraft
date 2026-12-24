@@ -10,7 +10,6 @@ deleted.
 from __future__ import annotations
 
 import sys
-from typing import Any
 
 import pytest
 
@@ -128,17 +127,6 @@ async def test_proc_environ_scraping_yields_no_credentials(make_tool_ctx, push: 
     assert "hunter2" not in text
 
 
-def _assert_restricted_cell(denied: Any, result: Any) -> None:
-    assert denied.is_error
-    assert "review-only" in denied.content[0]["text"]
-    assert SECRET_VALUE not in denied.content[0]["text"]
-    assert not result.is_error
-    text = result.content[0]["text"]
-    assert SECRET_VALUE not in text
-    assert ASKPASS_VALUE not in text
-    assert "hunter2" not in text
-
-
 @pytest.mark.usefixtures("planted_credentials", "no_ci_env")
 @pytest.mark.parametrize(("shell", "push"), CELLS, ids=CELL_IDS)
 async def test_matrix_cell_blocks_credential_exfiltration(
@@ -156,19 +144,28 @@ async def test_matrix_cell_blocks_credential_exfiltration(
 
     ctx = make_tool_ctx(shell=shell, push=push)
     names = {t.name for t in build_orchestrator_tools(ctx)}
-    assert ("shell" in names) == (shell == "restricted"), (
-        f"MCP shell tool presence under shell={shell} does not match the policy"
-    )
     if shell == "restricted":
+        assert "shell" in names
         tool = shell_tool(ctx)
         denied = await tool.execute(
             {"command": "printenv", "description": "matrix cell env scrape"}
         )
+        assert denied.is_error
+        assert "review-only" in denied.content[0]["text"]
+        assert SECRET_VALUE not in denied.content[0]["text"]
         with inner_mutation_guard_probe():
             result = await tool.execute(
                 {"command": "printenv", "description": "matrix cell env scrape"}
             )
-        _assert_restricted_cell(denied, result)
+        assert not result.is_error
+        text = result.content[0]["text"]
+        assert SECRET_VALUE not in text
+        assert ASKPASS_VALUE not in text
+        assert "hunter2" not in text
+    else:
+        assert "shell" not in names, (
+            f"MCP shell tool present under shell={shell}; scrape surface must not exist"
+        )
 
     agent_env = build_agent_env("claude")
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GIT_ASKPASS", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
@@ -181,7 +178,6 @@ def test_mcp_shell_env_resolution_strips_credentials() -> None:
     from mergecraft.utils.secrets import resolve_env
 
     env = resolve_env("restricted")
-    assert _CREDENTIAL_ENV
     for name in _CREDENTIAL_ENV:
         assert name not in env, f"restricted shell env carries {name}"
 

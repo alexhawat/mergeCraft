@@ -142,7 +142,6 @@ def test_production_registry_excludes_write_capable_modes() -> None:
     names = set(_registry_names())
     leaked = names.intersection(WRITE_CAPABLE_MODE_NAMES)
     assert not leaked, f"write-capable modes still registered: {sorted(leaked)}"
-    assert REVIEW_ONLY_MODE_NAMES
     for mode_name in REVIEW_ONLY_MODE_NAMES:
         assert mode_name in names, mode_name
 

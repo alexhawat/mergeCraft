@@ -75,9 +75,7 @@ def test_agent_loop_is_not_a_skill_or_landing_page() -> None:
 def test_agent_loop_describes_the_five_step_loop() -> None:
     """Happy: change → review → consume findings → decide → review the new diff."""
     text = _page_text().casefold()
-    items = list(_LOOP_STEPS)
-    assert items
-    for token in items:
+    for token in _LOOP_STEPS:
         assert token in text, f"loop page must describe step involving {token!r}"
     assert "diff" in text
     assert "consume" in text or "consumes" in text or "finding" in text
@@ -89,9 +87,7 @@ def test_agent_loop_names_review_agent_and_jsonl_events() -> None:
     collapsed = re.sub(r"\s+", " ", text)
     assert "mergecraft review" in collapsed
     assert "--agent" in collapsed
-    items = list(_DOCUMENTED_EVENTS)
-    assert items
-    for event in items:
+    for event in _DOCUMENTED_EVENTS:
         assert event in text, f"loop page must name JSONL event {event!r}"
 
 
@@ -101,9 +97,7 @@ def test_agent_loop_points_at_exit_codes() -> None:
     assert (
         "EXIT-CODES" in text or "exit-codes" in text.casefold() or "exit codes" in text.casefold()
     )
-    items = list(_NAMED_EXITS)
-    assert items
-    for code in items:
+    for code in _NAMED_EXITS:
         assert re.search(rf"\b{re.escape(code)}\b", text), (
             f"loop page must mention named exit {code} (contract, not a full table dump)"
         )

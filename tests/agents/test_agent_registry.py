@@ -37,8 +37,6 @@ if TYPE_CHECKING:
 
     from _pytest.monkeypatch import MonkeyPatch
 
-    from mergecraft.agents.registry import AgentBinding, Registry
-
 _ROLES: tuple[str, ...] = (
     "orchestrator",
     "reviewer",
@@ -93,21 +91,23 @@ def _tool_ctx(
     )
 
 
-def _load_registry(tmp_path: Path) -> Registry:
+def _load_registry(tmp_path: Path) -> object:
     from mergecraft.agents.registry import load_registry
 
     settings = load_repo_settings(root=tmp_path)
     return load_registry(settings=settings, repo_root=tmp_path)
 
 
-def _resolve_role(registry: Registry, role: str) -> AgentBinding:
+def _resolve_role(registry: object, role: str) -> object:
     from mergecraft.agents.registry import AgentRole
 
-    return registry.resolve_role(AgentRole(role))
+    resolve = registry.resolve_role
+    return resolve(AgentRole(role))
 
 
-def _tool_names(registry: Registry, binding: AgentBinding, ctx: ToolContext) -> frozenset[str]:
-    names = registry.resolve_tool_names(binding, ctx)
+def _tool_names(registry: object, binding: object, ctx: ToolContext) -> frozenset[str]:
+    resolve_tool_names = registry.resolve_tool_names
+    names = resolve_tool_names(binding, ctx)
     return frozenset(names)
 
 
@@ -138,7 +138,6 @@ def test_every_role_resolves_to_a_binding(tmp_path: Path, monkeypatch: MonkeyPat
     monkeypatch.chdir(tmp_path)
     registry = _load_registry(tmp_path)
 
-    assert _ROLES
     for role in _ROLES:
         binding = _resolve_role(registry, role)
         assert binding.role.value == role

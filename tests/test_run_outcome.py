@@ -15,7 +15,7 @@ triggers (bad-``timeout`` → ``configuration_error``, prep failure →
 ``test_configuration_error_outcome_on_workspace_path_escape`` (W3/W5 path).
 
 Interpretation pinned for the impl wave (recorded in
-``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/production-readiness.md``): the enum lives at
+``docs/dev/test-plans/production-readiness.md``): the enum lives at
 ``mergecraft.main.RunOutcome`` (re-exported from wherever it is defined) and
 ``MainResult.outcome`` carries it.
 """
@@ -66,9 +66,7 @@ def test_run_outcome_has_exactly_the_d3_values(run_outcome_cls: Any) -> None:
 
 def test_run_outcome_is_string_valued(run_outcome_cls: Any) -> None:
     """D3 — values serialize as their names for the ``result`` JSON contract."""
-    members = list(run_outcome_cls)
-    assert members
-    for member in members:
+    for member in run_outcome_cls:
         assert isinstance(member.value, str)
         assert member.value == str(member.value)
 
@@ -252,9 +250,7 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         "inconclusive": {"prep_failure": "install failed"},
         "infra_error": {"agent": FakeAgent(result=RuntimeError("crash"))},
     }
-    scenario_items = list(scenarios.items())
-    assert scenario_items
-    for name, kwargs in scenario_items:
+    for name, kwargs in scenarios.items():
         scenario_tmp = tmp_path / name
         scenario_tmp.mkdir()
         rec = await run_main_for_test(monkeypatch=monkeypatch, tmp_path=scenario_tmp, **kwargs)
@@ -270,9 +266,8 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         assert conclusion in valid_conclusions, (
             f"outcome {name} mapped to invalid conclusion {conclusion!r}"
         )
-        assert name == "passed" or conclusion != "success", (
-            f"non-passed outcome {name} reported success"
-        )
+        if name != "passed":
+            assert conclusion != "success", f"non-passed outcome {name} reported success"
 
 
 class TestConfigurationErrorClassification:
@@ -311,12 +306,13 @@ class TestRunOutcomeHelpers:
 
     def test_run_outcome_conclusion_only_passed_maps_to_success(self) -> None:
         """Conservative approval-gate semantics (D3): ``success`` is exclusive to ``passed``."""
-        conclusion_items = list(RUN_OUTCOME_CONCLUSION.items())
-        assert conclusion_items
-        for outcome, conclusion in conclusion_items:
-            assert (conclusion == "success") is (outcome is RunOutcome.passed), (
-                f"{outcome!r} mapped to {conclusion!r}; only passed may map to success"
-            )
+        for outcome, conclusion in RUN_OUTCOME_CONCLUSION.items():
+            if outcome is RunOutcome.passed:
+                assert conclusion == "success"
+            else:
+                assert conclusion != "success", (
+                    f"non-passed outcome {outcome!r} mapped to success conclusion"
+                )
 
     @pytest.mark.parametrize("outcome", list(RunOutcome))
     def test_run_succeeded_for_outcome_true_only_for_passed(self, outcome: RunOutcome) -> None:

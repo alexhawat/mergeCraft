@@ -173,9 +173,7 @@ def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
 
-    code = module.main(
-        ["--providers", "claude-code", "--scenarios", "ok,error_exit0", "--out", str(out)]
-    )
+    code = module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
 
     assert code == 0
     directory = _capture(out, "claude-code", "error_exit0")
@@ -317,7 +315,7 @@ def test_a_second_provider_records_its_own_error_exit0_reason(
                 "--providers",
                 "claude-code,codex",
                 "--scenarios",
-                "ok,error_exit0",
+                "ok",
                 "--out",
                 str(out),
             ]

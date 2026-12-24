@@ -214,9 +214,7 @@ async def test_get_check_suite_logs_return_shape_and_three_run_cap(tmp_path: Pat
     assert payload["check_suite_id"] == 99
     assert payload["count"] == 3
     assert len(payload["jobs"]) == 3
-    jobs = payload["jobs"]
-    assert jobs
-    for job in jobs:
+    for job in payload["jobs"]:
         assert set(job.keys()) == EXPECTED_JOB_KEYS
         assert set(job["excerpt"].keys()) == EXPECTED_EXCERPT_KEYS
         assert job["excerpt"]["content"]

@@ -332,21 +332,20 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     assert result.usage is not None
     assert result.usage.input_tokens == 90
     assert result.usage.output_tokens == 12
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-exit" if accepted else None)
-    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
-    assert result.diagnostics.get("attempt_id") == expected_attempt
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-exit"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt
             if submission_state == "stale"
             else FallbackReason.provider_error
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 @pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale", "tampered"])
@@ -396,33 +395,29 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     assert requests == ["/session", "/session/ses_timeout/message"]
     handle.close.assert_called_once_with()
     assert result.success is False
-    tampered = submission_state == "tampered"
-    assert ("checkout integrity failure" in (result.error or "")) is tampered
-    assert result.terminal_submission_received is (submission_state == "accepted")
-    assert result.terminal_submission_id == (
-        "sub-before-timeout" if submission_state == "accepted" else None
-    )
-    assert (_classify_skip_reason(result, chain_index=1) is None) is (
-        submission_state == "accepted"
-    )
-    if tampered:
+    if submission_state == "tampered":
+        assert "checkout integrity failure" in (result.error or "")
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        assert _classify_skip_reason(result, chain_index=1) is not None
         return
     assert result.error == (
         "opencode provider request timed out: timed out reading response\n\n"
         "recent opencode serve output:\nprovider response stalled"
     )
     assert result.metadata["retryable"] is True
-    accepted = submission_state == "accepted"
-    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
-    assert result.diagnostics.get("attempt_id") == expected_attempt
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-timeout"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt if submission_state == "stale" else FallbackReason.timeout
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 def test_a_2x_turn_records_token_usage_from_step_finish(

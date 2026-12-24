@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import threading
+import time
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
@@ -21,18 +22,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-async def _ticks_while(work: Any, *, release: threading.Event | None = None) -> tuple[Any, int]:
-    """Run ``work`` while counting loop turns; a blocked loop counts ~0."""
+async def _ticks_while(work: Any) -> tuple[Any, int]:
+    """Run ``work`` while counting 20ms loop ticks; a blocked loop counts ~0."""
     ticks = 0
     stop = asyncio.Event()
 
     async def ticker() -> None:
         nonlocal ticks
         while not stop.is_set():
+            await asyncio.sleep(0.02)
             ticks += 1
-            if release is not None and ticks >= 10:
-                release.set()
-            await asyncio.sleep(0)
 
     task = asyncio.create_task(ticker())
     try:
@@ -72,16 +71,14 @@ async def test_git_handler_runs_the_blocking_call_off_the_loop_thread(
 ) -> None:
     seen: list[int] = []
 
-    release_git = threading.Event()
-
     def slow_git(args: list[str], *, cwd: str) -> str:
         seen.append(threading.get_ident())
-        assert release_git.wait(5), "event loop never ticked while git work blocked"
+        time.sleep(0.5)
         return "ok"
 
     monkeypatch.setattr(git_mod, "_run_git", slow_git)
     spec = git_tool(_ctx(tmp_path, shell="enabled"))
-    result, ticks = await _ticks_while(spec.execute({"command": "status"}), release=release_git)
+    result, ticks = await _ticks_while(spec.execute({"command": "status"}))
     assert not result.is_error, result.content[0]["text"]
     assert seen
     assert seen[0] != threading.get_ident()
@@ -230,14 +227,13 @@ async def test_foreground_cleanup_never_reintroduces_an_unbounded_wait(
     assert killed_groups
     assert all(pid == process.pid for pid in killed_groups)
     assert kills
-    assert process.stdout is not None
-    assert process.stderr is not None
     assert process.stdout.closed
     assert process.stderr.closed
     assert active_process_groups() == groups_before
     rendered = response["result"]
-    communication = failure == "communication"
-    assert (rendered.get("isError") is True) is communication
-    assert ("communication failed" if communication else "timed out") in rendered["content"][0][
-        "text"
-    ]
+    if failure == "communication":
+        assert rendered["isError"] is True
+        assert "communication failed" in rendered["content"][0]["text"]
+    else:
+        assert rendered.get("isError") is not True, response
+        assert "timed out" in rendered["content"][0]["text"]

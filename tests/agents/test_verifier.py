@@ -126,9 +126,7 @@ def test_rubric_is_outcome_based_and_versioned() -> None:
     for banned in ("quality", "verbose", "verbosity", "style", "readable"):
         assert banned not in text
     assert verifier.VERIFIER_RUBRIC_VERSION
-    rubric = verifier.VERIFIER_RUBRIC
-    assert rubric
-    for _key, body in rubric:
+    for _key, body in verifier.VERIFIER_RUBRIC:
         assert body.endswith(".")
 
 

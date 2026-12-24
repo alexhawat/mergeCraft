@@ -56,10 +56,12 @@ def _rendered_surfaces() -> dict[str, str]:
 
 
 def _review_prompt(inline_budget: int | None = None) -> str:
-    mode = next((item for item in _render(inline_budget) if item.name == "Review"), None)
-    assert mode is not None, "Review mode missing from compute_modes"
-    assert mode.prompt is not None, "Review rendered no prompt"
-    return mode.prompt
+    for mode in _render(inline_budget):
+        if mode.name == "Review":
+            assert mode.prompt is not None, "Review rendered no prompt"
+            return mode.prompt
+    msg = "Review mode missing from compute_modes"
+    raise AssertionError(msg)
 
 
 def _single_span_diff(left: str, right: str) -> tuple[str, str]:
@@ -129,9 +131,7 @@ def test_zero_inline_budget_renders_the_zero_slot() -> None:
 
 def test_default_render_has_no_leftover_marker() -> None:
     """Mirror ``tests/test_modes.py``: no rendered prompt leaves a ``${...}`` marker."""
-    modes = compute_modes("claude")
-    assert modes
-    for mode in modes:
+    for mode in compute_modes("claude"):
         assert "${" not in (mode.prompt or ""), (
             f"{mode.name} left an unexpanded ${{...}} marker at the default render"
         )
@@ -202,25 +202,20 @@ def test_distinct_configured_budgets_produce_distinct_versions() -> None:
         f"no built-in mode embeds {_INLINE_BUDGET_MARKER}; the budget marker vanished"
     )
 
-    mode_modules = list(_MODE_MODULES)
-    assert mode_modules
-    for module in mode_modules:
+    for module in _MODE_MODULES:
         name = module.NAME
         versions = {default[name], five[name], seven[name]}
         if name in marker_modes:
-            expected = 3
-            detail = (
+            assert len(versions) == 3, (
                 f"{name} embeds {_INLINE_BUDGET_MARKER} but its version does not move "
                 f"with the configured budget: default={default[name]!r}, "
                 f"5={five[name]!r}, 7={seven[name]!r} (#899)"
             )
         else:
-            expected = 1
-            detail = (
+            assert len(versions) == 1, (
                 f"{name} does not embed {_INLINE_BUDGET_MARKER}, so its version must "
                 f"not move with the budget: {versions!r}"
             )
-        assert len(versions) == expected, detail
 
 
 def test_version_hashes_the_rendered_prompt_body() -> None:
@@ -233,9 +228,7 @@ def test_version_hashes_the_rendered_prompt_body() -> None:
     reviewer received.
     """
     for inline_budget in (None, 5, 7):
-        modes = _render(inline_budget)
-        assert modes
-        for mode in modes:
+        for mode in _render(inline_budget):
             assert mode.prompt is not None, f"{mode.name} rendered no prompt"
             assert mode.version == compute_prompt_version(mode.prompt), (
                 f"{mode.name} at inline_budget={inline_budget!r}: version is not the "
@@ -253,9 +246,7 @@ def test_default_render_version_matches_prompt_version_for_baseline() -> None:
     must agree for every built-in mode — the #899 fix must not move the default
     version a caller records.
     """
-    modes = _render_modes("opencode")
-    assert modes
-    for mode in modes:
+    for mode in _render_modes("opencode"):
         assert mode.version == prompt_version_for(mode.name), (
             f"{mode.name}: default compute_modes version diverged from "
             "prompt_version_for() — the baseline contract moved"

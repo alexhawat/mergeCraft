@@ -24,11 +24,9 @@ from mergecraft.agents.shared import (
     AgentRunContext,
     AgentUsage,
     agent,
-    classify_provider_error_kind,
     log_token_table,
     mcp_auth_headers,
     provider_error_metadata,
-    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -51,14 +49,13 @@ from mergecraft.tracing.tracer import (
     _open_provider_llm_pair,
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, format_mcp_tool_ref
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
-    from mergecraft.mcp.tool_state import ToolState
     from mergecraft.tracing.content import ContentCapture
     from mergecraft.tracing.tracer import Tracer
 
@@ -480,6 +477,23 @@ def _version_refusal(cli: str) -> str | None:
     )
 
 
+def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
+    """A failed result that carries no verdict.
+
+    Not retryable on Gemini (the tree will not change by retrying), but the
+    review may move to the next configured reviewer.
+    """
+    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
+
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        usage=usage,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 def _run_gemini_once(
     *,
     cli: str,
@@ -492,7 +506,7 @@ def _run_gemini_once(
     del mcp_config  # MCP lives in $HOME/.gemini/settings.json from write_mcp_config()
     refusal = _checkout_refusal(ctx)
     if refusal is not None:
-        return with_prompt(refused_result(refusal), prompt)
+        return with_prompt(_refused_result(refusal), prompt)
     model = None
     if ctx.resolved_model:
         model = _strip_provider_prefix(ctx.resolved_model)
@@ -533,7 +547,7 @@ def _run_gemini_once(
     after = _checkout_refusal(ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return with_prompt(refused_result(after, usage=result.usage), prompt)
+        return with_prompt(_refused_result(after, usage=result.usage), prompt)
     return result
 
 
@@ -563,13 +577,11 @@ def _run_gemini_streaming(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
-    ctx.tool_state.driver_reports_reads = True
     stream_handler, close_all_open_spans = _gemini_stream_event_handler(
         tracer=tracer,
         model_id=model or "default",
         capture_policy=capture_policy,
         input_prompt=prompt,
-        tool_state=ctx.tool_state,
     )
 
     def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
@@ -594,8 +606,9 @@ def _run_gemini_streaming(
         # attempt at any exit code, and its message is what decides the retry.
         stream_error = accumulator.stream_error
         if stream_error:
-            kind = classify_provider_error_kind(
-                f"{stream_error}\n{stderr_text}", returncode=returncode
+            retryable = is_retryable_cli_failure(
+                returncode=returncode,
+                stderr=f"{stream_error}\n{stderr_text}",
             )
             return with_prompt(
                 AgentResult(
@@ -603,20 +616,20 @@ def _run_gemini_streaming(
                     output=output or None,
                     error=f"gemini reported an error: {stream_error}",
                     usage=usage,
-                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                    metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
                 ),
                 prompt,
             )
 
         if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
+            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
             return with_prompt(
                 AgentResult(
                     success=False,
                     output=output or None,
                     error=stderr_tail_for_error(stderr_text) or f"gemini exited {returncode}",
                     usage=usage,
-                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                    metadata={"retryable": True} if retryable else {},
                 ),
                 prompt,
             )
@@ -644,7 +657,6 @@ def _gemini_stream_event_handler(
     model_id: str,
     capture_policy: ContentCapture | None = None,
     input_prompt: str | None = None,
-    tool_state: ToolState | None = None,
 ) -> tuple[
     Callable[[StreamSpanAccumulator, dict[str, Any]], None],
     Callable[[], None],
@@ -672,9 +684,6 @@ def _gemini_stream_event_handler(
     # ``result`` and an ``error`` of any severity. No recorded stream shows a
     # warning inside a streamed message, so a warning ends it too: two
     # messages are never joined.
-    from mergecraft.agents.read_receipts import NativeReads
-
-    native_reads = NativeReads(tool_state)
     assistant_chunks: list[str] = []
 
     def handler(
@@ -772,8 +781,6 @@ def _gemini_stream_event_handler(
             tool_name = str(event.get("tool_name") or event.get("name") or "unknown")
             if not tool_id:
                 return
-            if tool_name == "read_file":
-                native_reads.request(tool_id, event.get("parameters", event.get("input")))
             if tool_id in open_tool_spans:
                 return
             if tracer is not None:
@@ -798,12 +805,6 @@ def _gemini_stream_event_handler(
 
         if event_type == "tool_result":
             tool_id = str(event.get("tool_id") or event.get("tool_use_id") or "")
-            native_reads.finish(
-                tool_id,
-                event.get("output"),
-                success=event.get("status") == "success" and not event.get("error"),
-                gemini=True,
-            )
             entry = open_tool_spans.pop(tool_id, None)
             if entry is None:
                 return
@@ -942,7 +943,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     await _await_dependency_installation(ctx)
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return refused_result(refusal)
+        return _refused_result(refusal)
 
     # From here until the run ends, mergeCraft's own tools check any tree they
     # are about to produce against the same rule (``mcp.gemini_tree_guard``).
@@ -960,7 +961,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             _checkout_refusal, ctx
         )
         if refusal is not None:
-            return refused_result(refusal)
+            return _refused_result(refusal)
         render_result = render_for_run(ctx, "gemini")
         subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
         write_mcp_config(ctx)
@@ -995,7 +996,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     after = await asyncio.to_thread(_checkout_refusal, ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return merge_manifest_metadata(refused_result(after, usage=result.usage), render_result)
+        return merge_manifest_metadata(_refused_result(after, usage=result.usage), render_result)
     finalized = await finalize_agent_result(ctx, result)
     return merge_manifest_metadata(finalized, render_result)
 

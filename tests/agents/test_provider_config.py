@@ -268,7 +268,11 @@ def test_partial_pair_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert PROVIDER_1_ID not in records
 
     emitted = build_custom_provider("provider_1/some-model")
-    assert emitted is None or (isinstance(emitted, dict) and PROVIDER_1_ID not in emitted)
+    if isinstance(emitted, dict):
+        assert PROVIDER_1_ID not in emitted
+    else:
+        assert emitted is None
+
     assert not emitted
 
 
@@ -378,9 +382,7 @@ def test_gateway_env_pairs_produce_typed_configs(monkeypatch: pytest.MonkeyPatch
 
     records = resolve_gateway_endpoints()
     assert set(records) == {PROVIDER_1_ID, PROVIDER_2_ID}
-    items = list(records.items())
-    assert items
-    for provider_id, record in items:
+    for provider_id, record in records.items():
         assert isinstance(record, provider_config_cls)
         assert record.provider_id == provider_id
         index = provider_id.rsplit("_", 1)[-1]

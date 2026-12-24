@@ -201,4 +201,5 @@ def test_packet_clean_scan_does_not_mark_catalog_unavailable(tmp_path: Path) -> 
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
     catalog = _catalog_check(packet)
-    assert catalog is None or catalog["status"] != "unavailable"
+    if catalog is not None:
+        assert catalog["status"] != "unavailable"

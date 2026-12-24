@@ -12,11 +12,9 @@ Every CLI is a fake on a temporary ``PATH``, every GitHub call an
 
 from __future__ import annotations
 
-import importlib
 import json
 import pathlib
 import shutil
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -24,18 +22,14 @@ from tests.scripts.test_capture_external_shapes import (
     _capture,
     _env,
     _FakeGitHub,
+    _script,
 )
 from tests.scripts.test_capture_provider_setup import _calls, _fake_codex, _index, _setup
 
 if TYPE_CHECKING:
-    from types import ModuleType
+    from pathlib import Path
 
     import pytest
-
-
-def _script() -> ModuleType:
-    """Load a fresh copy of the capture script module."""
-    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
 
 
 def _row(source: str, scenario: str, reason: str | None = None) -> dict[str, Any]:
@@ -102,7 +96,6 @@ def _github_only(
 def test_a_github_only_run_keeps_every_provider_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = _script()
     out = tmp_path / "recorded"
     _existing_corpus(out, _EARLIER)
 
@@ -110,26 +103,15 @@ def test_a_github_only_run_keeps_every_provider_row(
 
     assert code == 0
     rows = _index(out)
-    changed = [
-        earlier for earlier in _EARLIER if rows[(earlier["source"], earlier["scenario"])] != earlier
-    ]
-    assert not changed, changed
+    earlier_providers = [row for row in _EARLIER if row["source"] != "github-rest"]
+    assert [row for row in rows.values() if row["source"] != "github-rest"] == earlier_providers
     assert rows[("github-rest", "review_created")]["status"] == "captured"
-    expected = {
-        (source, scenario)
-        for source in module.PROVIDER_SOURCES
-        for scenario in module.PROVIDER_SCENARIOS
-    } | {(module.GITHUB_SOURCE, scenario) for scenario in module.GITHUB_SCENARIOS}
-    assert set(rows) == expected
-    new_rows = set(expected) - {(row["source"], row["scenario"]) for row in _EARLIER}
-    wrong = [key for key in new_rows if rows[key].get("reason") != module.NOT_SELECTED]
-    assert not wrong, [(key, rows[key]) for key in wrong]
+    assert rows[("github-rest", "review_422_mixed")] == _row("github-rest", "review_422_mixed")
 
 
 def test_a_github_only_run_starts_no_provider_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = _script()
     out = tmp_path / "recorded"
     bin_dir, log, _out = _setup(tmp_path, monkeypatch)
     _fake_codex(bin_dir)
@@ -139,10 +121,7 @@ def test_a_github_only_run_starts_no_provider_cli(
     assert code == 0
     assert _calls(log) == []
     assert any(path.endswith("/reviews") for _method, path in fake.seen)
-    assert {source for source, _scenario in _index(out)} == {
-        *module.PROVIDER_SOURCES,
-        module.GITHUB_SOURCE,
-    }
+    assert {source for source, _scenario in _index(out)} == {"github-rest"}
 
 
 def test_the_dry_run_of_a_github_only_run_names_no_provider(

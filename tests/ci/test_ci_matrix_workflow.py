@@ -38,7 +38,7 @@ def test_the_matrix_covers_the_advertised_interpreters_macos_and_the_extras() ->
     extras = job(doc, "extras")
     setup = next(s for s in extras["steps"] if s.get("uses") == "./.github/actions/bootstrap")
     assert "agents" in setup["env"]["MERGECRAFT_UV_EXTRAS"]
-    assert "harbor" not in setup["env"]["MERGECRAFT_UV_EXTRAS"]
+    assert "harbor" in setup["env"]["MERGECRAFT_UV_EXTRAS"]
 
 
 def test_the_classifiers_the_package_advertises_are_the_ones_the_matrix_runs() -> None:
@@ -84,12 +84,9 @@ def _as_list(value: object) -> list[object]:
 def test_every_matrix_job_is_bounded_and_does_not_persist_credentials(job_id: str) -> None:
     body = job(load_workflow(_MATRIX), job_id)
     assert 0 < int(body["timeout-minutes"]) <= 45
-    checkouts = [
-        step for step in body["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")
-    ]
-    assert checkouts
-    for step in checkouts:
-        assert step["with"]["persist-credentials"] is False
+    for step in body["steps"]:
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            assert step["with"]["persist-credentials"] is False
 
 
 def test_heavy_legs_run_nightly_and_on_prs_that_change_platform_support() -> None:
@@ -243,17 +240,14 @@ def _known_failures() -> list[str]:
     return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
 
 
-def _still_exists(node: str) -> bool:
-    path, _, test = node.partition("::")
-    source = REPO_ROOT / path
-    pattern = rf"def {re.escape(test.split('[')[0])}\b"
-    return source.is_file() and re.search(pattern, source.read_text("utf-8")) is not None
-
-
 def test_the_macos_debt_list_names_only_tests_that_still_exist() -> None:
-    # The list may be empty: its lines are deleted as the tests are fixed.
-    gone = [node for node in _known_failures() if not _still_exists(node)]
-    assert gone == [], f"tests no longer exist, delete their lines: {gone}"
+    for node in _known_failures():
+        path, _, test = node.partition("::")
+        source = REPO_ROOT / path
+        assert source.is_file(), f"{node}: file is gone, delete the line"
+        assert re.search(rf"def {re.escape(test.split('[')[0])}\b", source.read_text("utf-8")), (
+            f"{node}: test no longer exists, delete the line"
+        )
 
 
 @pytest.mark.parametrize("job_id", ["compat-unit", "macos-unit"])

@@ -51,10 +51,12 @@ _INCREMENTAL_TERMINAL_KEEP = "${PR_SUMMARY_FORMAT}"
 
 
 def _rendered(name: str, *, agent_id: AgentId = "claude") -> str:
-    mode = next((item for item in compute_modes(agent_id) if item.name == name), None)
-    assert mode is not None, f"mode {name!r} missing from compute_modes({agent_id!r})"
-    assert mode.prompt is not None
-    return mode.prompt
+    for mode in compute_modes(agent_id):
+        if mode.name == name:
+            assert mode.prompt is not None
+            return mode.prompt
+    msg = f"mode {name!r} missing from compute_modes({agent_id!r})"
+    raise AssertionError(msg)
 
 
 def _outside_terminal(template: str, *, start: str, keep: str) -> str:

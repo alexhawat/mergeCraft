@@ -46,7 +46,6 @@ def test_module_exports_exactly_the_kept_surface() -> None:
     # Surviving surface: the catalog still describes every capability dimension.
     rows = capability_catalog()
     assert rows
-    assert _CAPABILITY_DIMENSIONS
     for dimension in _CAPABILITY_DIMENSIONS:
         assert dimension in rows[0]
 
@@ -76,15 +75,11 @@ def test_enterprise_routed_model_residency_still_refuses_a_disallowed_region() -
     )
 
     try:
-        bind_enterprise_from_settings(
-            EnterpriseSettings.model_validate({"allowed_regions": ("eu-west-1",)})
-        )
+        bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
         with pytest.raises(PermissionError, match=r"residen"):
             enforce_routed_model_residency("anthropic/claude-opus")
         # Surviving surface: an in-region catalog model passes the same gate.
-        bind_enterprise_from_settings(
-            EnterpriseSettings.model_validate({"allowed_regions": ("us-east-1",)})
-        )
+        bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
         enforce_routed_model_residency("anthropic/claude-opus")
     finally:
         reset_enterprise_runtime()

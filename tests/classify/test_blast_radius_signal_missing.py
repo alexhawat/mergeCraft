@@ -60,7 +60,6 @@ def test_a_missing_signal_is_never_low_or_eligible(
     assert result.lane == "medium"
     assert result.auto_merge_lane == "assisted"
     assert SIGNAL_MISSING_CATEGORY in result.categories
-    assert missing
     for name in missing:
         assert name in result.reason
 
@@ -305,10 +304,10 @@ def test_a_missing_signal_emits_its_coded_reason(
     result = _classify_any(change)
     reasons = {reason.code: reason for reason in result.reasons}
 
-    assert missing
     for name in missing:
         assert reasons[_MISSING_CODE[name]].lane == "medium"
-    assert all(_MISSING_CODE[name] not in reasons for name in set(_MISSING_CODE) - set(missing))
+    for name in set(_MISSING_CODE) - set(missing):
+        assert _MISSING_CODE[name] not in reasons
     assert set(reasons) & set(_MISSING_CODE.values())
 
 

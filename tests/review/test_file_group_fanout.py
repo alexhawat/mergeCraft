@@ -102,10 +102,12 @@ def test_either_threshold_triggers_fanout(
     plan = plan_file_groups(_diff(file_count, lines_per_file))
 
     assert plan.enabled is fans_out
-    assert sum(len(group.paths) for group in plan.groups) == (file_count if fans_out else 0)
-    assert fans_out or plan.groups == ()
-    assert fans_out or f"{file_count} files" in plan.reason
-    assert fans_out or f"{file_count * lines_per_file} added lines" in plan.reason
+    if fans_out:
+        assert sum(len(group.paths) for group in plan.groups) == file_count
+    else:
+        assert plan.groups == ()
+        assert f"{file_count} files" in plan.reason
+        assert f"{file_count * lines_per_file} added lines" in plan.reason
 
 
 def test_thresholds_are_caller_supplied() -> None:

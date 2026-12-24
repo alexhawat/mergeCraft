@@ -48,9 +48,7 @@ def test_models_show_prints_config_order_with_env_override(
 
     assert result.exit_code == 0, result.stdout + result.stderr
     output = result.stdout + result.stderr
-    models = list(_ORDERED_MODELS)
-    assert models
-    for slug in models:
+    for slug in _ORDERED_MODELS:
         assert slug in output
     assert "openai/gpt-5.3-codex" in output
     assert output.index("openai/gpt-5.3-codex") < output.index("google/gemini-3.1-pro-preview")

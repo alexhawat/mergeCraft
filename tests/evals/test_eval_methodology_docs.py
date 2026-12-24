@@ -68,18 +68,16 @@ def test_eval_methodology_page_exists_and_names_metrics() -> None:
 def test_eval_methodology_does_not_claim_superiority_without_numbers() -> None:
     """Error: do not claim superiority until benchmark results support it."""
     text = read_text(_METHODOLOGY_PATH)
-    offending: list[str] = []
     for match in _SUPERIORITY.finditer(text):
         line_start = text.rfind("\n", 0, match.start()) + 1
         line_end = text.find("\n", match.end())
         if line_end < 0:
             line_end = len(text)
         line = text[line_start:line_end]
-        if not _BENCHMARK_NUMBER.search(line):
-            offending.append(line.strip())
-    assert not offending, (
-        f"methodology must not claim superiority without a number on the same line: {offending!r}"
-    )
+        assert _BENCHMARK_NUMBER.search(line), (
+            "methodology must not claim superiority without a number on the same line: "
+            f"{line.strip()}"
+        )
 
 
 def test_eval_methodology_does_not_steal_issue_140_publication() -> None:

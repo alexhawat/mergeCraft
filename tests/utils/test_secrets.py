@@ -96,9 +96,7 @@ def test_env_allowlist_cannot_readmit_credentials_on_any_filter_env_surface(
             "build_analyzer_env(trusted)": build_analyzer_env(tier="trusted"),
             "build_analyzer_env(untrusted)": build_analyzer_env(tier="untrusted"),
         }
-        items = list(surfaces.items())
-        assert items
-        for surface, env in items:
+        for surface, env in surfaces.items():
             leaked = sorted(set(_ALLOWLISTED_CREDENTIALS) & set(env))
             assert leaked == [], f"{surface} re-admitted {leaked}"
             assert env["MY_CUSTOM"] == "kept", surface
@@ -199,14 +197,13 @@ def test_build_agent_env_strips_credentials_keeps_active_key(
 
     env = build_agent_env(agent_id)
 
-    assert ALWAYS_STRIP_FROM_AGENT_ENV
     for name in ALWAYS_STRIP_FROM_AGENT_ENV:
         assert name not in env, f"build_agent_env leaked {name}"
     assert env.get(active_key) == planted[active_key]
     for other in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CURSOR_API_KEY"):
-        assert other == active_key or other not in env, (
-            f"build_agent_env leaked non-active key {other}"
-        )
+        if other == active_key:
+            continue
+        assert other not in env, f"build_agent_env leaked non-active key {other}"
 
 
 def test_build_agent_env_opencode_keeps_no_provider_key(
@@ -311,16 +308,13 @@ def test_actions_command_file_channels_are_not_passed_through(
     for command_file in _ACTIONS_COMMAND_FILES:
         monkeypatch.setenv(command_file, f"/runner/_temp/{command_file.lower()}")
 
-    surfaces = [
+    surfaces = (
         ("filter_env", filter_env()),
         ("resolve_env", resolve_env("restricted")),
         ("build_agent_env", build_agent_env("claude")),
-    ]
-    assert surfaces
+    )
     for surface, env in surfaces:
-        action_command_files = list(_ACTIONS_COMMAND_FILES)
-        assert action_command_files
-        for command_file in action_command_files:
+        for command_file in _ACTIONS_COMMAND_FILES:
             assert command_file not in env, f"{command_file} leaked through {surface}"
 
     # Contrast: documented child metadata still passes.

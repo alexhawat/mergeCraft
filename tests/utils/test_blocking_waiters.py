@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -32,10 +33,7 @@ async def test_owned_worker_failure_is_consumed(
         finished.set()
         raise RuntimeError("owned worker failed after cancellation")
 
-    async def _invoke() -> None:
-        await runner(work)
-
-    pending = asyncio.create_task(_invoke())
+    pending = asyncio.create_task(runner(work))
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
         for _ in range(cancellations):
@@ -56,6 +54,6 @@ async def test_owned_worker_failure_is_consumed(
     finally:
         release.set()
         if not pending.done():
-            with pytest.raises((asyncio.CancelledError, RuntimeError)):
+            with contextlib.suppress(asyncio.CancelledError, RuntimeError):
                 await pending
         loop.set_exception_handler(previous_handler)

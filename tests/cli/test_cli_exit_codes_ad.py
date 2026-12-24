@@ -279,7 +279,8 @@ def test_run_outcome_exit_code_contract_pins(
 ) -> None:
     """D11 table — ``RunOutcome`` helpers map to the documented process exit codes."""
     assert resolver() == expected_code, label
-    assert label != "blocking_findings" or expected_code == CLI_BLOCKED_EXIT_CODE
+    if label == "blocking_findings":
+        assert expected_code == CLI_BLOCKED_EXIT_CODE
 
 
 def test_cli_usage_exit_code_constant_is_two() -> None:
@@ -305,9 +306,7 @@ def test_cli_exit_code_contract_pins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Functional pins — CLI commands emit the D11 exit-code table."""
-    actual = (
-        _usage_exit_code()
-        if observed == "auth_invalid_scope"
-        else _review_exit_for_label(label, tmp_path, monkeypatch)
-    )
-    assert actual == expected_code, label
+    if observed == "auth_invalid_scope":
+        assert _usage_exit_code() == expected_code, label
+        return
+    assert _review_exit_for_label(label, tmp_path, monkeypatch) == expected_code, label

@@ -24,7 +24,6 @@ def test_packet_contains_required_sections() -> None:
     import mergecraft.evidence.packet as packet_mod
 
     fields = packet_mod.MergeEvidencePacket.model_fields
-    assert _REQUIRED_SECTIONS
     for name in _REQUIRED_SECTIONS:
         assert name in fields, f"required section {name!r} missing from packet"
 
@@ -34,7 +33,6 @@ def test_packet_contains_nullable_until_later_sections() -> None:
     import mergecraft.evidence.packet as packet_mod
 
     fields = packet_mod.MergeEvidencePacket.model_fields
-    assert _NULLABLE_UNTIL_LATER
     for name in _NULLABLE_UNTIL_LATER:
         assert name in fields, f"nullable-until-later section {name!r} missing from packet"
         # Nullable fields must accept ``None`` as a value — i.e. their

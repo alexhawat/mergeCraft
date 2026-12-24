@@ -31,13 +31,13 @@ _NAMED_FIXTURES: tuple[tuple[str, str], ...] = (
 _UNNAMED_TEST_SECRET = "tests/new_committed_secret.env"
 
 
-def _config() -> Any:
+def _config() -> object:
     from mergecraft.analyzers import config
 
     return config
 
 
-def _ci_sarif() -> Any:
+def _ci_sarif() -> object:
     from scripts import ci_extended_sarif
 
     return ci_extended_sarif
@@ -66,7 +66,6 @@ def test_trufflehog_exclude_paths_do_not_blanket_skip_tests(tmp_path: Path) -> N
 def test_trufflehog_named_fixture_suppressions_cover_each_intentional_fixture() -> None:
     config = _config()
     suppressions = dict(config.trufflehog_named_fixture_suppressions())
-    assert _NAMED_FIXTURES
     for path, needle in _NAMED_FIXTURES:
         assert path in suppressions, f"missing named suppression for {path}"
         reason = suppressions[path]
@@ -84,7 +83,6 @@ def test_named_fixture_is_suppressed_and_a_new_test_secret_is_not() -> None:
 
 def test_nested_lookalike_named_fixture_path_is_not_suppressed() -> None:
     config = _config()
-    assert _NAMED_FIXTURES
     for path, _needle in _NAMED_FIXTURES:
         lookalike = f"scratch/{path}"
         assert config.is_trufflehog_path_suppressed(lookalike) is False
@@ -170,7 +168,6 @@ def test_emit_trufflehog_sarif_drops_named_fixture_findings(
     """H-D9a — CI emit applies the same named suppressions as the adapter path."""
     named = _named_fixture_paths()
     uris = _sarif_uris(_emit_trufflehog_with_paths(tmp_path, monkeypatch, named))
-    assert named
     for path in named:
         assert path not in uris, f"CI SARIF still emits named fixture {path}"
 
@@ -184,7 +181,6 @@ def test_emit_trufflehog_sarif_named_suppressions_do_not_blanket_skip_tests(
         _emit_trufflehog_with_paths(tmp_path, monkeypatch, (*named, _UNNAMED_TEST_SECRET))
     )
     assert _UNNAMED_TEST_SECRET in uris
-    assert named
     for path in named:
         assert path not in uris, f"CI SARIF still emits named fixture {path}"
 
@@ -213,7 +209,6 @@ _UNNAMED_SCANNED_PATHS: tuple[str, ...] = (
 def test_confirmed_fixture_suppressions_are_named_with_a_reason() -> None:
     config = _config()
     suppressions = dict(config.trufflehog_named_fixture_suppressions())
-    assert _CONFIRMED_FIXTURES
     for path, needle in _CONFIRMED_FIXTURES:
         assert path in suppressions, f"missing named suppression for {path}"
         reason = suppressions[path]
@@ -223,7 +218,6 @@ def test_confirmed_fixture_suppressions_are_named_with_a_reason() -> None:
 
 def test_confirmed_fixture_paths_are_suppressed() -> None:
     config = _config()
-    assert _CONFIRMED_FIXTURES
     for path, _needle in _CONFIRMED_FIXTURES:
         assert config.is_trufflehog_path_suppressed(path) is True, path
 
@@ -237,9 +231,7 @@ def test_an_unnamed_file_is_still_scanned(path: str) -> None:
 
 def test_suppression_keys_are_literal_paths_not_globs() -> None:
     config = _config()
-    suppression_paths = list(config.trufflehog_named_fixture_suppressions())
-    assert suppression_paths
-    for path in suppression_paths:
+    for path in config.trufflehog_named_fixture_suppressions():
         assert not any(marker in path for marker in ("*", "?", "[")), path
 
 
@@ -248,7 +240,6 @@ def test_ci_emit_keeps_the_confirmed_fixtures_out_of_sarif(
 ) -> None:
     confirmed = tuple(path for path, _needle in _CONFIRMED_FIXTURES)
     uris = _sarif_uris(_emit_trufflehog_with_paths(tmp_path, monkeypatch, confirmed))
-    assert confirmed
     for path in confirmed:
         assert path not in uris, f"CI SARIF still emits confirmed fixture {path}"
 

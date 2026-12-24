@@ -45,7 +45,6 @@ def test_per_pack_toggles_default_on_for_every_versioned_pack() -> None:
     from mergecraft.config.settings import default_settings
 
     packs = default_settings().jev.packs
-    assert PACK_IDS
     for pack_id in PACK_IDS:
         assert packs[pack_id] is True
 

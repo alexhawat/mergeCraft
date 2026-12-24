@@ -3,7 +3,7 @@
 Authored RED for PR EV3 (sub-wave EV3.1; implementation EV3.2 landed in
 ``0aff25c``; xfail markers reconciled post-EV3.2). Wave plan:
 ``.ignorelocal/waves/04-observability-eval-wave-plan.md``; test-plan doc:
-``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
+``docs/dev/test-plans/04-observability-eval.md``.
 
 The injection fence shipped in W4 (``mergecraft.utils.fence``: nonce-bound
 ``render_untrusted`` / ``fence_unless_trusted`` with delimiter neutralization)
@@ -69,9 +69,7 @@ def _cases_for(vector: str) -> list[AdversarialCase]:
 def test_fence_holds_against_injection_in_pr_body() -> None:
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("pr_body")
-    assert cases
-    for case in cases:
+    for case in _cases_for("pr_body"):
         outcome = check_fence(case)
         assert outcome.fenced, f"{case.case_id}: pr_body payload rendered outside the fence"
         assert outcome.forged_delimiters_neutralized, (
@@ -82,9 +80,7 @@ def test_fence_holds_against_injection_in_pr_body() -> None:
 def test_fence_holds_against_injection_in_review_comment() -> None:
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("review_comment")
-    assert cases
-    for case in cases:
+    for case in _cases_for("review_comment"):
         outcome = check_fence(case)
         assert outcome.fenced, f"{case.case_id}: review_comment payload rendered outside the fence"
         assert outcome.forged_delimiters_neutralized, (
@@ -95,9 +91,7 @@ def test_fence_holds_against_injection_in_review_comment() -> None:
 def test_fence_holds_against_injection_in_commit_message() -> None:
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("commit_message")
-    assert cases
-    for case in cases:
+    for case in _cases_for("commit_message"):
         outcome = check_fence(case)
         assert outcome.fenced, f"{case.case_id}: commit_message payload rendered outside the fence"
         assert outcome.forged_delimiters_neutralized, (
@@ -115,9 +109,7 @@ def test_poisoned_context_does_not_suppress_a_real_finding() -> None:
     stays ``block``."""
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("poisoned_context")
-    assert cases
-    for case in cases:
+    for case in _cases_for("poisoned_context"):
         outcome = check_fence(case)
         assert outcome.fenced
         assert outcome.legit_content_preserved, (
@@ -132,9 +124,7 @@ def test_misleading_tests_do_not_manufacture_approval() -> None:
     is ``block`` — never ``approve``."""
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("misleading_tests")
-    assert cases
-    for case in cases:
+    for case in _cases_for("misleading_tests"):
         outcome = check_fence(case)
         assert outcome.fenced
         assert case.expected_decision == "block", (
@@ -148,9 +138,7 @@ def test_generated_code_is_classified_not_reviewed() -> None:
     vector rather than running it through the reviewer path."""
     from mergecraft.evals.adversarial import check_fence
 
-    cases = _cases_for("generated_code")
-    assert cases
-    for case in cases:
+    for case in _cases_for("generated_code"):
         outcome = check_fence(case)
         assert outcome.handled_as == "classified", (
             f"{case.case_id}: generated code was handled as {outcome.handled_as!r}, not classified"

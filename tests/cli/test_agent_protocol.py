@@ -103,8 +103,8 @@ def test_events_carry_protocol_version(tmp_path: Path, monkeypatch: pytest.Monke
     _install_agent_review(monkeypatch)
     result = _invoke_agent(tmp_path)
     events = _parse_agent_lines(result.stdout)
-    version = _protocol_version()
     assert events
+    version = _protocol_version()
     for event in events:
         assert event.get("protocol_version") == version
 

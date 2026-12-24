@@ -17,6 +17,7 @@ Every case drives the real prep code (``run_prep_phase``, the real Node step,
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -27,7 +28,6 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.support.waiting import await_until, wait_until
 
 from mergecraft.main import _prep_failure_reason
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -75,9 +75,11 @@ def fake_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         npm.chmod(npm.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     yield _install
-    pids = [_read_pid(tmp_path / name) for name in ("leader.pid", "child.pid")]
-    killed = [pid for pid in pids if pid is not None and _kill(pid)]
-    assert wait_until(lambda: not any(_pid_alive(pid) for pid in killed), timeout_s=5.0)
+    for name in ("leader.pid", "child.pid"):
+        pid_file = tmp_path / name
+        if pid_file.is_file():
+            with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
+                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
 
 
 def _tool_ctx(tmp_path: Path) -> ToolContext:
@@ -107,24 +109,23 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _kill(pid: int) -> bool:
-    """Kill ``pid`` and say whether it was still there and ours to kill."""
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return False
-    return True
-
-
 def _wait_until_dead(pid: int, *, timeout_s: float) -> bool:
-    return wait_until(lambda: not _pid_alive(pid), timeout_s=timeout_s, interval_s=0.05)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    return not _pid_alive(pid)
 
 
 async def _wait_until_dead_async(pid: int, *, timeout_s: float) -> bool:
     """Poll without blocking the loop, so a scheduled cancellation can run."""
-    return await await_until(lambda: not _pid_alive(pid), timeout_s=timeout_s)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        await asyncio.sleep(0.05)
+    return not _pid_alive(pid)
 
 
 def _read_pid(path: Path) -> int | None:
@@ -133,23 +134,23 @@ def _read_pid(path: Path) -> int | None:
 
 
 async def _wait_for_file(path: Path, *, timeout_s: float = 5.0) -> int:
-    deadline_pid: list[int] = []
-
-    def _ready() -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
         pid = _read_pid(path)
-        if pid is None:
-            return False
-        deadline_pid.append(pid)
-        return True
-
-    if await await_until(_ready, timeout_s=timeout_s):
-        return deadline_pid[0]
+        if pid is not None:
+            return pid
+        await asyncio.sleep(0.02)
     msg = f"fake npm never wrote {path.name}"
     raise AssertionError(msg)
 
 
 async def _wait_registered(pid: int, *, timeout_s: float = 5.0) -> bool:
-    return await await_until(lambda: pid in active_process_groups(), timeout_s=timeout_s)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if pid in active_process_groups():
+            return True
+        await asyncio.sleep(0.02)
+    return False
 
 
 async def test_agent_waits_for_install_started_on_another_loop(
@@ -170,11 +171,7 @@ async def test_agent_waits_for_install_started_on_another_loop(
     thread.start()
     try:
         tool = await_dependency_installation_tool(ctx)
-
-        async def _invoke_tool() -> Any:
-            return await tool.execute({})
-
-        call = asyncio.run_coroutine_threadsafe(_invoke_tool(), mcp_loop)
+        call = asyncio.run_coroutine_threadsafe(tool.execute({}), mcp_loop)
         response = await asyncio.wait_for(asyncio.wrap_future(call), timeout=20)
     finally:
         mcp_loop.call_soon_threadsafe(mcp_loop.stop)
@@ -224,7 +221,7 @@ async def test_install_registers_its_process_group_while_running(
         assert await _wait_registered(leader)
     finally:
         task.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        with contextlib.suppress(asyncio.CancelledError):
             await task
     assert _wait_until_dead(leader, timeout_s=3.0)
     assert leader not in active_process_groups()
@@ -249,7 +246,10 @@ async def test_publication_stops_an_install_still_running(
     assert await _wait_until_dead_async(leader, timeout_s=5.0), "the stopped install kept running"
     state = ctx.tool_state.dependency_installation
     assert state is not None
-    assert await await_until(lambda: state.status != "in_progress", timeout_s=5.0)
+    for _ in range(100):
+        if state.status != "in_progress":
+            break
+        await asyncio.sleep(0.02)
     assert state.status == "failed"
 
 

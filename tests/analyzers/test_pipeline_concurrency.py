@@ -89,18 +89,18 @@ def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
     monkeypatch.setattr(subprocess, "Popen", spawn)
 
     def run_adapter(**kwargs: Any) -> adapters.AdapterRunResult:
-        if kwargs["tool_id"] != fatal_tool:
-            _run_in_own_session(
-                [sys.executable, "-c", "import time; time.sleep(30)"],
-                cwd=tmp_path,
-                timeout_s=5,
-                env={"PATH": "/usr/bin:/bin"},
-                pass_fds=(),
-                preexec_fn=None,
-            )
-            return adapters.AdapterRunResult(findings=[])
-        assert ready.wait(5), "the other workers must start before the fatal result"
-        raise _FatalCollectorError("fatal adapter failure")
+        if kwargs["tool_id"] == fatal_tool:
+            assert ready.wait(5), "the other workers must start before the fatal result"
+            raise _FatalCollectorError("fatal adapter failure")
+        _run_in_own_session(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            cwd=tmp_path,
+            timeout_s=5,
+            env={"PATH": "/usr/bin:/bin"},
+            pass_fds=(),
+            preexec_fn=None,
+        )
+        return adapters.AdapterRunResult(findings=[])
 
     monkeypatch.setattr(adapters, "run_adapter", run_adapter)
     started = time.monotonic()

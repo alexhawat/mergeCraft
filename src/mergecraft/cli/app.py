@@ -117,7 +117,7 @@ def _root(
         color=color,
     )
     if version:
-        typer.echo(format_version_display(__version__, mergecraft.__commit__, mergecraft.__dirty__))
+        typer.echo(format_version_display(__version__, mergecraft.__commit__))
         raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
     if help_all:
         root = ctx.command
@@ -150,11 +150,9 @@ def version_cmd(
 ) -> None:
     """Show the mergeCraft package version."""
     if format == "json":
-        emit_cli_json(
-            version_json_payload(__version__, mergecraft.__commit__, mergecraft.__dirty__)
-        )
+        emit_cli_json(version_json_payload(__version__, mergecraft.__commit__))
         return
-    typer.echo(format_version_display(__version__, mergecraft.__commit__, mergecraft.__dirty__))
+    typer.echo(format_version_display(__version__, mergecraft.__commit__))
 
 
 def _load_local_env(args: list[str] | None = None) -> None:

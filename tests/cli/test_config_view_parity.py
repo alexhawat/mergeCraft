@@ -67,9 +67,7 @@ def test_doctor_config_row_agrees_with_resolve_config_sources(tmp_path: Path, mo
     row = _config_probe(tmp_path)
     sources = resolve_config_sources(tmp_path)
     assert sources.files, "resolver reported no contributing files"
-    paths = sources.files
-    assert paths
-    for path in paths:
+    for path in sources.files:
         assert Path(path).name in row.detail, (
             f"{Path(path).name} contributes but is missing from doctor's row: {row.detail!r}"
         )

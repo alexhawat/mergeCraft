@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -29,10 +28,6 @@ from tests.analyzers.support_sandbox_limits import (
     resolve_uid,
 )
 
-if TYPE_CHECKING:
-    from mergecraft.analyzers.egress import EgressSession
-    from mergecraft.analyzers.sandbox import SandboxCapabilities
-
 
 class _FakePwEntry:
     """Minimal ``pwd.struct_passwd`` stand-in for the drop target."""
@@ -43,7 +38,7 @@ class _FakePwEntry:
         self.pw_gid = gid
 
 
-def _full_caps_with_user_namespace() -> SandboxCapabilities:
+def _full_caps_with_user_namespace() -> object:
     import mergecraft.analyzers.sandbox as sandbox
 
     return sandbox.SandboxCapabilities(
@@ -164,7 +159,7 @@ def test_root_orchestrator_refuses_the_userspace_egress_bridge(
             context=context,
             event_name="pull_request_target",
             event={},
-            egress_session=cast("EgressSession", _BridgeSession()),
+            egress_session=_BridgeSession(),
         )
 
 
@@ -360,10 +355,10 @@ def test_capability_probe_records_unavailable_primitives_by_name() -> None:
     caps = sandbox.probe_capabilities()
     assert hasattr(caps, "network_namespace")
     assert hasattr(caps, "pid_namespace")
-    assert all(isinstance(r, str) and r for r in caps.unavailable_reasons)
-    assert caps.network_namespace or any(
-        "net" in r.lower() or "unshare" in r.lower() for r in caps.unavailable_reasons
-    )
+    if caps.unavailable_reasons:
+        assert all(isinstance(r, str) and r for r in caps.unavailable_reasons)
+    if not caps.network_namespace:
+        assert any("net" in r.lower() or "unshare" in r.lower() for r in caps.unavailable_reasons)
 
 
 def test_untrusted_analyzer_skipped_when_required_capability_missing(tmp_path: Path) -> None:
@@ -379,9 +374,11 @@ def test_untrusted_analyzer_skipped_when_required_capability_missing(tmp_path: P
         repo_root=tmp_path,
         scratch_dir=tmp_path / "scratch",
     )
-    skip_reason = (decision.skip_reason or "").lower()
-    assert decision.can_run or skip_reason
-    assert decision.can_run or "network" in skip_reason or "sandbox" in skip_reason
+    if not decision.can_run:
+        assert decision.skip_reason
+        assert (
+            "network" in decision.skip_reason.lower() or "sandbox" in decision.skip_reason.lower()
+        )
 
 
 def test_sandbox_applies_time_memory_and_process_caps(tmp_path: Path) -> None:

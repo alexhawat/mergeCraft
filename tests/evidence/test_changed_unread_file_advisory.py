@@ -72,16 +72,13 @@ def test_the_check_is_declared_with_a_non_blocking_severity() -> None:
 def test_every_unread_file_is_still_listed() -> None:
     findings = _unread_findings()
     assert [f.path for f in findings] == ["src/unread_a.py", "src/unread_b.py"]
-    assert findings
     for finding in findings:
         assert "was modified but never read during this run" in finding.message
         assert finding.scope == "run"
 
 
 def test_no_unread_file_finding_carries_a_blocking_severity() -> None:
-    findings = _unread_findings()
-    assert findings
-    for finding in findings:
+    for finding in _unread_findings():
         assert finding.severity not in BLOCKING_SEVERITIES, finding.severity
 
 

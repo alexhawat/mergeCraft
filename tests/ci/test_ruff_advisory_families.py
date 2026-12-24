@@ -149,14 +149,14 @@ def test_integration_yml_runs_lint_ruff_advisory_non_blocking() -> None:
     """CI must invoke ``make lint-ruff-advisory`` with ``continue-on-error``."""
     doc = load_workflow("integration.yml")
     jobs = doc.get("jobs") or {}
-    lint_steps = [
-        step
-        for job in jobs.values()
-        for step in job.get("steps") or []
-        if "lint-ruff-advisory" in str(step.get("run") or "")
-    ]
-    assert lint_steps, "integration.yml never runs make lint-ruff-advisory"
-    for step in lint_steps:
-        assert step.get("continue-on-error") is True, (
-            "lint-ruff-advisory CI step must be continue-on-error: true"
-        )
+    found = False
+    for job in jobs.values():
+        for step in job.get("steps") or []:
+            run = str(step.get("run") or "")
+            if "lint-ruff-advisory" not in run:
+                continue
+            found = True
+            assert step.get("continue-on-error") is True, (
+                "lint-ruff-advisory CI step must be continue-on-error: true"
+            )
+    assert found, "integration.yml never runs make lint-ruff-advisory"

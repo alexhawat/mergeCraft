@@ -87,9 +87,7 @@ def test_enforcing_functions_resolve() -> None:
 
 def test_enforcing_functions_have_a_product_caller() -> None:
     source = _product_source()
-    controls = set(_FUNC.findall(_controls_table()))
-    assert controls
-    for module_name, func in controls:
+    for module_name, func in set(_FUNC.findall(_controls_table())):
         defining = f"src/{module_name.replace('.', '/')}.py"
         callers = [
             path
@@ -103,23 +101,18 @@ def test_enforcing_functions_have_a_product_caller() -> None:
 def test_named_tests_exist() -> None:
     refs = _TEST.findall(_controls_table())
     assert refs, "controls table names no tests"
-    for path, _name in refs:
+    for path, name in refs:
         test_file = REPO_ROOT / path
         assert test_file.is_file(), f"{path} does not exist"
-        assert test_file.stat().st_size > 0
-    named = [(path, name) for path, name in refs if name]
-    assert named
-    for path, name in named:
-        assert f"def {name}(" in (REPO_ROOT / path).read_text(encoding="utf-8"), f"{path}::{name}"
+        if name:
+            assert f"def {name}(" in test_file.read_text(encoding="utf-8"), f"{path}::{name}"
 
 
 def test_documented_non_controls_stay_uncalled_by_product_code() -> None:
     """If one of these gains a caller, the document must be updated to say so."""
     source = _product_source()
     doc = _DOC.read_text(encoding="utf-8")
-    not_controls = list(_NOT_CONTROLS)
-    assert not_controls
-    for func in not_controls:
+    for func in _NOT_CONTROLS:
         assert func in doc, f"THREAT-MODEL.md no longer mentions {func}"
         callers = [
             path

@@ -143,7 +143,6 @@ def test_patch_config_dict_preserves_comments_outside_replaced_block(tmp_path: P
         "# top-of-file note",
         "# trailing note belongs to tracing",
     ]
-    assert outside
     for comment in outside:
         assert comment in raw, f"comment outside the replaced block was dropped: {comment!r}"
 

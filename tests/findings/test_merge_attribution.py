@@ -37,9 +37,7 @@ def test_baseline_duplicate_cannot_clear_an_introduced_blocker(
         base_comparison="full",
     ).reported
     assert [row.introduced_by_pr for row in reported] == ["true", "false"]
-    orderings = list(permutations(reported))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations(reported):
         result = merge([row.model_copy(deep=True) for row in ordering])
         assert decide_approval(result, run_succeeded=True, tier="trusted") == "failure"
         assert {(row.severity, row.introduced_by_pr) for row in result} == {
@@ -54,9 +52,7 @@ def test_merge_cannot_borrow_causality_to_invent_a_blocker(
 ) -> None:
     old = make_finding(severity="Critical", introduced_by_pr="false")
     new = make_finding(severity="Minor", introduced_by_pr="true")
-    orderings = list(permutations([old, new]))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations([old, new]):
         result = merge([row.model_copy(deep=True) for row in ordering])
         assert decide_approval(result, run_succeeded=True, tier="trusted") == "success"
         assert len(result) == 2
@@ -75,9 +71,7 @@ def test_same_fingerprint_does_not_erase_distinct_context(
         "causality": {"introduced_by_pr": "unknown"},
     }[different]
     right = left.model_copy(update=update)
-    orderings = list(permutations([left, right]))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations([left, right]):
         result = merge(list(ordering))
         assert len(result) == 2
 
@@ -101,9 +95,7 @@ def test_serialized_union_retains_location_and_contradictory_attribution(shape: 
             records.append({"finding": row.model_dump(), "inlineBody": row.message})
         else:
             records.append(row.model_dump())
-    orderings = list(permutations(records))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations(records):
         result = merge_finding_records(list(ordering), inline=shape == "inline")
         assert len(result) == 4
         assert result == merge_finding_records(result, inline=shape == "inline")
@@ -118,9 +110,7 @@ def test_ci_duplicate_keeps_one_conservative_failure(variant: str) -> None:
     if variant == "attribution":
         update.update(severity="Minor", introduced_by_pr="false")
     second = first.model_copy(update=update)
-    orderings = list(permutations([first, second]))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations([first, second]):
         result = merge_findings(list(ordering))
         assert len(result) == 1
         assert result[0].severity == "Major"
@@ -135,9 +125,7 @@ def test_ci_conflicting_causality_cannot_hide_or_invent_blockers() -> None:
         source="ci", fingerprint="fp1", severity="Critical", introduced_by_pr="false"
     )
     uncertain = old.model_copy(update={"severity": "Major", "introduced_by_pr": "unknown"})
-    orderings = list(permutations([old, uncertain]))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations([old, uncertain]):
         result = merge_findings(list(ordering))
         assert len(result) == 2
         assert decide_approval(result, run_succeeded=True, tier="trusted") == "failure"

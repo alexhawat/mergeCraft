@@ -36,7 +36,6 @@ RESET_TOOL_FIELDS = (
     "review_comment_fallback_applied",
     "review_body_truncated",
     "terminal_publication_failed",
-    "terminal_publication_failure",
     "terminal_publication_mismatch",
     "publication_incomplete",
     "reviewer_dispatch_errors",

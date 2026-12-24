@@ -113,9 +113,7 @@ def test_required_static_job_needs_the_proofs_job_and_it_is_not_continue_on_erro
     proofs = job(ci, "privileged-proofs")
     assert not proofs.get("continue-on-error", False)
     runs = [str(step.get("run", "")) for step in proofs["steps"]]
-    targets = list(_PROOFS)
-    assert targets
-    for target in targets:
+    for target in _PROOFS:
         step = next(s for s in proofs["steps"] if target in str(s.get("run", "")))
         assert step["if"] == "steps.surface.outputs.run == 'true'"
         assert not step.get("continue-on-error", False)

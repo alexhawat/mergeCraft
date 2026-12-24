@@ -461,9 +461,7 @@ async def test_both_harnesses_obey_the_rule() -> None:
             terminal_submission_received=False,
         ),
     }
-    items = list(incomplete.items())
-    assert items
-    for harness, primary in items:
+    for harness, primary in incomplete.items():
         winner, result, calls = await _run_chain(
             {
                 _PRIMARY: primary,

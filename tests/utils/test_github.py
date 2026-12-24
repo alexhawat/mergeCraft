@@ -69,12 +69,11 @@ async def test_github_client_uses_default_api_base_url_when_base_url_omitted(
 @pytest.mark.asyncio
 async def test_review_update_and_legacy_comment_delete_use_distinct_endpoints() -> None:
     calls: list[tuple[str, str]] = []
-    put_bodies: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append((request.method, request.url.path))
         if request.method == "PUT":
-            put_bodies.append(request.content)
+            assert request.content == b'{"body":"final record"}'
             return httpx.Response(200, json={"id": 9, "body": "final record"})
         return httpx.Response(204)
 
@@ -86,7 +85,6 @@ async def test_review_update_and_legacy_comment_delete_use_distinct_endpoints() 
         await client.delete_issue_comment("acme", "demo", 42)
 
     assert updated["body"] == "final record"
-    assert put_bodies == [b'{"body":"final record"}']
     assert calls == [
         ("PUT", "/repos/acme/demo/pulls/7/reviews/9"),
         ("DELETE", "/repos/acme/demo/issues/comments/42"),

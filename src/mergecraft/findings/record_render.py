@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 
 DETERMINISTIC_RECORD_MARKER: str = "<!-- mergecraft-deterministic-record:v1 -->"
 REVIEW_BODY_MARKER: str = "<!-- mergecraft-review-body:v1 -->"
-# Starts the rejection reason when the verdict was recorded but GitHub never took it.
-TERMINAL_PUBLICATION_FAILED: str = "terminal_publication_failed"
 
 PROGRESS_HEADING = "## mergeCraft progress"
 
@@ -682,7 +680,7 @@ def render_deterministic_review_block(
         # one. The structural decision and the refusal are separate facts.
         label = (
             "No agent verdict published"
-            if rejection_reason.startswith(TERMINAL_PUBLICATION_FAILED)
+            if rejection_reason == "terminal_publication_failed"
             else "No agent verdict recorded"
         )
         verdict_lines += [

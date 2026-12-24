@@ -91,13 +91,15 @@ def test_inconclusive_maps_to_neutral_check_conclusion() -> None:
         "no widening of RunOutcome is allowed"
     )
     # And the inverse invariant: only `passed` may ever produce `success`.
-    conclusion_items = list(RUN_OUTCOME_CONCLUSION.items())
-    assert conclusion_items
-    for outcome, conclusion in conclusion_items:
-        allowed = (
-            {"success"} if outcome is RunOutcome.passed else {"failure", "neutral", "timed_out"}
-        )
-        assert conclusion in allowed
+    for outcome, conclusion in RUN_OUTCOME_CONCLUSION.items():
+        if outcome is RunOutcome.passed:
+            assert conclusion == "success", (
+                f"{outcome!r} must keep 'success' as the only positive conclusion"
+            )
+        else:
+            assert conclusion in {"failure", "neutral", "timed_out"}, (
+                f"{outcome!r} mapped to an unknown / success conclusion {conclusion!r}"
+            )
 
 
 async def test_setup_failure_reason_recorded_on_result_output(
@@ -195,9 +197,7 @@ async def test_setup_script_stderr_is_redacted_before_surfacing(
     # (2) The same applies to the consumer-facing status check — the
     # failure_reason that ``report_status_checks`` receives is the
     # same redacted string. The harness records every call.
-    status_calls = list(rec.report_status_calls)
-    assert status_calls
-    for call in status_calls:
+    for call in rec.report_status_calls:
         reported_failure = str(call.get("failure_reason") or "")
         assert planted_ghp not in reported_failure, (
             f"GitHub PAT leaked into report_status_checks failure_reason: {call!r}"

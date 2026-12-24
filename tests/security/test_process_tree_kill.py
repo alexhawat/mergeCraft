@@ -14,14 +14,13 @@ stub CLI on ``PATH`` — no mocks in the kill path.
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import signal
-from collections.abc import Iterator
+import time
 from pathlib import Path
 
 import pytest
-
-from tests.support.waiting import wait_until
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _AGENT_MODULES = ["claude.py", "codex.py", "gemini.py", "opencode.py"]
@@ -115,11 +114,14 @@ def test_timeout_kills_grandchildren(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert pid_file.exists(), "double CLI never wrote its grandchild pid"
     grandchild = int(pid_file.read_text().strip())
     try:
-        assert wait_until(lambda: not _pid_alive(grandchild), timeout_s=5, interval_s=0.05), (
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _pid_alive(grandchild):
+            time.sleep(0.05)
+        assert not _pid_alive(grandchild), (
             f"grandchild pid {grandchild} survived the timeout kill — process tree leaked"
         )
     finally:
-        if _pid_alive(grandchild):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(grandchild, signal.SIGKILL)
 
 
@@ -133,7 +135,7 @@ def test_mcp_shell_kill_pg_is_group_based() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _clear_active_process_groups() -> Iterator[None]:
+def _clear_active_process_groups() -> None:
     """Isolate registry mutations across direct-symbol tests."""
     from mergecraft.utils.process_group import active_process_groups, unregister_process_group
 
@@ -177,13 +179,15 @@ def test_kill_process_group_reaps_session_leader() -> None:
     )
     try:
         kill_process_group(proc.pid, grace_s=0.05)
-        proc.wait(timeout=2)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
         assert proc.poll() is not None, f"pid {proc.pid} survived kill_process_group"
         assert not _pid_alive(proc.pid), f"pid {proc.pid} still in the process table"
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=2)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX-only")
@@ -203,13 +207,17 @@ def test_wait_or_kill_process_group_times_out_and_kills() -> None:
     try:
         with pytest.raises(subprocess.TimeoutExpired):
             wait_or_kill_process_group(proc, timeout=0.2)
-        assert wait_until(lambda: not _pid_alive(proc.pid), timeout_s=5, interval_s=0.05), (
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _pid_alive(proc.pid):
+            time.sleep(0.05)
+        assert not _pid_alive(proc.pid), (
             f"pid {proc.pid} survived wait_or_kill_process_group timeout"
         )
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=2)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
 
 
 def test_track_process_group_registers_for_block_lifetime() -> None:
@@ -246,10 +254,12 @@ def test_kill_all_active_process_groups_reaps_registered() -> None:
     register_process_group(proc.pid)
     try:
         kill_all_active_process_groups(grace_s=0.05)
-        proc.wait(timeout=2)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
         assert proc.poll() is not None, f"pid {proc.pid} survived kill_all_active_process_groups"
         assert not _pid_alive(proc.pid), f"pid {proc.pid} still in the process table"
     finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=2)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)

@@ -128,10 +128,11 @@ def test_wrong_exporter_endpoint_fails_the_job() -> None:
     dump = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP")
     if not dump:
         pytest.skip("collector dump path unset — wrong-endpoint gate is not wired")
-    blob = Path(dump).read_text(encoding="utf-8") if Path(dump).is_file() else None
-    assert blob is None or "gen_ai.operation.name" not in blob, (
-        "wrong endpoint still produced collector traffic (failure swallowed)"
-    )
+    if Path(dump).is_file():
+        blob = Path(dump).read_text(encoding="utf-8")
+        assert "gen_ai.operation.name" not in blob, (
+            "wrong endpoint still produced collector traffic (failure swallowed)"
+        )
 
 
 @pytest.mark.integration
@@ -148,8 +149,9 @@ def test_tracing_disabled_is_true_noop_no_collector_traffic() -> None:
     emit = getattr(sink, "write", None) or getattr(sink, "emit", None)
     if callable(emit):
         emit("llm.call", lambda: {"gen_ai.operation.name": "chat"})
-    after = Path(dump).read_text(encoding="utf-8") if dump and Path(dump).is_file() else before
-    assert after == before, "disabled tracing sent traffic to the collector"
+    if dump and Path(dump).is_file():
+        after = Path(dump).read_text(encoding="utf-8")
+        assert after == before, "disabled tracing sent traffic to the collector"
 
 
 def test_collector_image_is_digest_pinned_in_ci() -> None:

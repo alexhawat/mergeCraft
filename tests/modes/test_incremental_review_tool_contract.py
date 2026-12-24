@@ -40,10 +40,12 @@ def _refused_in_review_session(tmp_path: Path) -> set[str]:
 
 
 def _prompt(mode_name: str, agent_id: AgentId) -> str:
-    mode = next((item for item in compute_modes(agent_id) if item.name == mode_name), None)
-    assert mode is not None, f"mode {mode_name!r} missing"
-    assert mode.prompt is not None
-    return mode.prompt
+    for mode in compute_modes(agent_id):
+        if mode.name == mode_name:
+            assert mode.prompt is not None
+            return mode.prompt
+    msg = f"mode {mode_name!r} missing"
+    raise AssertionError(msg)
 
 
 def _names(prompt: str, tool: str, agent_id: AgentId) -> bool:

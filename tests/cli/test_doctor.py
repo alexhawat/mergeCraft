@@ -9,7 +9,6 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
@@ -68,9 +67,7 @@ def test_reports_git_provider_analyzer_auth_config_rows(
 
     output = _plain(result.stdout + result.stderr).lower()
     assert result.exit_code == 0, output
-    labels = list(_REQUIRED_PROBE_LABELS)
-    assert labels
-    for label in labels:
+    for label in _REQUIRED_PROBE_LABELS:
         assert label in output, f"missing doctor probe row for {label!r}: {output}"
 
 
@@ -224,69 +221,3 @@ def test_doctor_fails_closed_when_rendered_output_would_leak_a_secret(
     assert secret not in output, "the credential value was echoed"
     assert "OPENAI_API_KEY" in diagnostic, diagnostic
     assert "mergecraft doctor" not in output, f"the doctor table was printed: {output!r}"
-
-
-def test_rejected_setting_value_hidden(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    from mergecraft.cli.doctor_cmd import CLI_CONFIGURATION_EXIT_CODE
-
-    _init_git_repo(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    config = tmp_path / ".mergecraft/config.yaml"
-    config.parent.mkdir(exist_ok=True)
-    for key in ("bogus_key", "models"):
-        config.write_text(f"{key}: canary_value_456\n")
-        result = runner.invoke(app, ["doctor"])
-        assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.output
-        assert key in result.output
-        assert "canary_value_456" not in result.output
-        assert "not evaluated" in result.output
-
-
-def test_broken_workflow_fails(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    from mergecraft.cli.doctor_cmd import (
-        CLI_CONFIGURATION_EXIT_CODE,
-        DEFAULT_WORKFLOW_RELATIVE_PATH,
-    )
-
-    _init_git_repo(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    workflow = tmp_path / DEFAULT_WORKFLOW_RELATIVE_PATH
-    workflow.parent.mkdir(parents=True, exist_ok=True)
-    workflow.write_text("jobs: [")
-    result = runner.invoke(app, ["doctor"])
-    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.output
-    assert "workflow auth" in result.output
-
-
-def test_unsupported_schema_version_names_key_and_reason_without_value(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """The config row names the rejected key and reason, never the value."""
-    import json
-    from dataclasses import asdict
-
-    from mergecraft.cli import doctor_cmd
-    from mergecraft.cli.doctor_cmd import CLI_CONFIGURATION_EXIT_CODE
-
-    _init_git_repo(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    config = tmp_path / ".mergecraft/config.yaml"
-    config.parent.mkdir(exist_ok=True)
-    canary = "CANARY-value-123"
-    config.write_text(f"schema_version: '{canary}'\n", encoding="utf-8")
-
-    result = runner.invoke(app, ["doctor"])
-
-    output = compact_cli_text(result.stdout + result.stderr)
-    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, output
-    assert canary not in output, output
-    assert canary not in output.replace(" ", ""), output
-    assert "schema_version" in output, output
-    assert "schema" in output.lower(), output
-    assert "unsupported" in output.lower() or "validation" in output.lower(), output
-    probes = doctor_cmd.run_doctor_probes(tmp_path)
-    rows = json.dumps([asdict(row) for row in probes])
-    config_row = next(row for row in probes if row.name == "config")
-    assert canary not in rows, rows
-    assert "schema_version" in config_row.detail, config_row.detail
-    assert "unsupported" in config_row.detail.lower(), config_row.detail

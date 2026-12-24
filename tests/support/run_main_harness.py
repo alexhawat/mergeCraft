@@ -123,7 +123,7 @@ class FakeAgent:
     """Scripted agent: records the run, returns (or raises) as configured."""
 
     name: str = "claude"
-    result: AgentResult | BaseException = field(
+    result: AgentResult = field(
         default_factory=lambda: AgentResult(success=True, output="fake-agent-output")
     )
     delay_s: float = 0.0

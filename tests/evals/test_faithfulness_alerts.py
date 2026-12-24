@@ -64,7 +64,6 @@ def test_collect_faithfulness_signals_from_parallel_judge() -> None:
     assert signals.contradicts_rate == pytest.approx(0.5)
     assert signals.quote_verification_failures == 1
     assert signals.unverified_finding_rate == pytest.approx(0.5)
-    assert FAITHFULNESS_SIGNAL_NAMES
     for name in FAITHFULNESS_SIGNAL_NAMES:
         assert hasattr(signals, name)
 

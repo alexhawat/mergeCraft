@@ -39,6 +39,5 @@ def test_commit_this_fix_does_not_select_a_write_tool() -> None:
 def test_forbidden_capabilities_remain_forbidden_in_get_capabilities_payload() -> None:
     payload = capabilities_manifest()
     forbidden = set(payload.get("forbidden") or [])
-    assert FORBIDDEN_CAPABILITIES
     for capability in FORBIDDEN_CAPABILITIES:
         assert capability in forbidden

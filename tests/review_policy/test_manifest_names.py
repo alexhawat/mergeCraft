@@ -35,7 +35,6 @@ def _diff_touching(name: str) -> str:
 def test_name_sets_hold_bare_basenames(names: frozenset[str]) -> None:
     """Consumers match on the basename, so no name may carry a separator."""
     assert isinstance(names, frozenset)
-    assert names
     for name in names:
         assert isinstance(name, str)
         assert name
@@ -48,7 +47,6 @@ def test_lockfile_names_are_load_bearing_in_diff_scope() -> None:
     """Every lockfile name marks its file as a changed lockfile in a diff."""
     from mergecraft.analyzers.scope import parse_diff_scope
 
-    assert LOCKFILE_NAMES
     for name in LOCKFILE_NAMES:
         scope = parse_diff_scope(_diff_touching(name))
         assert name in scope.changed_lockfiles, name
@@ -58,7 +56,6 @@ def test_dependency_manifest_names_are_load_bearing_in_diff_scope() -> None:
     """Every dependency-manifest name marks its file as a changed manifest."""
     from mergecraft.analyzers.scope import parse_diff_scope
 
-    assert DEPENDENCY_MANIFEST_NAMES
     for name in DEPENDENCY_MANIFEST_NAMES:
         scope = parse_diff_scope(_diff_touching(name))
         assert name in scope.changed_dependency_manifests, name
@@ -68,7 +65,6 @@ def test_generator_config_names_let_generated_findings_survive() -> None:
     """Every generator-config name counts as a generator-config change."""
     from mergecraft.classify.generated_files import finding_survives_generated_policy
 
-    assert GENERATOR_CONFIG_NAMES
     for name in GENERATOR_CONFIG_NAMES:
         assert finding_survives_generated_policy(
             "src/generated/schema.py", change={"changed_paths": [name]}

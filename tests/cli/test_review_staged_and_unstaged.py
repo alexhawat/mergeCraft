@@ -41,12 +41,10 @@ def repo(tmp_path: Path) -> Path:
     return root
 
 
-def _materialize(
-    root: Path, tmp_path: Path, *, staged: bool = False, unstaged: bool = False
-) -> str:
+def _materialize(root: Path, tmp_path: Path, **flags: bool) -> str:
     result = materialize_resolved_diff(
         ResolvedWorkspace(cwd=root, git_common_dir=None, cloned=False),
-        spec=SourceResolverSpec(cwd=root, staged=staged, unstaged=unstaged),
+        spec=SourceResolverSpec(cwd=root, **flags),
         out_dir=tmp_path / "diff",
     )
     return result.path.read_text(encoding="utf-8")
@@ -132,7 +130,6 @@ def test_combined_flags_keep_index_only_changes(case: str, repo: Path, tmp_path:
 
     text = _materialize(repo, tmp_path, staged=True, unstaged=True)
 
-    assert expected
     for snippet in expected:
         assert snippet in text, f"{case}: {snippet!r} missing from\n{text}"
     headers = [line for line in text.splitlines() if line.startswith("diff --git ")]

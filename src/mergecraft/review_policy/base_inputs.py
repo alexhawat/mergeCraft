@@ -55,7 +55,6 @@ OPERATOR_INPUT_FILES: tuple[str, ...] = (
 MAX_OPERATOR_INPUT_BYTES: int = 1024 * 1024
 
 _OPERATOR_INPUT_DIR = ".mergecraft"
-_CAPPED_LEARNINGS_INPUTS = frozenset({"learnings.md", "xrepo-learnings.md"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,19 +82,9 @@ class OperatorInputs:
     detail: str | None = None
 
     def text(self, name: str) -> str:
-        """Return one input's text; an unknown or unresolved name is empty.
-
-        Learnings inputs carry the same line-boundary cap and warning as the CLI
-        path, whichever source the resolver read them from.
-        """
+        """Return one input's text; an unknown or unresolved name is empty."""
         resolved = self.files.get(name)
-        if resolved is None:
-            return ""
-        if name in _CAPPED_LEARNINGS_INPUTS:
-            from mergecraft.utils.learnings import cap_learnings_text
-
-            return cap_learnings_text(resolved.text, path=self.root / _OPERATOR_INPUT_DIR / name)
-        return resolved.text
+        return resolved.text if resolved is not None else ""
 
 
 def _empty_inputs(
@@ -218,15 +207,10 @@ def event_base_sha(event: Mapping[str, Any] | None) -> str:
 
 
 def _write_inputs(dest: Path, files: Mapping[str, BaseFile]) -> None:
-    from mergecraft.utils.learnings import MAX_LEARNINGS_LENGTH, truncate_at_line_boundary
-
     target = dest / _OPERATOR_INPUT_DIR
     target.mkdir(parents=True, exist_ok=True)
     for name, resolved in files.items():
-        text = resolved.text
-        if name in _CAPPED_LEARNINGS_INPUTS:
-            text = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
-        (target / name).write_text(text, encoding="utf-8")
+        (target / name).write_text(resolved.text, encoding="utf-8")
 
 
 async def resolve_operator_inputs(

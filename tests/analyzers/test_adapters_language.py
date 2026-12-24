@@ -41,8 +41,11 @@ def test_language_tool_runs_or_skips_with_named_reason(
     path, _line = C1_LANGUAGE_TOOLS[tool_id]
     result = _run(tool_id, adapter_fixture_repo, [path])
 
-    assert (len(result.skip_reason or "") > 10) is result.skipped, tool_id
-    assert result.skipped or result.findings, f"{tool_id} must report the planted issue at {path}"
+    if result.skipped:
+        assert result.skip_reason, f"{tool_id} must skip with a named reason"
+        assert len(result.skip_reason) > 10
+    else:
+        assert result.findings, f"{tool_id} must report the planted issue at {path}"
 
 
 @pytest.mark.parametrize("tool_id", sorted(C1_TYPE_CHECKERS))
@@ -65,7 +68,8 @@ def test_type_checker_never_uses_managed_substitute(
     assert plan.mode != "managed", (
         f"{tool_id} must never use a managed substitute (C3/D5); got mode={plan.mode!r}"
     )
-    assert "managed" not in (plan.reason or "").casefold()
+    if plan.reason:
+        assert "managed" not in plan.reason.casefold()
 
 
 @pytest.mark.parametrize("tool_id", list(C1_LANGUAGE_TOOLS))

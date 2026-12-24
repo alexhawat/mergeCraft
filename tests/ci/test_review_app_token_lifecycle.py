@@ -17,9 +17,7 @@ def test_app_tokens_are_refreshed_per_attempt_and_fallback_is_preserved() -> Non
     workflow = _workflow()
     # One rung per job since #1026; each job mints its own token.
     rung_jobs = {"opencode_go": "review", "codex": "review-codex", "claude": "review-backstop"}
-    rungs = list(rung_jobs.items())
-    assert rungs
-    for provider, job_name in rungs:
+    for provider, job_name in rung_jobs.items():
         job = workflow["jobs"][job_name]
         assert "head.repo.full_name == github.repository" in job["env"]["HAS_APP"]
         steps = job["steps"]
@@ -44,13 +42,7 @@ def test_app_tokens_are_refreshed_per_attempt_and_fallback_is_preserved() -> Non
 def test_review_workflow_never_grants_actions_write() -> None:
     workflow = _workflow()
     assert workflow["permissions"].get("actions") != "write"
-    job_permissions = [
-        job.get("permissions", {}).get("actions") for job in workflow["jobs"].values()
-    ]
-    assert all(permission != "write" for permission in job_permissions)
-    step_permissions = [
-        step.get("with", {}).get("permission-actions")
-        for job in workflow["jobs"].values()
-        for step in job.get("steps", [])
-    ]
-    assert all(permission != "write" for permission in step_permissions)
+    for job in workflow["jobs"].values():
+        assert job.get("permissions", {}).get("actions") != "write"
+        for step in job.get("steps", []):
+            assert step.get("with", {}).get("permission-actions") != "write"

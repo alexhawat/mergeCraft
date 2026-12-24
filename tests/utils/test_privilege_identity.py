@@ -104,14 +104,12 @@ def test_no_non_strict_xfail_remains_in_this_file() -> None:
     surviving = module.test_setpriv_argv_carries_no_new_privs_and_cleared_caps
     # Surviving surface: the stubbed hardened-argv sibling is a plain, passing test.
     assert callable(surviving)
-    xfail_marks = [
-        (name, mark)
-        for name, obj in vars(module).items()
-        if name.startswith("test_") and callable(obj)
-        for mark in getattr(obj, "pytestmark", [])
-        if mark.name == "xfail"
-    ]
-    non_strict = [
-        (name, mark.kwargs) for name, mark in xfail_marks if mark.kwargs.get("strict") is False
-    ]
-    assert not non_strict, f"still carries a non-strict xfail: {non_strict!r}"
+    for name, obj in vars(module).items():
+        if not name.startswith("test_") or not callable(obj):
+            continue
+        for mark in getattr(obj, "pytestmark", []):
+            if mark.name != "xfail":
+                continue
+            assert mark.kwargs.get("strict") is not False, (
+                f"{name} still carries a non-strict xfail: {mark.kwargs!r}"
+            )

@@ -28,7 +28,6 @@ def _pages() -> list[dict[str, Any]]:
     pages = _manifest().get("pages")
     assert isinstance(pages, list)
     rows: list[dict[str, Any]] = []
-    assert pages
     for row in pages:
         assert isinstance(row, dict)
         rows.append(row)

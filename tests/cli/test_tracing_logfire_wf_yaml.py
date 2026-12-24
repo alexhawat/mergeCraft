@@ -130,10 +130,8 @@ def test_apply_logfire_wiring_adds_four_keys_to_one_step(tmp_path: Path) -> None
     )
     assert change.was_modified
     new = change.new_text
-    assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
         assert f"{key}:" in new, f"missing {key} after wiring"
-    assert REQUIRED_ENV_KEYS
     for key in REQUIRED_ENV_KEYS:
         assert f"{key}:" in new, f"missing {key} after wiring"
     # ``MERGECRAFT_TRACING_REGION`` is opt-in (``--region``): it is owned for
@@ -604,10 +602,8 @@ def test_removal_strips_four_keys_from_each_step(tmp_path: Path) -> None:
     assert unwire.was_modified
     assert len(unwire.affected_steps) == 2
     new = unwire.new_text
-    assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
         assert not any(line.strip().startswith(f"{key}:") for line in new.splitlines())
-    assert OWNED_ENV_KEYS
     for key in OWNED_ENV_KEYS:
         assert not any(line.strip().startswith(f"{key}:") for line in new.splitlines())
 
@@ -1284,7 +1280,8 @@ def test_unwire_workflow_handles_env_before_with(tmp_path: Path) -> None:
     # last owned key is stripped; either way, MERGECRAFT_TRACING_PROJECT
     # must not be present.
     env = step["env"]
-    assert env is None or "MERGECRAFT_TRACING_PROJECT" not in env
+    if env is not None:
+        assert "MERGECRAFT_TRACING_PROJECT" not in env
     # The file order is preserved: ``env:`` still precedes ``with:``.
     env_pos = new.index("env:")
     with_pos = new.index("with:")
@@ -1537,7 +1534,6 @@ def test_wire_unwire_round_trip_on_non_canonical_child_indent(tmp_path: Path) ->
     step_after = parsed_after["jobs"]["review"]["steps"][0]
     assert "MERGECRAFT_TRACING_PROJECT" not in (step_after.get("env") or {})
     assert "MERGECRAFT_X" in step_after["env"]
-    assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
         assert key not in step_after["with"]
 
@@ -1815,7 +1811,6 @@ def test_unwire_workflow_round_trip_on_inline_uses_form(tmp_path: Path) -> None:
     )
     # Owned ``with:`` keys removed.
     with_map = mergecraft_step.get("with") or {}
-    assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
         assert key not in with_map, f"{key} still present after unwire"
     # Owned env key removed; pre-existing LOGFIRE_TOKEN preserved.

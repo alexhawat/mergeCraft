@@ -148,9 +148,7 @@ def test_the_pypi_upload_is_resumable() -> None:
 
 
 def test_no_publish_run_text_expands_a_template() -> None:
-    steps = _publish_steps()
-    assert steps
-    for step in steps:
+    for step in _publish_steps():
         run = str(step.get("run", ""))
         assert "${{" not in run, f"{step.get('name')} interpolates a template into run:"
 

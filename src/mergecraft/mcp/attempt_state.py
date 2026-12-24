@@ -43,7 +43,6 @@ RESET_ATTEMPT_FIELDS: tuple[str, ...] = (
     "finding_ledger_loaded",
     "judge_verdicts",
     "pending_review_publication",
-    "terminal_publication_failure",
     "reviewer_running_models",
     # Secondary reviewers dispatched by the attempt, their errors and the lenses
     # that ran: what a failed attempt's reviewers found is never published and

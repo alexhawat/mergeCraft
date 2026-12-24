@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from tests.ci.workflow_support import job, load_workflow, workflow_on
+from tests.ci.workflow_support import job, load_workflow
 
 _WORKFLOW = "mergecraft.yml"
 _REVIEW_JOB = "review"
@@ -254,49 +254,6 @@ class TestComposePromptBehaviour:
         assert "Review pull request #529." in prompt
         assert "1 job(s) FAILED (Verify (typecheck))" in prompt
         assert "check_suite_id 12345" in prompt
-
-
-_PR_ENV: dict[str, str] = {
-    "PR_NUMBER": "529",
-    "BASE_REF": "main",
-    "CI_STATE": "skipped",
-    "CI_FAILED_COUNT": "0",
-    "CI_FAILED_NAMES": "",
-    "CI_CHECK_SUITE_ID": "",
-}
-
-
-class TestReadFullDiff:
-    """A manual run can ask for the whole diff, which a re-review is told to skip."""
-
-    def test_input_is_an_opt_in_boolean_wired_through_env(self) -> None:
-        on = workflow_on(load_workflow(_WORKFLOW))
-        assert isinstance(on, dict)
-        declared = on["workflow_dispatch"]["inputs"]["read_full_diff"]
-        assert declared["type"] == "boolean"
-        assert declared["default"] is False
-        env = _step(_COMPOSE_STEP).get("env")
-        assert isinstance(env, dict)
-        assert env.get("READ_FULL_DIFF") == "${{ inputs.read_full_diff }}"
-
-    def test_true_adds_the_instruction_after_the_standard_prompt(self, tmp_path: Path) -> None:
-        standard = _run_compose(tmp_path, env=_PR_ENV)
-        full = _run_compose(tmp_path, env={**_PR_ENV, "READ_FULL_DIFF": "true"})
-        assert full.startswith(standard)
-        added = full.removeprefix(standard)
-        assert "WHOLE pull request" in added
-        assert "diffPath" in added
-        assert "do not approve" in added
-
-    @pytest.mark.parametrize("value", ["", "false"])
-    def test_anything_else_leaves_the_prompt_unchanged(self, tmp_path: Path, value: str) -> None:
-        standard = _run_compose(tmp_path, env=_PR_ENV)
-        assert _run_compose(tmp_path, env={**_PR_ENV, "READ_FULL_DIFF": value}) == standard
-
-    def test_an_explicit_prompt_still_passes_through_unchanged(self, tmp_path: Path) -> None:
-        override = "Review only the security findings on #12."
-        env = {**_PR_ENV, "DISPATCH_PROMPT": override, "READ_FULL_DIFF": "true"}
-        assert _run_compose(tmp_path, env=env) == override
 
 
 @pytest.mark.parametrize("name", [_RESOLVE_STEP, _COMPOSE_STEP])

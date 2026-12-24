@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from mergecraft.config.settings import AnalyzersSettings
-from mergecraft.review_taxonomy import BODY_ONLY_EFFORT, BODY_ONLY_SEVERITY, FindingSource
+from mergecraft.review_taxonomy import BODY_ONLY_EFFORT, BODY_ONLY_SEVERITY
 from tests.analyzers.support import INLINE_BUDGET
-
-if TYPE_CHECKING:
-    from mergecraft.analyzers.finding import Finding
 
 
 def _finding(
-    severity: str, source: FindingSource = "analyzer", path: str = "src/a.py", line: int = 1
-) -> Finding:
+    severity: str, source: str = "analyzer", path: str = "src/a.py", line: int = 1
+) -> object:
     import mergecraft.analyzers.finding as finding_mod
 
     return finding_mod.make_finding(
@@ -219,7 +214,6 @@ def test_overflow_agent_findings_get_distinct_fingerprints() -> None:
     assert len(set(fingerprints)) == len(fingerprints)
     assert "agent-inline" not in fingerprints
     by_path = {str(row["path"]): str(row["body"]) for row in agent_findings}
-    assert overflow
     for finding in overflow:
         assert finding.fingerprint == taxonomy.finding_fingerprint(
             path=finding.path, body=by_path[finding.path]

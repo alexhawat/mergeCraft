@@ -40,9 +40,7 @@ def test_persist_stores_snapshot_manifest_and_findings(tmp_path: Path) -> None:
     review_id = sample_review_id()
     seed_completed_review(tmp_path, review_id=review_id)
     paths = artifact_paths(tmp_path, review_id)
-    artifact_files = list(paths.values())
-    assert artifact_files
-    for path in artifact_files:
+    for path in paths.values():
         assert path.is_file(), f"missing artifact {path.name}"
     snapshot_payload = read_json(paths["snapshot.json"])
     manifest_payload = read_json(paths["manifest.json"])

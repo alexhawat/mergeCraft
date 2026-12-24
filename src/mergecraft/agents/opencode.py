@@ -50,7 +50,6 @@ from mergecraft.agents.shared import (
     agent,
     apply_integrity_gate,
     capture_integrity_baseline,
-    classify_provider_error_kind,
     provider_error_metadata,
     spawn_agent_cli,
     stderr_tail_for_error,
@@ -60,7 +59,7 @@ from mergecraft.tracing import current_tracer
 from mergecraft.tracing.genai import resolve_capture_policy
 from mergecraft.tracing.http import instrument_httpx
 from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
@@ -130,25 +129,6 @@ def _opencode_config_home(ctx: AgentRunContext) -> Path:
     ``tests/agents/test_opencode_config_isolation.py``.
     """
     return Path(ctx.tmpdir) / "opencode-xdg-config"
-
-
-def opencode_isolation_env(
-    *,
-    config_path: Path,
-    config_dir: Path,
-    data_home: Path,
-    config_json: str,
-) -> dict[str, str]:
-    """Environment that keeps OpenCode off the reviewed tree and global config."""
-    return {
-        "OPENCODE_CONFIG_CONTENT": config_json,
-        "OPENCODE_CONFIG": str(config_path),
-        "OPENCODE_CONFIG_DIR": str(config_dir),
-        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
-        # plugins (code that runs in the harness) and MCP servers; never load them.
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-        "XDG_DATA_HOME": str(data_home),
-    }
 
 
 def _with_flat_opencode_auth(env: dict[str, str], *, model: str | None) -> dict[str, str]:
@@ -342,12 +322,15 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             error="review integrity baseline could not be captured; refusing read-only review",
         )
 
-    extras: dict[str, str] = opencode_isolation_env(
-        config_path=config_path,
-        config_dir=config_home,
-        data_home=data_home,
-        config_json=config_json,
-    )
+    extras: dict[str, str] = {
+        "OPENCODE_CONFIG_CONTENT": config_json,
+        "OPENCODE_CONFIG": str(config_path),
+        "OPENCODE_CONFIG_DIR": str(config_home),
+        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
+        # plugins (code that runs in the harness) and MCP servers; never load them.
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "XDG_DATA_HOME": str(data_home),
+    }
     model_s = (model or "").strip()
     bedrock_id = os.environ.get("BEDROCK_MODEL_ID", "").strip()
     vertex_id = os.environ.get("VERTEX_MODEL_ID", "").strip()
@@ -683,30 +666,20 @@ def _run_opencode_cli_streaming(
         is_retryable_hint = (session or {}).get("error_retryable") == "true"
         if stream_error:
             # A recorded ``error`` event fails the turn at any exit code, and its
-            # message plus the CLI's own status decide the kind.
-            kind = classify_provider_error_kind(
-                f"{stream_error}\n{stderr_text}",
-                status_code=status_code,
+            # message plus the CLI's own status decide the retry.
+            retryable = is_retryable_hint or is_retryable_cli_failure(
                 returncode=returncode,
+                stderr=f"{stream_error}\n{stderr_text}",
+                status_code=status_code,
             )
-            metadata = provider_error_metadata(
-                kind=kind, returncode=returncode, retryable_hint=is_retryable_hint
-            )
-            if kind == "other" and status_code == 404:
-                # The real unknown-model event carries a plain data.message and
-                # statusCode 404 separately. The classifier returns ``other``,
-                # but the error string omits the status, so make the decision
-                # explicit: prose inference must not treat billing words in
-                # the message as retryable failover.
-                metadata = {**metadata, "retryable": False}
             return AgentResult(
                 success=False,
                 error=f"opencode reported an error: {stream_error}",
-                metadata=metadata,
+                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
+            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
             # A failed attempt still burns tokens — often the attempt that
             # escalates to the next model — so its usage belongs in the budget band
             # (claude.py and codex.py report it on the same path).
@@ -714,7 +687,7 @@ def _run_opencode_cli_streaming(
             return AgentResult(
                 success=False,
                 error=failure_error or f"opencode failed (exit {returncode})",
-                metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                metadata={"retryable": True} if retryable else {},
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         return AgentResult(

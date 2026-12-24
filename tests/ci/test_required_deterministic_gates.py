@@ -88,9 +88,7 @@ def test_rules_job_always_reports_and_gates_the_expensive_jobs() -> None:
         step.get("run") == "make lint && make typecheck && make lockcheck"
         for step in rules["steps"]
     )
-    gated_jobs = list(_GATED_ON_RULES)
-    assert gated_jobs
-    for name in gated_jobs:
+    for name in _GATED_ON_RULES:
         assert "verify-rules" in as_list(job(ci, name)["needs"]), name
 
 
@@ -98,9 +96,7 @@ def test_tier_three_jobs_still_run_on_code_prs() -> None:
     """No merge queue requires tier 3 yet, so it must keep gating PRs (#1493)."""
     ci = load_workflow("ci.yml")
     assert "merge_group" in workflow_on(ci)
-    tier_three = list(_TIER_THREE_ON_PRS)
-    assert tier_three
-    for name in tier_three:
+    for name in _TIER_THREE_ON_PRS:
         condition = job(ci, name)["if"]
         assert "needs.changes.outputs.code == 'true'" in condition, name
     gate_prerequisites = set(_TIER_THREE_ON_PRS) - {
@@ -108,8 +104,8 @@ def test_tier_three_jobs_still_run_on_code_prs() -> None:
         "image-scan-slim",
         "image-scan-analyzers",
     }
-    missing = sorted(name for name in gate_prerequisites if name not in _PREREQUISITES)
-    assert not missing, missing[0]
+    for name in gate_prerequisites:
+        assert name in _PREREQUISITES, name
 
 
 @pytest.mark.parametrize("failed_job", sorted(_PREREQUISITES))
@@ -131,18 +127,15 @@ def test_actual_required_guard_rejects_unsuccessful_dependency(
         check=False,
     )
     assert (run.returncode == 0) == (status == "success"), run.stdout + run.stderr
-    assert status == "success" or failed_job in run.stderr
+    if status != "success":
+        assert failed_job in run.stderr
 
 
 def test_required_artifact_lane_is_reusable_keyless_and_not_duplicated() -> None:
     ci = load_workflow("ci.yml")
     e2e = job(ci, "action-e2e")
     assert e2e["uses"] == "./.github/workflows/e2e.yml"
-    assert e2e["with"] == {
-        "required-security": True,
-        "image-artifact": "mergecraft-slim-image",
-        "reuse-promotion": "${{ needs.verify-rules.outputs.e2e == 'true' }}",
-    }
+    assert e2e["with"] == {"required-security": True, "image-artifact": "mergecraft-slim-image"}
     assert "secrets" not in e2e
     assert "pull_request" not in workflow_on(load_workflow("e2e.yml"))
     integration = job(ci, "deterministic-integration")

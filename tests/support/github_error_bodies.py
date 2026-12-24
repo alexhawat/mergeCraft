@@ -40,10 +40,6 @@ Kinds
 ``secondary_rate_limit_403`` / ``rate_limit_429``
     Rate-limit refusals, with ``retry-after: 1`` so a test can assert the wait.
     Hand-written: not captured.
-``primary_rate_limit_403``
-    A primary rate-limit refusal (``x-ratelimit-remaining: 0``) carrying the
-    recorded ``review_created`` capture's rate-limit headers. Hand-written
-    body and documented limit: a primary limit is never provoked.
 ``permission_403`` / ``server_error_502``
     A permission refusal and a transient server error. Hand-written: not
     captured.
@@ -88,15 +84,6 @@ def _recorded_entry(scenario: str) -> GitHubErrorEntry:
         headers=dict(capture.headers),
         provenance=f"recorded: github-rest/{scenario} ({capture.manifest['captured_on']})",
     )
-
-
-def _primary_rate_limit_headers() -> dict[str, str]:
-    """Return the recorded ``review_created`` headers with remaining forced to 0."""
-    capture = load_capture("github-rest", "review_created")
-    raw_headers = capture.manifest.get("headers") or {}
-    headers = {str(name).lower(): str(value) for name, value in raw_headers.items()}
-    headers["x-ratelimit-remaining"] = "0"
-    return headers
 
 
 _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
@@ -176,11 +163,6 @@ _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
         status=429,
         body={"message": "API rate limit exceeded for installation."},
         headers={"retry-after": "1"},
-    ),
-    "primary_rate_limit_403": GitHubErrorEntry(
-        status=403,
-        body={"message": "API rate limit exceeded for installation."},
-        headers=_primary_rate_limit_headers(),
     ),
     "server_error_502": GitHubErrorEntry(
         status=502,

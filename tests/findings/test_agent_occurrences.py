@@ -38,9 +38,7 @@ def test_distinct_positions_and_supplied_fingerprints_survive_reordering(
     wire: bool,
 ) -> None:
     rows = [_row(10, "Minor", "first-model-id"), _row(90, "Major", "second-model-id")]
-    orderings = list(permutations(rows))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations(rows):
         inputs = [row.model_dump() if wire else row for row in ordering]
         result = normalize_agent_findings_via_pipeline(inputs, rule_id="test", dedupe=dedupe)
         assert [
@@ -55,16 +53,15 @@ def test_distinct_positions_and_supplied_fingerprints_survive_reordering(
             (90, "Major", "second-model-id", "lens-90"),
             (10, "Minor", "first-model-id", "lens-10"),
         ]
-        assert dedupe or all(isinstance(row, dict) == wire for row in result)
+        if not dedupe:
+            assert all(isinstance(row, dict) == wire for row in result)
 
 
 @pytest.mark.parametrize("dedupe", [False, True])
 def test_equal_position_rows_map_back_to_their_own_severity_source(dedupe: bool) -> None:
     minor = _row(10, "Minor", "minor-model-id")
     major = _row(10, "Major", "major-model-id")
-    orderings = list(permutations([minor, major]))
-    assert orderings
-    for ordering in orderings:
+    for ordering in permutations([minor, major]):
         result = normalize_agent_findings_via_pipeline(
             list(ordering), rule_id="test", dedupe=dedupe
         )
@@ -105,8 +102,9 @@ def test_memory_filter_between_occurrences_keeps_input_mapping(
         (90, "second-model-id"),
         (10, "first-model-id"),
     ]
-    assert dedupe or isinstance(result[0], dict)
-    assert dedupe or isinstance(result[1], AgentFinding)
+    if not dedupe:
+        assert isinstance(result[0], dict)
+        assert isinstance(result[1], AgentFinding)
 
 
 def test_genuine_duplicate_still_collapses_at_dedupe_boundary() -> None:

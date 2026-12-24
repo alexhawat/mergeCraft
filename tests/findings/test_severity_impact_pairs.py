@@ -100,7 +100,6 @@ def test_major_correctness_survives_incidental_comment() -> None:
 
 def test_control_paraphrases_retain_their_asserted_severity() -> None:
     """Every control keeps its asserted severity — the no-incidental guard."""
-    assert SEVERITY_PAIRS
     for pair in SEVERITY_PAIRS:
         control = _normalized(pair.impact_message, pair.asserted_severity)
         assert control.severity == pair.asserted_severity, (

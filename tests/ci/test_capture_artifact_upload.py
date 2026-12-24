@@ -62,7 +62,6 @@ def test_each_review_rung_uploads_the_capture_file_alongside_its_packet() -> Non
         f"the evidence upload steps changed: {sorted(names)!r}; the three review "
         "rungs must each upload their own evidence"
     )
-    assert uploads
     for step in uploads:
         paths = str(step["with"].get("path") or "")
         assert _CAPTURE in paths, (

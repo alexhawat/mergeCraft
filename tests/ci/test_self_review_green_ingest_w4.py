@@ -1,4 +1,4 @@
-"""W1.3 — green-CI SARIF ingest contracts (lane D, green after wave W4)."""
+"""W1.3 — green-CI SARIF ingest contracts (lane D, green after W4)."""
 
 from __future__ import annotations
 
@@ -139,9 +139,7 @@ def test_hardened_example_review_job_forwards_wait_env_for_sarif_ingest() -> Non
     assert isinstance(review, dict)
     env = review.get("env")
     assert isinstance(env, dict)
-    forward_items = list(_WAIT_ENV_FORWARD)
-    assert forward_items
-    for key, expected in forward_items:
+    for key, expected in _WAIT_ENV_FORWARD:
         assert env.get(key) == expected
 
 

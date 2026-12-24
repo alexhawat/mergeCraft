@@ -78,10 +78,9 @@ def test_an_exempt_job_really_pushes(workflow: str, job_id: str) -> None:
     ]
     assert checkouts, f"{workflow}:{job_id} has no checkout"
     token = str((checkouts[0].get("with") or {}).get("token", ""))
-    # A GitHub App token can push workflow files with the job token read-only.
-    uses_app = (workflow, job_id) != ("release.yml", "prepare")
-    assert token == ("${{ steps.app-token.outputs.token }}" if uses_app else "")
     if token:
+        # A GitHub App token can push workflow files with the job token read-only.
+        assert "app-token" in token, f"{workflow}:{job_id} persists an unrecognised checkout token"
         return
     permissions = job.get("permissions") or {}
     assert permissions.get("contents") == "write", (

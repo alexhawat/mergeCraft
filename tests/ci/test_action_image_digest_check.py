@@ -6,7 +6,6 @@ import importlib.util
 import subprocess
 import sys
 import urllib.error
-from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +48,7 @@ def _stub_manifest_head(
     def _urlopen(request: object, timeout: int = 30) -> _Response:
         if http_error is not None:
             raise urllib.error.HTTPError(
-                url="https://ghcr.io", code=http_error, msg="stub", hdrs=Message(), fp=None
+                url="https://ghcr.io", code=http_error, msg="stub", hdrs=None, fp=None
             )
         return _Response()
 
@@ -283,9 +282,7 @@ def test_attestation_commands_bind_digest_source_and_trusted_identity(
     digest, source = "sha256:" + "b" * 64, "a" * 40
     module._verify_attestations(tmp_path, digest, source)
     assert len(calls) == 3
-    first_two = list(calls[:2])
-    assert first_two
-    for argv in first_two:
+    for argv in calls[:2]:
         assert argv[:4] == ["gh", "attestation", "verify", f"oci://{module.SLIM_IMAGE}@{digest}"]
         assert argv[argv.index("--source-digest") + 1] == source
         assert argv[argv.index("--signer-digest") + 1] == source

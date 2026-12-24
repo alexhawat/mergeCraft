@@ -78,11 +78,10 @@ def test_markdown_render_preserves_core_semantics(case_id: str) -> None:
     assert finding.path in rendered
     assert finding.rule_id in rendered
     assert finding.severity in rendered
-    expected_location = (
-        finding.path if finding.start_line is None else f"{finding.path}:{finding.start_line}"
-    )
-    assert expected_location in rendered
-    assert (f"{finding.path}:" in rendered) is (finding.start_line is not None)
+    if finding.start_line is not None:
+        assert f"{finding.path}:{finding.start_line}" in rendered
+    else:
+        assert f"{finding.path}:" not in rendered
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -95,11 +94,11 @@ def test_pr_comment_render_preserves_core_semantics(case_id: str) -> None:
     body = render_finding_pr_comment(finding, short_id=short_id)
     assert short_id in body
     assert finding.message in body
-    location_anchor = (
-        f"{finding.path}:{finding.start_line}" if finding.start_line is not None else finding.path
-    )
-    assert location_anchor in body
-    assert finding.start_line is not None or f"{finding.path}:" not in body
+    if finding.start_line is not None:
+        assert f"{finding.path}:{finding.start_line}" in body
+    else:
+        assert finding.path in body
+        assert f"{finding.path}:" not in body
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -116,13 +115,13 @@ def test_sarif_export_preserves_core_semantics(case_id: str) -> None:
 
     physical = result["locations"][0]["physicalLocation"]
     assert physical["artifactLocation"]["uri"] == finding.path
-    region = physical.get("region") if finding.start_line is not None else None
-    assert ("region" in physical) == (finding.start_line is not None)
-    assert finding.start_line is None or (
-        region is not None
-        and region["startLine"] == finding.start_line
-        and (finding.end_line is None or region["endLine"] == finding.end_line)
-    )
+    if finding.start_line is None:
+        assert "region" not in physical
+    else:
+        region = physical["region"]
+        assert region["startLine"] == finding.start_line
+        if finding.end_line is not None:
+            assert region["endLine"] == finding.end_line
 
 
 @pytest.mark.parametrize(
@@ -144,14 +143,14 @@ def test_hunk_default_export_respects_file_level_drop(
     finding = next(f for cid, f in conformance_corpus() if cid == case_id)
     payload = export_hunk_comments([finding])
     comments = payload["comments"]
-    assert len(comments) == (1 if expects_export else 0)
-    assert [item["filePath"] for item in comments] == ([finding.path] if expects_export else [])
-    assert [item["newLine"] for item in comments] == (
-        [finding.start_line] if expects_export else []
-    )
-    assert [finding.message in str(item["rationale"]) for item in comments] == (
-        [True] if expects_export else []
-    )
+    if expects_export:
+        assert len(comments) == 1
+        comment = comments[0]
+        assert comment["filePath"] == finding.path
+        assert comment["newLine"] == finding.start_line
+        assert finding.message in str(comment["rationale"])
+    else:
+        assert comments == []
 
 
 def test_hunk_first_changed_line_exports_file_level_with_named_hack() -> None:
@@ -173,9 +172,7 @@ def test_hunk_export_never_invents_location_fallbacks() -> None:
     """Hunk comments never add ``hunkNumber`` / ``oldLine`` anchors the schema lacks."""
     findings = [f for _, f in conformance_corpus() if f.start_line is not None]
     payload = export_hunk_comments(findings)
-    _comments = payload["comments"]
-    assert _comments
-    for comment in _comments:
+    for comment in payload["comments"]:
         assert set(comment) <= {"filePath", "newLine", "summary", "rationale", "author"}
         assert "hunkNumber" not in comment
         assert "oldLine" not in comment

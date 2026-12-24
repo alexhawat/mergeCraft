@@ -57,8 +57,8 @@ def test_exclusive_group_never_both_enable_by_default(fixture_repo: Path) -> Non
         group = manifest.exclusive_group
         if group:
             by_group.setdefault(group, []).append(manifest.id)
-    overloaded = {group: ids for group, ids in by_group.items() if len(ids) > 1}
-    assert not overloaded, f"exclusive groups enabled multiple defaults: {overloaded}"
+    for group, ids in by_group.items():
+        assert len(ids) <= 1, f"group {group} enabled multiple defaults: {ids}"
 
 
 def test_explicit_override_wins_over_exclusive_group(fixture_repo: Path) -> None:

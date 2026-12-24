@@ -257,19 +257,15 @@ def test_opencode_security_config_validates_against_pinned_cli(
         **{f"XDG_{name.upper()}_HOME": path for name, path in isolated.items()},
     }
     major = oc_module._opencode_major_version(str(cli))
-    legacy_result: subprocess.CompletedProcess[str] | None = None
     if major is None or major < 2:
-        legacy_result = subprocess.run(
+        result = subprocess.run(
             [str(cli), "debug", "config"],
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
-    assert legacy_result is None or legacy_result.returncode == 0, (
-        (legacy_result.stderr or legacy_result.stdout) if legacy_result is not None else ""
-    )
-    if legacy_result is not None:
+        assert result.returncode == 0, result.stderr or result.stdout
         return
     workdir = tmp_path / "work"
     workdir.mkdir()

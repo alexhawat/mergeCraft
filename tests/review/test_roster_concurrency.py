@@ -8,11 +8,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mergecraft.agents.registry import ResolvedAgentModel
-from mergecraft.agents.shared import AgentResult
+from mergecraft.agents.shared import AgentResult, ResolvedInstructions
 from mergecraft.config.settings import load_repo_settings
 from mergecraft.mcp.tool_state import record_reviewer_dispatch_error, record_reviewer_dispatch_run
 from mergecraft.review.roster_execution import run_pending_roster_reviewers
-from mergecraft.utils.instructions import ResolvedInstructions
 from tests.cli.support_agent_roster import DEFAULT_MODELS_YAML, write_config
 from tests.support.publication import RecordingReviewGitHub, publication_ctx, run_ctx_for
 
@@ -60,7 +59,6 @@ agents:
     )
     settings = load_repo_settings(root=tmp_path)
     ctx = publication_ctx(tmp_path, github=RecordingReviewGitHub(), trust_tier="trusted")
-    base_instructions = {"opencode": ResolvedInstructions(system="base", user="review")}
     summary = await run_pending_roster_reviewers(
         tool_context=ctx,
         base_run_ctx=run_ctx_for(ctx),
@@ -68,7 +66,7 @@ agents:
         payload={"event": {"trigger": "unknown"}},
         repo_root=tmp_path,
         per_reviewer_timeout_s=2.0,
-        instructions_for=lambda harness: base_instructions.get(harness),
+        instructions_for={"opencode": ResolvedInstructions(system="base", user="review")}.get,
     )
     return summary, ctx.tool_state
 
@@ -91,8 +89,9 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
         async def run(self, ctx: Any) -> AgentResult:
             model = ctx.resolved_model
             started.add(model)
-            assert model != "mock/fourth" or finished == {"mock/second", "mock/third"}
-            if model != "mock/fourth":
+            if model == "mock/fourth":
+                assert finished == {"mock/second", "mock/third"}
+            else:
                 if {"mock/second", "mock/third"} <= started:
                     peers_started.set()
                 # A serial dispatcher cannot complete this rendezvous.
@@ -130,13 +129,11 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
     )
     assert summary.dispatched_agent_ids == expected
     assert (summary.hard_error is not None) == (failure is not None)
-    assert ("reviewer2" in state.reviewer_dispatch_errors) is (failure is not None)
-    assert ("second provider failed" in state.reviewer_dispatch_errors.get("reviewer2", "")) is (
-        failure is not None and failure != "cancelled"
-    )
-    runs = state.reviewer_dispatch_runs
-    assert runs
-    for run in runs:
+    if failure:
+        assert "reviewer2" in state.reviewer_dispatch_errors
+        if failure != "cancelled":
+            assert "second provider failed" in state.reviewer_dispatch_errors["reviewer2"]
+    for run in state.reviewer_dispatch_runs:
         assert [row["body"] for row in run.findings] == [run.agent_id]
 
 

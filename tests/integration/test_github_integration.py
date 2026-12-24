@@ -35,8 +35,7 @@ async def _poll_until_status_listed(client: GitHubClient, path: str, context: st
     deadline = loop.time() + _STATUS_VISIBLE_TIMEOUT_S
     while True:
         listed = await client.get(path)
-        if not isinstance(listed, dict):
-            pytest.fail(f"status listing must be a dict, got {listed!r}")
+        assert isinstance(listed, dict), listed
         if context in _status_contexts(listed) or loop.time() >= deadline:
             return listed
         await asyncio.sleep(_STATUS_POLL_INTERVAL_S)

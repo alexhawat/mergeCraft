@@ -35,10 +35,10 @@ def test_lightweight_imports_do_not_load_server(module: str, tmp_path: Path) -> 
     modules = json.loads(result.stdout)
     assert "mergecraft.mcp.server" not in modules
     assert "fastapi" not in modules
-    loaded_commands = [
-        name for name in modules if name.startswith("mergecraft.cli.") and name.endswith("_cmd")
-    ]
-    assert module != "mergecraft.cli.app" or not loaded_commands
+    if module == "mergecraft.cli.app":
+        assert not [
+            name for name in modules if name.startswith("mergecraft.cli.") and name.endswith("_cmd")
+        ]
 
 
 @pytest.mark.parametrize(
@@ -83,7 +83,7 @@ def test_warm_version_startup_cpu_budget(tmp_path: Path) -> None:
     """
     elapsed = []
     cpu_times = []
-    for _ in (0, 1, 2, 3):
+    for _ in range(4):
         start = time.perf_counter()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         result = subprocess.run(
@@ -147,8 +147,10 @@ def test_installed_entrypoint_preserves_parser_routes(args: list[str], tmp_path:
         timeout=30,
     )
     assert result.stdout.strip()
-    assert args != ["version", "--format", "json"] or json.loads(result.stdout)["version"]
-    assert args != ["provider", "--help"] or "auth" in result.stdout
+    if args == ["version", "--format", "json"]:
+        assert json.loads(result.stdout)["version"]
+    elif args == ["provider", "--help"]:
+        assert "auth" in result.stdout
 
 
 def test_installed_entrypoint_keeps_invalid_option_errors(tmp_path: Path) -> None:

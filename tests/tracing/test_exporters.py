@@ -116,7 +116,7 @@ def test_jsonl_sink_redacts_on_write_and_on_read(
 
     Write direction: ``RedactingSink`` strips the secret before a byte
     reaches disk (``sinks.py`` D7 — redaction runs once, before fan-out).
-    Read direction: re-applying ``redact_attrs`` to a stored trace
+    Read direction: ``mergecraft traces show`` re-applies ``redact_attrs``
     when rendering a read-back event (``cli/tracing_cmd.py:240``) as a
     defense-in-depth pass — this is asserted directly against a raw
     (unredacted) line so the read-side pass is pinned independently of
@@ -334,10 +334,11 @@ def test_otlp_sink_exports_an_error_status(
 
     span = fake_tracer.spans[0]
     assert span.ended
-    span_status = span.status
-    assert (span_status is None) == (expected is None)
-    assert span_status is None or span_status.status_code.name == expected
-    assert span_status is None or span_status.description == "unsafe fingerprint value"
+    if expected is None:
+        assert span.status is None
+    else:
+        assert span.status.status_code.name == expected
+        assert span.status.description == "unsafe fingerprint value"
 
 
 def _llmobs_write(

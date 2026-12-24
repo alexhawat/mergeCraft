@@ -28,7 +28,7 @@ from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from tests.support.approval import packet_approval
 
 if TYPE_CHECKING:
-    from mergecraft.evidence.trajectory import Intent, ToolCallRecord, TrajectoryRecord
+    from mergecraft.evidence.trajectory import ToolCallRecord, TrajectoryRecord
 
 
 _CANARY_SECRET = "sk-canary-w0-8-do-not-leak-7f3a9b2c1d4e5f6a"
@@ -42,7 +42,7 @@ def _call(
     sequence: int,
     tool: str,
     *,
-    intent: Intent = "other",
+    intent: str = "other",
     ok: bool = True,
     outcome_ok: bool | None = None,
     error: str | None = None,
@@ -397,7 +397,6 @@ def test_every_named_check_has_a_severity_and_a_recommended_action() -> None:
         "missing-completion-signal",
     }
     assert {check.rule_id for check in TRAJECTORY_CHECKS} == expected
-    assert TRAJECTORY_CHECKS
     for check in TRAJECTORY_CHECKS:
         assert check.severity, f"{check.rule_id} has no severity"
         assert check.recommended_action, f"{check.rule_id} has no recommended action"
@@ -576,8 +575,8 @@ def test_build_trajectory_sanitizes_copies_of_direct_and_external_calls() -> Non
         external_trace=external,
     )
 
-    assert _CANARY_SECRET in (direct.command or "")
-    assert _CANARY_SECRET in (external_call.command or "")
+    assert _CANARY_SECRET in direct.command
+    assert _CANARY_SECRET in external_call.command
     assert _CANARY_SECRET not in record.model_dump_json()
     assert record.tool_calls[0] is not direct
     assert record.external_trace is not external

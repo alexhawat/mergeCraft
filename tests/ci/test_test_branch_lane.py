@@ -187,10 +187,7 @@ def test_only_the_test_tier_runs_ci_for_the_integration_branch() -> None:
         if selects_branch(block, INTEGRATION)
     }
     assert TEST_TIER_WORKFLOW in selecting, f"{TEST_TIER_WORKFLOW} no longer runs for 'test'"
-    # The path-filtered, non-required dependency floor job also runs on test and main.
-    offenders = sorted(
-        selecting - {TEST_TIER_WORKFLOW, "deps-lowest.yml"} - set(_PULL_REQUEST_ALLOWED)
-    )
+    offenders = sorted(selecting - {TEST_TIER_WORKFLOW} - set(_PULL_REQUEST_ALLOWED))
     assert offenders == [], (
         "pull_request workflows that would run for a pull request into 'test' "
         f"(add `branches-ignore: [test]` or an explicit branch list): {offenders}"
@@ -445,7 +442,7 @@ def test_the_integration_branch_requires_the_review_and_the_test_tier() -> None:
     ]
     assert TEST_TIER_CONTEXT in tier_names, f"{TEST_TIER_WORKFLOW} no longer emits the context"
     assert rules["pull_request"]["required_approving_review_count"] == 0
-    assert rules["pull_request"]["allowed_merge_methods"] == ["merge"]
+    assert rules["pull_request"]["allowed_merge_methods"] == ["merge", "squash"]
     # A pull request into test is reviewed once; it is not re-reviewed each time
     # another one merges, so the up-to-date policy stays off.
     assert rules["required_status_checks"]["strict_required_status_checks_policy"] is False

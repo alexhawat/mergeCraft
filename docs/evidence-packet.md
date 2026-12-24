@@ -32,7 +32,7 @@ writes the body to a file first:
 
 ```yaml
 - id: review
-  uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+  uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     prompt: /review
 
@@ -94,7 +94,7 @@ to ship a schema change. The rules are:
    a typo) do **not** require a bump. The version is the contract, not
    the prose around it.
 
-The current version is `1.25.0`.
+The current version is `1.24.0`.
 
 Wiring a consumer is **not** a shape change: #96 gave these models their first
 runtime caller without touching a single field, so `PACKET_SCHEMA_VERSION` did
@@ -186,10 +186,6 @@ not move.
 - `1.24.0` — adds `draft_notes` (#1623): the reviewer's own claims from a review
   that reached no result, moved out of `findings` at assembly. Additive; defaults
   to `[]`. Never an input to `decide_approval`.
-- `1.25.0` — adds `coverage.hunks_credited` and `coverage.credited_pulls`: on a
-  promotion with `review.promotionCredit` on, the hunks this run did not read but a
-  trusted review of the pull request that brought them did. Additive; default to
-  `0` and `[]`.
 
 ## Top-level fields
 
@@ -298,10 +294,9 @@ state — never by an agent. `null` when the run had no diff to account for. A
 hunk is covered only through mediated evidence: it was in the delivered diff, or
 an observed read covered part of it. Absence of read evidence is uncovered, not
 unknown — a run whose reads were never observed cannot claim completeness. The
-pre-submit nudge hands every unread range back before a verdict is accepted, from
-`submit_review_verdict` or a direct `create_pull_request_review`: once, or up to
-three times while a large share of the change, removed lines included, is still
-unread; there is no separate follow-up turn. The section
+pre-submit nudge in `submit_review_verdict` hands every unread range back
+before the verdict is accepted, once, or up to three times while a large share
+of the added lines is still unread; there is no separate follow-up turn. The section
 proves delivery and observation, not comprehension.
 
 | Field | Type | Notes |
@@ -314,8 +309,6 @@ proves delivery and observation, not comprehension.
 | `complete` | `bool` | `true` when nothing is uncovered apart from `excluded_generated` rows. This is delivery: it can be `true` while `added_lines_read` is below `added_lines_total`. |
 | `added_lines_total` | `int \| null` | Added lines in scope, from the read-tracking layer. `null` when no read was observed. (Added in 1.22.0.) |
 | `added_lines_read` | `int \| null` | Added lines an observed read covered. `null` when no read was observed. (Added in 1.22.0.) |
-| `hunks_credited` | `int` | Hunks of a promotion that this run did not read but a trusted review of a merged pull request did. Never part of `hunks_covered`. (Added in 1.25.0.) |
-| `credited_pulls` | `list[int]` | The pull requests whose reviews back `hunks_credited`; empty when nothing is credited. (Added in 1.25.0.) |
 
 `cause` is one of `diff_truncated` (the files listing hit its page cap, so
 later files were never seen), `no_inline_patch` (GitHub sent line counts but no
@@ -573,15 +566,6 @@ top-level field, or any unknown field on a nested model, is rejected
 at validation. There is no second finding model: the packet's
 `findings` items are exactly the [`Finding`](ANALYZERS.md) model.
 
-## Pull request artifacts (prototype)
-
-A packet can also be rendered as a self-contained HTML review artifact in the
-pull request's **Artifacts** tab (GitHub public preview). Publishing is opt-in
-(`review.artifacts: true` or the `review_artifacts` Action input) and best
-effort after the formal review is published. See
-[pull request review artifacts](pr-artifacts.md) for the contents, commit
-association and failure behaviour.
-
 ## Reading the packet
 
 The packet is the **contract** between the per-run evidence layer
@@ -606,7 +590,7 @@ and the gate layer. Consumers of the packet should:
 - **Pure assembly:** `src/mergecraft/evidence/build.py` (convention 5)
 - **I/O shell:** `src/mergecraft/evidence/emit.py`
 - **Tests:** `tests/evidence/` (WA-T; covers the schema, round-trip, and sections)
-- **Test plan:** archived with the process documents (formerly `docs/dev/test-plans/merge-evidence-gating.md`)
+- **Test plan:** `docs/dev/test-plans/merge-evidence-gating.md`
 
 ## Cross-references
 

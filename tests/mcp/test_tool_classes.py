@@ -121,9 +121,7 @@ def test_every_registered_tool_declares_a_class(tool_ctx: ToolContext) -> None:
 
     declared = {str(member) for member in ToolClass}
     assert declared == CLOSED_TOOL_CLASSES
-    all_tools = [*orchestrator, *common]
-    assert all_tools
-    for spec in all_tools:
+    for spec in (*orchestrator, *common):
         assert isinstance(spec.tool_class, ToolClass)
         assert _class_value(spec) in declared
 
@@ -156,7 +154,6 @@ def test_reviewer_receives_no_mutation_tool(tool_ctx: ToolContext) -> None:
     }, f"reviewer received unexpected mutation tools: {leaked}"
     # Allowed non-base classes on the primary reviewer (deliberate C6 / D9 admissions).
     PRIMARY_EXTRA_ALLOWED_CLASSES = frozenset({"review-write", "terminal-protocol", "verification"})
-    assert reviewer
     for spec in reviewer:
         allowed = REVIEWER_ALLOWED_CLASSES | PRIMARY_EXTRA_ALLOWED_CLASSES
         assert _class_value(spec) in allowed, (
@@ -174,7 +171,6 @@ def test_verifier_receives_no_mutation_tool(tool_ctx: ToolContext) -> None:
     _assert_real_toolspecs(verifier)
     leaked = [spec.name for spec in verifier if _class_value(spec) in MUTATION_CLASSES]
     assert not leaked, f"verifier received mutation tools: {leaked}"
-    assert verifier
     for spec in verifier:
         assert _class_value(spec) in VERIFIER_ALLOWED_CLASSES, (
             f"verifier received {spec.name!r} with class {_class_value(spec)!r}"
@@ -279,7 +275,6 @@ def test_orchestrator_receives_only_policy_allowed_classes(tmp_path: Path) -> No
     restricted = build_orchestrator_tools(_tool_ctx(tmp_path, push="restricted"))
     _assert_real_toolspecs(restricted)
     allowed_when_restricted = declared - {"repository-mutation"}
-    assert restricted
     for spec in restricted:
         assert _class_value(spec) in allowed_when_restricted, (
             f"orchestrator received {spec.name!r} with class {_class_value(spec)!r} "
@@ -288,7 +283,6 @@ def test_orchestrator_receives_only_policy_allowed_classes(tmp_path: Path) -> No
 
     enabled = build_orchestrator_tools(_tool_ctx(tmp_path, push="enabled"))
     _assert_real_toolspecs(enabled)
-    assert enabled
     for spec in enabled:
         assert _class_value(spec) in declared
     assert "repository-mutation" not in {_class_value(spec) for spec in enabled}

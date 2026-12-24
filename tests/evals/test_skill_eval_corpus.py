@@ -39,7 +39,5 @@ def test_skill_beats_its_baseline_on_the_corpus() -> None:
 
     report = evaluate_skill_eval_corpus(corpus_dir=_CORPUS_DIR, fixture_root=_FIXTURE_ROOT)
     assert report.tip_score > report.baseline_score, report.summary
-    items = list(report.per_case.items())
-    assert items
-    for case_id, scores in items:
+    for case_id, scores in report.per_case.items():
         assert scores.tip >= scores.baseline, f"{case_id} regressed vs baseline"

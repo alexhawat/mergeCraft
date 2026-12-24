@@ -15,7 +15,7 @@ mergecraft doctor                                # the workflow auth row must be
 `mergecraft init` scaffolds `.mergecraft/config.yaml` and the workflow. The first
 successful `provider auth` seeds `agents.reviewer` p0 with that provider's
 preferred catalog model and inserts the slug into `models:` when needed. Inspect
-the result with the experimental `mergecraft agent list`.
+the result with `mergecraft agent list`.
 
 `--scope` picks where the credential goes: `github` (the default) stores a
 GitHub Actions secret only, `local` writes the local `.env` only, and `both` does
@@ -29,7 +29,7 @@ When the scope includes `github`, `provider auth` stores the indexed
 (it lists the repository's secrets with `gh`; without `gh` it warns instead).
 
 To override models for local runs only — without changing what CI sees — use
-the experimental `mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
+`mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
 
 Commit `.mergecraft/config.yaml` and `.github/workflows/mergecraft.yml` after
 auth. If you later assign roster models whose providers the workflow does not
@@ -72,7 +72,7 @@ Not in the provider catalog:
 
 | Integration | Credential | Recommended model |
 |-------------|------------|-------------------|
-| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` — does not review pull requests |
+| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` |
 | OpenAI-compatible (custom) | `MERGECRAFT_CUSTOM_PROVIDER_BASE_URL` + `MERGECRAFT_CUSTOM_PROVIDER_API_KEY` (indexed `_1`/`_2` …); harness `opencode` | `<your-prefix>/<your-model>` — see [Custom OpenAI-compatible provider](#custom-openai-compatible-provider) |
 | Logfire tracing | `mergecraft auth logfire` → `MERGECRAFT_LOGFIRE_TOKEN` + `MERGECRAFT_TRACING_PROJECT` (local) and `LOGFIRE_TOKEN` (Actions) — see [`docs/TRACING.md`](TRACING.md) | — |
 
@@ -103,7 +103,7 @@ mergecraft provider enable tokenhub --scope both      # re-authenticate
 ```
 
 It takes the same `--scope local|github|both` as `auth` and
-the experimental `mergecraft tracing logfire disable`, and the `auth` subcommand names work as
+`mergecraft tracing logfire disable`, and the `auth` subcommand names work as
 labels (`provider disable codex` is `provider disable openai`). Both credential
 shapes are cleared — the flat secret the workflow names (`TOKENHUB_API_KEY`) and the
 indexed registry key (`LLM_PROVIDER_<N>_API_KEY`), and every alias a provider
@@ -143,7 +143,7 @@ anchors, and `MERGECRAFT_ENV` overrides both:
 
 | Command shape | Anchor |
 |---------------|--------|
-| Takes `--cwd` (`provider`, `model`, `agents`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
+| Takes `--cwd` (`provider`, `model`, `agents`, `trust`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
 | Local `review --repo PATH` | `<PATH>/.env`, taking precedence over `--cwd` |
 | Takes no explicit local target (`auth`, `tracing logfire`, or a command without `--cwd`) | `<git-repo-root>/.env`, walking up from the process working directory |
 
@@ -241,7 +241,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -308,7 +308,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -388,7 +388,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -410,7 +410,7 @@ preserved as the first entry):
 When a model is named explicitly — the Action `with: model:` input or the
 CLI `--model` flag — that one heads the chain and `MERGECRAFT_MODEL`
 follows it, matching the CLI > env > YAML > default precedence that
-the experimental `mergecraft config explain model` reports.
+`mergecraft config explain model` reports.
 
 #### Escape hatch — `model_pin: enabled`
 
@@ -419,7 +419,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]
@@ -464,11 +464,9 @@ but this is not a security boundary: GitHub pull-request write permission also
 allows APPROVE, and a compromised review action can forge its own checks.
 
 This repository has no separate approval App. Do not treat a review from the
-reviewer App as privileged approval in repository policy: the product's merge
-gate is the `mergecraft-approval` check run (with the companion `mergecraft`
-check run), and an App review is not an eligible CODEOWNER approval. The
-`mergecraft review` name is this repository's workflow job name, not a commit
-status. App registration, installation and secret entry are operator steps;
+reviewer App as privileged approval in repository policy: the `mergecraft review`
+status check is the merge gate, and an App review is not an eligible CODEOWNER
+approval. App registration, installation and secret entry are operator steps;
 merging workflow code does not configure the App. Validate checks and review
 authorship on a benign same-repository PR after the workflow reaches the default
 branch. Do not retire the old PAT secret until all users of it have been

@@ -445,16 +445,12 @@ def test_ci_yml_uploads_first_wave_sarif() -> None:
     doc = load_workflow("ci.yml")
     names = _upload_artifact_names(doc)
     text = read_text(".github/workflows/ci.yml")
-    first_wave = list(_FIRST_WAVE)
-    assert first_wave
-    for artifact in first_wave:
+    for artifact in _FIRST_WAVE:
         assert artifact in names or artifact in text, (
             f"D8: .github/workflows/ci.yml must upload {artifact} "
             f"(found artifact names={sorted(names)!r})"
         )
-    catalog_extras = list(_CATALOG_NOT_IN_FIRST_WAVE)
-    assert catalog_extras
-    for extra in catalog_extras:
+    for extra in _CATALOG_NOT_IN_FIRST_WAVE:
         assert extra not in names, f"D8: do not port all catalog tools ({extra} uploaded)"
 
 

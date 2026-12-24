@@ -33,7 +33,7 @@ uv sync --extra tracing
 # 2. run the auth command (validates the token, writes .env + gh secret)
 mergecraft auth logfire
 
-# 3. verify wiring (token is redacted in the table; experimental command)
+# 3. verify wiring (token is redacted in the table)
 mergecraft config tracing
 
 # 4. ship a trace
@@ -63,7 +63,6 @@ is read from `MERGECRAFT_TRACING_PROJECT` or the YAML
 Rather than editing the workflow by hand, let the CLI write it:
 
 ```bash
-# experimental command
 mergecraft tracing logfire wire-workflow --step all --region eu   # dry-run diff
 mergecraft tracing logfire wire-workflow --step all --region eu --apply
 ```
@@ -83,8 +82,8 @@ US one:
 
 | Surface | How |
 | ------- | --- |
-| Local   | experimental `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
-| Action  | experimental `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
+| Local   | `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
+| Action  | `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
 
 Both paths converge on the same precedence layer
 (`cli/tracing_precedence.py`) and the same resolver
@@ -462,15 +461,13 @@ depends on what the upstream CLI emits; this table pins the version the
 plan was authored against and the per-event coverage each driver
 delivers today.
 
-<!-- BEGIN:driver-pins -->
 | Driver   | CLI version pinned        | Streaming flag                                | Coverage                                                                                  |
 | -------- | ------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `claude` | Claude Code 2.1.353 | `--print --verbose --output-format stream-json` | **Per-event**: one `provider.call` / `llm.call` per API message (`message.id`), opened by its first `assistant` snapshot and closed once the `user` message answering its tool calls arrives; one `tool.call` per `tool_use` block, closed by the matching `tool_result` block (failed when `is_error`). `Read`/`Glob`/`Grep` paths also feed the read-boundary audit, which warns on a read outside the checkout and run tmpdir; a read of a large tool result the CLI saved in this session's own `tool-results` directory under its config dir is recorded but not warned about. Several snapshots of one message, or the same message also sent as streaming-API events (`stream_event`, with `--include-partial-messages`), make one span and count its tokens once. Authoritative usage from the final `result` event. |
-| `codex`  | codex-cli 0.179.0 | `codex exec --json`                           | **Per-event**: one `llm.call` per `thread.started`; one `tool.call` per `item.started`/`item.completed`. Authoritative usage from the `turn.completed` event. |
-| `gemini` | gemini-cli 0.70.0 | `-p <prompt> --output-format stream-json`     | **Per-event**: one `llm.call` per `init`; one `tool.call` per `tool_use`/`tool_result`. Final usage from the `result` event. |
-| `opencode` | @opencode/cli 2.6.4 | `opencode run --standalone --format json` (1.x: HTTP via serve) | **Run-level only** — opencode's events are partial, so the driver degrades to a `run`-level span per `agent.attempt`. The HTTP polling path emits no NDJSON stream to consume. On 2.x, the opt-in [OpenTelemetry plugin](#opencode-plugin-spans) adds per-step and per-tool spans from inside the run. |
+| `claude` | Claude Code 2.1.226       | `--print --verbose --output-format stream-json` | **Per-event**: one `provider.call` / `llm.call` per API message (`message.id`), opened by its first `assistant` snapshot and closed once the `user` message answering its tool calls arrives; one `tool.call` per `tool_use` block, closed by the matching `tool_result` block (failed when `is_error`). `Read`/`Glob`/`Grep` paths also feed the read-boundary audit, which warns on a read outside the checkout and run tmpdir; a read of a large tool result the CLI saved in this session's own `tool-results` directory under its config dir is recorded but not warned about. Several snapshots of one message, or the same message also sent as streaming-API events (`stream_event`, with `--include-partial-messages`), make one span and count its tokens once. Authoritative usage from the final `result` event. |
+| `codex`  | codex-cli 0.146.0         | `codex exec --json`                           | **Per-event**: one `llm.call` per `thread.started`; one `tool.call` per `item.started`/`item.completed`. Authoritative usage from the `turn.completed` event. |
+| `gemini` | gemini-cli 0.53.0         | `-p <prompt> --output-format stream-json`     | **Per-event**: one `llm.call` per `init`; one `tool.call` per `tool_use`/`tool_result`. Final usage from the `result` event. |
+| `opencode` | @opencode/cli 2.0.29    | `opencode run --standalone --format json` (1.x: HTTP via serve) | **Run-level only** — opencode's events are partial, so the driver degrades to a `run`-level span per `agent.attempt`. The HTTP polling path emits no NDJSON stream to consume. On 2.x, the opt-in [OpenTelemetry plugin](#opencode-plugin-spans) adds per-step and per-tool spans from inside the run. |
 | `cursor` | (cloud)                   | n/a — Cursor Cloud HTTP polling               | **Run-level only** — no local streaming; the driver intentionally does not change its read path. |
-<!-- END:driver-pins -->
 
 Graceful degradation is the contract: a driver that cannot stream (or
 whose CLI's event shapes are not granular enough) emits run-level
@@ -813,7 +810,7 @@ reference is unset, the resolver falls back to the canonical
 (`MERGECRAFT_LOGFIRE_TOKEN`, `LOGFIRE_TOKEN`, `MERGECRAFT_TRACING_TOKEN_*`);
 a `tokenRef` naming any other variable makes the sink a no-op. The resolved value is held in
 runtime memory only — it never appears in config dumps, YAML
-round-trips, or the experimental `mergecraft config tracing` output. The CLI
+round-trips, or the `mergecraft config tracing` output. The CLI
 renders the value as `*** (redacted)` even in the table form.
 
 When the token cannot be resolved, the sink is constructed but emits a
@@ -850,8 +847,8 @@ code, with a message naming the variable (`INPUT_TRACING_TO`,
 `MERGECRAFT_TRACING_TO` or `--tracing-to`) and the value. With tracing off the
 value changes nothing about the run, so it is ignored and a warning names it.
 
-The experimental `mergecraft config tracing` lists the config files it read, the same set
-`mergecraft doctor` and the experimental `mergecraft config explain` use (the committed
+`mergecraft config tracing` lists the config files it read, the same set
+`mergecraft doctor` and `mergecraft config explain` use (the committed
 `.mergecraft/config.yaml`, `config.local.yaml` off CI, or `MERGECRAFT_CONFIG`
 when it names an existing file), and says so when `MERGECRAFT_CONFIG` names a
 file that is missing.
@@ -859,13 +856,13 @@ file that is missing.
 ## CLI surface
 
 ```text
-# experimental commands
 mergecraft review --tracing|--no-tracing [--tracing-to <shorthand>] \
                        [--trace-dir <path>] [--logfire-token -] \
                        [--otel-endpoint <url>] \
                        [--tracing-content off|metadata|redacted|full] \
                        [--tracing-export-untrusted-content]
 mergecraft config tracing     # render resolved state with token redacted
+mergecraft traces <run-id>    # read back local JSONL spans for a run id
 ```
 
 The precedence order is **CLI flag > env var > `.mergecraft/config.yaml`
@@ -877,7 +874,7 @@ never re-enables from a repository `enabled: true` (on the Action path the
 `tests/tracing/exporters/test_cli_precedence.py` and
 `tests/tracing/exporters/test_operator_disable_precedence.py`.
 
-The experimental `mergecraft config tracing` does **not** require the `tracing` extra
+`mergecraft config tracing` does **not** require the `tracing` extra
 — it operates on resolved settings, not on the live exporters.
 
 ## Artifact upload
@@ -953,17 +950,17 @@ forensic surface for tool identity, outcomes, paths, and failure class.
 Loguru queue drain is registered beside the existing temp-dir `atexit` hook so
 Docker action tails are not lost when the container exits.
 
-### Local trace retention
+### Local trace retention and enterprise audit
 
 JSONL retention runs once when a sink opens, using the configured retention
 period. It removes only daily `YYYY-MM-DD.jsonl` trace files; unrelated JSONL
 files in that directory are preserved.
 
-A trusted `enterprise.caFile` is validated and written into a generated trust
-bundle with the default CAs for Python and git (`SSL_CERT_FILE`,
-`REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`); `NODE_EXTRA_CA_CERTS` keeps the
-configured file alone because Node adds it to its own trust store. The bundle
-lives in a protected directory the dropped-UID agent can read but cannot
-modify, outside the agent-writable run directory, and is removed with the run.
-Existing Node CA and the already-supported uppercase proxy variables are
+Enterprise audit events include both approving and blocking terminal submissions.
+Action users must persist or forward the audit directory to retain events after
+the runner exits. The unkeyed hash chain detects corruption; it does not prevent
+someone with write access from replacing the file and recomputing its hashes.
+
+A trusted `enterprise.caFile` also sets `NODE_EXTRA_CA_CERTS` for Node-based agent
+CLIs. Existing Node CA and the already-supported uppercase proxy variables are
 forwarded into the restricted agent environment.

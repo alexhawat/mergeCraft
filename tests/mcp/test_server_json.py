@@ -12,33 +12,35 @@ from tests.docs.support import ci_steps, load_script_module
 if TYPE_CHECKING:
     import pytest
 
+_SCHEMA_PATH = REPO_ROOT / "tests" / "fixtures" / "mcp" / "server.schema.2025-12-11.json"
 _SERVER_JSON = REPO_ROOT / "server.json"
 _RUNTIME_TOOL_SAMPLES = ("push_branch", "checkout_pr")
 
 
-def _generator() -> Any:
-    return load_script_module("scripts/gen_mcp_server_json.py")
-
-
-def _document() -> dict[str, Any]:
-    return _generator().build_server_json()
+def _load_schema() -> dict[str, Any]:
+    assert _SCHEMA_PATH.is_file(), f"missing vendored schema {_SCHEMA_PATH.relative_to(REPO_ROOT)}"
+    return json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 def _validate_server_json(data: dict[str, Any]) -> None:
-    _generator().validate_server_json(data)
+    import jsonschema
+
+    jsonschema.validate(instance=data, schema=_load_schema())
 
 
 def test_server_json_exists_and_matches_schema() -> None:
     assert _SERVER_JSON.is_file(), "repo-root server.json missing (MP4)"
-    _validate_server_json(_document())
+    data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
+    _validate_server_json(data)
 
 
 def test_server_json_name_is_io_github_alexhawat_mergecraft() -> None:
-    assert _document().get("name") == "io.github.alexhawat/mergecraft"
+    data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
+    assert data.get("name") == "io.github.alexhawat/mergecraft"
 
 
 def test_server_json_package_is_pypi_and_stdio_public() -> None:
-    data = _document()
+    data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
     packages = data.get("packages")
     assert isinstance(packages, list), data
     assert packages, data
@@ -55,7 +57,7 @@ def test_server_json_package_is_pypi_and_stdio_public() -> None:
 
 
 def test_server_json_package_arguments_not_under_transport_args() -> None:
-    data = _document()
+    data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
     pkg = data["packages"][0]
     transport = pkg.get("transport") or {}
     assert "args" not in transport, transport
@@ -77,11 +79,9 @@ def test_server_json_package_arguments_not_under_transport_args() -> None:
 
 
 def test_server_json_does_not_advertise_runtime_tool_names() -> None:
-    data = _document()
+    data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
     blob = json.dumps(data)
-    samples = list(_RUNTIME_TOOL_SAMPLES)
-    assert samples
-    for name in samples:
+    for name in _RUNTIME_TOOL_SAMPLES:
         assert name not in blob
 
 
@@ -103,9 +103,8 @@ def test_generator_check_detects_drift(tmp_path: Path, monkeypatch: pytest.Monke
 
     server_copy = tmp_path / "server.json"
     tools_copy = tmp_path / "mcp-tools.md"
-    original = gen.render_server_json()
-    server_copy.write_text(original, encoding="utf-8")
-    tools_copy.write_text(gen.render_mcp_tools_md(), encoding="utf-8")
+    server_copy.write_text(_SERVER_JSON.read_text(encoding="utf-8"), encoding="utf-8")
+    tools_copy.write_text(gen.MCP_TOOLS_MD_PATH.read_text(encoding="utf-8"), encoding="utf-8")
     # ``_check_or_write`` reports a path relative to ``REPO_ROOT``, so the
     # patched root keeps the copies addressable while the real tree stays
     # untouched.
@@ -115,6 +114,7 @@ def test_generator_check_detects_drift(tmp_path: Path, monkeypatch: pytest.Monke
 
     assert gen.main(["--check"]) == 0, "premise: the copies start in sync with the render"
 
+    original = server_copy.read_text(encoding="utf-8")
     server_copy.write_text(
         original.replace("mergecraft-action", "mergecraft-action-drift", 1),
         encoding="utf-8",

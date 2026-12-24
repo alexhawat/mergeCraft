@@ -157,7 +157,8 @@ def test_approve_never_raises_and_request_changes_never_leaves_success(
     ctx = _ctx(tmp_path, verdict=verdict, agent_findings=[])
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
     decision = packet_approval(packet, run_succeeded=True, tier="trusted")
-    assert verdict != "request_changes" or decision.verdict != "success"
+    if verdict == "request_changes":
+        assert decision.verdict != "success"
     # approve with no findings and no observed read coverage stays neutral —
     # this fixture records no reads, so the #1072 terminal attestation cannot
     # fire; the point pinned here is that approve is never *forced* to success.

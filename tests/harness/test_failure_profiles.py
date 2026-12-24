@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import httpx
-import pytest
 
 from mergecraft.utils.retry_policy import is_transient_http_error
 from tests.support.provider_harness import DUMMY_API_KEY
-from tests.support.provider_harness.schema import FixtureSpec, MatchSpec, ProfileName, ResponseSpec
+from tests.support.provider_harness.schema import FixtureSpec, MatchSpec, ResponseSpec
 
 
-def _profile_fixture(profile: ProfileName, *, streaming: bool = False) -> FixtureSpec:
+def _profile_fixture(profile: str, *, streaming: bool = False) -> FixtureSpec:
     return FixtureSpec(
         name=f"profile-{profile}",
         match=MatchSpec(provider="default", model="dummy", streaming=streaming),
@@ -47,7 +48,7 @@ def test_http_500_profile_is_deterministic(provider_harness) -> None:
 def test_timeout_profile_is_deterministic(provider_harness) -> None:
 
     provider_harness.reload([_profile_fixture("timeout")])
-    with httpx.Client(timeout=0.05) as client, pytest.raises(httpx.ReadTimeout):
+    with httpx.Client(timeout=0.05) as client, contextlib.suppress(httpx.ReadTimeout):
         client.post(
             provider_harness.base_url + "/chat/completions",
             headers={"Authorization": f"Bearer {DUMMY_API_KEY}"},

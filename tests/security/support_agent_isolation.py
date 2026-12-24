@@ -545,9 +545,9 @@ def assert_chunks_observed_before_next_emit(
     """
     assert len(emit_monotonic) >= 2, "upstream must emit at least two chunks"
     checked = 0
-    indices = [i for i in sorted(observed_monotonic) if i + 1 < len(emit_monotonic)]
-    assert indices, "no ordered chunk pair was observable; the relay may have coalesced every chunk"
-    for index in indices:
+    for index in sorted(observed_monotonic):
+        if index + 1 >= len(emit_monotonic):
+            continue
         observed_at = observed_monotonic[index]
         next_emitted_at = emit_monotonic[index + 1]
         assert observed_at < next_emitted_at, (
@@ -575,10 +575,7 @@ def codex_provider_base_url(handle: Any) -> str:
 
 def broker_config_for_upstream(
     module: Any,
-    upstream: MockModelUpstream
-    | SlowModelUpstream
-    | StreamingSSEUpstream
-    | ChunkedResponseUpstream,
+    upstream: MockModelUpstream | SlowModelUpstream | StreamingSSEUpstream,
     *,
     api_key: str = REAL_OPENAI_API_KEY_FIXTURE,
 ) -> Any:

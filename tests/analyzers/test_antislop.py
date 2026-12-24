@@ -79,7 +79,6 @@ def test_rules_load_from_yaml_not_code() -> None:
     antislop = _antislop()
     rules = antislop.load_native_rules()
     assert len(rules) == len(V1_RULE_IDS)
-    assert rules
     for rule in rules:
         assert rule.rule_id
         assert rule.source_path.endswith((".yaml", ".yml"))
@@ -137,7 +136,6 @@ def test_finding_shape_and_introduced_by_pr(tmp_path: Path) -> None:
     assert finding.evidence
     assert finding.introduced_by_pr == "true"
     lowered = f"{finding.message} {finding.rule_id}".lower()
-    assert _FORBIDDEN_MESSAGE_TOKENS
     for token in _FORBIDDEN_MESSAGE_TOKENS:
         assert token not in lowered
 
@@ -160,7 +158,6 @@ def test_positive_fixture_fires_rule(tmp_path: Path, rule_id: str) -> None:
     fixtures = list(_fixture_paths("positive", rule_id))
     if not fixtures:
         pytest.fail(f"{rule_id} has no positive fixtures")
-    assert fixtures
     for fixture in fixtures:
         rel = f"src/{fixture.name}"
         repo = tmp_path / f"pos-{fixture.name}"
@@ -180,9 +177,7 @@ def test_positive_fixture_fires_rule(tmp_path: Path, rule_id: str) -> None:
 @pytest.mark.parametrize("rule_id", V1_RULE_IDS)
 def test_false_positive_fixture_is_clean(tmp_path: Path, rule_id: str) -> None:
     antislop = _antislop()
-    fixtures = list(_fixture_paths("false-positive", rule_id))
-    assert fixtures
-    for fixture in fixtures:
+    for fixture in _fixture_paths("false-positive", rule_id):
         rel = f"src/{fixture.name}"
         repo = tmp_path / f"fp-{fixture.name}"
         repo.mkdir()

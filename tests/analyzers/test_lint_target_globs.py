@@ -20,7 +20,6 @@ def _registry():
 
 def test_detect_still_matches_enable_markers() -> None:
     registry = _registry()
-    assert _CASES
     for tool_id, marker, _source in _CASES:
         manifest = registry.get_manifest(tool_id)
         assert registry.filter_changed_files_for_manifest(manifest, [marker]) == [marker], (
@@ -30,7 +29,6 @@ def test_detect_still_matches_enable_markers() -> None:
 
 def test_lint_targets_exclude_enable_markers() -> None:
     registry = _registry()
-    assert _CASES
     for tool_id, marker, source in _CASES:
         manifest = registry.get_manifest(tool_id)
         assert registry.filter_lint_targets_for_manifest(manifest, [marker]) == []
@@ -42,7 +40,6 @@ def test_finalize_plan_does_not_pass_markers_as_files(tmp_path: Path) -> None:
     import mergecraft.analyzers.execution as execution
     import mergecraft.analyzers.resolve as resolve
 
-    assert _CASES
     for tool_id, marker, source in _CASES:
         (tmp_path / source).write_text("x\n", encoding="utf-8")
         (tmp_path / Path(marker).name).write_text("{}\n", encoding="utf-8")
@@ -81,7 +78,6 @@ def test_marker_only_changed_files_skip_instead_of_empty_or_unscoped_run(tmp_pat
     )
     (tmp_path / "composer.json").write_text("{}\n", encoding="utf-8")
     (tmp_path / "go.mod").write_text("module example\n", encoding="utf-8")
-    assert _CASES
     for tool_id, marker, _source in _CASES:
         manifest = registry.get_manifest(tool_id)
         enabled_ids = {
@@ -110,12 +106,11 @@ def test_marker_only_changed_files_skip_instead_of_empty_or_unscoped_run(tmp_pat
         assert "no source files to lint" in reason or "enablement markers" in reason
         argv = [str(arg) for arg in final.argv]
         assert argv == [], f"{tool_id} skip must not expand {{files}} to argv={argv!r}"
-        joined = " ".join(argv)
-        assert tool_id != "golangci-lint" or (
-            "run" not in argv
-            and "--out-format" not in argv
-            and joined != "golangci-lint run --out-format sarif"
-        )
+        if tool_id == "golangci-lint":
+            joined = " ".join(argv)
+            assert "run" not in argv
+            assert "--out-format" not in argv
+            assert joined != "golangci-lint run --out-format sarif"
 
 
 def test_deleted_only_file_list_never_launches_an_unscoped_scan(tmp_path: Path) -> None:

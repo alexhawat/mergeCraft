@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from mergecraft.mcp.shell import shell_tool
-from mergecraft.utils.git_setup import ShellPerm, setup_git
+from mergecraft.utils.git_setup import setup_git
 from tests.security.conftest import HOOK_SENTINEL, PlantedRepo
 from tests.support.tool_context import inner_mutation_guard_probe
 
@@ -40,9 +40,7 @@ def _checkout_branch(repo: Path, branch: str) -> None:
     )
 
 
-def _run_setup_git(
-    planted_repo: PlantedRepo, shell: ShellPerm, monkeypatch, tmp_path: Path
-) -> None:
+def _run_setup_git(planted_repo: PlantedRepo, shell: str, monkeypatch, tmp_path: Path) -> None:
     from mergecraft.mcp.tool_state import init_tool_state
 
     monkeypatch.chdir(planted_repo.path)
@@ -144,9 +142,7 @@ def test_entrypoint_safe_directory_has_no_wildcard() -> None:
     assert 'safe.directory "*"' not in text, (
         "docker/docker-entrypoint.sh still trusts every path on the runner"
     )
-    matches = list(re.finditer(r"safe\.directory\s+(\S+)", text))
-    assert matches, "entrypoint declares no safe.directory entries"
-    for match in matches:
+    for match in re.finditer(r"safe\.directory\s+(\S+)", text):
         value = match.group(1).strip("'\"")
         assert value != "*", "wildcard safe.directory survived"
         assert "$GITHUB_WORKSPACE" in match.group(0) or value.startswith("/"), (

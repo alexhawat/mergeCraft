@@ -56,13 +56,10 @@ def test_slow_but_streaming_run_does_not_trip() -> None:
     clock = _Clock()
     watchdog = IdleWatchdog(label="claude", interval_s=30.0, clock=clock)
 
-    checks: list[bool] = []
     for _ in range(12):
         watchdog.touch()
         clock.advance(10.0)
-        checks.append(watchdog.check())
-    assert len(checks) == 12
-    assert not any(checks)
+        assert watchdog.check() is False
 
 
 def test_diagnostic_names_provider_error_and_stderr_tail() -> None:

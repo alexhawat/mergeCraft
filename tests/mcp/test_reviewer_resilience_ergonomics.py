@@ -1,4 +1,4 @@
-"""Plan 13 W1.2 — git tool ergonomics RED contracts (green after wave W3)."""
+"""Plan 13 W1.2 — git tool ergonomics RED contracts (green after W3)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from tests.support.github_fakes import StrictGitHubClient
 
 from mergecraft.mcp.checkout import checkout_pr_tool
 from mergecraft.mcp.git import git_tool
+from mergecraft.mcp.git_guards import _is_denied_config_key
 
 
 class _RunGitRecorder:
@@ -117,9 +118,17 @@ async def test_config_list_refused_or_omits_credential_keys(
 
     result = await git_tool(git_ctx(tmp_path)).execute({"command": "config", "args": ["--list"]})
 
-    assert result.is_error is True, result.content[0]["text"]
-    assert recorder.calls == []
-    assert "Authorization: Basic deadbeef" not in str(result.content)
+    if result.is_error:
+        assert recorder.calls == []
+        return
+
+    output = json.loads(result.content[0]["text"])["output"]
+    for line in output.splitlines():
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        assert not _is_denied_config_key(key), f"credential key leaked in --list: {key}={value}"
+        assert "Authorization: Basic deadbeef" not in value
 
 
 _LOWERCASE_EXTRAHEADER_KEY = "http.https://github.com/.extraheader"

@@ -122,9 +122,8 @@ async def test_canary_sink_fails_the_run_names_the_path_and_is_deleted(
     assert approval_runs, rec.status_check_runs
     assert all(run.get("conclusion") == "failure" for run in approval_runs), approval_runs
 
-    assert run_tmpdir_sink or not (runner_temp / location).exists(), (
-        "the sink must be removed before upload"
-    )
+    if not run_tmpdir_sink:
+        assert not (runner_temp / location).exists(), "the sink must be removed before upload"
 
 
 @pytest.mark.asyncio

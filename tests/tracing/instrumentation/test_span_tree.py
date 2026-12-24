@@ -23,7 +23,6 @@ not asserted here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -84,9 +83,7 @@ def test_correlation_attributes_present(
     roots = [event for event in captured_sink.events if event.parent_span_id is None]
     assert len(roots) == 1
     root_attrs = roots[0].attrs
-    items = list(correlation_fields.items())
-    assert items
-    for field_name, expected in items:
+    for field_name, expected in correlation_fields.items():
         expected_value = as_sink_value(expected) if isinstance(expected, str) else expected
         assert root_attrs.get(field_name) == expected_value, (
             f"correlation attribute {field_name!r} missing or wrong on root span "
@@ -173,7 +170,7 @@ async def test_action_lifecycle_and_detached_mcp_tool_share_one_root(
 
     monkeypatch.setattr(review_dispatch, "ToolContext", _capture_tool_context)
 
-    async def _execute(_arguments: Mapping[str, Any]) -> ToolResult:
+    async def _execute(_arguments: dict[str, Any]) -> ToolResult:
         return ToolResult(content=[{"type": "text", "text": "ok"}])
 
     tool = ToolSpec(
@@ -285,8 +282,11 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     import mergecraft.main as main_mod
     from mergecraft.review.engine import ReviewEngine
 
-    async def _stalled_setup(_ctx: Any) -> Any:
-        await asyncio.Event().wait()
+    real_setup = main_mod._setup_run
+
+    async def _stalled_setup(ctx: Any) -> Any:
+        await asyncio.sleep(0.05)
+        return await real_setup(ctx)
 
     monkeypatch.setattr(main_mod, "_setup_run", _stalled_setup)
     monkeypatch.setattr(ReviewEngine, "timeout_s", lambda _self, _name: 0.001)
@@ -388,7 +388,7 @@ async def test_offline_lifecycle_has_one_root_through_publish(
     for key in ("MERGECRAFT_TRACE_ID", "MERGECRAFT_TRACE_SESSION_ID", "GITHUB_RUN_ID"):
         monkeypatch.delenv(key, raising=False)
     trace_ids = []
-    for _ in (0, 1):
+    for _ in range(2):
         captured_sink.memory.events.clear()
         result = await offline_mod._run_offline_diff_review(
             cwd=repo,

@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from mergecraft.prep.types import PrepResult
     from mergecraft.requirements.ingest import ScopeDeclaration
     from mergecraft.review.lens_routing import LensRoutingDecision
-    from mergecraft.review.promotion_credit import PromotionCredit
     from mergecraft.scm.types import LinkedIssue
     from mergecraft.xrepo.review import BaseManifestLookup, XrepoReview
 
@@ -115,14 +114,11 @@ class CoverageRecord:
     deliver. Coverage is accounted at packet time from the delivered diff and the
     observed reads; nothing here tracks a follow-up, because the pre-submit nudge
     hands the unread ranges back before the verdict is accepted.
-    ``promotion_credit`` is the :class:`~mergecraft.review.promotion_credit.PromotionCredit`
-    a promotion earned from its own pull requests' reviews, else ``None``.
     """
 
     authoritative_diff: str | None = None
     unreviewable_paths: list[str] = field(default_factory=list)
     diff_truncated: bool = False
-    promotion_credit: PromotionCredit | None = None
 
 
 @dataclass(slots=True)
@@ -233,7 +229,6 @@ class AnalyzerStatusRow:
     status: str
     reason: str | None = None
     finding_count: int = 0
-    could_not_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,9 +441,6 @@ class ToolState:
     # confirmed receipt or matching scope-checked replay clears the flag;
     # trajectory records retain the failed-attempt history.
     terminal_publication_failed: bool = False
-    # D11 — the last terminal publication exception, including a rate-limit
-    # reset time in UTC, so the run record and step summary name why it stopped.
-    terminal_publication_failure: str | None = None
     # Set when this run's receipt on the current head carries a different
     # verdict than the recorded terminal submission (a fallback attempt
     # changed its mind after an earlier attempt published). GitHub cannot

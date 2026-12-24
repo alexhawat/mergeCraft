@@ -1360,7 +1360,8 @@ async def test_known_config_flag_spellings_still_rejected(
 
     result = await git_tool(_ctx(tmp_path)).execute({"command": "status", "args": [token]})
     assert result.is_error is True, result.content[0]["text"]
-    assert token == "-c" or CONFIG_FLAG_MESSAGE in result.content[0]["text"]
+    if token != "-c":
+        assert CONFIG_FLAG_MESSAGE in result.content[0]["text"]
     assert recorder.calls == []
 
 

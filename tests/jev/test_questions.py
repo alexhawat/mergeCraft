@@ -55,7 +55,6 @@ def test_claim_pack_v1_names_and_types() -> None:
     pack = _questions().claim_pack()
     assert pack.pack_id == "claim/v1"
     assert tuple(pack.question_names) == CLAIM_QUESTION_NAMES
-    assert CLAIM_QUESTION_NAMES
     for name in CLAIM_QUESTION_NAMES:
         assert pack.question_type(name) == "noul"
 
@@ -70,7 +69,6 @@ def test_align_pack_v1_names_and_types() -> None:
 
 def test_get_pack_returns_every_versioned_id() -> None:
     questions = _questions()
-    assert PACK_IDS
     for pack_id in PACK_IDS:
         pack = questions.get_pack(pack_id)
         assert pack.pack_id == pack_id
@@ -78,7 +76,6 @@ def test_get_pack_returns_every_versioned_id() -> None:
 
 def test_packs_do_not_include_counting_or_arithmetic_questions() -> None:
     questions = _questions()
-    assert PACK_IDS
     for pack_id in PACK_IDS:
         names = set(questions.get_pack(pack_id).question_names)
         assert names.isdisjoint(FORBIDDEN_COUNT_NAMES)

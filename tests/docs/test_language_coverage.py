@@ -43,9 +43,7 @@ def test_the_matrix_lists_every_catalog_language_with_the_catalog_tool_count() -
     rows = _matrix_rows()
 
     assert set(rows) == set(declared)
-    row_items = list(rows.items())
-    assert row_items
-    for language, cells in row_items:
+    for language, cells in rows.items():
         assert int(cells[1]) == declared[language], f"{language}: tool count drifted"
 
 
@@ -74,9 +72,7 @@ def test_every_sourced_pull_request_is_permissively_licensed_and_linked() -> Non
 def test_the_sourced_count_column_matches_the_table() -> None:
     per_language = Counter(row[0] for row in _pr_rows())
 
-    matrix_items = list(_matrix_rows().items())
-    assert matrix_items
-    for language, cells in matrix_items:
+    for language, cells in _matrix_rows().items():
         assert int(cells[4]) == per_language.get(language, 0), language
 
 

@@ -51,8 +51,9 @@ class _SlowAfterAcceptGitHub(RecordingReviewGitHub):
         self, owner: str, repo: str, pull_number: int, **payload: Any
     ) -> dict[str, Any]:
         await super().create_review(owner, repo, pull_number, **payload)
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
+        await asyncio.sleep(30)  # cancelled by the stage bound well before this ends
+        msg = "unreachable"
+        raise AssertionError(msg)
 
 
 def _read_text(path: str) -> str:

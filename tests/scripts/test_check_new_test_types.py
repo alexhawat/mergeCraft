@@ -1,4 +1,4 @@
-"""``scripts/check_new_test_types.py`` — the type gate on touched test modules.
+"""``scripts/check_new_test_types.py`` — the type gate on newly added test modules.
 
 ``make ci`` runs it without ``MERGECRAFT_TEST_TYPE_BASE``, so an unset base must
 mean ``origin/main`` and a base that cannot be found must fail, never pass.
@@ -80,10 +80,7 @@ def test_unset_base_checks_what_the_branch_adds_to_main(repo: Path, checked: Pat
     _commit_file(repo, "src/added.py", "Z = 1\n")
 
     assert main() == 0
-    assert checked.read_text(encoding="utf-8").split() == [
-        "tests/test_existing.py",
-        "tests/unit/test_added.py",
-    ]
+    assert checked.read_text(encoding="utf-8").split() == ["tests/unit/test_added.py"]
 
 
 def test_empty_base_means_the_default(repo: Path, checked: Path, monkeypatch: MonkeyPatch) -> None:
@@ -174,41 +171,3 @@ def test_make_ci_runs_the_gate() -> None:
 
     assert "pyright-new-tests" in makefile_prerequisite_tokens(makefile, "ci")
     assert "pyright-new-tests" in ci_steps()
-
-
-_SCOPE_ENV = "MERGECRAFT_TEST_TYPE_SCOPE"
-
-
-def test_default_scope_checks_modified_modules(
-    repo: Path, checked: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """The default scope covers touched modules, not only added ones."""
-    _commit_file(repo, "tests/test_existing.py", "X = 2\n")
-    monkeypatch.delenv(_SCOPE_ENV, raising=False)
-
-    assert main() == 0
-    assert checked.exists()
-    assert checked.read_text(encoding="utf-8").split() == ["tests/test_existing.py"]
-
-
-def test_added_scope_still_skips_modified_modules(
-    repo: Path, checked: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """``MERGECRAFT_TEST_TYPE_SCOPE=added`` narrows the gate to added modules only."""
-    _commit_file(repo, "tests/test_existing.py", "X = 2\n")
-    monkeypatch.setenv(_SCOPE_ENV, "added")
-
-    assert main() == 0
-    assert not checked.exists()
-
-
-def test_touched_scope_checks_modified_modules(
-    repo: Path, checked: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """``MERGECRAFT_TEST_TYPE_SCOPE=touched`` includes modified test modules."""
-    _commit_file(repo, "tests/test_existing.py", "X = 2\n")
-    monkeypatch.setenv(_SCOPE_ENV, "touched")
-
-    assert main() == 0
-    assert checked.exists()
-    assert checked.read_text(encoding="utf-8").split() == ["tests/test_existing.py"]

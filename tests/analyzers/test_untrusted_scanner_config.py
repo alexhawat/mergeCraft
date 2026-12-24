@@ -224,14 +224,13 @@ def test_untrusted_scan_pins_neutral_config(tmp_path: Path, tool_id: str) -> Non
     untrusted = _finalized(tool_id, repo, tier="untrusted", argv=_manifest_argv(tool_id))
     trusted = _finalized(tool_id, repo, tier="trusted", argv=_manifest_argv(tool_id))
 
-    flags = _EXPECTED_ARGV_OVERRIDES[tool_id]
-    assert flags
-    for flag in flags:
+    for flag in _EXPECTED_ARGV_OVERRIDES[tool_id]:
         assert flag in untrusted.argv, untrusted.argv
         assert flag not in trusted.argv
     neutral = neutral_config_dir()
-    neutral_parts = [part for part in untrusted.argv if part.startswith(str(neutral))]
-    assert all(Path(part).exists() for part in neutral_parts)
+    for part in untrusted.argv:
+        if part.startswith(str(neutral)):
+            assert Path(part).exists()
     assert repo not in neutral.parents
 
 

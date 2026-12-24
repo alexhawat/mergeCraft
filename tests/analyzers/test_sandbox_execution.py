@@ -62,27 +62,23 @@ def _assert_setpriv_prefix(joined: str) -> None:
     flags, so a guard that pinned only the caps-only spelling would enshrine the
     very hole SX2 closed.
     """
-    is_root = os.geteuid() == 0
-    prefix = (
-        joined.split("exec setpriv", 1)[1].split(" -- ", 1)[0] if "exec setpriv" in joined else ""
-    )
-    flags = (
-        "--no-new-privs",
-        "--inh-caps=-all",
-        "--ambient-caps=-all",
-        "--bounding-set=-all",
-    )
-    assert all(flag in prefix for flag in flags), joined
-    assert ("--reuid=" in prefix) is is_root, joined
-    assert ("--regid=" in prefix) is is_root, joined
+    if os.geteuid() == 0:
+        assert "exec setpriv" in joined, joined
+        prefix = joined.split("exec setpriv", 1)[1].split(" -- ", 1)[0]
+        for flag in (
+            "--no-new-privs",
+            "--inh-caps=-all",
+            "--ambient-caps=-all",
+            "--bounding-set=-all",
+        ):
+            assert flag in prefix, (flag, joined)
+        assert "--reuid=" in prefix, joined
+        assert "--regid=" in prefix, joined
+        return
     assert (
-        is_root
-        or (
-            "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
-            "--no-new-privs -- /bin/bash --noprofile --norc"
-        )
-        in joined
-    ), joined
+        "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
+        "--no-new-privs -- /bin/bash --noprofile --norc"
+    ) in joined, joined
 
 
 def test_sandboxed_argv_wires_net_ro_bind_and_tmpfs(
@@ -98,7 +94,7 @@ def test_sandboxed_argv_wires_net_ro_bind_and_tmpfs(
         manifest_id="actionlint",
         argv=("echo", "probe"),
         cwd=tmp_path,
-        mode="repo-native",
+        mode="native",
     )
     argv, _preexec = _sandboxed_argv(plan, _sandbox_context(tmp_path))
     joined = " ".join(argv)
@@ -126,7 +122,7 @@ def test_untrusted_sudo_backend_refuses_private_fd_loss(
         manifest_id="actionlint",
         argv=("true",),
         cwd=tmp_path,
-        mode="repo-native",
+        mode="native",
     )
     from mergecraft.analyzers.egress import FilteredEgressSetupError
 
@@ -172,7 +168,7 @@ def test_sandboxed_execution_blocks_repo_write_and_network(
         manifest_id="probe",
         argv=("bash", "-c", probe_script),
         cwd=tmp_path,
-        mode="repo-native",
+        mode="native",
     )
     argv, preexec = _sandboxed_argv(plan, context)
     from mergecraft.analyzers.run import _run_subprocess
@@ -204,9 +200,7 @@ def test_untrusted_backend_disagreement_never_launches_payload(
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **k: pytest.fail("bare untrusted command launched")
     )
-    plan = AnalyzerPlan(
-        manifest_id="probe", argv=("touch", "escaped"), cwd=tmp_path, mode="repo-native"
-    )
+    plan = AnalyzerPlan(manifest_id="probe", argv=("touch", "escaped"), cwd=tmp_path, mode="native")
     result = run_plan(
         plan, sandbox_context=_sandbox_context(tmp_path), event_name="pull_request_target", event={}
     )
@@ -224,7 +218,7 @@ def test_privileged_bootstrap_never_inherits_payload_environment(
         manifest_id="probe",
         argv=("true",),
         cwd=tmp_path,
-        mode="repo-native",
+        mode="native",
         env={
             "PATH": "/repo/bin",
             "BASH_ENV": "/repo/startup",
@@ -265,11 +259,7 @@ def test_payload_environment_values_use_private_fd_not_argv(
 
     secret = "fake-secret-with-spaces $() = value"
     plan = AnalyzerPlan(
-        manifest_id="probe",
-        argv=("true",),
-        cwd=tmp_path,
-        mode="repo-native",
-        env={"OPAQUE": secret},
+        manifest_id="probe", argv=("true",), cwd=tmp_path, mode="native", env={"OPAQUE": secret}
     )
     observed: list[int] = []
 
@@ -320,11 +310,7 @@ def test_payload_environment_restore_is_literal_and_private(tmp_path: Path) -> N
     ]
     assert secret not in repr(argv)
     plan = AnalyzerPlan(
-        manifest_id="probe",
-        argv=("true",),
-        cwd=tmp_path,
-        mode="repo-native",
-        env={"OPAQUE": secret},
+        manifest_id="probe", argv=("true",), cwd=tmp_path, mode="native", env={"OPAQUE": secret}
     )
     result = _run_subprocess(
         argv,

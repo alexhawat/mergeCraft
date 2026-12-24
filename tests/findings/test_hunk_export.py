@@ -57,9 +57,7 @@ def test_export_hunk_comment_maps_finding_fields_to_golden_shape() -> None:
     rationale = str(comment["rationale"])
     assert finding.message in rationale
     assert finding.remediation in rationale
-    items = finding.evidence
-    assert items
-    for item in items:
+    for item in finding.evidence:
         assert item in rationale
 
 
@@ -71,9 +69,7 @@ def test_export_hunk_comment_never_emits_hunk_number_fallback() -> None:
         file_findings="first-changed-line",
         first_changed_lines={"README.md": 1},
     )
-    comments = [*line_payload["comments"], *file_payload["comments"]]
-    assert comments
-    for comment in comments:
+    for comment in [*line_payload["comments"], *file_payload["comments"]]:
         assert "hunkNumber" not in comment
         assert "hunk" not in comment
         assert "oldLine" not in comment

@@ -188,7 +188,7 @@ def test_docs_and_test_fixtures_under_deploy_dirs_are_not_deployment(path: str) 
 @pytest.mark.parametrize(
     ("path", "source"),
     [
-        ("src/mergecraft/data/analyzers/catalog.yaml", True),
+        ("src/mergecraft/policy/packs/security.yaml", True),
         ("src/mergecraft/analyzers/catalog/ruff.json", True),
         ("src/main/resources/application.yml", True),
         ("src/pkg/schema.xml", True),
@@ -202,7 +202,7 @@ def test_docs_and_test_fixtures_under_deploy_dirs_are_not_deployment(path: str) 
         ("README.md", False),
     ],
     ids=[
-        "src-data-yaml",
+        "src-policy-pack-yaml",
         "src-catalog-json",
         "src-application-yml",
         "src-xml",
@@ -220,4 +220,5 @@ def test_config_under_package_roots_keeps_its_source_signal(path: str, *, source
     result = _classify([path])
 
     assert ("source.changed" in _codes(result)) is source
-    assert (result.auto_merge_lane == "eligible") is (not source and path != "ruff.toml")
+    if source:
+        assert result.auto_merge_lane != "eligible"

@@ -270,11 +270,7 @@ def test_no_registered_model_dump_leaks_a_secret() -> None:
     from mergecraft.config.env import from_env, registered_env_models
 
     secret_models = 0
-    leaking_models: list[str] = []
-    non_secretstr: list[str] = []
-    models = list(registered_env_models())
-    assert models
-    for model in models:
+    for model in registered_env_models():
         mapping: dict[str, str] = {}
         for name, field in model.model_fields.items():
             if _is_secret_annotation(field.annotation):
@@ -285,19 +281,15 @@ def test_no_registered_model_dump_leaks_a_secret() -> None:
         secret_models += 1
         instance = from_env(model, mapping)
         blob = f"{instance!r}\n{instance.model_dump()!s}\n{instance.model_dump_json()}"
-        if _CANARY_VALUE in blob:
-            leaking_models.append(model.__name__)
-        non_secretstr.extend(
-            f"{model.__name__}.{name}"
-            for name, field in model.model_fields.items()
-            if _is_secret_annotation(field.annotation)
-            and not isinstance(getattr(instance, name), SecretStr)
+        assert _CANARY_VALUE not in blob, (
+            f"{model.__name__} leaked a secret value through repr/dump/model_dump_json"
         )
+        for name, field in model.model_fields.items():
+            if _is_secret_annotation(field.annotation):
+                assert isinstance(getattr(instance, name), SecretStr) or isinstance(
+                    getattr(instance, name, None), SecretStr
+                ), f"{model.__name__}.{name} is a secret field but is not typed SecretStr"
 
-    assert not leaking_models, (
-        f"models leaked a secret value through repr/dump/model_dump_json: {leaking_models}"
-    )
-    assert not non_secretstr, f"secret fields not typed SecretStr: {non_secretstr}"
     assert secret_models >= 1, (
         "at least one registered model must carry a SecretStr field (the .env token)"
     )

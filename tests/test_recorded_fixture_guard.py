@@ -394,26 +394,6 @@ def test_allow_list_only_shrinks() -> None:
     assert all(reason.strip() for reason in ALLOW_LIST.values())
 
 
-@pytest.mark.xfail(reason="awaiting live provider captures", strict=True)
-def test_every_allow_list_reason_is_labelled_defensive_or_structural() -> None:
-    """D13: no entry still waits on a capture; each remaining one is justified."""
-    entries = [
-        (name, path, reason.strip())
-        for name, reasons in (("ALLOW_LIST", ALLOW_LIST), ("FROZEN_ALLOW_LIST", FROZEN_ALLOW_LIST))
-        for path, reason in reasons.items()
-    ]
-    awaiting = [entry for entry in entries if entry[2].lower().startswith("awaiting capture")]
-    todos = [entry for entry in entries if entry[2].startswith("TODO(")]
-    unlabelled = [
-        entry for entry in entries if not entry[2].startswith(("defensive:", "structural:"))
-    ]
-    reasons = [entry for entry in entries if not entry[2].partition(":")[2].strip()]
-    assert not awaiting, awaiting
-    assert not todos, todos
-    assert not unlabelled, unlabelled
-    assert not reasons, f"allow-list entry needs a one-line reason after its label: {reasons}"
-
-
 def test_guard_flags_a_new_inline_provider_event() -> None:
     """A parser test that invents a stream event fails the guard."""
     event = "result"

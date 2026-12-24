@@ -143,7 +143,7 @@ def test_review_help_documents_resume() -> None:
 
 
 def test_review_help_documents_result_cache_beyond_cache_typer() -> None:
-    """Happy: review has a result cache for offline runs (CC4)."""
+    """Happy: review has a result cache distinct from the ``mergecraft cache`` typer (CC4)."""
     result = runner.invoke(app, ["review", "--help"], env=_DUMB_ENV)
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
@@ -183,7 +183,8 @@ def test_reusable_cli_golden_for_first_finding_exists() -> None:
     kinds = [event.get("event") for event in events]
     assert "finding" in kinds
     finding_index = kinds.index("finding")
-    assert "verdict" not in kinds or finding_index < kinds.index("verdict")
+    if "verdict" in kinds:
+        assert finding_index < kinds.index("verdict")
     first_finding = events[finding_index]
     assert "stdout_stream" not in first_finding
     assert "stderr_stream" not in first_finding

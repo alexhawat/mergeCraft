@@ -79,7 +79,8 @@ def test_analyzer_run_span_reports_adapter_invocation_status(
     assert run.attrs["analyzer.exit_code"] == expected_exit
     assert run.attrs["analyzer.findings_count"] == expected_count
     assert run.status == expected_status
-    assert adapter_result != "error" or run.attrs["error"] == "adapter unavailable"
+    if adapter_result == "error":
+        assert run.attrs["error"] == "adapter unavailable"
     pipelines = captured_sink.by_kind.get("mergecraft.analyzers.pipeline", [])
     assert len(pipelines) == 1
     assert run.parent_span_id == pipelines[0].span_id
@@ -102,7 +103,7 @@ def test_concurrent_analyzer_spans_enclose_adapter_work(
         {"tracing": {"enabled": True, "sinks": [{"type": "memory"}]}}
     )
     monkeypatch.setattr(pipeline, "load_repo_settings", lambda **_kwargs: settings)
-    tools = ["ruff", "bandit"]
+    tools = ("ruff", "bandit")
     monkeypatch.setattr(
         pipeline, "detect_enabled", lambda **_kwargs: [get_manifest(tool) for tool in tools]
     )
@@ -117,8 +118,8 @@ def test_concurrent_analyzer_spans_enclose_adapter_work(
         worker.tool_id = tool_id
         started_ns = time_ns()
         entered.wait()
-        recorded = fast_recorded.wait(5) if tool_id == "bandit" else True
-        assert recorded, "fast analyzer did not record before bandit"
+        if tool_id == "bandit":
+            assert fast_recorded.wait(5)
         windows[tool_id] = (started_ns, time_ns())
         return adapters.AdapterRunResult(findings=[])
 
@@ -140,7 +141,6 @@ def test_concurrent_analyzer_spans_enclose_adapter_work(
     spans = {span.attrs["analyzer.id"]: span for span in captured_sink.by_kind["analyzer.run"]}
     assert [row.id for row in state.analyzers] == list(tools)
     assert set(spans) == set(tools)
-    assert tools
     for tool in tools:
         span = spans[tool]
         started_ns, ended_ns = windows[tool]

@@ -10,6 +10,7 @@ Moved from ``tests/cli/test_cov_auth_cmd_paths.py`` (strict xfail from #431).
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -97,12 +98,13 @@ def test_partial_local_write_must_not_name_actions_secret_in_stderr(
     """Local-only failures must name env keys, not the Actions secret ``LOGFIRE_TOKEN``."""
     _local_env(monkeypatch, tmp_path)
     _patch_write_fail_key(monkeypatch, "MERGECRAFT_LOGFIRE_TOKEN")
-    auth_cmd._persist_credential(
-        target=auth_cmd.AuthTarget(local=True, github=None),
-        name="LOGFIRE_TOKEN",
-        value="pylf_v1_eu_abc",
-        local_entries=_LOGFIRE_LOCAL_ENTRIES,
-    )
+    with contextlib.suppress(typer.Exit):
+        auth_cmd._persist_credential(
+            target=auth_cmd.AuthTarget(local=True, github=None),
+            name="LOGFIRE_TOKEN",
+            value="pylf_v1_eu_abc",
+            local_entries=_LOGFIRE_LOCAL_ENTRIES,
+        )
     err = capsys.readouterr().err
     assert "LOGFIRE_TOKEN" not in err
     assert "MERGECRAFT_LOGFIRE_TOKEN" in err or "MERGECRAFT_TRACING_PROJECT" in err

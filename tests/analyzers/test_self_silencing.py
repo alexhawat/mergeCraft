@@ -135,7 +135,8 @@ def test_each_added_marker_produces_a_finding_naming_marker_codes_and_severity(
     assert finding.severity == severity
     assert finding.source == "analyzer"
     assert marker.casefold() in finding.message.casefold()
-    assert all(code in finding.message for code in codes)
+    for code in codes:
+        assert code in finding.message
     assert "justify in the PR or remove" in finding.message
 
 
@@ -374,7 +375,8 @@ def test_review_round_cap_loosening_is_reported(
     )
     findings = [f for f in _scan(repo, diff) if "review.maxReviewRounds" in f.message]
     assert len(findings) == int(loosens)
-    assert [finding.severity for finding in findings] == (["Major"] if loosens else [])
+    if loosens:
+        assert findings[0].severity == "Major"
 
 
 def test_ruff_ignore_and_excluded_paths_are_reported_with_the_specific_change(

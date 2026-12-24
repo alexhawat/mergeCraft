@@ -35,9 +35,9 @@ def _jobs() -> dict[str, dict[str, Any]]:
 
 
 def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
-    # A reusable-workflow call cannot contain inline steps.
-    assert "uses" not in job or "steps" not in job
     if "uses" in job:
+        # A reusable-workflow call cannot contain inline steps.
+        assert "steps" not in job
         return []
     steps = job.get("steps")
     assert isinstance(steps, list)
@@ -134,14 +134,12 @@ class TestWriteBackToken:
         assert with_.get("repositories") == "${{ github.event.repository.name }}"
 
     def test_review_tokens_cannot_write_secrets(self, codex_job: dict[str, Any]) -> None:
-        offenders = [
-            step.get("name")
-            for step in _steps(codex_job)
-            if step.get("id") != _MINT_STEP_ID
-            and isinstance(step.get("with"), dict)
-            and "permission-secrets" in step["with"]
-        ]
-        assert not offenders, offenders[0]
+        for step in _steps(codex_job):
+            if step.get("id") == _MINT_STEP_ID:
+                continue
+            with_ = step.get("with")
+            if isinstance(with_, dict):
+                assert "permission-secrets" not in with_, step.get("name")
 
 
 class TestWriteBackScript:
@@ -162,13 +160,11 @@ class TestWriteBackScript:
 
     def test_credential_is_never_printed(self, codex_job: dict[str, Any]) -> None:
         run = str(_step(codex_job, _WRITEBACK_STEP_ID).get("run"))
-        leaks = [
-            line
-            for line in run.splitlines()
-            if any(word in line for word in ("echo", "printf", "cat "))
-            and ("CODEX_AUTH_JSON_ORIGINAL" in line or "CODEX_AUTH_EXPORT" in line)
-        ]
-        assert not leaks, leaks[0]
+        for word in ("echo", "printf", "cat "):
+            for line in run.splitlines():
+                if word in line:
+                    assert "CODEX_AUTH_JSON_ORIGINAL" not in line
+                    assert "CODEX_AUTH_EXPORT" not in line
         assert "upload-artifact" not in run
         env = _step(codex_job, _WRITEBACK_STEP_ID).get("env")
         assert isinstance(env, dict)
@@ -195,9 +191,6 @@ def test_no_expression_in_the_write_back_comments() -> None:
     text = read_text(f".github/workflows/{_WORKFLOW}")
     start = text.index("Mint App token for the Codex login write-back")
     end = text.index("Discard the exported Codex login")
-    offending = [
-        line
-        for line in text[start:end].splitlines()
-        if line.lstrip().startswith("#") and _EXPRESSION.search(line)
-    ]
-    assert not offending, offending[0]
+    for line in text[start:end].splitlines():
+        if line.lstrip().startswith("#"):
+            assert not _EXPRESSION.search(line), line

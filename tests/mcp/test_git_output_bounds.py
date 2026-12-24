@@ -126,9 +126,9 @@ async def test_git_tool_closes_pipes_on_success_and_cached_show(
     commit_all(tmp_path, "blob")
     ctx = _ctx(tmp_path)
     original = subprocess.Popen
-    children: list[tuple[list[str], subprocess.Popen[Any]]] = []
+    children: list[tuple[list[str], subprocess.Popen[bytes]]] = []
 
-    def spawn(argv: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+    def spawn(argv: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
         child = original(argv, *args, **kwargs)
         if kwargs.get("start_new_session"):
             children.append((argv, child))
@@ -138,7 +138,7 @@ async def test_git_tool_closes_pipes_on_success_and_cached_show(
     tool = git_mod.git_tool(ctx)
     result = await tool.execute({"command": "status"})
     assert not result.is_error, result.content
-    for _ in (0, 1):
+    for _ in range(2):
         result = await tool.execute({"command": "show", "args": ["HEAD:file.txt"]})
         assert not result.is_error, result.content
         assert "content" in result.content[0]["text"]

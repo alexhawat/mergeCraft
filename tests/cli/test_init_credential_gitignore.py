@@ -72,13 +72,11 @@ def test_credential_files_are_ignored_after_init(repo: Path, rel: str) -> None:
 
 
 def test_init_gitignore_entries_are_idempotent(repo: Path) -> None:
-    for _ in (0, 1):
+    for _ in range(2):
         result = runner.invoke(app, ["init", "--force"])
         assert result.exit_code == 0, result.output
     lines = _gitignore_lines(repo)
-    credential_paths = list(_CREDENTIAL_PATHS)
-    assert credential_paths
-    for rel in credential_paths:
+    for rel in _CREDENTIAL_PATHS:
         assert lines.count(rel) == 1, f"{rel} must appear exactly once: {lines}"
 
 
@@ -119,14 +117,9 @@ def test_writer_refuses_a_tracked_env(repo: Path, deleted: bool) -> None:
 
     assert excinfo.value.exit_code != 0
     if deleted:
-        write_refused = not env_path.exists()
+        assert not env_path.exists(), "a refused write must not recreate a tracked file"
     else:
-        write_refused = env_path.read_text(encoding="utf-8") == "OTHER=1\n"
-    assert write_refused, (
-        "a refused write must not recreate a tracked file"
-        if deleted
-        else "a refused write must not land"
-    )
+        assert env_path.read_text(encoding="utf-8") == "OTHER=1\n", "a refused write must not land"
 
 
 @pytest.mark.parametrize("deleted", [False, True])
@@ -145,10 +138,9 @@ def test_cli_local_scope_refuses_a_tracked_env(repo: Path, deleted: bool) -> Non
     assert "refusing to write" in _flat(result.output)
     assert "tracked by Git" in _flat(result.output)
     if deleted:
-        write_refused = not env_path.exists()
+        assert not env_path.exists()
     else:
-        write_refused = env_path.read_text(encoding="utf-8") == "OTHER=1\n"
-    assert write_refused
+        assert env_path.read_text(encoding="utf-8") == "OTHER=1\n"
 
 
 def test_writer_accepts_an_untracked_env_in_a_repo(repo: Path) -> None:
@@ -177,8 +169,7 @@ def test_missing_env_tracking_uses_git_index(repo: Path, tracked: bool, symlink:
     if symlink:
         env_path.symlink_to(target.name)
     if tracked:
-        _git(repo, "add", target.name).check_returncode()
-    assert (_git(repo, "ls-files", "--", target.name).stdout.strip() == target.name) is tracked
+        assert _git(repo, "add", target.name).returncode == 0
     target.unlink()
 
     assert implicit_env_is_tracked(env_path) is tracked

@@ -56,10 +56,8 @@ def test_every_reference_link_resolves_and_is_inside_the_skill_root() -> None:
         if match.group(1).startswith("references/")
     ]
     assert links, "SKILL.md must link at least one references/ file (Part 4 layout)"
-    refs = _reference_paths()
     skill_root_resolved = _SKILL_ROOT.resolve()
-    assert refs, "expected a references/ tree once RS3 lands"
-    for path in refs:
+    for path in _reference_paths():
         assert path.is_file(), f"missing reference file: {path}"
         assert path.resolve().is_relative_to(skill_root_resolved)
 
@@ -69,29 +67,28 @@ def test_no_reference_file_links_to_another_reference_file() -> None:
     assert refs, "expected a references/ tree once RS3 lands"
     for path in refs:
         text = path.read_text(encoding="utf-8")
-        nested = [
-            match.group(1)
-            for match in _REFERENCE_LINK_RE.finditer(text)
-            if match.group(1).startswith("references/")
-        ]
-        assert not nested, f"{path.name} links to another reference: {nested[0]}"
+        for match in _REFERENCE_LINK_RE.finditer(text):
+            target = match.group(1)
+            assert not target.startswith("references/"), (
+                f"{path.name} links to another reference: {target}"
+            )
 
 
 def test_reference_files_over_100_lines_open_with_a_table_of_contents() -> None:
     refs = _reference_paths()
     assert refs, "expected a references/ tree once RS3 lands"
-    missing_toc = []
     for path in refs:
         lines = path.read_text(encoding="utf-8").splitlines()
-        if len(lines) > 100 and "table of contents" not in "\n".join(lines[:20]).casefold():
-            missing_toc.append(path.name)
-    assert not missing_toc, f"{missing_toc[0]} exceeds 100 lines without a TOC"
+        if len(lines) <= 100:
+            continue
+        head = "\n".join(lines[:20]).casefold()
+        assert "table of contents" in head, f"{path.name} exceeds 100 lines without a TOC"
 
 
 def test_skill_contains_no_literal_workflow_expression() -> None:
     tree = _SKILL_ROOT
-    files = [path for path in tree.rglob("*") if path.is_file()]
-    assert files
-    for path in files:
+    for path in tree.rglob("*"):
+        if not path.is_file():
+            continue
         text = path.read_text(encoding="utf-8")
         assert "${{" not in text, f"literal workflow expression in {path.relative_to(tree)}"

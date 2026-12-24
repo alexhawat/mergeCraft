@@ -156,7 +156,7 @@ def is_retryable_cli_failure(
         return True
     payload = try_load_json_object(stderr)
     if status_code is None:
-        status_code = structured_status_code(payload)
+        status_code = _status_code_from_payload(payload)
     kind = classify_provider_failure(stderr, status_code=status_code, payload=payload)
     return kind in _RETRYABLE_FAILURE_CLASSES
 
@@ -195,8 +195,7 @@ def _message_from_payload(payload: dict[str, Any] | None) -> str:
     return message if isinstance(message, str) else ""
 
 
-def structured_status_code(payload: dict[str, Any] | None) -> int | None:
-    """Return the HTTP ``statusCode`` a provider's JSON error carries, if any."""
+def _status_code_from_payload(payload: dict[str, Any] | None) -> int | None:
     if payload is None:
         return None
     for candidate in (payload, payload.get("data")):
@@ -216,7 +215,7 @@ def _is_http_404(
 ) -> bool:
     if status_code == 404:
         return True
-    if structured_status_code(payload) == 404:
+    if _status_code_from_payload(payload) == 404:
         return True
     return _HTTP_404_RE.search(stderr) is not None
 

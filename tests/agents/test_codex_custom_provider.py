@@ -30,19 +30,21 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-from mergecraft.agents import codex as codex_module
-
 # -- module loader -----------------------------------------------------------
 
 
-def _load_codex_module() -> ModuleType:
-    return codex_module
+def _load_codex_module():
+    try:
+        from mergecraft.agents import codex
+
+        return codex
+    except ImportError as exc:
+        pytest.fail(f"mergecraft.agents.codex not implemented: {exc}")
 
 
 # -- constants (operator-locked W1 multi-provider convention) ---------------
@@ -174,18 +176,15 @@ def test_codex_partial_indexed_coverage_writes_only_present_providers(
     parsed = _parse_toml(path)
 
     providers = parsed.get("model_providers")
-    expects_provider_table = bool(expected_present or expected_absent)
-    assert isinstance(providers, dict) or not expects_provider_table, (
-        "expected model_providers table"
-    )
-    provider_blocks = providers if isinstance(providers, dict) else {}
-    assert expected_present.issubset(provider_blocks), (
-        f"missing expected provider blocks: {sorted(expected_present - provider_blocks.keys())}"
-    )
-    assert expected_absent.isdisjoint(provider_blocks), (
-        f"unexpected provider blocks: {sorted(expected_absent & provider_blocks.keys())}"
-    )
-    assert expects_provider_table or "model_providers" not in parsed
+    if expected_present or expected_absent:
+        assert isinstance(providers, dict), "expected model_providers table"
+        for pid in expected_present:
+            assert pid in providers, f"expected provider block for {pid}"
+        for pid in expected_absent:
+            assert pid not in providers, f"unexpected provider block for {pid}"
+    else:
+        # No env vars set → no providers section at all.
+        assert "model_providers" not in parsed
 
 
 def test_codex_singleton_alone_emits_default_provider_block(
@@ -341,7 +340,7 @@ def test_generated_configs_never_log_either_api_key(
 
     captured: list[str] = []
     sink_id = loguru_logger.add(
-        lambda message: captured.append(str(message.record["message"])),
+        lambda message: captured.append(str(message.record.message)),
         level="DEBUG",
     )
     try:
@@ -502,7 +501,6 @@ def test_default_permissions_stays_a_root_key_with_custom_providers(
     permission profiles. The key must not be scoped into any
     ``model_providers.<id>`` table.
     """
-    assert env
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     assert _permission_profiles_active(tmp_path, model="openai/gpt-5.3-codex")
@@ -513,7 +511,6 @@ def test_default_permissions_stays_a_root_key_with_custom_providers(
     assert parsed.get("default_permissions") == _PERMISSION_PROFILE
     providers = parsed.get("model_providers")
     assert isinstance(providers, dict)
-    assert expected_provider_ids
     for provider_id in expected_provider_ids:
         block = providers.get(provider_id)
         assert isinstance(block, dict), f"expected provider block for {provider_id}"

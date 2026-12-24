@@ -68,7 +68,7 @@ def _ctx(tmp_path: Path, *, github: _RecordingGitHub | None = None) -> ToolConte
         tool_state=tool_state,
         mcp_server_url="",
         tmpdir=str(tmp_path),
-        run_id=33126460925,
+        run_id="33126460925",
         trust_tier="trusted",
     )
 
@@ -138,14 +138,10 @@ async def test_three_distinct_summaries_for_outcomes(tmp_path: Path) -> None:
         ),
     ]
     summaries: list[str] = []
-    assert cases
     for _label, findings, verdict, reason in cases:
-        decision = (
-            decide_approval(findings, run_succeeded=True, tier="trusted")
-            if verdict == "success" and findings
-            else "success"
-        )
-        assert decision == "success"
+        if verdict == "success" and findings:
+            decision = decide_approval(findings, run_succeeded=True, tier="trusted")
+            assert decision == "success"
         packet = _packet_with_findings(findings, verdict=verdict, reason=reason)
         github = _RecordingGitHub()
         ctx = _ctx(tmp_path, github=github)

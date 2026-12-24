@@ -1,12 +1,14 @@
 """``pyproject.toml`` must declare every third-party import and nothing unused.
 
-This module pins the dependency contract in both directions:
+The source tree imports ``click`` and the private ``httpcore`` backend without
+declaring either, while ``markdownify`` and ``aiofiles`` are declared and
+imported nowhere. PyJWT is the only runtime dependency with a range instead of
+an exact pin. This module pins the dependency contract in both directions:
 
 - every third-party top-level import in ``src/mergecraft/`` maps to a declared
   direct dependency (runtime or an extra), and
 - every declared runtime dependency is imported somewhere or allowlisted with
-  a written reason, and every runtime specifier is a bounded range ``>=L,<U``
-  (exact pins live in ``uv.lock`` only).
+  a written reason, and every runtime specifier is an exact ``==`` pin.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ import ast
 import re
 import sys
 import tomllib
-from collections.abc import Mapping
 from importlib.metadata import packages_distributions
 from typing import Final
 
@@ -27,13 +28,9 @@ _SOURCE_ROOT: Final = REPO_ROOT / "src" / "mergecraft"
 # Runtime dependencies that are deliberately declared without a direct import.
 # Each entry must say why; an unexplained entry fails the test below.
 _ALLOWLISTED_RUNTIME: Final[dict[str, str]] = {
-    "anyio": "transitive runtime requirement of httpx and starlette; the bounded range is policy",
+    "anyio": "transitive runtime requirement of httpx and starlette; the exact pin is policy",
     "pydantic-settings": (
         "the settings migration adopts it later; declared ahead of the first import"
-    ),
-    "cryptography": (
-        "Fernet authenticated encryption protects split reservation admission "
-        "bundles in scripts/split_review.py; imported lazily outside src/mergecraft"
     ),
 }
 
@@ -100,7 +97,7 @@ def _third_party_roots() -> dict[str, set[str]]:
     }
 
 
-def _resolves(root: str, mapping: Mapping[str, list[str]], declared: set[str]) -> bool:
+def _resolves(root: str, mapping: dict[str, list[str]], declared: set[str]) -> bool:
     """True when a top-level module belongs to a declared distribution."""
     extra_dist = _OPTIONAL_EXTRA_IMPORT_ROOTS.get(root)
     if extra_dist is not None and _normalize(extra_dist) in declared:
@@ -147,35 +144,19 @@ def test_every_runtime_dependency_is_used_or_allowlisted() -> None:
         "declared runtime dependencies with no import and no allowlist reason: "
         f"{unused}; remove them or add a reasoned allowlist entry"
     )
-    unreasoned = [name for name, reason in _ALLOWLISTED_RUNTIME.items() if not reason.strip()]
-    assert not unreasoned, f"allowlisted dependency {unreasoned[0]} needs a written reason"
+    for name, reason in _ALLOWLISTED_RUNTIME.items():
+        assert reason.strip(), f"allowlisted dependency {name} needs a written reason"
 
 
-def test_runtime_specifiers_are_bounded_ranges() -> None:
-    malformed: dict[str, str] = {}
+def test_runtime_specifiers_are_exact_pins() -> None:
+    loose: dict[str, str] = {}
     for requirement in _runtime_requirements():
         head = requirement.split(";", 1)[0].strip()
         match = _REQUIREMENT.match(head)
-        if match is None:
-            malformed[requirement] = requirement
-            continue
+        assert match is not None, f"cannot parse requirement {requirement!r}"
         specifier = match.group("spec").strip()
-        has_lower = ">=" in specifier
-        has_upper = "<" in specifier and "<=" not in specifier and "!=" not in specifier
-        if "==" in specifier or not (has_lower and has_upper):
-            malformed[match.group("name").lower()] = requirement.strip()
-    assert not malformed, (
-        "every runtime dependency must be a bounded range >=L,<U with no == pin "
-        f"(uv.lock holds exact pins): {malformed}"
-    )
-    httpcore = [
-        requirement
-        for requirement in _runtime_requirements()
-        if _requirement_name(requirement) == "httpcore"
-    ]
-    assert len(httpcore) == 1, f"httpcore must be declared once: {httpcore!r}"
-    declared = _REQUIREMENT.match(httpcore[0])
-    assert declared is not None
-    assert declared.group("spec") == ">=1.0.9,<1.1", (
-        f"httpcore must stay >=1.0.9,<1.1 (private backend subclass): {httpcore[0]!r}"
+        if not specifier.startswith("=="):
+            loose[match.group("name").lower()] = requirement.strip()
+    assert not loose, (
+        f"every runtime dependency must be an exact == pin (uv.lock is the resolver): {loose}"
     )

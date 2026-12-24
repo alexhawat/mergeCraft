@@ -27,16 +27,14 @@ def _leaves() -> list[tuple[tuple[str, ...], _click.Command]]:
     def walk(
         command: _click.Command, path: tuple[str, ...]
     ) -> list[tuple[tuple[str, ...], _click.Command]]:
-        if not isinstance(command, TyperGroup):
-            return [(path, command)]
-        found: list[tuple[tuple[str, ...], _click.Command]] = []
-        names = command.list_commands(_click.Context(command))
-        assert names
-        for name in names:
-            sub = command.get_command(_click.Context(command), name)
-            assert sub is not None
-            found.extend(walk(sub, (*path, name)))
-        return found
+        if isinstance(command, TyperGroup):
+            found: list[tuple[tuple[str, ...], _click.Command]] = []
+            for name in command.list_commands(_click.Context(command)):
+                sub = command.get_command(_click.Context(command), name)
+                assert sub is not None
+                found.extend(walk(sub, (*path, name)))
+            return found
+        return [(path, command)]
 
     return walk(typer.main.get_command(app), ())
 
@@ -47,7 +45,12 @@ _UNSUPPORTED = [path for path, command in _LEAVES if json_capability(command, pa
 # one schema-versioned JSON document on stdout under the root flag.
 _JSON_READERS = [
     ("version",),
+    ("capabilities",),
+    ("explain",),
     ("provider", "status"),
+    ("memory", "list"),
+    ("requirements", "inspect"),
+    ("xrepo", "explain"),
 ]
 
 
@@ -59,10 +62,11 @@ def _outside_any_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_tree_has_both_kinds_of_command() -> None:
     """Sanity: the walk sees the real tree, not an empty or all-JSON one."""
-    assert len(_LEAVES) > 60
+    assert len(_LEAVES) > 100
     assert ("doctor",) in _UNSUPPORTED
     assert ("version",) not in _UNSUPPORTED
-    assert ("review",) not in _UNSUPPORTED
+    # `watch` streams JSON lines unconditionally, so the root flag must not reject it.
+    assert ("watch",) not in _UNSUPPORTED
 
 
 def test_commands_without_json_output_reject_the_root_flag() -> None:

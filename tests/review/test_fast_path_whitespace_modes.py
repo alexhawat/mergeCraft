@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import pytest
 
 from mergecraft.config.settings import FastPathSettings
 from mergecraft.fast_path import decide_fast_path
 from tests.review.test_fast_path_gate import FakeScm
-
-if TYPE_CHECKING:
-    from mergecraft.scm.protocol import ScmProvider
 
 HEAD = "c" * 40
 BASE = "b" * 40
@@ -37,20 +34,18 @@ class ModeScm(FakeScm):
         self.refs: list[str] = []
 
     async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        is_contents = "/contents/" in path
-        is_tree = "/git/trees/" in path
-        sha = path.rsplit("/", 1)[-1] if is_tree else ""
-        expected = {"per_page": 100, "page": 1} if path.endswith("/files") else None
-        assert params == ({"ref": HEAD} if is_contents else expected)
-        assert sha in ({BASE, HEAD} if is_tree else {""})
-
+        if "/contents/" in path:
+            assert params == {"ref": HEAD}
         if path.endswith("/pulls/7"):
             return {
                 "base": {"sha": BASE},
                 "head": {"sha": "d" * 40 if self.problem == "moved-head" else HEAD},
             }
-        if is_tree:
+        if "/git/trees/" in path:
+            sha = path.rsplit("/", 1)[-1]
             self.refs.append(sha)
+            assert sha in {BASE, HEAD}
+            assert params is None
             if self.problem == "missing-tree":
                 return {}
             rows = [{"path": "run.py", "mode": self.modes[sha], "type": "blob"}]
@@ -75,28 +70,29 @@ async def test_api_patch_requires_unchanged_regular_file_modes(
 ) -> None:
     scm = ModeScm(before_mode=before_mode, after_mode=after_mode)
     decision = await decide_fast_path(
-        cast("ScmProvider", scm),
+        scm,
         "acme",
         "demo",
         7,
         HEAD,  # type: ignore[arg-type]
-        config=FastPathSettings.model_validate({"enabled": True, "skip_llm": ["whitespace"]}),
+        config=FastPathSettings(enabled=True, skip_llm=["whitespace"]),
         operator_owned=True,
     )
     assert decision.tier == expected
-    assert expected != "skip" or scm.refs == [BASE, HEAD]
+    if expected == "skip":
+        assert scm.refs == [BASE, HEAD]
 
 
 @pytest.mark.parametrize("problem", ["missing-tree", "missing-path", "truncated", "moved-head"])
 async def test_unavailable_or_stale_mode_proof_falls_back_to_full(problem: str) -> None:
     scm = ModeScm(problem=problem)
     decision = await decide_fast_path(
-        cast("ScmProvider", scm),
+        scm,
         "acme",
         "demo",
         7,
         HEAD,  # type: ignore[arg-type]
-        config=FastPathSettings.model_validate({"enabled": True, "skip_llm": ["whitespace"]}),
+        config=FastPathSettings(enabled=True, skip_llm=["whitespace"]),
         operator_owned=True,
     )
     assert decision.tier == "full"
@@ -107,6 +103,7 @@ async def test_nested_mode_proof_reads_only_changed_directories_once() -> None:
     from typing import cast
 
     from mergecraft.fast_path import _verify_file_modes
+    from mergecraft.scm.protocol import ScmProvider
 
     class NestedScm:
         def __init__(self) -> None:

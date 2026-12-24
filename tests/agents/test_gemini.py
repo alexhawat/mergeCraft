@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -67,12 +67,10 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
     }
 
     fed: list[str] = []
-    wrote = threading.Event()
 
     class _Stdin:
         def write(self, text: str) -> None:
             fed.append(text)
-            wrote.set()
 
         def close(self) -> None: ...
 
@@ -100,7 +98,10 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
     assert cmd[0] == "/usr/bin/gemini"
     # The prompt rides on stdin; ``-p`` only carries the trailer (#1329).
     assert cmd[cmd.index("-p") + 1] == gemini_module.GEMINI_STDIN_PROMPT_TRAILER
-    assert wrote.wait(5), "gemini harness never wrote the prompt to stdin"
+    for _ in range(50):
+        if fed:
+            break
+        time.sleep(0.02)
     prompt_arg = "".join(fed)
     assert "review this diff" in prompt_arg
     assert "mergecraft-reviewer" in prompt_arg

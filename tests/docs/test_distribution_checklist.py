@@ -72,17 +72,16 @@ def test_prototype_residue_removed_or_documented() -> None:
     spike = REPO_ROOT / "docs" / "meat-spike.md"
     assert not spike.exists(), "docs/meat-spike.md must be removed"
     leftover = REPO_ROOT / "meat_python_plus"
-    mentioned = not leftover.exists() or any(
-        "meat_python_plus" in path.read_text(encoding="utf-8")
-        for path in (REPO_ROOT / "docs").rglob("*.md")
-    )
-    assert mentioned, "meat_python_plus/ remains but is not documented"
+    if leftover.exists():
+        docs = (REPO_ROOT / "docs").rglob("*.md")
+        mentioned = any("meat_python_plus" in path.read_text(encoding="utf-8") for path in docs)
+        assert mentioned, "meat_python_plus/ remains but is not documented"
 
 
-def test_yes_package_is_removed_with_the_cut() -> None:
-    """The cut removed ``src/mergecraft/yes/`` with the watch command."""
+def test_yes_package_not_renamed_unless_d15_allows() -> None:
+    """D15 — ``src/mergecraft/yes/`` stays unless W5 proves zero consumers."""
     yes_dir = REPO_ROOT / "src" / "mergecraft" / "yes"
-    assert not yes_dir.exists()
+    assert yes_dir.is_dir(), "src/mergecraft/yes/ was renamed; D15 forbids that in this program"
 
 
 def test_python_311_floor_documented() -> None:

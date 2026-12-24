@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -22,8 +21,7 @@ from loguru import logger
 from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
-from mergecraft.diff import changed_paths_in_diff, review_diff
-from mergecraft.diff.hidden_text import is_source_path, source_pointers
+from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -891,8 +889,6 @@ _PULL_FILES_PAGE_SIZE = 100
 # A PR larger than this is beyond what a review can meaningfully cover; stop
 # paging rather than loop unbounded against a paginating API.
 _PULL_FILES_MAX_PAGES = 30
-# Git's id of a file with no content: an empty file has no patch to send.
-_EMPTY_BLOB_SHA = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 
 async def pull_request_path_expectations(
@@ -943,8 +939,7 @@ class _FilesApiDiff(str):
     unreviewable_paths: list[str]
     truncated: bool
 
-    comparison_failed: bool
-    __slots__ = ("comparison_failed", "truncated", "unreviewable_paths")
+    __slots__ = ("truncated", "unreviewable_paths")
 
     def __new__(
         cls,
@@ -952,12 +947,10 @@ class _FilesApiDiff(str):
         *,
         unreviewable_paths: list[str],
         truncated: bool,
-        comparison_failed: bool = False,
     ) -> _FilesApiDiff:
         obj = super().__new__(cls, text)
         obj.unreviewable_paths = unreviewable_paths
         obj.truncated = truncated
-        obj.comparison_failed = comparison_failed
         return obj
 
 
@@ -980,45 +973,7 @@ def _quote_diff_path(path: str) -> str:
     return '"' + "".join(escaped) + '"'
 
 
-async def _compare_renames(
-    ctx: ToolContext,
-    renames: list[Mapping[str, Any]],
-    base: str,
-    head: str,
-    unreviewable: list[str],
-) -> bool:
-    """Compare at the merge base. Return whether any comparison was inconclusive."""
-    if not renames:
-        return False
-    root = f"/repos/{ctx.repo.owner}/{ctx.repo.name}"
-    common = None
-    if base and head:
-        try:
-            comparison = await ctx.scm.get(f"{root}/compare/{base}...{head}")
-            common = comparison["merge_base_commit"]["sha"]
-        except Exception:
-            logger.info("Cannot resolve merge base for patchless renames")
-    failed = False
-    for index, file in enumerate(renames):
-        old = file.get("previous_filename")
-        sha = None
-        if index < 50 and common and old:
-            try:
-                entry = await ctx.scm.get(f"{root}/contents/{quote(old)}", params={"ref": common})
-                sha = entry["sha"]
-            except Exception:
-                logger.info("Cannot read pre-rename blob")
-        if not sha or not file.get("sha"):
-            failed = True
-        elif sha == file["sha"]:
-            continue
-        unreviewable.append(file["filename"])
-    return failed
-
-
-async def _diff_from_pull_files(
-    ctx: ToolContext, *, pull_number: int, base_sha: str = "", head_sha: str = ""
-) -> _FilesApiDiff:
+async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _FilesApiDiff:
     """Build a unified diff from the PR files API, following pagination.
 
     Returns the diff text carrying ``unreviewable_paths`` and ``truncated``
@@ -1030,8 +985,7 @@ async def _diff_from_pull_files(
     * ``truncated`` — the page cap was reached, so later files were never seen.
 
     A file with no ``patch`` **and** no line changes is a binary (or empty)
-    header, written as today and not flagged, unless it names a source file whose
-    content changed: then the lines exist and were not sent.
+    header, written as today and not flagged.
     """
     listing = await list_pull_files(
         ctx.scm,
@@ -1043,7 +997,6 @@ async def _diff_from_pull_files(
     )
     parts: list[str] = []
     unreviewable: list[str] = []
-    renames: list[Mapping[str, Any]] = []
     truncated = listing.incomplete
     for f in listing.items:
         filename = str(f.get("filename") or "")
@@ -1063,10 +1016,6 @@ async def _diff_from_pull_files(
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
-        elif f.get("status") == "renamed" and is_source_path(filename):
-            renames.append(f)
-        elif _hides_source_change(f):
-            unreviewable.append(filename)
     if truncated:
         logger.warning(
             "api-only diff: stopped after {} pages of pull files for #{}; "
@@ -1074,21 +1023,7 @@ async def _diff_from_pull_files(
             _PULL_FILES_MAX_PAGES,
             pull_number,
         )
-    failed = await _compare_renames(ctx, renames, base_sha, head_sha, unreviewable)
-    text = "".join(parts)
-    unreviewable.extend(source_pointers(text))
-    return _FilesApiDiff(
-        text, unreviewable_paths=unreviewable, truncated=truncated, comparison_failed=failed
-    )
-
-
-def _hides_source_change(file: Mapping[str, Any]) -> bool:
-    """Return whether an entry with no ``patch`` and no counts still changed source."""
-    return (
-        str(file.get("status") or "") in {"added", "modified", "changed"}
-        and str(file.get("sha") or _EMPTY_BLOB_SHA) != _EMPTY_BLOB_SHA
-        and is_source_path(str(file.get("filename") or ""))
-    )
+    return _FilesApiDiff("".join(parts), unreviewable_paths=unreviewable, truncated=truncated)
 
 
 def _line_change_count(file: Mapping[str, Any]) -> int:
@@ -1186,16 +1121,6 @@ def _fetch_head_with_retry(
     return False, last_err
 
 
-def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
-    """Return the diff of ``args`` with hidden text restored, and what stays unreadable.
-
-    The reviewed tree's ``.gitattributes`` can make Git print a changed file without
-    its lines, so every section Git calls binary is rendered again as text.
-    """
-    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
-    return text, list(unreadable)
-
-
 def _write_incremental_diff(
     *,
     cwd: str,
@@ -1237,8 +1162,7 @@ def _write_incremental_diff(
                 ),
             )
     try:
-        # A file that stays unreadable is recorded with the full diff.
-        diff, _ = _git_review_diff(["--merge-base", prior_sha, "HEAD"], cwd=cwd)
+        diff = _run_git(["diff", "--merge-base", prior_sha, "HEAD"], cwd=cwd)
     except RuntimeError as err:
         logger.info("incremental diff: range diff soft-failed: {}", err)
         return IncrementalDiffResult(
@@ -1317,36 +1241,6 @@ def _record_delivered_diff(
     record.authoritative_diff = str(diff_text)
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
-    record.promotion_credit = None
-
-
-async def _record_promotion_credit(
-    ctx: ToolContext, *, cwd: str, base_ref: str, head_ref: str, head_sha: str, is_fork: bool
-) -> dict[str, Any] | None:
-    """Record what a promotion's own reviewed pull requests vouch for, if it is one.
-
-    Reads only the settings pinned before the checkout, with their base-side
-    provenance. Returns the reviewer's note, or ``None`` when nothing is credited.
-    """
-    snapshot = ctx.repo_settings_snapshot
-    if snapshot is None or not snapshot.settings.review.promotion_credit.enabled:
-        return None
-    from mergecraft.review.promotion_credit import credit_note, evaluate_promotion_credit
-
-    credit = await evaluate_promotion_credit(
-        ctx.scm,
-        ctx.repo.owner,
-        ctx.repo.name,
-        cwd=cwd,
-        base=f"origin/{base_ref}",
-        head=head_sha,
-        head_ref=head_ref,
-        same_repo=not is_fork,
-        operator_owned=snapshot.operator_owned,
-        config=snapshot.settings.review.promotion_credit,
-    )
-    ctx.tool_state.coverage.promotion_credit = credit
-    return credit_note(credit) if credit is not None else None
 
 
 def _record_full_change_set(
@@ -1621,9 +1515,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = degraded_checkout_reason(
                 detail=(fetch_err or "git fetch failed").splitlines()[0]
             )
-            fetch_files_diff = await _diff_from_pull_files(
-                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
-            )
+            fetch_files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=head_sha)
             fetch_truncated = fetch_files_diff.truncated
             # Policy judges every path the pull request changes, so record the
@@ -1644,10 +1536,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = _append_diff_degradations(
                 fetch_degraded, truncated=fetch_truncated, unreviewable=fetch_unreviewable
             )
-            if fetch_files_diff.comparison_failed:
-                fetch_degraded += "; rename comparison failed"
-            if source_pointers(fetch_diff):
-                fetch_degraded += "; source replaced by a large-file pointer"
             warning(fetch_degraded)
             Path(diff_path).write_text(fetch_diff, encoding="utf-8")
             _record_delivered_diff(
@@ -1821,20 +1709,16 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 if re.fullmatch(r"[0-9a-f]{40}", merge_base):
                     state.reviewed_merge_base = merge_base
             diff_args = (
-                [state.reviewed_merge_base, checkout_sha]
+                ["diff", state.reviewed_merge_base, checkout_sha]
                 if state.reviewed_merge_base
-                else ["--merge-base", f"origin/{base_ref}", "HEAD"]
+                else ["diff", "--merge-base", f"origin/{base_ref}", "HEAD"]
             )
-            diff, unreviewable = await run_blocking(_git_review_diff, diff_args, cwd=cwd)
+            diff = await run_blocking(_run_git, diff_args, cwd=cwd)
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"
-            files_diff = await _diff_from_pull_files(
-                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
-            )
+            files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=checkout_sha)
-            if files_diff.comparison_failed:
-                diff_failure += "; rename comparison failed"
             diff = files_diff
             unreviewable = files_diff.unreviewable_paths
             diff_truncated = files_diff.truncated
@@ -1845,22 +1729,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
-        pointers = source_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
-        promotion_credit: dict[str, Any] | None = None
-        if diff_failure is None and base_fetch_failure is None:
-            # Credit is a claim about this exact range, so a stale base or a
-            # files-API fallback earns none.
-            promotion_credit = await _record_promotion_credit(
-                ctx,
-                cwd=cwd,
-                base_ref=base_ref,
-                head_ref=head_ref,
-                head_sha=checkout_sha,
-                is_fork=is_fork,
-            )
         from mergecraft.mcp.verdict import register_review_scope
 
         degraded_reason: str | None = None
@@ -1898,10 +1769,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             "title": pr.get("title"),
             "url": pr.get("html_url"),
         }
-        if pointers:
-            degraded_reason = (
-                f"{degraded_reason}; " if degraded_reason else ""
-            ) + "source replaced by a large-file pointer"
         if degraded_reason is not None:
             result["degraded"] = degraded_reason
         if unreviewable:
@@ -1909,8 +1776,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         if diff_truncated:
             result["diffTruncated"] = True
         _annotate_ignored(result, ignored_paths)
-        if promotion_credit is not None:
-            result["promotionCredit"] = promotion_credit
 
         prior_reviews = await list_mergecraft_reviews(ctx, pull_number=pull_number)
         from mergecraft.review.authorship import resolve_publisher_logins

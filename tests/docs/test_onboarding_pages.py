@@ -89,9 +89,7 @@ def _resolve(command: str) -> str | None:
 
 def test_new_pages_exist_and_are_manifested() -> None:
     manifested = _manifest_paths()
-    pages = list(NEW_PAGES)
-    assert pages
-    for rel in pages:
+    for rel in NEW_PAGES:
         assert (REPO_ROOT / rel).is_file(), f"missing {rel}"
         assert rel in manifested, f"docs/manifest.yaml must register {rel}"
 
@@ -99,18 +97,14 @@ def test_new_pages_exist_and_are_manifested() -> None:
 def test_new_pages_are_linked_from_the_docs_index_and_readme() -> None:
     index = read_text("docs/README.md")
     readme = read_text("README.md")
-    pages = list(NEW_PAGES)
-    assert pages
-    for rel in pages:
+    for rel in NEW_PAGES:
         name = rel.removeprefix("docs/")
         assert f"]({name})" in index, f"docs/README.md must link {rel}"
         assert f"]({rel})" in readme, f"README.md must link {rel}"
 
 
 def test_new_pages_follow_the_page_template() -> None:
-    pages = list(NEW_PAGES)
-    assert pages
-    for rel in pages:
+    for rel in NEW_PAGES:
         text = read_text(rel)
         assert text.startswith("# "), f"{rel} needs an H1"
         assert "**Audience:**" in text, f"{rel} needs the Audience line"
@@ -193,20 +187,13 @@ def test_documented_check_names_are_produced_by_the_scaffold() -> None:
     assert status_checks.APPROVAL_CHECK == "mergecraft-approval"
     scaffold = read_text("src/mergecraft/data/example_workflows/minimal.yml.tpl")
     assert "status_checks: enabled" in scaffold
-    documented = {
-        name
-        for page in ("docs/glossary.md", "docs/uninstall.md", "docs/troubleshooting.md")
-        for name in set(re.findall(r"`(mergecraft(?:-approval)?)`", read_text(page)))
-    }
-    unexpected = sorted(documented - {"mergecraft", status_checks.APPROVAL_CHECK})
-    assert not unexpected, unexpected
+    for page in ("docs/glossary.md", "docs/uninstall.md", "docs/troubleshooting.md"):
+        for name in set(re.findall(r"`(mergecraft(?:-approval)?)`", read_text(page))):
+            assert name in {"mergecraft", status_checks.APPROVAL_CHECK}, name
 
 
 @pytest.mark.parametrize("page", NEW_PAGES, ids=[p.replace("/", "-") for p in NEW_PAGES])
 def test_new_pages_have_no_unclosed_markdown_links(page: str) -> None:
-    offenders = [
-        number
-        for number, line in enumerate(read_text(page).splitlines(), start=1)
-        if "](" in re.sub(r"\]\([^)\s]*\)", "", line)
-    ]
-    assert not offenders, f"{page}:{offenders[0]} has a link missing its closing paren"
+    for number, line in enumerate(read_text(page).splitlines(), start=1):
+        stripped = re.sub(r"\]\([^)\s]*\)", "", line)
+        assert "](" not in stripped, f"{page}:{number} has a link missing its closing paren"

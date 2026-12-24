@@ -143,7 +143,6 @@ async def test_checkout_retry_invalidates_old_scope_and_can_recover(
             raise RuntimeError("synthetic unavailable base")
         return real_git(args, **kwargs)
 
-    failed = None
     with monkeypatch.context() as attempt:
         attempt.setattr(checkout_module, "_run_git", fail_diff)
         if failure == "cancelled-files":
@@ -151,9 +150,8 @@ async def test_checkout_retry_invalidates_old_scope_and_can_recover(
                 await checkout_module.checkout_pr_tool(ctx).execute({"pull_number": 1})
         else:
             failed = await checkout_module.checkout_pr_tool(ctx).execute({"pull_number": 1})
-    assert failure == "cancelled-files" or (
-        failed is not None and failed.is_error and "head changed" in str(failed.content)
-    ), "" if failed is None else failed.content
+            assert failed.is_error, failed.content
+            assert "head changed" in str(failed.content)
 
     assert primary.checkout_sha is None
     assert primary.reviewed_merge_base is None
@@ -292,22 +290,15 @@ async def test_preflight_refusal_preserves_the_existing_review(
         saved_state["review"] = receipt
     else:
         get_pull.side_effect = asyncio.CancelledError
-    result = None
     if refusal == "cancelled":
         with pytest.raises(asyncio.CancelledError):
             await checkout_module.checkout_pr_tool(ctx).execute({"pull_number": number})
     else:
         result = await checkout_module.checkout_pr_tool(ctx).execute({"pull_number": number})
-    assert refusal == "cancelled" or (result is not None and result.is_error), (
-        "" if result is None else result.content
-    )
-    state_items = list(saved_state.items())
-    assert state_items
-    for name, value in state_items:
+        assert result.is_error, result.content
+    for name, value in saved_state.items():
         assert getattr(state, name) is value, f"preflight refusal replaced {name}"
-    repo_items = list(saved_repo.items())
-    assert repo_items
-    for name, value in repo_items:
+    for name, value in saved_repo.items():
         assert getattr(primary, name) is value, f"preflight refusal replaced repo.{name}"
     fetch.assert_not_called()
 

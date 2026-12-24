@@ -178,7 +178,8 @@ async def test_an_unreadable_inline_listing_is_unknown_never_empty(
     listed = await _recovered_review_inline_comments(ctx, pull_number=7, review_id=1)
 
     assert listed is None
-    assert pages is not _full_page or len(scm.requests) == GITHUB_LIST_MAX_PAGES
+    if pages is _full_page:
+        assert len(scm.requests) == GITHUB_LIST_MAX_PAGES
 
 
 # ── the recovered receipt ─────────────────────────────────────────────────────

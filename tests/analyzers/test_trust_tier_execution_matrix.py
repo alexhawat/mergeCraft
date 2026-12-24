@@ -252,19 +252,21 @@ def test_analyzer_binary_source_and_isolation_follow_the_resolved_tier(
     for spawn in spawns:
         assert _SECRET_VALUE not in spawn.env.values()
     analyzer = spawns[-1]
-    untrusted = row.tier == "untrusted"
-    joined = " ".join(analyzer.argv)
-    assert len(spawns) == (1 if untrusted else 2)
-    assert (str(planted) in joined) is not untrusted
-    assert (str(managed) in joined) is untrusted
-    assert analyzer.argv[0] == ("unshare" if untrusted else str(planted))
-    assert ("--net" in analyzer.argv) is untrusted
-    assert isinstance(analyzer.preexec_fn, run_mod._SandboxLimits) is untrusted
-    probe, run = spawns[0], spawns[-1]
-    assert untrusted or probe.argv == [str(planted), "--version"]
-    assert untrusted or (probe.cwd is not None and repo not in probe.cwd.parents)
-    assert untrusted or run.argv[0] == str(planted)
-    assert untrusted or "unshare" not in run.argv
+    if row.tier == "untrusted":
+        assert len(spawns) == 1, "the untrusted tier must spawn only the analyzer itself"
+        joined = " ".join(analyzer.argv)
+        assert str(planted) not in joined
+        assert str(managed) in joined
+        assert analyzer.argv[0] == "unshare"
+        assert "--net" in analyzer.argv
+        assert isinstance(analyzer.preexec_fn, run_mod._SandboxLimits)
+    else:
+        probe, run = spawns[0], spawns[-1]
+        assert probe.argv == [str(planted), "--version"]
+        assert probe.cwd is not None
+        assert repo not in probe.cwd.parents
+        assert run.argv[0] == str(planted)
+        assert "unshare" not in run.argv
     # Orchestrator-side files never land in the reviewed tree.
     assert not (repo / ".mergecraft").exists()
 
@@ -313,19 +315,16 @@ def test_filtered_egress_and_limits_follow_the_egress_decision(
     assert outcome.ran, outcome.output
     assert len(spawns) == 1
     argv = spawns[0].argv
-    filtered = row.filtered_egress
-    expected_argv0 = (
-        "fake-filtered-egress"
-        if filtered
-        else ("unshare" if row.tier == "untrusted" else "/managed/osv-scanner")
-    )
-    assert argv[0] == expected_argv0, argv
-    assert ("unshare" in argv) is (filtered or row.tier == "untrusted")
-    assert isinstance(spawns[0].preexec_fn, run_mod._SandboxLimits) is (
-        filtered or row.tier == "untrusted"
-    )
-    # The scrubbed payload environment travels by descriptor, not in env.
-    assert ("MERGECRAFT_PAYLOAD_ENV_FD" in spawns[0].env) is (filtered or row.tier == "untrusted")
+    if row.filtered_egress:
+        assert argv[0] == "fake-filtered-egress", argv
+        assert "unshare" in argv
+        assert isinstance(spawns[0].preexec_fn, run_mod._SandboxLimits)
+        # The scrubbed payload environment travels by descriptor, not in env.
+        assert "MERGECRAFT_PAYLOAD_ENV_FD" in spawns[0].env
+    elif row.tier == "untrusted":
+        assert argv[0] == "unshare"
+    else:
+        assert argv[0] == "/managed/osv-scanner"
 
 
 def test_trusted_self_review_run_fails_closed_when_egress_cannot_be_filtered(

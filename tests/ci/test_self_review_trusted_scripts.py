@@ -121,7 +121,6 @@ def test_a_trusted_copy_is_staged_before_the_first_mergecraft_step(job_name: str
     assert any("HOME" in line for line in destination_lines), (
         "the trusted-copy destination must be under $HOME"
     )
-    assert destination_lines
     for line in destination_lines:
         assert "RUNNER_TEMP" not in line, (
             "$RUNNER_TEMP is mounted into the Action container and the workspace is "

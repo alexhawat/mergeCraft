@@ -53,9 +53,7 @@ def test_runs_daily_and_on_demand_but_never_on_a_pull_request(doc: dict[str, Any
 
 
 def test_every_job_speaks_for_main_only(doc: dict[str, Any]) -> None:
-    jobs = list((doc.get("jobs") or {}).items())
-    assert jobs
-    for name, definition in jobs:
+    for name, definition in (doc.get("jobs") or {}).items():
         assert "github.ref == 'refs/heads/main'" in str(definition.get("if", "")), (
             f"{name} must be guarded to main: a dispatch from another branch would "
             "otherwise close the tracking issue while main is still affected"
@@ -64,9 +62,7 @@ def test_every_job_speaks_for_main_only(doc: dict[str, Any]) -> None:
 
 def test_permissions_are_minimal(doc: dict[str, Any]) -> None:
     assert doc.get("permissions") == {"contents": "read"}
-    jobs = list((doc.get("jobs") or {}).items())
-    assert jobs
-    for name, definition in jobs:
+    for name, definition in (doc.get("jobs") or {}).items():
         expected = {"contents": "read"}
         if name == "report":
             expected["issues"] = "write"

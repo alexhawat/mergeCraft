@@ -21,11 +21,6 @@ recorded that. This module accounts for it, as structural evidence.
 * **Unknown ranges** are never coverable: a file GitHub sent line counts for but no
   ``patch``, and the files beyond the files-API page cap, are listed by path and stay
   uncovered, because no lines exist to read.
-* **Promotion credit** (``review.promotionCredit``, off by default): on a promotion, a
-  hunk nothing read is *credited* instead of uncovered when only pull requests that
-  already passed a trusted review touched its file. It needs at least one observed read,
-  so a reviewer that opened nothing is never carried by it, and it is counted apart from
-  the covered hunks. Unknown ranges are never credited.
 * **Policy exclusions** (generated, minified and vendored files) are listed as
   ``excluded_generated`` and do not count against completeness.
 
@@ -33,26 +28,23 @@ Reads reach this module through :mod:`mergecraft.evidence.diff_coverage`'s line 
 MCP shell reads, a driver's recorded shell commands and its native read spans. A
 whole-file read covers its file; an explicit span covers the lines it returned; a
 command whose printed lines cannot be told from it (``tail``, ``grep``, a pipeline)
-covers nothing. Claude numbered reads and Gemini read results (a whole file, or the range
-the CLI reports) use the same path as OpenCode reads. Cursor Cloud exposes no native read receipts. Only observed reads
-(such as MCP commands) count, even when the provider reports success.
+covers nothing. Claude's, Gemini's and Cursor's native reads are not observed, so a
+reviewer that reads only that way ends ``not_observed``: a false negative this gate
+accepts, because unknown is never green.
 
 Exports:
     Hunk: One changed hunk (path and new-side line range).
     coverage_universe: Every changed hunk of a unified diff.
     account_coverage: Pure accounting over a diff and the reads it observed.
     coverage_section_for_state: The run's coverage section, read from its state.
-    gate_read_breakdown: The reads behind that section, for the verdict pre-flight.
     coverage_summary_line: The one line the checks and the record show.
     coverage_gate_reason: The outcome reason for an incomplete run, per policy.
-    fresh_approval_gap: Why this coverage cannot back a fresh approval, whatever the policy.
-    state_fresh_approval_gap: The same question for a run's state.
     coverage_policy: ``review.coverage.onIncomplete`` from the pinned settings.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -69,7 +61,6 @@ if TYPE_CHECKING:
     from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown, LineRange
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
-    from mergecraft.review.promotion_credit import PromotionCredit
 
 OnIncomplete = Literal["inconclusive", "warn"]
 
@@ -174,7 +165,6 @@ def account_coverage(
     covered_lines: Mapping[str, Sequence[tuple[int, int]]] | None = None,
     section_read_paths: Iterable[str] = (),
     added_lines: tuple[int, int] | None = None,
-    credit: PromotionCredit | None = None,
 ) -> CoverageSection:
     """Account for which changed hunks an observed read covered.
 
@@ -203,8 +193,6 @@ def account_coverage(
             it.
         added_lines: ``(read, total)`` added lines from the read-tracking layer,
             recorded beside the delivery counts. Ignored when no read was observed.
-        credit: What a promotion's own pull requests already had reviewed. Ignored
-            when no read was observed.
     """
     universe = coverage_universe(authoritative_diff)
     delivered = set(universe if delivered_diff is None else coverage_universe(delivered_diff))
@@ -216,7 +204,6 @@ def account_coverage(
 
     rows: list[UncoveredRange] = []
     covered_hunks = 0
-    credited_hunks = 0
     lines_total = 0
     lines_covered = 0
     for hunk in universe:
@@ -239,9 +226,6 @@ def account_coverage(
         if covered:
             covered_hunks += 1
             lines_covered += hunk.lines
-            continue
-        if credit is not None and reads_observed and credit.covers(hunk.path):
-            credited_hunks += 1
             continue
         cause: UncoveredCause
         if _excluded_by_policy(hunk, change):
@@ -289,8 +273,6 @@ def account_coverage(
         complete=all(row.cause == "excluded_generated" for row in rows),
         added_lines_read=added_lines[0] if added_lines and reads_observed else None,
         added_lines_total=added_lines[1] if added_lines and reads_observed else None,
-        hunks_credited=credited_hunks,
-        credited_pulls=list(credit.pulls) if credit is not None and credited_hunks else [],
     )
 
 
@@ -348,18 +330,8 @@ def _read_evidence(
     return breakdown.observed, covered
 
 
-@dataclass(frozen=True, slots=True)
-class _GateScope:
-    """What the coverage gate counts for a run, after ``review.ignorePaths``."""
-
-    authoritative: str
-    delivered: str
-    unreviewable: list[str]
-    delivered_diffs: dict[str, str]
-
-
-def _gate_scope(state: ToolState) -> _GateScope:
-    """Return the diffs and unreviewable paths the coverage gate accounts for."""
+def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
+    """Return the run's coverage section, or ``None`` when there is nothing to account for."""
     from mergecraft.mcp.tool_state import primary_repo_state
 
     record = state.coverage
@@ -398,52 +370,17 @@ def _gate_scope(state: ToolState) -> _GateScope:
             authoritative = filtered_authoritative
             delivered = filter_diff(delivered, ignore, changed_paths=changed).text
             unreviewable = filtered_unreviewable
-    return _GateScope(authoritative, delivered, unreviewable, delivered_diffs)
-
-
-def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
-    """Return read coverage over what the gate counts and the reviewer could read.
-
-    The verdict pre-flight asks this, so it cannot accept a submission over a scope
-    the gate then calls incomplete. A file missing from the delivered diff is left out:
-    asking for it would send the reviewer after lines it was never given, and the gate
-    already names it as ``not_delivered``. ``None`` when the run has no full diff.
-    """
-    from mergecraft.evidence.diff_coverage import parse_diff_toc
-
-    scope = _gate_scope(state)
-    if not scope.delivered:
-        return None
-    breakdown = _read_breakdown(state, scope.authoritative, scope.delivered_diffs)
-    if breakdown is None:
-        return None
-    readable = {entry.path for entry in parse_diff_toc(scope.delivered)}
-    return replace(breakdown, files=tuple(f for f in breakdown.files if f.path in readable))
-
-
-def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
-    """Return the run's coverage section, or ``None`` when there is nothing to account for."""
-    record = state.coverage
-    scope = _gate_scope(state)
-    authoritative, delivered = scope.authoritative, scope.delivered
-    unreviewable = scope.unreviewable
     if not authoritative and not unreviewable and not record.diff_truncated:
         return None
-    breakdown = _read_breakdown(state, authoritative, scope.delivered_diffs)
+    breakdown = _read_breakdown(state, authoritative, delivered_diffs)
     observed, covered = _read_evidence(state, authoritative, breakdown)
     # Files whose diff section an observed read showed. This is the only evidence
     # that can cover a hunk which adds no line.
     sections_read = (
         {file.path for file in breakdown.files if file.section_read} if breakdown else set()
     )
-    # Added-line totals stand as read evidence only when a read reached the change
-    # itself: its diff or a changed file. A read of an unrelated file is observed,
-    # but it shows nothing of a change with no hunk to read.
-    added_lines = None
-    if breakdown is not None and any(file.read or file.section_read for file in breakdown.files):
-        added_lines = (breakdown.covered_lines, breakdown.total_lines)
     return account_coverage(
-        added_lines=added_lines,
+        added_lines=(breakdown.covered_lines, breakdown.total_lines) if breakdown else None,
         authoritative_diff=authoritative,
         delivered_diff=delivered,
         unreviewable_paths=unreviewable,
@@ -451,7 +388,6 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         reads_observed=observed,
         covered_lines=covered,
         section_read_paths=sections_read,
-        credit=record.promotion_credit,
     )
 
 
@@ -474,11 +410,6 @@ def coverage_summary_line(section: CoverageSection, *, on_incomplete: OnIncomple
     counted = [row for row in section.uncovered if row.cause != "excluded_generated"]
     excluded = len(section.uncovered) - len(counted)
     head = f"Coverage: {section.hunks_covered}/{section.hunks_total} hunks"
-    if section.hunks_credited:
-        head += (
-            f" read, {section.hunks_credited} credited from"
-            f" {len(section.credited_pulls)} reviewed pull request(s)"
-        )
     if not counted:
         line = f"{head}, {excluded} excluded generated" if excluded else head
         if (
@@ -488,9 +419,8 @@ def coverage_summary_line(section: CoverageSection, *, on_incomplete: OnIncomple
         ):
             # Every hunk was delivered, which is all "complete" claims: say how
             # much of it an observed read covered, so the line is not read as more.
-            delivered = "" if section.hunks_credited else " delivered"
             line += (
-                f"{delivered}; {section.added_lines_read}/{section.added_lines_total}"
+                f" delivered; {section.added_lines_read}/{section.added_lines_total}"
                 " added lines read"
             )
         return line
@@ -516,52 +446,6 @@ def coverage_gate_reason(
     return coverage_summary_line(section, on_incomplete="inconclusive")
 
 
-def fresh_approval_gap(section: CoverageSection | None) -> str | None:
-    """Return why this coverage cannot back a fresh approval, or ``None`` when it can.
-
-    Stricter than :func:`coverage_gate_reason` and independent of
-    ``review.coverage.onIncomplete``: ``warn`` lets a run finish, it never lets one
-    approve. The approval check and the formal ``APPROVE`` review both ask here, so
-    they cannot disagree. The stored ``complete`` flag is not taken on trust: the
-    rows and the totals are checked again.
-
-    A change with no hunk to read (a rename, a mode change, a binary file) is not
-    exempt: nothing was read, so at least one observed read of the diff or of a
-    changed file must exist. ``added_lines_read`` is recorded only for such a read;
-    a read of an unrelated file does not count.
-    """
-    if section is None:
-        return "no changed-line coverage was recorded"
-    counted = [row for row in section.uncovered if row.cause != "excluded_generated"]
-    if counted or not section.complete:
-        return coverage_summary_line(section, on_incomplete=None)
-    if (
-        not section.uncovered
-        and section.hunks_covered + section.hunks_credited != section.hunks_total
-    ):
-        return (
-            f"changed-line coverage totals do not add up ({section.hunks_covered} read, "
-            f"{section.hunks_credited} credited, {section.hunks_total} hunks)"
-        )
-    if section.hunks_covered == 0 and section.added_lines_read is None:
-        return "no observed read of the diff"
-    return None
-
-
-def state_fresh_approval_gap(state: ToolState) -> str | None:
-    """Return why this run's read evidence cannot back a formal APPROVE, or ``None``.
-
-    The run-state form of :func:`fresh_approval_gap`, asked by every path that can
-    post an APPROVE review. **Total**: an accounting error is a reason to withhold.
-    """
-    try:
-        gap = fresh_approval_gap(coverage_section_for_state(state))
-    except Exception as exc:  # accounting is evidence, never a new way to crash a run
-        logger.warning("changed-line coverage could not be accounted for: {}", exc)
-        return "Changed-line coverage accounting failed"
-    return None if gap is None else f"changed-line coverage is incomplete: {gap}"
-
-
 def coverage_policy(ctx: ToolContext, *, fallback: RepoSettings | None = None) -> OnIncomplete:
     """Return ``review.coverage.onIncomplete`` from the pinned settings snapshot.
 
@@ -584,7 +468,4 @@ __all__ = [
     "coverage_section_for_state",
     "coverage_summary_line",
     "coverage_universe",
-    "fresh_approval_gap",
-    "gate_read_breakdown",
-    "state_fresh_approval_gap",
 ]

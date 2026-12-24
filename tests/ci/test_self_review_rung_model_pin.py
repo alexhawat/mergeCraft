@@ -46,9 +46,7 @@ def _rungs() -> list[dict[str, Any]]:
 
 
 def test_every_rung_pins_the_model_it_runs() -> None:
-    rungs = _rungs()
-    assert rungs
-    for rung in rungs:
+    for rung in _rungs():
         with_block = rung.get("with") or {}
         assert isinstance(with_block, dict)
         assert with_block.get("model_pin") == "enabled", (
@@ -58,9 +56,7 @@ def test_every_rung_pins_the_model_it_runs() -> None:
 
 
 def test_every_rung_env_carries_the_credential_for_its_model() -> None:
-    rungs = _rungs()
-    assert rungs
-    for rung in rungs:
+    for rung in _rungs():
         with_block = rung.get("with") or {}
         assert isinstance(with_block, dict)
         model = str(with_block.get("model", ""))

@@ -100,21 +100,20 @@ class TestDeclaredDefaultsParse:
         }:
             from mergecraft.action.inputs import resolve_tracing_from_action_inputs
 
-            observed = resolve_tracing_from_action_inputs() is not None
+            resolved = resolve_tracing_from_action_inputs()
+            assert resolved is not None
         elif input_name == "allow_pr_target_comments":
             from mergecraft.utils.payload import _allow_pr_target_comments_optin
 
-            observed = _allow_pr_target_comments_optin() is False
+            assert _allow_pr_target_comments_optin() is False
         elif input_name == "discuss":
             from mergecraft.config.env.action_inputs import DiscussActionEnv
 
-            observed = DiscussActionEnv().discuss == "disabled"
+            assert DiscussActionEnv().discuss == "disabled"
         else:
             from mergecraft.utils.payload import resolve_non_prompt_inputs
 
             resolve_non_prompt_inputs()
-            observed = True
-        assert observed, f"{input_name}: declared default was not accepted as expected"
 
 
 class TestDocumentedDefaultsMatchRuntime:
@@ -133,13 +132,13 @@ class TestDocumentedDefaultsMatchRuntime:
         inputs = resolve_non_prompt_inputs()
         settings = RepoSettings()
         resolved = inputs.push or settings.push or "restricted"
-        assert "Default: enabled" in description or "Default: restricted" in description, (
-            description
-        )
-        expected = "enabled" if "Default: enabled" in description else "restricted"
-        assert resolved == expected, (
-            f"description promises {expected!r} but unset resolves to {resolved!r}"
-        )
+        if "Default: enabled" in description:
+            assert resolved == "enabled", (
+                f"description promises 'Default: enabled' but unset resolves to {resolved!r}"
+            )
+        else:  # docs fixed — resolution must match the new prose
+            assert "Default: restricted" in description
+            assert resolved == "restricted"
 
     def test_timeout_default_prose_matches_resolution(self, action_yml: dict[str, Any]) -> None:
         """W12.2 — ``timeout`` unset resolves to the documented 1h fallback."""
@@ -184,7 +183,7 @@ class TestDocumentedDefaultsMatchRuntime:
         )
 
         yaml_value = 300
-        settings = RepoSettings.model_validate({"setupTimeout": yaml_value})
+        settings = RepoSettings(setup_timeout_s=yaml_value)
         updated = apply_setup_overrides(settings)
         assert updated.setup_timeout_s == yaml_value, (
             "YAML-configured setup_timeout_s must survive an unset action input"
@@ -196,7 +195,7 @@ class TestDocumentedDefaultsMatchRuntime:
         from mergecraft.config.settings import RepoSettings
 
         monkeypatch.setenv("INPUT_SETUP_TIMEOUT", "2m")
-        settings = RepoSettings.model_validate({"setupTimeout": 300})
+        settings = RepoSettings(setup_timeout_s=300)
         updated = apply_setup_overrides(settings)
         assert updated.setup_timeout_s == 120, "explicit action input must override the YAML value"
 
@@ -226,7 +225,7 @@ class TestDocumentedDefaultsMatchRuntime:
             monkeypatch.setenv(env_var, str(spec.get("default", "")))
 
         # ``_read_input`` treats empty as unset — a YAML value survives.
-        settings = RepoSettings.model_validate({"setupTimeout": 300, "setupFailurePolicy": "fail"})
+        settings = RepoSettings(setup_timeout_s=300, setup_failure_policy="fail")
         updated = apply_setup_overrides(settings)
         assert updated.setup_timeout_s == 300
         assert updated.setup_failure_policy == "fail"
@@ -258,14 +257,11 @@ class TestActionYmlHygiene:
         """Every declared input is wired into the container's env (else it's dead)."""
         env = action_yml.get("runs", {}).get("env", {})
         env_vars = set(env)
-        inputs = action_yml.get("inputs", {})
-        assert inputs
-        for name in inputs:
-            expected = (
-                "MERGECRAFT_CODEX_SANDBOX"
-                if name == "codex_sandbox"  # deliberately routed to MERGECRAFT_CODEX_SANDBOX
-                else "INPUT_" + name.upper().replace("-", "_")
-            )
+        for name in action_yml.get("inputs", {}):
+            expected = "INPUT_" + name.upper().replace("-", "_")
+            if name == "codex_sandbox":  # deliberately routed to MERGECRAFT_CODEX_SANDBOX
+                assert "MERGECRAFT_CODEX_SANDBOX" in env_vars
+                continue
             assert expected in env_vars, f"input {name!r} not wired to {expected} in runs.env"
 
     def test_every_env_arg_references_an_input(self, action_yml: dict[str, Any]) -> None:
@@ -274,9 +270,7 @@ class TestActionYmlHygiene:
         declared = {
             "INPUT_" + name.upper().replace("-", "_") for name in action_yml.get("inputs", {})
         } | {"MERGECRAFT_CODEX_SANDBOX"}
-        env_items = list(env.items())
-        assert env_items
-        for env_var, expr in env_items:
+        for env_var, expr in env.items():
             assert env_var in declared, f"runs.env {env_var} has no matching declared input"
             assert isinstance(expr, str), f"{env_var}: non-string value {expr!r}"
             assert expr.startswith("${{"), (

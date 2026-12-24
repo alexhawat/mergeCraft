@@ -1,7 +1,7 @@
 """Review-phase spans — OB4.1 RED suite (part 1 of 5).
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB4,
-sub-wave OB4.1, finding O9). Test-plan doc: ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
+sub-wave OB4.1, finding O9). Test-plan doc: ``docs/dev/test-plans/04-observability-eval.md``.
 
 Pins the OB4.2 phase emitter in ``mergecraft.tracing.signals`` (new):
 ``emit_phase(tracer, phase=...)`` opens, decorates and immediately closes a
@@ -62,9 +62,7 @@ def test_each_review_phase_emits_a_span(
 
     events = sink.events
     assert len(events) == len(list(ReviewPhase))
-    items = list(zip(events, ReviewPhase, strict=True))
-    assert items
-    for event, phase in items:
+    for event, phase in zip(events, ReviewPhase, strict=True):
         assert event.kind == "mergecraft.phase"
         assert event.attrs["mergecraft.phase.name"] == as_sink_value(phase.value)
     # Convention 3 — total and non-throwing: the disabled path is a no-op.

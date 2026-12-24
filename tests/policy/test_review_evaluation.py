@@ -159,10 +159,17 @@ def _base_repo_with_policy(
 # ---------------------------------------------------------------------------
 
 
-def test_no_rules_file_produces_no_rows(
+def test_no_rules_file_produces_no_rows_and_loads_no_shipped_packs(
     tmp_path: Path,
 ) -> None:
-    """A repository without ``rules.yaml`` reviews with no policy rows at all."""
+    """A repository without ``rules.yaml`` reviews with no policy rows at all.
+
+    The shipped packs are authoring material for ``mergecraft policy``; loading
+    them in review would block every pull request that touches ``src/**``
+    (they assume a content detector the lifecycle does not have).
+    """
+    from mergecraft.policy.packs import load_shipped_pack_rules
+
     root = tmp_path / "repo"
     (root / "src" / "mergecraft").mkdir(parents=True)
     (root / "src" / "mergecraft" / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -170,6 +177,15 @@ def test_no_rules_file_produces_no_rows(
     snapshot = _load(root)
     assert list(snapshot.rules) == []
     assert snapshot.load_error is None
+
+    # Non-vacuity: a shipped pack rule really would have fired on this path.
+    shipped = load_shipped_pack_rules()
+    assert shipped, "the shipped example packs must still exist as authoring material"
+    assert any(
+        item.enforcement == "blocking" and (item.scope is None or item.scope.path == "src/**")
+        for item in shipped
+    )
+
     assert _evaluate(snapshot, ["src/mergecraft/app.py"]) == []
 
 
@@ -255,7 +271,6 @@ def test_three_matched_files_produce_one_row_with_a_deterministic_message(
     assert len(rows) == 1
     row = rows[0]
     text = row_text(row)
-    assert paths
     for path in paths:
         assert path in text, f"the matched path {path} must be named somewhere in the row"
     assert "3" in row.message, "the message names how many files matched"
@@ -325,7 +340,6 @@ def test_a_required_rule_names_every_missing_evidence_key(tmp_path: Path) -> Non
     row = rows[0]
     assert row.severity == "Major"
     text = row_text(row)
-    assert keys
     for key in keys:
         assert key in text, f"the row must name the missing evidence key {key!r}"
     assert "evidence" in text.casefold()
@@ -813,7 +827,6 @@ def test_a_summary_block_is_empty_without_rows_and_names_each_row(tmp_path: Path
     block = policy_summary_block(rows)
 
     assert "Policy rules" in block
-    assert rows
     for row in rows:
         assert row.rule_id in block
     assert "blocking" in block
