@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 JS_TESTS = REPO / "tests" / "friend" / "js"
 
@@ -70,8 +72,9 @@ def test_credentials_module_under_node() -> None:
     _run("credentials.test.js")
 
 
+@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_library_module_under_node() -> None:
-    _run("library.test.js")
+    _run("library.test.js", "library-page.test.js")
 
 
 def test_save_library_page_under_node() -> None:

@@ -32,6 +32,7 @@ G4.2 splits `main()` into named phase functions, the same assertions
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -1242,6 +1243,7 @@ async def test_preamble_keeps_bound_context_after_redaction_install(
         pytest.param("scm", "scm", id="scm"),
     ],
 )
+@pytest.mark.xfail(reason="green after W4", strict=True)
 async def test_finally_logs_a_failed_step_and_still_runs_later_steps(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, step: str, keyword: str
 ) -> None:
@@ -1295,7 +1297,7 @@ async def test_finally_logs_a_failed_step_and_still_runs_later_steps(
 
     # Later teardown steps still run after the failure. ``_setup_run`` closes
     # one earlier scm handle, so only the tail is the finally sequence.
-    assert calls[-3:] == ["cleanup_temp_directory", "token_ref", "scm"], calls
+    assert calls[-3:] == ["token_ref", "scm", "cleanup_temp_directory"], calls
     # Exactly one warning for the failed step, naming it and the exception.
     cleanup_warnings = [message for message in warnings if "cleanup step" in message]
     assert len(cleanup_warnings) == 1, warnings
@@ -1304,6 +1306,30 @@ async def test_finally_logs_a_failed_step_and_still_runs_later_steps(
     # The run result is unchanged by a teardown failure.
     assert rec.result is not None, rec.raised
     assert rec.result.success, rec.raised
+
+
+async def test_a_cancelled_teardown_still_removes_the_temp_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Cancelling the token step does not leave credential files behind."""
+
+    async def cancelled(_self: FakeTokenRef) -> None:
+        raise asyncio.CancelledError
+
+    cleaned: list[bool] = []
+    real_cleanup = main_mod.cleanup_temp_directory
+
+    def cleanup() -> None:
+        cleaned.append(True)
+        real_cleanup()
+
+    monkeypatch.setattr(FakeTokenRef, "aclose", cancelled)
+    monkeypatch.setattr(main_mod, "cleanup_temp_directory", cleanup)
+
+    rec = await run_main_for_test(monkeypatch=monkeypatch, tmp_path=tmp_path)
+
+    assert isinstance(rec.raised, asyncio.CancelledError)
+    assert cleaned == [True]
 
 
 async def test_teardown_success_logs_no_cleanup_warning(
