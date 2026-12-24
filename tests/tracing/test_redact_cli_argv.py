@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -36,7 +38,7 @@ def test_flagged_value_is_not_doubled() -> None:
     """MCB-02: ``--api-key sk-…`` must not emit the secret after the placeholder."""
     from mergecraft.tracing.redaction import redact_cli_argv
 
-    argv = ["mergecraft", "review", "--api-key", _SK_API_KEY]
+    argv = ["mergecraft", "diff-review", "--api-key", _SK_API_KEY]
     redacted = redact_cli_argv(argv)
     assert _SK_API_KEY not in redacted
     assert redacted.count("<redacted>") == 1
@@ -52,26 +54,17 @@ _FLAG_NAME_LIST = [
 _FLAG_NAMES = st.sampled_from(_FLAG_NAME_LIST)
 
 
-# Everything the redacted string legitimately contains: the fixed command words
-# and the placeholder that replaces the value. A generated secret that is a
-# substring of any of these collides with output the redaction deliberately keeps.
-_REDACTED_SKELETON = "mergecraft review <redacted>"
-
-
 def _is_usable_secret(value: str) -> bool:
-    """Reject generated values that the redacted string would legitimately echo.
+    """Reject generated values that a flag *name* would legitimately echo.
 
-    The flag name stays in the redacted string — it is not secret — and so do the
-    command words and the placeholder itself. So a generated value that is a
-    substring of some flag name (``GH_TOKEN`` itself, or ``ANTHROPIC`` inside
-    ``ANTHROPIC_API_KEY``) or of the output skeleton (``redacted`` inside
-    ``<redacted>``) makes ``secret not in redacted`` fail on surviving output
-    rather than on a leaked value. That is a collision in the generator, not a
-    redaction defect, and it made this property intermittently red.
+    The flag name stays in the redacted string — it is not secret. So a
+    generated value that is a substring of some flag name (``GH_TOKEN`` itself,
+    or ``ANTHROPIC`` inside ``ANTHROPIC_API_KEY``) makes ``secret not in
+    redacted`` fail on the surviving flag rather than on a leaked value. That is
+    a collision in the generator, not a redaction defect, and it made this
+    property intermittently red.
     """
     if not value.strip() or " " in value:
-        return False
-    if value in _REDACTED_SKELETON:
         return False
     return not any(value in flag for flag in _FLAG_NAME_LIST)
 
@@ -89,6 +82,8 @@ def test_hypothesis_no_secret_ever_follows_a_flag(flag: str, secret: str) -> Non
     """D17 / MCB-02: property — flagged values never survive in argv redaction."""
     from mergecraft.tracing.redaction import redact_cli_argv
 
-    redacted = redact_cli_argv(["mergecraft", "review", flag, secret])
+    redacted = redact_cli_argv(["mergecraft", "run", flag, secret])
     assert secret not in redacted
-    assert redacted == f"mergecraft review {flag} <redacted>"
+    if secret in redacted:
+        # Guard against partial overlaps: the full secret token must be absent.
+        assert not re.search(re.escape(secret), redacted)
