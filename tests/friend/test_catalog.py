@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -94,3 +96,58 @@ def test_catalog_route_needs_the_session_token(
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
     assert client.get(_url(workspace), headers=auth).status_code == 200
+
+
+@pytest.mark.parametrize("where", ["inside", "outside"])
+def test_catalog_route_refuses_a_linked_config_yaml(
+    tmp_path: Path,
+    client: Any,
+    auth: dict[str, str],
+    workspace: Any,
+    friend_repo: Path,
+    where: str,
+) -> None:
+    """D10: a symlinked config.yaml answers 409 like every other route, leaking nothing."""
+    label = "INSIDE_LEAK" if where == "inside" else "OUTSIDE_LEAK"
+    target = friend_repo / "linked-target.yaml" if where == "inside" else tmp_path / "outside.yaml"
+    target.write_text(f"providers:\n  - label: {label}\n    harness: opencode\n", encoding="utf-8")
+    config = friend_repo / ".mergecraft" / "config.yaml"
+    config.unlink()
+    os.symlink(target, config)
+
+    response = client.get(_url(workspace), headers=auth)
+
+    assert response.status_code == 409, response.text
+    assert response.json() == {
+        "error": {
+            "code": "unsafe-path",
+            "message": (
+                ".mergecraft/config.yaml is a symbolic link or leaves the workspace; "
+                "nothing was written"
+            ),
+        }
+    }
+    assert label not in response.text
+
+
+def test_catalog_route_maps_a_library_error_like_the_pipeline_route(
+    client: Any, auth: dict[str, str], library_dir: Path
+) -> None:
+    """A missing library entry answers the pipeline route's structured 404."""
+    pipeline = {
+        "agents": {
+            "reviewer": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+            "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+        },
+        "models": ["anthropic/claude-sonnet"],
+    }
+    put = client.put("/api/library/two-eyes", headers=auth, json={"document": pipeline})
+    assert put.status_code == 200, put.text
+    opened = client.get("/api/library/two-eyes", headers=auth).json()
+    workspace_id = opened["workspace"]["id"]
+    (library_dir / "two-eyes.yaml").unlink()
+
+    response = client.get(f"/api/workspaces/{workspace_id}/catalog", headers=auth)
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "not-found"

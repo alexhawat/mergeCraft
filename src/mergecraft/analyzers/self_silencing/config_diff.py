@@ -42,7 +42,6 @@ _MERGECRAFT_CONFIG = ".mergecraft/config.yaml"
 #: edit to any of them changes what later reviews are told, so each reports once.
 _REVIEW_MEMORY_NAMES = frozenset(OPERATOR_INPUT_FILES)
 _RUFF_NAMES = frozenset({"ruff.toml", ".ruff.toml"})
-_ESLINT_STRUCTURED = frozenset({".eslintrc", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"})
 _IGNORE_FILES = frozenset({".gitleaksignore", ".semgrepignore", ".trivyignore"})
 _SECURITY_CONFIG_NAMES = frozenset(
     {".gitleaks.toml", ".gitleaksignore", ".semgrepignore", ".trivyignore", ".bandit"}

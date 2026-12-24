@@ -186,14 +186,22 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
         return { base: [], myCi: [], refused: status.routeRefused || [] };
       }
       if (name === "stage-schema") {
-        return { stage: body.id, keys: [], schema: { type: "object", properties: {} } };
+        const properties = status.properties || {};
+        return { stage: body.id, keys: [], schema: { type: "object", properties } };
+      }
+      if (name === "plan") {
+        return status.plan;
       }
       if (name === "stage-parse") {
+        if (status.parseRefusal) {
+          return { __refuse: status.parseRefusal };
+        }
         return { value: JSON.parse(body.text) };
       }
       return {};
     },
     ...(status.refuse ? { refuse: status.refuse } : {}),
+    ...(status.answers || {}),
   };
 }
 
@@ -831,6 +839,241 @@ test("with readOnly the save page lists the groups and has no button", async () 
     assert.equal(saveButton(running.dom.app, "pull request"), undefined);
     assert.equal(running.page.sent("save-my-ci").length, 0);
     assert.equal(running.page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+const PULL = { number: 7, title: "Add a parser", author: "octocat", labels: [] };
+const VERIFIER_ROW = {
+  agent: "verifier", origin: "base", lens: null, required: false,
+  firstModel: "anthropic/claude-sonnet", credential: "not-applicable", runs: "yes",
+};
+const previewAnswer = (payload) => ({
+  skip: null,
+  pulls: [PULL],
+  pull: payload.pull === null ? null : { author: "octocat", labels: [], bot: false },
+});
+
+function dirtyFlags(page) {
+  return page.sent("dirty").map((message) => message.payload.dirty);
+}
+
+function setKeyButton(root) {
+  return allElements(root).find(
+    (element) => element.tagName === "BUTTON" && textOf(element) === "Set key",
+  );
+}
+
+test("a cancelled key entry keeps the draft, its history and the page as they are", async () => {
+  const running = await start({
+    pipeline: [[MISSING_SLOT]],
+    state: { answers: { "set-key": { stored: false } } },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const loadsBefore = running.page.sent("load").length;
+    setKeyButton(running.dom.app).fire("click");
+    await flush();
+    assert.equal(running.page.sent("load").length, loadsBefore);
+    assert.ok(saveButton(running.dom.app, "my-ci"), textOf(running.dom.app));
+    assert.ok(saveButton(running.dom.app, "pull request"), textOf(running.dom.app));
+    assert.deepEqual(dirtyFlags(running.page), [true]);
+  } finally {
+    running.done();
+  }
+});
+
+test("a stored key refreshes the key names and keeps the draft", async () => {
+  let stored = false;
+  const running = await start({
+    load: () => ({
+      settings: SETTINGS,
+      pipeline: [[MISSING_SLOT]],
+      revision: "rev-1",
+      baseText: BASE_TEXT,
+      base: { branch: "main", commit: COMMIT, present: true, error: null },
+      secretNames: stored ? ["OPENAI_API_KEY", "TEAM_B_API_KEY"] : ["OPENAI_API_KEY"],
+    }),
+    state: {
+      answers: {
+        "set-key": () => {
+          stored = true;
+          return { stored: true };
+        },
+      },
+    },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    setKeyButton(running.dom.app).fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.equal(setKeyButton(running.dom.app), undefined, text);
+    assert.ok(text.includes("Key TEAM_B_API_KEY stored."), text);
+    assert.ok(saveButton(running.dom.app, "my-ci"), text);
+    assert.ok(saveButton(running.dom.app, "pull request"), text);
+    assert.ok(!text.includes("changed elsewhere"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("a reload event during the page's own save is not reported as a change elsewhere", async () => {
+  let page = null;
+  const running = await start({
+    state: {
+      answers: {
+        "save-my-ci": () => {
+          page.forge({ data: { friend: 1, type: "reload", payload: {} } });
+          return { revision: "rev-2" };
+        },
+      },
+    },
+  });
+  page = running.page;
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.ok(!text.includes("changed elsewhere"), text);
+    assert.equal(buttonByText(running.dom.app, "Reload"), undefined);
+    assert.ok(text.includes("Saved in my-ci."), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("a reload event during a cancelled save is taken once the save has ended", async () => {
+  let page = null;
+  const running = await start({
+    state: {
+      answers: {
+        "set-key": () => {
+          page.forge({ data: { friend: 1, type: "reload", payload: {} } });
+          return { stored: false };
+        },
+      },
+    },
+    pipeline: [[MISSING_SLOT]],
+  });
+  page = running.page;
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    setKeyButton(running.dom.app).fire("click");
+    await flush();
+    assert.ok(buttonByText(running.dom.app, "Reload"), textOf(running.dom.app));
+  } finally {
+    running.done();
+  }
+});
+
+test("an opened pull request is named with its number and address", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("Opened pull request #1: https://example.invalid/pull/1."), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("the host is told when nothing is unsaved any more", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    assert.equal(dirtyFlags(running.page).at(-1), true, "the base edits are still unsaved");
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    assert.equal(dirtyFlags(running.page).at(-1), false);
+  } finally {
+    running.done();
+  }
+});
+
+test("Reload tells the host that the edits are gone", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    running.page.forge({ data: { friend: 1, type: "reload", payload: {} } });
+    await flush();
+    buttonByText(running.dom.app, "Reload").fire("click");
+    await flush();
+    assert.deepEqual(dirtyFlags(running.page), [true, false]);
+  } finally {
+    running.done();
+  }
+});
+
+test("a refused setting keeps the typed value with the reason beside the field", async () => {
+  const message = "timeoutSeconds: Input should be less than or equal to 3000";
+  const running = await start({
+    state: {
+      properties: { timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 } },
+      parseRefusal: { code: "invalid", message },
+    },
+  });
+  try {
+    running.dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const field = () =>
+      allElements(running.dom.app).find(
+        (element) => element.getAttribute("data-field") === "timeoutSeconds",
+      );
+    const input = field().querySelector("input");
+    input.value = "3001";
+    input.fire("change");
+    await flush();
+    assert.equal(field().querySelector("input").value, "3001");
+    assert.ok(textOf(field()).includes(message), textOf(field()));
+    assert.ok(textOf(field()).includes("The draft keeps 600."), textOf(field()));
+    assert.deepEqual(dirtyFlags(running.page), []);
+  } finally {
+    running.done();
+  }
+});
+
+async function previewWith(plan) {
+  const running = await start({ state: { plan, answers: { preview: previewAnswer } } });
+  await goToSave(running);
+  const select = allElements(running.dom.app).find(
+    (element) => element.getAttribute("aria-label") === "Pull request",
+  );
+  select.value = "7";
+  select.fire("change");
+  await flush();
+  return running;
+}
+
+test("the preview draws the verifier after the reviewers", async () => {
+  const reviewer = { ...VERIFIER_ROW, agent: "reviewer", firstModel: "openai/gpt-5" };
+  const running = await previewWith({ levels: [[reviewer]], verifier: VERIFIER_ROW });
+  try {
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("Verifier, after the reviewers"), text);
+    assert.ok(text.indexOf("verifier · anthropic") > text.indexOf("reviewer · openai"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("a preview without a reviewer says so", async () => {
+  const running = await previewWith({ levels: [], verifier: null });
+  try {
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("names a reviewer, so there is no order"), text);
   } finally {
     running.done();
   }

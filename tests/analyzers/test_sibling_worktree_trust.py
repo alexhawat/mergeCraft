@@ -143,3 +143,27 @@ def test_forged_gitfile_matching_common_dir_is_untrusted(tmp_path: Path) -> None
 
     tier = _derive_trust(cwd=forged, invocation_root=primary)
     assert tier == "untrusted", "forged .git file must not be promoted to trusted"
+
+
+def test_nested_separate_repository_below_review_root_is_untrusted(tmp_path: Path) -> None:
+    """A different repository nested below the review root is not the operator's checkout."""
+    outer, _sibling = _setup_repo_with_worktree(tmp_path)
+    inner = outer / "vendor" / "inner"
+    inner.mkdir(parents=True)
+    _git(inner, "init", "-q")
+
+    source = _build_review_source(cwd=outer, invocation_root=inner)
+
+    assert source.kind == "local_path"
+    from mergecraft.analyzers.trust import derive_source_trust_tier
+
+    assert derive_source_trust_tier(source) == "untrusted"
+
+
+def test_plain_subdirectory_of_the_same_repository_is_trusted(tmp_path: Path) -> None:
+    """A plain subdirectory of the reviewed repository keeps the trusted tier."""
+    primary, _sibling = _setup_repo_with_worktree(tmp_path)
+    nested = primary / "src" / "pkg"
+    nested.mkdir(parents=True)
+
+    assert _derive_trust(cwd=primary, invocation_root=nested) == "trusted"

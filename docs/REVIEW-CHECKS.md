@@ -60,7 +60,9 @@ verdict; everything else is advisory. Concretely:
   signal. The other three are honest skips, never silent passes.
   Analyzer catalog rows add one more: `tool-error`, for an analyzer that
   ran but exited non-zero without reporting a single diagnostic (a crash,
-  a config error, an unreadable file). It judged nothing, like a skip.
+  a config error, an unreadable file), or that exited zero with non-empty
+  output its parser could not read (any exception is a tool error and makes
+  the scan `incomplete`, never clean). It judged nothing, like a skip.
   A manifest can declare documented "nothing to scan" exits
   (`benign_exits`, for example osv-scanner's `128`); those report
   `passed` with a `nothing to scan` reason instead, and the pre-merge
@@ -161,12 +163,17 @@ duplicate every inline thread), and the run reports `inconclusive`, naming the
 verdict GitHub shows and the one it recorded. A published review that shows
 fewer findings inline than were recorded lists the missing ones in the publish
 response. A recorded verdict that never reached GitHub reports `inconclusive`
-with its own reason. Each fresh run still posts its own review.
+with its own reason. An object-form anchor 422 (`pull_request_review_thread.line`)
+keeps every comment that still anchors, demoting only the ones that cannot; a
+second refusal falls back to a body-only review (`publicationIncomplete`), and
+a run whose published review is missing any recorded finding inline ends
+`inconclusive`. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* only when an observed read
-returned lines inside it. Receiving the diff is not evidence that it was read, so
+changed hunk of the PR diff: a hunk is *covered* only when every added line in
+it lies in an observed read range; a partly read hunk is uncovered and its
+unread added-line spans are reported. Receiving the diff is not evidence that it was read, so
 reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
@@ -483,6 +490,7 @@ To discover a `check_suite_id` for a commit, call `list_check_runs` with the PR 
 - mergeCraft does not re-run CI, retry jobs, or push fix commits
 - Non-GitHub providers (CircleCI, GitLab, Azure) are honestly stubbed — no silent empty results
 - A failure outside the diff is **reported, not blamed** on the author
+- Only failures from the repository's own workflows (a `.github/workflows/` path and an event other than `dynamic`) and from the base branch's required status-check contexts can block. A failed workflow run or check run from any other origin — an external app, or a dynamic Dependabot job — is recorded as a `check-run/foreign` `Minor` finding with `introduced_by_pr: "false"` and never blocks. If the base branch's rules cannot be listed, mergeCraft keeps the conservative classification and treats the failure as blocking
 - When the evidence does not decide — no diff overlap and no same-fingerprint base-branch failure — the failure is **unattributed** and stays blocking; only a base-branch failure or a retry flip clears it. The **newest** completed base run of the workflow decides: once the base branch passes again, an older same-fingerprint base failure is evidence only and clears nothing
 - A failure's fingerprint is its command plus its specific diagnostic line — GitHub's `Process completed with exit code N` trailer, `make: ***` and "Found N errors" summaries never count as the signature. A log with nothing but such lines also hashes the job and step, so two unrelated jobs never share an identity
 - Flaky failures are named flaky rather than treated as the author's defect
@@ -693,6 +701,31 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   settings switch off project `.env` files, agent skills, hooks, extra MCP servers and
   ignore files hiding files from the CLI's read tools, mergeCraft writes no context file
   for the CLI, and every `@` in the prompt it sends is escaped.
+- **The Claude Code reviewer loads no project instructions or settings** — mergeCraft
+  starts the Claude Code CLI with `--setting-sources user` and `--strict-mcp-config`, so
+  project and local setting sources are not loaded: root and subdirectory `CLAUDE.md`
+  (including `@path` imports and `CLAUDE.local.md`), `.claude/settings.json` and
+  `.claude/settings.local.json` (hooks, env, permissions, plugins and output styles),
+  `.claude/commands/`, `.claude/agents/`, `.claude/skills/`, and `.mcp.json`. Only the MCP
+  configuration mergeCraft writes on the command line is used, and mergeCraft's own
+  system prompt, agents and deny list still reach the CLI. A CLI that rejects either flag
+  fails closed as a failed attempt; no tree rule is needed.
+- **The Codex reviewer loads no project documents, skills or project configuration** —
+  the `config.toml` mergeCraft writes under the run's isolated `CODEX_HOME` sets
+  `project_doc_max_bytes = 0`, `[skills] include_instructions = false` and
+  `model_instructions_file` to mergeCraft's instructions file. `AGENTS.md`,
+  `AGENTS.override.md`, fallback document names and repository skills are therefore not
+  loaded; `.codex/` project configuration, hooks, rules and custom agents stay disabled
+  because the project is not trusted on a fresh `CODEX_HOME`, and `.codex/prompts` and
+  `.env` are not loaded by `codex exec`. A Codex CLI older than the verified `0.174.0`
+  is refused because those config keys can be ignored silently by older versions: the
+  result is a failed attempt whose error starts with `codex run refused: version` and
+  the review falls to the next configured reviewer. Re-run the confirmation checklist
+  when the Codex pin changes.
+- **The OpenCode reviewer loads no project configuration or instructions** — mergeCraft
+  sets `OPENCODE_DISABLE_PROJECT_CONFIG=1` and an empty `OPENCODE_CONFIG_DIR` for every
+  run, so `AGENTS.md`, project `opencode.json` and `.opencode/` are not loaded; the run
+  uses only the configuration mergeCraft supplies in `OPENCODE_CONFIG_CONTENT`.
 
 ## 8. Output shape
 

@@ -46,6 +46,8 @@ class _GitHub(StrictGitHubClient):
     def __init__(self) -> None:
         super().__init__()
         self.checks: list[dict[str, Any]] = []
+        self.patches: list[tuple[str, dict[str, Any]]] = []
+        self._check_ids: dict[int, dict[str, Any]] = {}
         self.responses: dict[str, Any] = {}
         self.closed = False
 
@@ -54,7 +56,18 @@ class _GitHub(StrictGitHubClient):
 
     async def post(self, path: str, **kwargs: Any) -> Any:
         assert path == f"/repos/{_REPOSITORY}/check-runs"
-        self.checks.append(kwargs["json"])
+        body = dict(kwargs["json"])
+        self.checks.append(body)
+        check_id = len(self.checks)
+        self._check_ids[check_id] = body
+        return {"id": check_id}
+
+    async def patch(self, path: str, **kwargs: Any) -> Any:
+        prefix = f"/repos/{_REPOSITORY}/check-runs/"
+        assert path.startswith(prefix)
+        check_id = int(path.removeprefix(prefix))
+        self._check_ids[check_id].update(kwargs["json"])
+        self.patches.append((path, dict(kwargs["json"])))
         return {}
 
     async def aclose(self) -> None:
@@ -107,7 +120,18 @@ async def test_unproven_merge_group_posts_failure_on_group_sha(queue_event: _Git
     result = await main_mod.main()
 
     assert not result.success
-    [check] = queue_event.checks
+    [check] = _completed_checks(queue_event)
+    assert len(queue_event.checks) == 1
+    assert queue_event.patches == [
+        (
+            f"/repos/{_REPOSITORY}/check-runs/1",
+            {
+                "status": "completed",
+                "conclusion": "failure",
+                "output": check["output"],
+            },
+        )
+    ]
     assert check["name"] == "mergecraft-approval"
     assert check["head_sha"] == _HEAD
     assert check["conclusion"] == "failure"
@@ -157,6 +181,10 @@ def _pull(gh: _GitHub, number: int, head: str) -> None:
         "base": {"ref": "main", "sha": _BASE, "repo": {"full_name": _REPOSITORY}},
         "head": {"sha": head},
     }
+
+
+def _completed_checks(gh: _GitHub) -> list[dict[str, Any]]:
+    return [check for check in gh.checks if check.get("status") == "completed"]
 
 
 def _approval(gh: _GitHub, head: str, stamp: ReviewStamp, *, app: str = _APP) -> dict[str, Any]:
@@ -228,7 +256,7 @@ async def test_single_approved_pr_posts_success_without_dispatch(queue_event: _G
     result = await main_mod.main()
 
     assert result.success
-    [check] = queue_event.checks
+    [check] = _completed_checks(queue_event)
     assert check["head_sha"] == _HEAD
     assert check["conclusion"] == "success"
     assert f"PR #42: {_PR}" in check["output"]["summary"]
@@ -268,7 +296,7 @@ async def test_refuses_invalid_approval_or_changed_tree(queue_event: _GitHub, va
     result = await main_mod.main()
 
     assert not result.success
-    [check] = queue_event.checks
+    [check] = _completed_checks(queue_event)
     assert check["head_sha"] == _HEAD
     assert check["conclusion"] == "failure"
 
@@ -312,7 +340,7 @@ async def test_group_requires_approval_for_every_predictive_layer(
     result = await main_mod.main()
 
     assert result.success is prior_approved
-    [check] = queue_event.checks
+    [check] = _completed_checks(queue_event)
     assert check["conclusion"] == ("success" if prior_approved else "failure")
 
 
@@ -329,7 +357,7 @@ async def test_proof_timeout_posts_a_blocking_check(
 
     assert not result.success
     assert result.error == "Merge group evidence verification timed out."
-    [check] = queue_event.checks
+    [check] = _completed_checks(queue_event)
     assert check["head_sha"] == _HEAD
     assert check["conclusion"] == "failure"
     assert queue_event.closed
@@ -345,7 +373,7 @@ async def test_tree_walk_budget_fails_closed(
 
     assert not result.success
     assert result.error == "The Git tree delta exceeds the traversal budget"
-    assert queue_event.checks[0]["conclusion"] == "failure"
+    assert _completed_checks(queue_event)[0]["conclusion"] == "failure"
 
 
 @pytest.mark.parametrize(
@@ -423,4 +451,4 @@ async def test_policy_symlink_cannot_reuse_prior_approval(queue_event: _GitHub) 
         result.error
         == "The queue policy tree contains an entry that is not a regular file or directory"
     )
-    assert queue_event.checks[0]["conclusion"] == "failure"
+    assert _completed_checks(queue_event)[0]["conclusion"] == "failure"

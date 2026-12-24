@@ -78,6 +78,7 @@ def start_installation(ctx: ToolContext) -> None:
         options = PrepOptions(
             ignore_scripts=ctx.trust_tier == "untrusted" or ctx.payload.shell == "disabled",
             agent_owned_tree=True,
+            local_review=ctx.local_review,
         )
         task = asyncio.ensure_future(run_prep_phase(options))
     except BaseException:

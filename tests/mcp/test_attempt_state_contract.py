@@ -52,6 +52,8 @@ RETAINED_ATTEMPT_FIELDS = {
     "analyzer_run",
     "attempt_id",
     "author",
+    "approval_check_run_head",
+    "approval_check_run_id",
     "author_association",
     "authority_trust",
     "autopromote_learnings",

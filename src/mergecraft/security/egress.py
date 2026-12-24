@@ -127,7 +127,7 @@ def _blocked_address(
         return "ssrf: blocked loopback address"
     if check.is_link_local:
         return "ssrf: blocked link-local / metadata address"
-    if check.is_private or check.is_reserved or check.is_multicast:
+    if not check.is_global or check.is_private or check.is_reserved or check.is_multicast:
         return "ssrf: blocked non-public address"
     return None
 

@@ -9,13 +9,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.config.env import LoggingEnv
+from mergecraft.errors import ConfigurationError
 from mergecraft.review_taxonomy import WITHDRAWN_FINDINGS_HEADING
 from mergecraft.types import MERGECRAFT_MCP_NAME, format_mcp_tool_ref
 from mergecraft.utils.fence import Fence, fence_unless_trusted, render_untrusted
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, run_offline_git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from mergecraft.config.settings import (
         LearningsHeading,
@@ -170,10 +172,36 @@ def _toonish(data: dict[str, Any]) -> str:
         return str(filtered)
 
 
+def _git_status(*, local_review_cwd: Path | None) -> str | None:
+    """Return ``git status --short`` text, or ``None`` when git fails.
+
+    A local review runs on the filtered offline runner in the reviewed
+    repository. The hosted Action keeps the original passive lookup, and both
+    paths map a git failure to ``None``.
+    """
+    try:
+        if local_review_cwd is not None:
+            result = run_offline_git(["status", "--short"], cwd=local_review_cwd)
+            if result.returncode != 0:
+                return None
+            return result.stdout.strip() or "(clean)"
+        return (
+            subprocess.check_output(
+                git_argv(["status", "--short"]),
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            or "(clean)"
+        )
+    except (OSError, subprocess.SubprocessError, ConfigurationError):
+        return None
+
+
 def _build_runtime_context(
     *,
     payload: dict[str, Any],
     repo: RepoInfo,
+    local_review_cwd: Path | None = None,
 ) -> str:
     skip = {
         "~mergecraft",
@@ -184,18 +212,7 @@ def _build_runtime_context(
         "event",
     }
     payload_rest = {k: v for k, v in payload.items() if k not in skip}
-    git_status: str | None = None
-    try:
-        git_status = (
-            subprocess.check_output(
-                git_argv(["status", "--short"]),
-                text=True,
-                stderr=subprocess.DEVNULL,
-            ).strip()
-            or "(clean)"
-        )
-    except (OSError, subprocess.CalledProcessError):  # fmt: skip
-        git_status = None
+    git_status = _git_status(local_review_cwd=local_review_cwd)
 
     data: dict[str, Any] = {
         **payload_rest,
@@ -431,6 +448,7 @@ def resolve_instructions(
     xrepo_learnings_file_path: str | None = None,
     xrepo_learnings_headings: list[LearningsHeading] | None = None,
     repo_root: Any | None = None,
+    local_review_cwd: Path | None = None,
     trust_tier: str = "untrusted",
     review_mcp_names: list[str] | None = None,
     changed_paths: Sequence[str] = (),
@@ -464,7 +482,7 @@ def resolve_instructions(
     user_fenced = _fence_user_prompt(user, fence=fence, payload=payload)
     event_title = _build_event_title(event, fence=fence)
     event_metadata = _build_event_metadata(event, fence=fence)
-    runtime = _build_runtime_context(payload=payload, repo=repo)
+    runtime = _build_runtime_context(payload=payload, repo=repo, local_review_cwd=local_review_cwd)
     shell = str(payload.get("shell") or "restricted")
     trigger = str(event.get("trigger") or "unknown")
 

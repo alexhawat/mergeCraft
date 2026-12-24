@@ -414,6 +414,33 @@ async def test_orchestrator_publishes_a_recorded_verdict_exactly_once(
 
 
 @pytest.mark.asyncio
+async def test_a_modeless_review_posted_directly_is_not_posted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adopting Review mode hands the run to the orchestrator, which must not repost."""
+    from mergecraft.mcp.review import create_pull_request_review_tool
+    from mergecraft.run_outcome import RunOutcome
+    from tests.support.finalize_harness import run_finalize
+    from tests.support.publication import RecordingReviewGitHub, publication_ctx
+
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    ctx.tool_state.selected_mode = None
+    result = await create_pull_request_review_tool(ctx).execute(
+        {"approved": True, "body": "No blocking issues."}
+    )
+    assert result.is_error is False, result.content[0]["text"]
+    assert ctx.tool_state.selected_mode == "Review"
+    assert len(github.review_payloads) == 1
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch)
+
+    assert len(github.review_payloads) == 1
+    assert github.dismissals == []
+    assert record.outcome is RunOutcome.passed
+
+
+@pytest.mark.asyncio
 async def test_orchestrator_publication_carries_the_submission_findings_inline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -536,7 +563,9 @@ async def test_orchestrator_does_not_republish_over_a_matching_receipt(
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert len(github.review_payloads) == 1
-    assert record.outcome is RunOutcome.passed
+    assert record.outcome is RunOutcome.inconclusive
+    assert record.failure_reason is not None
+    assert "incomplete" in record.failure_reason.lower()
 
 
 @pytest.mark.asyncio
