@@ -1381,3 +1381,42 @@ for (const pending of [false, true]) {
     }
   });
 }
+
+for (const pending of [true, false]) {
+  test("reset discards " + (pending ? "pending" : "rejected") + " settings without replay", async () => {
+    const running = await start({ state: {
+      properties: { timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 } },
+      parseRefusal: { code: "invalid", message: "Above maximum" },
+    } });
+    const { page, dom } = running;
+    try {
+      if (pending) await makeEdits(running);
+      dom.app.querySelector('[data-node="my-ci"]').fire("click");
+      await flush();
+      const field = () => dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      if (pending) page.withhold();
+      field().value = pending ? "777" : "3060";
+      field().fire("change");
+      await flush();
+      const parse = computeMessages(page, "stage-parse").at(-1);
+      page.resume();
+      await goToSave(running);
+      assert.ok(buttonByText(dom.app, "Review unresolved my-ci settings"));
+      buttonByText(dom.app, "Reset settings and reviewers").fire("click");
+      await flush();
+      if (pending) {
+        page.deliver({ data: { friend: 1, id: parse.id, ok: true, payload: {} } });
+        await flush();
+        assert.equal(buttonByText(dom.app, "Open a pull request").disabled, false);
+      } else {
+        assert.equal(dirtyFlags(page).at(-1), false);
+      }
+      assert.equal(buttonByText(dom.app, "Review unresolved my-ci settings"), undefined);
+      page.location.hash = "#/pipeline";
+      await flush();
+      assert.equal(field().value, "600");
+    } finally {
+      running.done();
+    }
+  });
+}

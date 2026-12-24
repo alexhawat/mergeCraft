@@ -371,6 +371,11 @@ export async function render(state, context) {
       window.location.hash = context.pipelineHref || "#/pipeline";
     });
     section.appendChild(back);
+    if (!summary.length && context.resetGroup && !state.readOnly) {
+      section.appendChild(button(
+        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+      ));
+    }
   }
   const blocked = invalid || refused.length > 0 || routeError !== null;
   const blockedReason = invalid ? "Resolve pending or invalid settings first" : refused.length
@@ -462,7 +467,7 @@ export async function render(state, context) {
     section.appendChild(base);
   }
 
-  if (!summary.length && !baseChanged) {
+  if (!invalid && !summary.length && !baseChanged) {
     section.appendChild(notice("Nothing has changed yet."));
   }
   const preview = previewPanel(state, context);

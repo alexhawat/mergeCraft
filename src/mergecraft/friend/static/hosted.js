@@ -430,6 +430,12 @@ async function tryRun(selected) {
 
 function resetGroup(group) {
   if (state.writing) return;
+  // validateSetting checks the exact map entry again after each await.
+  // Clearing it also retires any responses still in flight.
+  if (group === "my-ci") {
+    state.settingEdits.clear();
+    state.focusInvalidSetting = false;
+  }
   const draft = draftNow();
   const defaults = group === "base"
     ? { baseText: state.loadBaseText }
