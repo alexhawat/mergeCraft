@@ -72,7 +72,8 @@ flag is passed, it reviews the current git checkout immediately:
   mergecraft review
 
 That reviews uncommitted edits plus commits since the detected base (the remote
-default branch from origin/HEAD, else upstream, else origin/main or origin/master). You need:
+default branch from origin/HEAD, else upstream for the default review, else
+origin/main or origin/master). You need:
 
 * a git repository here, or --cwd PATH, or --repo, or --diff FILE
 * a provider credential (`mergecraft auth …`) unless you pass --dry-run
@@ -292,7 +293,8 @@ def run(
         "-b",
         help=(
             "Git base ref for the diff (branch, origin/name, or SHA). "
-            "Optional; default is upstream or origin/main|master."
+            "Optional; default is the remote default branch (origin/HEAD), else upstream for "
+            "the default review, else origin/main|master."
         ),
         rich_help_panel=_PANEL_DIFF,
     ),

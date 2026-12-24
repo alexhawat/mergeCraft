@@ -51,10 +51,15 @@ def _with_submodules(args: list[str]) -> list[str]:
     return ["diff", "--ignore-submodules=none", *args[1:]]
 
 
-def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
+def detect_default_base(
+    cwd: Path,
+    *,
+    git_dir: Path | None = None,
+    include_upstream: bool = True,
+) -> str:
     """Pick a sensible merge-base ref for offline review."""
     _ = git_dir  # reserved for worktree callers; git discovers metadata from ``cwd``.
-    # Prefer the remote's announced default branch, then the branch upstream.
+    # Prefer the remote's announced default branch, then (for ordinary reviews) upstream.
     default = _run_git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], cwd=cwd)
     if default.returncode == 0:
         ref = default.stdout.strip()
@@ -63,15 +68,15 @@ def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
             == 0
         ):
             return ref
-    # Prefer upstream of current branch when set.
-    upstream = _run_git(
-        ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-        cwd=cwd,
-    )
-    if upstream.returncode == 0:
-        ref = upstream.stdout.strip()
-        if ref:
-            return ref
+    if include_upstream:
+        upstream = _run_git(
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+            cwd=cwd,
+        )
+        if upstream.returncode == 0:
+            ref = upstream.stdout.strip()
+            if ref:
+                return ref
 
     for name in _DEFAULT_BASES:
         for candidate in (f"origin/{name}", name):
@@ -83,8 +88,9 @@ def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
     parent = _run_git(["rev-parse", "--verify", "HEAD^"], cwd=cwd)
     if parent.returncode == 0:
         return "HEAD^"
+    tried = "upstream, " if include_upstream else ""
     msg = (
-        "could not detect a base branch (tried upstream, origin/main|master|develop, HEAD^). "
+        f"could not detect a base branch (tried {tried}origin/main|master|develop, HEAD^). "
         "pass --base explicitly."
     )
     raise RuntimeError(msg)

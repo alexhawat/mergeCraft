@@ -52,7 +52,9 @@ mergeCraft's untracked runtime artifacts do not trigger this refusal. Use the
 default working-tree review when you intend to review local edits. The default
 local base prefers the remote's announced default branch (`origin/HEAD`) when
 it resolves, then the current branch's upstream, then `origin/main`,
-`origin/master`, `develop`, `trunk` and `HEAD^`.
+`origin/master`, `develop`, `trunk` and `HEAD^`. With `--head` and no `--base`,
+the current branch's own upstream is not used for the comparison; the remote
+default branch or the repository default detection picks the base instead.
 
 Flag pairs that select two different or ignored review inputs are refused with
 exit code `2` and a message naming both flags:

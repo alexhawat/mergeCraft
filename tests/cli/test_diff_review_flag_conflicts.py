@@ -190,6 +190,26 @@ def test_head_uses_trunk(tmp_path: Path, remote: bool) -> None:
     assert "no review ran" in result.output.lower()
 
 
+def test_head_alone_ignores_own_upstream_when_no_origin_head(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", str(bare))
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "checkout", "-b", "topic")
+    (repo / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+    _git(repo, "commit", "-am", "topic change")
+    _git(repo, "push", "-u", "origin", "topic")
+
+    result = runner.invoke(
+        app, ["review", "--dry-run", "--cwd", str(repo), "--head", "topic"], env=_ENV
+    )
+    output = compact_cli_text(result.stdout + result.stderr)
+    assert result.exit_code == 0, output
+    assert "base=main" in output, output
+    assert "a.py" in output, output
+    assert "no changes to review" not in output, output
+
+
 def test_plain_review_uses_remote_default_branch_over_upstream(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _git(repo, "checkout", "-b", "feature")

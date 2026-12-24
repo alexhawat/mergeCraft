@@ -725,7 +725,11 @@ def materialize_resolved_diff(
         else:
             from mergecraft.utils.offline_diff import detect_default_base
 
-            base_ref = detect_default_base(workspace.cwd, git_dir=workspace.git_common_dir)
+            base_ref = detect_default_base(
+                workspace.cwd,
+                git_dir=workspace.git_common_dir,
+                include_upstream=False,
+            )
         head = "HEAD" if workspace.cloned and spec.head else (spec.head or "HEAD")
         text, coverage_limitations = git_ref_diff_with_limitations(
             cwd=workspace.cwd,
