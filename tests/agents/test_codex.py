@@ -50,7 +50,11 @@ def test_codex_harness_invokes_cli_and_parses_agent_result(
     tmp_path: Path,
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Fake ``codex`` on PATH + ``CODEX_AUTH_JSON`` → expected argv + ``AgentResult`` shape."""
+    """Fake ``codex`` on PATH + ``CODEX_AUTH_JSON`` → expected argv + ``AgentResult`` shape.
+
+    The legacy pre-streaming single-blob result payload (one untyped JSON object
+    with ``result``, ``usage`` and ``total_cost_usd``) still completes a run.
+    """
     codex_module = _load_codex_module()
     monkeypatch.setenv("CODEX_AUTH_JSON", '{"access_token":"test-token"}')
     monkeypatch.setenv("CI", "true")
