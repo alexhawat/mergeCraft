@@ -339,10 +339,7 @@ def exclude_case(root: Path, case_id: str, reason: str) -> None:
     provenance = entry["provenance"]
     sample = selection["samples"][provenance["class"]]
     if len(sample["excluded"]) >= max_exclusions(sample["size"]):
-        raise ValueError(
-            "no further case like this one may be left out: "
-            f"a draw of {sample['size']} allows {max_exclusions(sample['size'])}"
-        )
+        raise ValueError(f"{case_id} may not be left out: its draw has no exclusion left")
     sample["excluded"][provenance["pull_url"]] = reason.strip()
     provenance["excluded_reason"] = reason.strip()
     validate_case_list(cases)
@@ -385,6 +382,7 @@ def _issues(case_id: str, final: Any, patch: str) -> list[dict[str, Any]]:
 def _tree_id(root: Path) -> str:
     """Return the git tree id of the case files, the campaign's corpus commit."""
     with tempfile.TemporaryDirectory(prefix="campaign-tree-") as scratch:
+        root = root.resolve()  # git reads a relative work tree from its own directory
         store = Path(scratch) / "store.git"
         git(None, "init", "--quiet", "--bare", str(store))
         arguments = (f"--work-tree={root}", "-c", "core.bare=false", "-c", "core.autocrlf=false")

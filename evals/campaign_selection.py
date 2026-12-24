@@ -461,15 +461,15 @@ class _Selector:
         if merge.encode("ascii") not in self.reachable:
             return None
         parents = self._parents(merge)
-        if len(parents) != 1:
-            base = parents[0] if parents else None
-        else:
-            # A squash is one commit. A rebase is the last commits of the branch,
-            # as many as the pull request had. The line totals tell them apart.
-            expected = (int(pull.raw["additions"]), int(pull.raw["deletions"]))
-            base = parents[0]
-            if self._size(base, merge) != expected:
-                base = None
+        if not parents:
+            return None
+        # A merge or a squash lands as one step. A rebase is the last commits of
+        # the branch, as many as the pull request had. The line totals tell.
+        expected = (int(pull.raw["additions"]), int(pull.raw["deletions"]))
+        base: str | None = parents[0]
+        if self._size(parents[0], merge) != expected:
+            base = None
+            if len(parents) == 1:
                 count = int(pull.raw["commits"]["totalCount"])
                 chain = git(
                     self.clone, "rev-list", "--first-parent", "-n", str(count + 1), merge

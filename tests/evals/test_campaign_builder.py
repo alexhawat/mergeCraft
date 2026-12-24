@@ -214,6 +214,17 @@ def test_a_bug_fix_that_replaces_its_lines_makes_a_pull_request_defective(
     assert list(found["clean"]) == [other]
 
 
+@pytest.mark.parametrize("how", ["squash", "merge"])
+def test_a_landed_change_that_differs_from_githubs_record_is_skipped(
+    repository: FakeRepository, tmp_path: Path, how: str
+) -> None:
+    repository.pull({"a.py": repository.body("a", 500)}, how=how)
+    repository.pulls[-1]["additions"] = 100
+    repository.later()
+
+    assert _select(repository, tmp_path)["skipped"] == {"not on the default branch as recorded": 1}
+
+
 def test_a_fix_that_mostly_replaces_other_lines_does_not_blame_a_pull_request(
     repository: FakeRepository, tmp_path: Path
 ) -> None:
@@ -248,7 +259,8 @@ def test_a_change_without_a_recorded_bug_makes_a_pull_request_neither(
     repository.pull({"a.py": repository.body("a")})
     repository.pull({"b.py": repository.body("b")})
     repository.pull({"c.py": repository.body("c")})
-    # Not a bug, a bug reported before the change, and a line inserted between its lines.
+    # Not a bug, a bug reported before the change, and a line inserted between its
+    # lines. These changes are too small to be candidates; they act on the first three.
     repository.pull(
         {"a.py": repository.body("a").replace("= 3", "= 4")},
         bug_opened=repository.when,
@@ -663,8 +675,10 @@ def test_exclusions_need_an_allowed_reason_and_stay_within_the_limit(  # honesty
     assert not (inputs / "cases" / clean[0]).exists()
 
     message = _refusal(capsys, "exclude", root, clean[1], "unavailable")
-    assert "a draw of 10 allows 1" in message
-    assert "clean" not in message, "a refusal must not reveal the class"
+    assert message == (
+        f"campaign builder refused: {clean[1]} may not be left out: "
+        "its draw has no exclusion left\n"
+    ), "naming the class or the size of its draw would unblind a rater"
     message = _refusal(capsys, "exclude", root, clean[0], "unavailable")
     assert "is not a case of this campaign" in message
 
@@ -706,12 +720,14 @@ def test_the_manifest_refuses_an_unusable_label(  # honesty: allow text-only run
 
 
 def test_the_manifest_refuses_a_ceiling_below_the_reservation(  # honesty: allow text-only runs the command line
-    inputs: Path, capsys: pytest.CaptureFixture[str]
+    inputs: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _label(inputs)
     _resolve(inputs)
     message = _refusal(capsys, *_manifest_args(inputs, "59"))
     assert "120 reviews at $0.50 reserve $60.00" in message
 
-    assert _main(_manifest_args(inputs, "60")) == 0
+    # The runbook names the inputs by a relative path.
+    monkeypatch.chdir(inputs.parent)
+    assert _main(_manifest_args(Path(inputs.name), "60")) == 0
     assert "below the release bar of 30" in capsys.readouterr().err
