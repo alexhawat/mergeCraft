@@ -1,2 +1,0 @@
-# Base revision has no direct urllib3 pin (catalog C2 differential).
-requests==2.33.0

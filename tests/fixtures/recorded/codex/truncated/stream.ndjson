@@ -1,3 +1,0 @@
-{"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000001"}
-{"type":"turn.started"}
-{"type": "item.completed", "item": {"id": "acct-placeholder-1", "type": "agent_message", "text": "OK", "phase": "final_answer"}}
