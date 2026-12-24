@@ -11,10 +11,8 @@ import subprocess
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -22,22 +20,10 @@ from loguru import logger
 from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
-from mergecraft.diff import changed_paths_in_diff, review_diff
-from mergecraft.diff.hidden_text import is_source_path, source_pointers
+from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
-from mergecraft.mcp.gemini_tree_guard import (
-    gemini_reads_only,
-    in_place_operation,
-    refuse_checkout_target,
-)
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
-from mergecraft.mcp.shared import (
-    JsonSchema,
-    ToolClass,
-    bind_local_review_git_mode,
-    execute,
-    tool,
-)
+from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
 from mergecraft.mcp.tool_state import StoredPushDest, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE, degraded_checkout_reason
@@ -471,46 +457,17 @@ def _as_mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _parse_github_timestamp(raw: object) -> datetime | None:
-    """Return the aware datetime a GitHub ISO-8601 timestamp names, else ``None``.
-
-    Total: a missing, non-string or unparseable value is ``None``, never an
-    exception. A timestamp with no offset is read as UTC, the zone GitHub writes.
-    """
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def _filter_trusted_runs(
-    runs: object, *, pull_number: int, pull_created_at: datetime
-) -> list[dict[str, Any]]:
+def _filter_trusted_runs(runs: object, *, pull_number: int) -> list[dict[str, Any]]:
     """Return the trusted runs for ``pull_number``, newest first (HS8).
 
     Trusted means a ``pull_request_target`` run that completed (``success`` or
-    ``failure``), names this PR, and was created no earlier than the PR itself.
-    ``pull_request_target`` always runs the default branch's workflow definition,
-    so a workflow added or edited on the PR branch cannot produce one — that is
-    the property the checkpoint relies on.
-
-    The creation-time bound is what makes "names this PR" true. The Actions API
-    fills a run's ``pull_requests`` from the pull requests *currently* open on
-    the run's head branch, not from the pull request the run reviewed. A head
-    branch reused after its pull request merged therefore hands every older run
-    on that branch to the new pull request: the new PR would adopt the merged
-    PR's checkpoint, review the whole range since that head as "incremental",
-    and count the merged PR's runs as its own rounds. A run created before the
-    pull request existed cannot have reviewed it, so it is dropped; a run whose
-    creation time is unreadable cannot be placed and is dropped too.
+    ``failure``) and names this PR. ``pull_request_target`` always runs the default branch's
+    workflow definition, so a workflow added or edited on the PR branch cannot
+    produce one — that is the property the checkpoint relies on.
     """
     if not isinstance(runs, list):
         return []
     trusted: list[dict[str, Any]] = []
-    predating = 0
     for run in runs:
         row = _as_mapping(run)
         if row.get("event") != _TRUSTED_RUN_EVENT:
@@ -522,18 +479,7 @@ def _filter_trusted_runs(
         }
         if pull_number not in pull_numbers:
             continue
-        run_created_at = _parse_github_timestamp(row.get("created_at"))
-        if run_created_at is None or run_created_at < pull_created_at:
-            predating += 1
-            continue
         trusted.append(dict(row))
-    if predating:
-        logger.info(
-            "run-bound checkpoint: ignored {} run(s) the Actions API lists for PR #{} that "
-            "were not created after it (an earlier pull request on the same head branch)",
-            predating,
-            pull_number,
-        )
     trusted.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     return trusted
 
@@ -731,32 +677,18 @@ def _coerce_int(raw: object) -> int | None:
 
 
 async def recover_run_bound_review_state(
-    ctx: ToolContext, *, pull_number: int, pull_created_at: str
+    ctx: ToolContext, *, pull_number: int
 ) -> RunBoundReviewState:
     """Read the run-bound checkpoint and sticky id from trusted workflow runs (HS8).
 
     A trusted run is a completed (``success`` or ``failure``)
-    ``pull_request_target`` run of ``.github/workflows/mergecraft.yml`` for this PR,
-    created no earlier than the PR (``pull_created_at``, the pull request's own
-    ``created_at``), whose evidence artefact names a ``reviewed_head_sha``. The
-    newest such run's evidence packet supplies ``reviewed_head_sha`` and
-    ``progress_comment_id``; the round index counts that run and every older
-    trusted run. Anything unavailable — an unreadable artefact, an Actions API
-    error, no trusted run, a pull request with no readable creation time — is
-    fail-closed (``""`` / ``0`` / ``None``) with one warning naming the reason,
-    never a fabricated checkpoint.
+    ``pull_request_target`` run of ``.github/workflows/mergecraft.yml`` for this PR
+    whose evidence artefact names a ``reviewed_head_sha``. The newest such run's
+    evidence packet supplies ``reviewed_head_sha`` and ``progress_comment_id``; the
+    round index counts that run and every older trusted run. Anything unavailable — an unreadable artefact, an Actions API
+    error, no trusted run — is fail-closed (``""`` / ``0`` / ``None``) with one
+    warning naming the reason, never a fabricated checkpoint.
     """
-    created_at = _parse_github_timestamp(pull_created_at)
-    if created_at is None:
-        # Without it a run of an earlier pull request on the same head branch
-        # cannot be told from this one's (see ``_filter_trusted_runs``).
-        logger.warning(
-            "run-bound checkpoint: PR #{} has no readable creation time ({!r}), so its runs "
-            "cannot be told from an earlier pull request's on the same head branch; falling back",
-            pull_number,
-            pull_created_at,
-        )
-        return _UNAVAILABLE_RUN_BOUND_STATE
     try:
         runs = await _list_mergecraft_workflow_runs(ctx)
     except Exception as err:
@@ -765,7 +697,7 @@ async def recover_run_bound_review_state(
             _describe_run_api_error(err),
         )
         return _UNAVAILABLE_RUN_BOUND_STATE
-    trusted = _filter_trusted_runs(runs, pull_number=pull_number, pull_created_at=created_at)
+    trusted = _filter_trusted_runs(runs, pull_number=pull_number)
     if not trusted:
         return _UNAVAILABLE_RUN_BOUND_STATE
     # Newest first: a run that carries no usable evidence artefact (it failed before
@@ -833,7 +765,7 @@ def _is_trusted_self_review_run(ctx: ToolContext) -> bool:
 
 
 async def _consume_run_bound_review_state(
-    ctx: ToolContext, *, pull_number: int, pull_created_at: str
+    ctx: ToolContext, *, pull_number: int
 ) -> RunBoundReviewState:
     """Read and record the run-bound checkpoint on the run's tool state (HS8).
 
@@ -844,9 +776,7 @@ async def _consume_run_bound_review_state(
     """
     if not _is_trusted_self_review_run(ctx):
         return _UNAVAILABLE_RUN_BOUND_STATE
-    state = await recover_run_bound_review_state(
-        ctx, pull_number=pull_number, pull_created_at=pull_created_at
-    )
+    state = await recover_run_bound_review_state(ctx, pull_number=pull_number)
     ctx.tool_state.run_bound_progress_comment_id = state.progress_comment_id
     return state
 
@@ -891,8 +821,6 @@ _PULL_FILES_PAGE_SIZE = 100
 # A PR larger than this is beyond what a review can meaningfully cover; stop
 # paging rather than loop unbounded against a paginating API.
 _PULL_FILES_MAX_PAGES = 30
-# Git's id of a file with no content: an empty file has no patch to send.
-_EMPTY_BLOB_SHA = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 
 async def pull_request_path_expectations(
@@ -943,8 +871,7 @@ class _FilesApiDiff(str):
     unreviewable_paths: list[str]
     truncated: bool
 
-    comparison_failed: bool
-    __slots__ = ("comparison_failed", "truncated", "unreviewable_paths")
+    __slots__ = ("truncated", "unreviewable_paths")
 
     def __new__(
         cls,
@@ -952,12 +879,10 @@ class _FilesApiDiff(str):
         *,
         unreviewable_paths: list[str],
         truncated: bool,
-        comparison_failed: bool = False,
     ) -> _FilesApiDiff:
         obj = super().__new__(cls, text)
         obj.unreviewable_paths = unreviewable_paths
         obj.truncated = truncated
-        obj.comparison_failed = comparison_failed
         return obj
 
 
@@ -980,45 +905,7 @@ def _quote_diff_path(path: str) -> str:
     return '"' + "".join(escaped) + '"'
 
 
-async def _compare_renames(
-    ctx: ToolContext,
-    renames: list[Mapping[str, Any]],
-    base: str,
-    head: str,
-    unreviewable: list[str],
-) -> bool:
-    """Compare at the merge base. Return whether any comparison was inconclusive."""
-    if not renames:
-        return False
-    root = f"/repos/{ctx.repo.owner}/{ctx.repo.name}"
-    common = None
-    if base and head:
-        try:
-            comparison = await ctx.scm.get(f"{root}/compare/{base}...{head}")
-            common = comparison["merge_base_commit"]["sha"]
-        except Exception:
-            logger.info("Cannot resolve merge base for patchless renames")
-    failed = False
-    for index, file in enumerate(renames):
-        old = file.get("previous_filename")
-        sha = None
-        if index < 50 and common and old:
-            try:
-                entry = await ctx.scm.get(f"{root}/contents/{quote(old)}", params={"ref": common})
-                sha = entry["sha"]
-            except Exception:
-                logger.info("Cannot read pre-rename blob")
-        if not sha or not file.get("sha"):
-            failed = True
-        elif sha == file["sha"]:
-            continue
-        unreviewable.append(file["filename"])
-    return failed
-
-
-async def _diff_from_pull_files(
-    ctx: ToolContext, *, pull_number: int, base_sha: str = "", head_sha: str = ""
-) -> _FilesApiDiff:
+async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _FilesApiDiff:
     """Build a unified diff from the PR files API, following pagination.
 
     Returns the diff text carrying ``unreviewable_paths`` and ``truncated``
@@ -1030,8 +917,7 @@ async def _diff_from_pull_files(
     * ``truncated`` — the page cap was reached, so later files were never seen.
 
     A file with no ``patch`` **and** no line changes is a binary (or empty)
-    header, written as today and not flagged, unless it names a source file whose
-    content changed: then the lines exist and were not sent.
+    header, written as today and not flagged.
     """
     listing = await list_pull_files(
         ctx.scm,
@@ -1043,7 +929,6 @@ async def _diff_from_pull_files(
     )
     parts: list[str] = []
     unreviewable: list[str] = []
-    renames: list[Mapping[str, Any]] = []
     truncated = listing.incomplete
     for f in listing.items:
         filename = str(f.get("filename") or "")
@@ -1063,10 +948,6 @@ async def _diff_from_pull_files(
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
-        elif f.get("status") == "renamed" and is_source_path(filename):
-            renames.append(f)
-        elif _hides_source_change(f):
-            unreviewable.append(filename)
     if truncated:
         logger.warning(
             "api-only diff: stopped after {} pages of pull files for #{}; "
@@ -1074,21 +955,7 @@ async def _diff_from_pull_files(
             _PULL_FILES_MAX_PAGES,
             pull_number,
         )
-    failed = await _compare_renames(ctx, renames, base_sha, head_sha, unreviewable)
-    text = "".join(parts)
-    unreviewable.extend(source_pointers(text))
-    return _FilesApiDiff(
-        text, unreviewable_paths=unreviewable, truncated=truncated, comparison_failed=failed
-    )
-
-
-def _hides_source_change(file: Mapping[str, Any]) -> bool:
-    """Return whether an entry with no ``patch`` and no counts still changed source."""
-    return (
-        str(file.get("status") or "") in {"added", "modified", "changed"}
-        and str(file.get("sha") or _EMPTY_BLOB_SHA) != _EMPTY_BLOB_SHA
-        and is_source_path(str(file.get("filename") or ""))
-    )
+    return _FilesApiDiff("".join(parts), unreviewable_paths=unreviewable, truncated=truncated)
 
 
 def _line_change_count(file: Mapping[str, Any]) -> int:
@@ -1186,16 +1053,6 @@ def _fetch_head_with_retry(
     return False, last_err
 
 
-def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
-    """Return the diff of ``args`` with hidden text restored, and what stays unreadable.
-
-    The reviewed tree's ``.gitattributes`` can make Git print a changed file without
-    its lines, so every section Git calls binary is rendered again as text.
-    """
-    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
-    return text, list(unreadable)
-
-
 def _write_incremental_diff(
     *,
     cwd: str,
@@ -1237,8 +1094,7 @@ def _write_incremental_diff(
                 ),
             )
     try:
-        # A file that stays unreadable is recorded with the full diff.
-        diff, _ = _git_review_diff(["--merge-base", prior_sha, "HEAD"], cwd=cwd)
+        diff = _run_git(["diff", "--merge-base", prior_sha, "HEAD"], cwd=cwd)
     except RuntimeError as err:
         logger.info("incremental diff: range diff soft-failed: {}", err)
         return IncrementalDiffResult(
@@ -1317,36 +1173,6 @@ def _record_delivered_diff(
     record.authoritative_diff = str(diff_text)
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
-    record.promotion_credit = None
-
-
-async def _record_promotion_credit(
-    ctx: ToolContext, *, cwd: str, base_ref: str, head_ref: str, head_sha: str, is_fork: bool
-) -> dict[str, Any] | None:
-    """Record what a promotion's own reviewed pull requests vouch for, if it is one.
-
-    Reads only the settings pinned before the checkout, with their base-side
-    provenance. Returns the reviewer's note, or ``None`` when nothing is credited.
-    """
-    snapshot = ctx.repo_settings_snapshot
-    if snapshot is None or not snapshot.settings.review.promotion_credit.enabled:
-        return None
-    from mergecraft.review.promotion_credit import credit_note, evaluate_promotion_credit
-
-    credit = await evaluate_promotion_credit(
-        ctx.scm,
-        ctx.repo.owner,
-        ctx.repo.name,
-        cwd=cwd,
-        base=f"origin/{base_ref}",
-        head=head_sha,
-        head_ref=head_ref,
-        same_repo=not is_fork,
-        operator_owned=snapshot.operator_owned,
-        config=snapshot.settings.review.promotion_credit,
-    )
-    ctx.tool_state.coverage.promotion_credit = credit
-    return credit_note(credit) if credit is not None else None
 
 
 def _record_full_change_set(
@@ -1478,51 +1304,6 @@ async def _verify_files_api_head(ctx: ToolContext, *, pull_number: int, head_sha
         raise RuntimeError(msg)
 
 
-_RUN_BOUND_EVENTS = frozenset({"pull_request", "pull_request_target"})
-_FULL_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
-
-
-def _run_bound_head(ctx: ToolContext) -> str:
-    """The head SHA a ``pull_request`` / ``pull_request_target`` run was started for.
-
-    ``""`` for any other event, or when the event names no full commit id. A
-    comment or a dispatch asks for the pull request as it is now, so only a run
-    started by a push to the pull request is bound to one commit (#1704).
-    """
-    from mergecraft.config.trust_policy import bound_head_sha
-
-    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    if event_name not in _RUN_BOUND_EVENTS or not isinstance(ctx.gh_event, dict):
-        return ""
-    head = bound_head_sha(ctx.gh_event, event_name=event_name)
-    return head if _FULL_SHA_RE.fullmatch(head) else ""
-
-
-def _refuse_superseded_head(ctx: ToolContext, *, pull_number: int, live_sha: str) -> None:
-    """Refuse a checkout of a newer head than the one this run was started for (#1704).
-
-    The pre-dispatch gate skips a run whose pull request has already moved, but the
-    pull request can still move before the agent, or a fallback agent, calls
-    ``checkout_pr``. Checking out the live head then would review a commit this run
-    was not started for and publish there, in place of that commit's own run. The
-    refusal is recorded so the orchestrator ends the run with the superseded skip.
-    """
-    bound = _run_bound_head(ctx)
-    if not bound or not _FULL_SHA_RE.fullmatch(live_sha) or live_sha.lower() == bound.lower():
-        return
-    from mergecraft.review_policy.same_head_review import superseded_head_decision
-
-    ctx.tool_state.superseded_at_checkout = superseded_head_decision(
-        head_sha=bound, live_sha=live_sha
-    )
-    msg = (
-        f"refusing to check out PR #{pull_number}: this run was started for head "
-        f"{bound[:12]}, and the pull request is now at {live_sha[:12]}. The run for "
-        "the newer head reviews it. Stop here: do not review or publish anything."
-    )
-    raise RuntimeError(msg)
-
-
 def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
     async def _preflight(params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         params = normalize_pull_number_aliases(params, _CHECKOUT_PR_INPUT_SCHEMA)
@@ -1560,9 +1341,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             raise RuntimeError(msg)
 
         pr = await ctx.scm.get_pull(ctx.repo.owner, ctx.repo.name, pull_number)
-        _refuse_superseded_head(
-            ctx, pull_number=pull_number, live_sha=str((pr.get("head") or {}).get("sha") or "")
-        )
         # Use the same head/base repository identity comparison as preflight.
         is_fork = is_fork_pull_request({"pull_request": pr})
 
@@ -1585,18 +1363,14 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         head = pr.get("head") or {}
         base = pr.get("base") or {}
         head_ref = head.get("ref") or ""
-        # With no head in the API answer, the commit the run was started for is the
-        # one the fetched ref must match.
-        head_sha = head.get("sha") or _run_bound_head(ctx)
+        head_sha = head.get("sha") or ""
         base_ref = base.get("ref") or ""
         is_fork = is_fork_pull_request({"pull_request": pr})
 
         # HS8 — read the run-bound checkpoint once and record the sticky id on
         # the tool state so HS1's selection can use it. Fail-closed when the
         # trusted evidence is unavailable; the publisher scan below then applies.
-        run_bound = await _consume_run_bound_review_state(
-            ctx, pull_number=pull_number, pull_created_at=str(pr.get("created_at") or "")
-        )
+        run_bound = await _consume_run_bound_review_state(ctx, pull_number=pull_number)
 
         local_branch = f"pr-{pull_number}"
 
@@ -1621,9 +1395,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = degraded_checkout_reason(
                 detail=(fetch_err or "git fetch failed").splitlines()[0]
             )
-            fetch_files_diff = await _diff_from_pull_files(
-                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
-            )
+            fetch_files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=head_sha)
             fetch_truncated = fetch_files_diff.truncated
             # Policy judges every path the pull request changes, so record the
@@ -1644,10 +1416,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_degraded = _append_diff_degradations(
                 fetch_degraded, truncated=fetch_truncated, unreviewable=fetch_unreviewable
             )
-            if fetch_files_diff.comparison_failed:
-                fetch_degraded += "; rename comparison failed"
-            if source_pointers(fetch_diff):
-                fetch_degraded += "; source replaced by a large-file pointer"
             warning(fetch_degraded)
             Path(diff_path).write_text(fetch_diff, encoding="utf-8")
             _record_delivered_diff(
@@ -1728,29 +1496,20 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 "retry checkout before reviewing this revision."
             )
             raise RuntimeError(msg)
-        # A Gemini CLI run reads context files from this tree as its own
-        # instructions. Register the checkout first, then check the target tree
-        # against the guards seen at registration, before switching to it.
-        with in_place_operation(ctx, operation=None) as guards:
-            await run_blocking(
-                refuse_checkout_target, ctx, cwd=cwd, commit=checkout_sha, workdirs=guards
-            )
+        try:
+            await run_blocking(_run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd)
+        except BaseException:
+            # Cancellation can arrive after Git changes the tree but before its
+            # worker returns. Join the boundary re-pin while retaining the lock;
+            # the outer handler still invalidates all authoritative review proof.
             try:
-                await run_blocking(
-                    _run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd
+                await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
+            except BaseException as cleanup_error:
+                logger.warning(
+                    "checkout rebaseline cleanup failed ({}); preserving checkout failure",
+                    type(cleanup_error).__name__,
                 )
-            except BaseException:
-                # Cancellation can arrive after Git changes the tree but before its
-                # worker returns. Join the boundary re-pin while retaining the lock;
-                # the outer handler still invalidates all authoritative review proof.
-                try:
-                    await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
-                except BaseException as cleanup_error:
-                    logger.warning(
-                        "checkout rebaseline cleanup failed ({}); preserving checkout failure",
-                        type(cleanup_error).__name__,
-                    )
-                raise
+            raise
         # Configuration and tree bytes may change at this controlled boundary.
         # Re-pin their hashes before later API calls can fail or be cancelled;
         # the run's trusted settings/policy values remain pinned across retries.
@@ -1821,20 +1580,16 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 if re.fullmatch(r"[0-9a-f]{40}", merge_base):
                     state.reviewed_merge_base = merge_base
             diff_args = (
-                [state.reviewed_merge_base, checkout_sha]
+                ["diff", state.reviewed_merge_base, checkout_sha]
                 if state.reviewed_merge_base
-                else ["--merge-base", f"origin/{base_ref}", "HEAD"]
+                else ["diff", "--merge-base", f"origin/{base_ref}", "HEAD"]
             )
-            diff, unreviewable = await run_blocking(_git_review_diff, diff_args, cwd=cwd)
+            diff = await run_blocking(_run_git, diff_args, cwd=cwd)
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"
-            files_diff = await _diff_from_pull_files(
-                ctx, pull_number=pull_number, base_sha=base.get("sha") or "", head_sha=head_sha
-            )
+            files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=checkout_sha)
-            if files_diff.comparison_failed:
-                diff_failure += "; rename comparison failed"
             diff = files_diff
             unreviewable = files_diff.unreviewable_paths
             diff_truncated = files_diff.truncated
@@ -1845,22 +1600,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
-        pointers = source_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
-        promotion_credit: dict[str, Any] | None = None
-        if diff_failure is None and base_fetch_failure is None:
-            # Credit is a claim about this exact range, so a stale base or a
-            # files-API fallback earns none.
-            promotion_credit = await _record_promotion_credit(
-                ctx,
-                cwd=cwd,
-                base_ref=base_ref,
-                head_ref=head_ref,
-                head_sha=checkout_sha,
-                is_fork=is_fork,
-            )
         from mergecraft.mcp.verdict import register_review_scope
 
         degraded_reason: str | None = None
@@ -1898,10 +1640,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             "title": pr.get("title"),
             "url": pr.get("html_url"),
         }
-        if pointers:
-            degraded_reason = (
-                f"{degraded_reason}; " if degraded_reason else ""
-            ) + "source replaced by a large-file pointer"
         if degraded_reason is not None:
             result["degraded"] = degraded_reason
         if unreviewable:
@@ -1909,8 +1647,6 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         if diff_truncated:
             result["diffTruncated"] = True
         _annotate_ignored(result, ignored_paths)
-        if promotion_credit is not None:
-            result["promotionCredit"] = promotion_credit
 
         prior_reviews = await list_mergecraft_reviews(ctx, pull_number=pull_number)
         from mergecraft.review.authorship import resolve_publisher_logins
@@ -2019,24 +1755,15 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                         pull_number,
                     )
                 else:
-                    # The Gemini reviewer's scan runs with a read-only checkout;
-                    # another caller's runs as usual, and in place it ends a
-                    # Gemini run on this tree (``mcp.gemini_tree_guard``).
-                    impact_tier = "untrusted" if gemini_reads_only() else ctx.trust_tier
-                    with in_place_operation(
-                        ctx,
-                        repo_root,
-                        "the impact scan" if impact_tier != "untrusted" else None,
-                    ):
-                        impact_result = await run_blocking(
-                            write_impact,
-                            diff,
-                            cwd,
-                            temp,
-                            pull_number,
-                            ast_grep_binary=ast_grep_binary,
-                            tier=impact_tier,
-                        )
+                    impact_result = await run_blocking(
+                        write_impact,
+                        diff,
+                        cwd,
+                        temp,
+                        pull_number,
+                        ast_grep_binary=ast_grep_binary,
+                        tier=ctx.trust_tier,
+                    )
                     if impact_result is not None:
                         result["impactPath"] = impact_result["impactPath"]
                         result["impactTruncated"] = impact_result["impactTruncated"]
@@ -2130,7 +1857,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         async with ctx.tool_state.checkout_operation_lock:
             return await _run_locked(params)
 
-    spec = tool(
+    return tool(
         name="checkout_pr",
         tool_class=ToolClass.SCOPE,
         mutates=True,
@@ -2148,4 +1875,3 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         input_schema=_CHECKOUT_PR_INPUT_SCHEMA,
         execute=execute(_run, "checkout_pr"),
     )
-    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

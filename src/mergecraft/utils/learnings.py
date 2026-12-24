@@ -57,9 +57,6 @@ ACTIVE_SECTION_HEADING = "Active"
 # The body line ``mergecraft init`` scaffolds under the ``# Learnings`` title.
 # It is boilerplate, not an operational note, so it is never listed as an entry.
 LEARNINGS_SCAFFOLD_PLACEHOLDER = "Operational notes accumulated across agent runs."
-# The whole file ``mergecraft init`` writes. The self-silencing analyzer lets
-# exactly these lines through when a pull request adds the file.
-LEARNINGS_SCAFFOLD = f"# Learnings\n\n{LEARNINGS_SCAFFOLD_PLACEHOLDER}\n"
 
 # D10 — GitHub author_association values that may bypass quarantine.
 # Mirrors the existing `COLLABORATOR_PERMISSIONS` vocabulary at
@@ -77,24 +74,6 @@ def truncate_at_line_boundary(text: str, max_length: int = MAX_LEARNINGS_LENGTH)
     if last_nl > max_length // 2:
         return truncated[:last_nl]
     return truncated
-
-
-def cap_learnings_text(text: str, *, path: Path) -> str:
-    """Cap one learnings text at the review limit, warning when cut.
-
-    Args:
-        text: The learnings text to bound.
-        path: The file path named in the warning.
-
-    Returns:
-        ``text`` when it is within ``MAX_LEARNINGS_LENGTH``; otherwise the
-        line-boundary prefix, with the CLI warning logged for the original and
-        kept sizes.
-    """
-    capped = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
-    if len(capped) < len(text):
-        _warn_truncated_learnings(path, original=len(text), kept=len(capped))
-    return capped
 
 
 def load_learnings_text(path: Path) -> str | None:
@@ -119,7 +98,10 @@ def load_learnings_text(path: Path) -> str | None:
         logger.warning("failed to read {}: {}", path, exc)
         return None
     text = raw.decode("utf-8", errors="replace")
-    return cap_learnings_text(text, path=path)
+    capped = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
+    if len(capped) < len(text):
+        _warn_truncated_learnings(path, original=len(text), kept=len(capped))
+    return capped
 
 
 def _warn_truncated_learnings(path: Path, *, original: int, kept: int) -> None:
@@ -161,7 +143,7 @@ async def read_learnings_file(path: str) -> str | None:
         raw = Path(path).read_text(encoding="utf-8")
     except OSError:
         return None
-    return cap_learnings_text(raw.strip(), path=Path(path))
+    return truncate_at_line_boundary(raw.strip(), MAX_LEARNINGS_LENGTH)
 
 
 def _has_durable_persist_path() -> bool:
@@ -1044,7 +1026,6 @@ def load_weighted_active_memories(
 __all__ = [
     "ACTIVE_SECTION_HEADING",
     "LEARNINGS_FILE_NAME",
-    "LEARNINGS_SCAFFOLD",
     "LEARNINGS_SCAFFOLD_PLACEHOLDER",
     "MAX_LEARNINGS_LENGTH",
     "STAGING_SECTION_HEADING",
@@ -1054,7 +1035,6 @@ __all__ = [
     "apply_repo_memory_to_findings",
     "build_learnings_review_delta",
     "build_provenance_record",
-    "cap_learnings_text",
     "collapse_learnings_sections",
     "ensure_learnings_review_delta",
     "is_trusted_association",

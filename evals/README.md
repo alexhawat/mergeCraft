@@ -15,7 +15,7 @@ These are often confused. They measure different things and belong in different 
 | Question | *Did we break something we already fixed?* | *How good is the review?* |
 | Source | real failures, via `mergecraft eval add` | frozen human-curated baselines |
 | Cost | free, deterministic | one Docker environment per task |
-| Gate | `make eval-gate`, plus promoted pytests in `make test` | none here; this repository no longer ships a runner |
+| Gate | `make eval-gate`, plus promoted pytests in `make test` | `make bench-review`, periodic |
 
 Use the **eval bank** for per-PR CI. Use **ReviewBench** to compare versions or
 providers — never as a per-PR gate, regardless of corpus size.
@@ -25,11 +25,14 @@ providers — never as a per-PR gate, regardless of corpus size.
 The frozen task corpus is **not** vendored here — it lives in
 [sevn-bot/tripll](https://github.com/sevn-bot/tripll) under `bench/review/`
 (delivered by [tripll#64](https://github.com/sevn-bot/tripll/issues/64), closed).
-The Harbor agent that ran it from here has been removed, so there is no
-`make` target for it in this repository.
+Point at it directly rather than copying:
 
-It is currently **one benchmark task with two baseline issues**. That is enough to
-prove a loop end to end and nowhere near enough to detect a quality regression
+```bash
+make bench-review REVIEWBENCH_DIR=../tripll/bench/review
+```
+
+It is currently **one Harbor task with two baseline issues**. That is enough to
+prove the loop end to end and nowhere near enough to detect a quality regression
 — scaling it means running tripll's `findings gate` / `findings promote` pipeline
 over more merged PRs, which needs no new code here.
 
@@ -186,23 +189,10 @@ make --no-print-directory -C evals adjudication-compare \
   OUTPUT=/path/to/resolution.json
 ```
 
-The comparison prints the agreement before discussion — raw case-class
-agreement, Cohen's κ on the case class and the location agreement — and lists
-every disagreement in the resolution template. The two raters discuss each
-disagreement and settle it together in writing: every disagreement needs a
-discussion summary, a final label, who agreed and the date. When `resolved_by`
-is one of the raters (or names both), `agreed_by` must list both raters; one
-rater deciding alone is refused. A third person may settle a disagreement
-instead — set `resolved_by` to that person and record them in `agreed_by`.
-When both label sets agree on every case, no resolution of disagreements is
-needed, `resolved_by`/`resolved_at` may stay empty, and the receipt records
-`label_status: unanimous`. A disagreement the two raters cannot settle excludes
-the case from the campaign with a written reason, within the draw's exclusion
-limit (`labelling-impossible`). Freeze the receipt last — it pins both label
-files and the resolution, and records `label_status: jointly_adjudicated` when
-the raters settled their disagreements together, `independently_adjudicated`
-when a third person did, or `unanimous` when the two label sets agree on every
-case:
+The comparison prints Cohen's κ on the case class and the location agreement.
+Every disagreement in the template needs a discussion summary, a final label,
+who agreed and the date; an unresolved disagreement excludes the case from the
+campaign. Freeze the receipt last — it pins both label files and the resolution:
 
 ```bash
 make --no-print-directory -C evals adjudication-freeze \
@@ -267,15 +257,6 @@ inconclusive on every run, which put a fixed floor under `inconclusive_rate`
 that no behaviour change could lower. Convergence across the later rounds is still
 scored separately by `mergecraft eval convergence`.
 
-CI compares structural replay to `evals/results/latest.json` with **zero regression**
-on every baseline-passing case (per case id, not percentage bands). Any new passes
-are reported as fixes; refresh the baseline from the same commit when those fixes
-are intentional.
-
-**Future live or LLM-judged metrics:** establish a noise floor with at least three
-repeated runs on a frozen corpus before attaching any pass/fail threshold, and do
-not use percentage tolerances when the corpus has fewer than 100 cases.
-
 Each result set records:
 
 - `rubric_version` (`VERIFIER_RUBRIC_VERSION`)
@@ -310,8 +291,8 @@ different questions and are never conflated:
 | Consumer | `mergecraft eval replay-bank`, the `gate_matrix` fields | `mergecraft eval bench`, the `detection` section |
 
 A bank case cannot answer a detection question (no patch to review) and a
-detection case cannot answer a gate question (no `expected_decision`).
-`discover_detection_cases`
+detection case cannot answer a gate question (no `expected_decision`) — see
+`docs/dev/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
 silently ignores anything shaped like the other corpus rather than erroring.
 
 ### Live detection join (B3, #140)
@@ -380,6 +361,25 @@ agent-seeded smoke manifest remains an integrity/readiness artifact only. Model
 pins are operator declarations that must exactly equal the requested slug; the
 runner does not turn a floating provider alias into verified immutable identity.
 
+## Harbor agent
+
+Batch B ships a Harbor agent at `mergecraft.harbor.agent:MergecraftReviewAgent`.
+Install the optional extra and invoke via Harbor:
+
+```bash
+uv sync --extra harbor
+harbor run -d "<dataset>" --agent mergecraft.harbor.agent:MergecraftReviewAgent
+```
+
+The agent installs mergecraft with `uv tool install git+https://github.com/alexhawat/mergeCraft@<ref>`
+(default ref `v0.1.0a8`, the value `action_pin_minimal()` returns; override
+with `MERGECRAFT_INSTALL_REF`) and runs `mergecraft diff-review --json` inside each
+task environment — that is the hidden deprecated alias of `mergecraft review`
+(one stderr warning per invocation).
+
+Structured JSON output is `--json` on `mergecraft review` (the Harbor agent still
+calls the hidden alias).
+
 ## See also
 
 - [docs/eval-bank.md](../docs/eval-bank.md) — eval bank layout and CI gate semantics
@@ -388,7 +388,7 @@ runner does not turn a floating provider alias into verified immutable identity.
 
 ## Repeated held-out detection campaign
 
-Use the operator harness to run the same independently labelled,
+Use the operator harness to run the same independently adjudicated,
 closed-world corpus at least three times per provider. Start with the
 [bounded campaign inputs and receipts](../docs/eval-methodology.md#reproducible-live-campaign).
 The case selection protocol — pool, permissive-licence allow-list, date window,
@@ -402,7 +402,7 @@ used to tune the reviewer or the judge.
 Each case needs a unified diff, a `baseline.json` with an explicit
 `closed_world: true` and an `issues` array, and a `repo/` directory next to
 the patch with the files from before the patch. An empty issues array denotes
-an independently labelled clean case. Repository context must exclude symlinks, Git metadata,
+an independently adjudicated clean case. Repository context must exclude symlinks, Git metadata,
 and files named `.env` or beginning with `.env.`. Every positive issue needs
 `provenance: human` and a valid path and line range. Include both defect and
 clean cases. Repository context is copied into a fresh scratch directory
@@ -490,24 +490,10 @@ Run `make evals-check` from the repository root to lint, type-check, and test
 the harness without provider credentials. Both `make ci-static` and
 `make ci-resume` require this check.
 
-## Labeled PR accuracy (synthetic corpus)
-
-`evals/labeled_pr_accuracy/` is a self-contained precision/recall suite over
-synthetic diffs with frozen ground truth. Use **replay** in CI (recorded
-findings JSON); use **live** to score a real `run_offline_diff_review` run when
-credentials are available. See [labeled_pr_accuracy/README.md](labeled_pr_accuracy/README.md).
-
 ### Operator checklist for a live campaign
 
 Every step runs before the first provider call; each produces a file the
 operator keeps for publication.
-
-Before spending provider quota, exercise the tooling and runbook with
-`make -C evals campaign-dry-run OUT=<dir outside the checkout>`. It builds a
-synthetic campaign at the release bar's size, runs the runbook's campaign
-commands in order, and expects the gate's final synthetic refusal. It proves
-the tooling works end to end; it proves nothing about review quality and its
-output is never a result.
 
 1. Fix the repository pool, date window and sampling seed; run the candidate
    query and record the query, pool and seed.
@@ -515,12 +501,9 @@ output is never a result.
    licence against the allow-list; fill the case list and run
    `make -C evals campaign-cases-check CASES=… MANIFEST=…`.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
-   alone and blind, without reviewer output; `adjudication-compare` lists the
-   disagreements with the agreement before discussion. The two raters settle
-   each disagreement together in writing (or a third person settles it);
-   `adjudication-freeze` writes the `1.1.0` receipt with the matching
-   `label_status` and `make -C evals campaign-pin-receipt` pins its hash in the
-   manifest and refreshes the protocol.
+   independently, without reviewer output; `adjudication-compare` lists the
+   disagreements; settle each in writing; `adjudication-freeze` writes the
+   `1.1.0` receipt and the printed hash is pinned in the manifest.
 4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
    context digests with `make -C evals detection-context-sha256`; write the
    manifest (`repetitions: 3`, `scoring: location`, two providers with
@@ -528,19 +511,11 @@ output is never a result.
 5. Pilot on two non-campaign cases, record the reported cost per review, set
    `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
    ceiling approved. Pilot cases are not campaign cases.
-6. Record the draw in the manifest: fix `campaign_id` and each class's
-   population first, then let `make -C evals detection-draw POPULATION=…
-   CAMPAIGN_ID=… SIZE=…` write the class's `samples` entry with the seed
-   derived from the population and the campaign id; add the written
-   exclusions, set every case's `selected_by` to
-   `sample:<seed>:<population-sha256>:<n>`, and set `max_attempts_per_case`.
-7. `make -C evals detection-run PROTOCOL=… RESULTS=<campaign dir>/runs`, then
-   `detection-summarize`; keep the raw outputs. The run seals the label sets
-   and the resolution in `<campaign dir>/seals.json` before its first review
-   and logs every attempt in `<campaign dir>/attempts.jsonl`.
-8. An incomplete run makes the comparison ineligible: move the run directory
-   aside, keep `seals.json` and `attempts.jsonl`, and re-run with
-   `DISCARD_REASON="…"`; never edit recorded results or the attempt log.
+6. Hash-seal steps 1–4 before the first campaign run.
+7. `make -C evals detection-run PROTOCOL=… RESULTS=…`, then
+   `detection-summarize`; keep the raw outputs.
+8. An incomplete run makes the comparison ineligible: re-run that provider's
+   set as a new run and never edit recorded results.
 9. Keep the sealed inputs under `evals/campaigns/<id>/` and copy the run
    outputs unchanged into `evals/results/campaigns/<id>/`; render `report.md`
    with `make -C evals quality-report`, and confirm
@@ -549,7 +524,4 @@ output is never a result.
    than 30 clean and 30 defect-bearing cases is published with its intervals
    and reported as `below_release_bar`.
 
-See the [1.0 exit criteria](release-criteria.md) for the publication bar and
-the rules the gate checks, and the
-[operator runbook](../docs/live-captures-and-campaign.md) for the exact
-commands.
+See the [1.0 exit criteria](release-criteria.md) for the publication bar.

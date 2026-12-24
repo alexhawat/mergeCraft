@@ -1,20 +1,18 @@
-"""The ``test`` integration branch: review and one CI tier on the way in, the only way into ``main``.
+"""The ``test`` integration branch: review only on the way in, the only way into ``main``.
 
 Every change lands on ``test`` first and reaches ``main`` through a promotion
 pull request whose head is ``test``. Three facts hold that lane together, and
 each lives in a workflow trigger or in the committed ruleset expectation:
 
-* a pull request into ``test`` gets the mergeCraft review and one CI tier
-  (``ci-test.yml``: lint, type check, unit suite): the review workflow lists
-  ``test``, and no other ``pull_request`` trigger and no ``push`` trigger
-  selects it. Workflows are discovered by parsing ``.github/workflows/``, so
-  one added later is covered without editing this module;
+* a pull request into ``test`` gets the mergeCraft review and no CI: the review
+  workflow lists ``test``, and no ``pull_request`` or ``push`` trigger selects
+  it. Workflows are discovered by parsing ``.github/workflows/``, so one added
+  later is covered without editing this module;
 * ``merge-source.yml`` fails a pull request into ``main`` whose head is not
   ``test`` in this repository, and it cannot be skipped or edited by the pull
   request it judges;
 * ``require-ci-on-main`` requires that check, and ``protect-test`` requires the
-  review and the CI tier (``Verify (test tier)``), both from GitHub Actions, and
-  nothing else.
+  review and nothing else.
 """
 
 from __future__ import annotations
@@ -35,11 +33,7 @@ INTEGRATION: Final = "test"
 REVIEW_WORKFLOW: Final = "mergecraft.yml"
 GUARD_WORKFLOW: Final = "merge-source.yml"
 GUARD_CONTEXT: Final = "Merge source (test only)"
-# The one CI workflow that runs for a pull request into ``test``
-# (``tests/ci/test_ci_test_tier.py`` pins what it runs).
-TEST_TIER_WORKFLOW: Final = "ci-test.yml"
 REVIEW_CONTEXT: Final = "mergecraft review"
-TEST_TIER_CONTEXT: Final = "Verify (test tier)"
 _GITHUB_ACTIONS_APP: Final = 15368
 _REPOSITORY: Final = "alexhawat/mergeCraft"
 
@@ -134,40 +128,7 @@ def _required_checks(ruleset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# --- Automation opens its pull requests against test --------------------------------------
-
-
-def test_no_workflow_opens_a_pull_request_against_main() -> None:
-    """A workflow-opened pull request into ``main`` fails the guard and can never merge.
-
-    The release merge-back and both action-pin stages open theirs against
-    ``test``; the commits reach ``main`` with the next promotion.
-    """
-    offenders: list[str] = []
-    openers: list[str] = []
-    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            continue
-        for name, body in (doc.get("jobs") or {}).items():
-            for step in (body.get("steps") or []) if isinstance(body, dict) else []:
-                run = str(step.get("run", "")) if isinstance(step, dict) else ""
-                if "gh pr create" not in run:
-                    continue
-                openers.append(path.name)
-                landing = {**(doc.get("env") or {}), **(step.get("env") or {})}.get(
-                    "LANDING_BRANCH"
-                )
-                creates = [line for line in run.splitlines() if "gh pr create" in line]
-                if landing != INTEGRATION or any(
-                    '--base "$LANDING_BRANCH"' not in line for line in creates
-                ):
-                    offenders.append(f"{path.name}:{name}")
-    assert sorted(set(openers)) == ["bump-action-pin.yml", "release.yml"]
-    assert offenders == [], f"workflows that open a pull request against another base: {offenders}"
-
-
-# --- A pull request into test gets the review and the test tier ---------------------------
+# --- A pull request into test gets the review and no CI ----------------------------------
 
 
 def test_the_review_workflow_lists_the_integration_branch_literally() -> None:
@@ -179,17 +140,12 @@ def test_the_review_workflow_lists_the_integration_branch_literally() -> None:
     assert "main" in branches, f"{REVIEW_WORKFLOW}: the promotion into main lost its review"
 
 
-def test_only_the_test_tier_runs_ci_for_the_integration_branch() -> None:
-    """Besides the tier, no ``pull_request`` trigger selects ``test`` unless allow-listed."""
-    selecting = {
+def test_no_pull_request_workflow_runs_ci_for_the_integration_branch() -> None:
+    """No ``pull_request`` trigger selects ``test`` unless it is allow-listed with a reason."""
+    offenders = sorted(
         name
         for name, block in _workflows_with("pull_request").items()
-        if selects_branch(block, INTEGRATION)
-    }
-    assert TEST_TIER_WORKFLOW in selecting, f"{TEST_TIER_WORKFLOW} no longer runs for 'test'"
-    # The path-filtered, non-required dependency floor job also runs on test and main.
-    offenders = sorted(
-        selecting - {TEST_TIER_WORKFLOW, "deps-lowest.yml"} - set(_PULL_REQUEST_ALLOWED)
+        if selects_branch(block, INTEGRATION) and name not in _PULL_REQUEST_ALLOWED
     )
     assert offenders == [], (
         "pull_request workflows that would run for a pull request into 'test' "
@@ -427,25 +383,14 @@ def test_main_requires_the_merge_source_check_from_github_actions() -> None:
     assert checks.get(REVIEW_CONTEXT) == _GITHUB_ACTIONS_APP
 
 
-def test_the_integration_branch_requires_the_review_and_the_test_tier() -> None:
-    """``protect-test`` covers ``test`` only and requires the review and the CI tier."""
+def test_the_integration_branch_requires_the_review_and_no_ci() -> None:
+    """``protect-test`` covers ``test`` only and requires the review check alone."""
     ruleset = _expected_rulesets()["protect-test"]
     assert ruleset["enforcement"] == "active"
     assert ruleset["ref_name"] == {"exclude": [], "include": ["refs/heads/test"]}
     rules = ruleset["rules"]
     assert {"deletion", "non_fast_forward", "pull_request", "required_status_checks"} == set(rules)
-    # Both checks are bound to the GitHub Actions app, so a commit status of the
-    # same name posted by anything else does not satisfy them.
-    assert _required_checks(ruleset) == {
-        REVIEW_CONTEXT: _GITHUB_ACTIONS_APP,
-        TEST_TIER_CONTEXT: _GITHUB_ACTIONS_APP,
-    }
-    tier_names = [
-        spec.get("name") for spec in (load_workflow(TEST_TIER_WORKFLOW).get("jobs") or {}).values()
-    ]
-    assert TEST_TIER_CONTEXT in tier_names, f"{TEST_TIER_WORKFLOW} no longer emits the context"
-    assert rules["pull_request"]["required_approving_review_count"] == 0
-    assert rules["pull_request"]["allowed_merge_methods"] == ["merge"]
+    assert _required_checks(ruleset) == {REVIEW_CONTEXT: _GITHUB_ACTIONS_APP}
     # A pull request into test is reviewed once; it is not re-reviewed each time
     # another one merges, so the up-to-date policy stays off.
     assert rules["required_status_checks"]["strict_required_status_checks_policy"] is False

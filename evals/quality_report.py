@@ -40,19 +40,6 @@ def _is_synthetic(summary: Mapping[str, Any], cases: Mapping[str, Any]) -> bool:
     )
 
 
-def _settlement(label_status: Any) -> str:
-    if label_status == "unanimous":
-        return "no disagreements to settle; both raters labelled independently and agreed"
-    if label_status == "jointly_adjudicated":
-        return (
-            "settled by the two raters together; joint settlement is weaker evidence "
-            "than an independent third person"
-        )
-    if label_status == "independently_adjudicated":
-        return "settled by a third person"
-    return "settlement method not recorded"
-
-
 def _interval(value: Any) -> str:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         return "[undefined]"
@@ -116,21 +103,17 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             "",
             case_text,
             "- Raters: " + (", ".join(f"`{rater}`" for rater in raters) or "not recorded"),
-            "- Disagreements: " + _settlement(label_receipt.get("label_status")),
-            f"- Agreement before discussion: raw agreement "
-            f"{_number(label_receipt.get('raw_agreement'))}; case-class κ: "
-            f"{_number(label_receipt.get('case_kappa'))}; location agreement: "
-            f"{_number(label_receipt.get('location_agreement'))}",
+            f"- Case-class κ: {_number(label_receipt.get('case_kappa'))}; "
+            f"location agreement: {_number(label_receipt.get('location_agreement'))}",
             "",
             "## Results per provider",
             "",
-            "| Provider / model | Cases | Completed reviews | Failed attempts | "
-            "Discarded attempts | Precision (95% CI) | "
+            "| Provider / model | Cases | Completed reviews | Failed attempts | Precision (95% CI) | "
             "Recall (95% CI) | F1 | Unsafe-approval rate (95% CI) | "
             "False-block rate (95% CI) | Clean-case false-positive rate | "
             "Between-run SD (precision / recall / unsafe / false-block) | "
             "Median latency | Cost |",
-            "|---|---:|---:|---:|---:|---|---|---:|---|---|---:|---|---:|",
+            "|---|---:|---:|---:|---|---|---:|---|---|---:|---|---:|",
         ]
     )
     for provider in summary.get("providers", []):
@@ -139,7 +122,6 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             f"| `{provider.get('model')}` | {summary.get('case_count')} | "
             f"{provider.get('completed_reviews')} | "
             f"{counts.get('attempts', 0) - provider.get('completed_reviews', 0)} | "
-            f"{provider.get('discarded_attempts', 'not recorded')} | "
             f"{_rate(provider.get('precision'))} {_interval(provider.get('precision_interval_95'))} | "
             f"{_rate(provider.get('recall'))} {_interval(provider.get('recall_interval_95'))} | "
             f"{_number(provider.get('f1'))} | "

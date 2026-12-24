@@ -1,227 +1,28 @@
-"""Which paths are credential files, never review input (§C1; D1).
+"""Which working-tree paths are credential files, never review input (§C1; D1).
 
-A local review builds its diff from the operator's checkout, and the diff is
-sent to the provider. A credential store that is new to the checkout must not
-enter that diff. This module is the single definition of "credential file" for
-that exclusion, so every review mode agrees.
+A local review builds its diff from the operator's checkout. An untracked
+credential file must not enter that diff, because the diff is sent to the
+provider. This module is the single definition of "credential file" for that
+exclusion, so the untracked-addition walk and any future caller agree.
 
-The rules, one table:
+The three rules:
 
 * the basename matches ``.env*`` at any depth (``.env``, ``.env.local``,
   ``.envrc``, and, fail closed, ``.env.example``);
-* the basename is a known credential store (``.netrc``, ``.npmrc``,
-  ``.pypirc``, ``.git-credentials``, ``credentials.json``, ...);
-* the basename starts with ``id_rsa``, ``id_dsa``, ``id_ecdsa`` or
-  ``id_ed25519`` and does not end in ``.pub`` (``id_rsa_deploy``);
-* the basename ends in a key or keystore suffix (``.pem``, ``.key``, ``.p12``,
-  ``.pfx``, ``.jks``, ``.keystore``, ``.kdbx``);
-* the basename names a Terraform or Packer variable/state file
-  (``terraform.tfvars``, ``terraform.tfvars.json``, ``terraform.tfstate``,
-  ``terraform.tfstate.backup``, or a suffix ``.tfvars``, ``.tfvars.json``,
-  ``.auto.tfvars``, ``.auto.tfvars.json``, ``.tfstate``, ``.tfstate.backup``,
-  ``.pkrvars.hcl``);
-* the file is a credential only inside its tool's directory
-  (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``, and any
-  ``.ssh`` file except public keys and ``known_hosts``);
-* the basename matches ``service-account*.json``, or starts with ``secrets.``
-  and ends in a data suffix (``secrets.yaml``, ``secrets.prod.yaml``);
 * the path is ``.mergecraft/config.local.yaml``, the local settings overlay that
   holds provider and model overrides;
 * the path resolves to the same file ``MERGECRAFT_ENV`` names.
 
-Names are compared case-insensitively, after trailing spaces and dots are
-dropped from each name part. Whether a matching file is withheld also
-depends on its history: the diff assembly withholds it only when it is new
-relative to the comparison base (see :mod:`mergecraft.utils.offline_diff`).
+Tracked files are unaffected: they enter through git's own diff, where the
+operator chose to commit them.
 """
 
 from __future__ import annotations
 
 import os
-import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
-
-#: Basenames that are credential stores wherever they live.
-_CREDENTIAL_NAMES: frozenset[str] = frozenset(
-    {
-        ".htpasswd",
-        "credentials",
-        "application_default_credentials.json",
-        "auth.json",
-        "token.json",
-        ".s3cfg",
-        ".boto",
-        ".vault-token",
-        ".terraformrc",
-        ".netrc",
-        "_netrc",
-        ".npmrc",
-        ".yarnrc.yml",
-        ".pypirc",
-        ".git-credentials",
-        ".pgpass",
-        ".my.cnf",
-        ".dockercfg",
-        ".envrc",
-        ".dev.vars",
-        "credentials.json",
-        "id_rsa",
-        "id_dsa",
-        "id_ecdsa",
-        "id_ed25519",
-        "terraform.tfvars",
-        "terraform.tfvars.json",
-        "terraform.tfstate",
-        "terraform.tfstate.backup",
-    }
-)
-
-#: Key and keystore suffixes.
-_CREDENTIAL_SUFFIXES: tuple[str, ...] = (
-    ".env",
-    ".p8",
-    ".ppk",
-    ".pkcs12",
-    ".ovpn",
-    ".pem",
-    ".key",
-    ".p12",
-    ".pfx",
-    ".jks",
-    ".keystore",
-    ".kdbx",
-    ".tfvars",
-    ".tfvars.json",
-    ".auto.tfvars",
-    ".auto.tfvars.json",
-    ".tfstate",
-    ".tfstate.backup",
-    ".pkrvars.hcl",
-)
-
-#: ``(directory, basename)`` pairs that are credentials only inside that directory.
-_DIRECTORY_FILES: frozenset[tuple[str, str]] = frozenset(
-    {
-        (".cargo", "credentials.toml"),
-        (".m2", "settings.xml"),
-        (".azure", "accesstokens.json"),
-        (".docker", "config.json"),
-        (".aws", "credentials"),
-        (".kube", "config"),
-    }
-)
-
-#: Files in an ``.ssh`` directory that are public by design.
-_SSH_PUBLIC_NAMES: frozenset[str] = frozenset({"known_hosts"})
-
-#: Name prefixes of SSH private keys; a ``.pub`` name is the public half.
-_PRIVATE_KEY_PREFIXES: tuple[str, ...] = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
-
-#: Data suffixes that make ``secrets[.<anything>].<suffix>`` a credential store.
-_SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset(
-    {"yaml", "yml", "json", "toml", "ini", "properties", "env"}
-)
-
-#: Source and document extensions that keep a ``kubeconfig`` name ordinary code or docs.
-_KUBECONFIG_SOURCE_TOKENS: frozenset[str] = frozenset(
-    {
-        "go",
-        "py",
-        "pyi",
-        "ts",
-        "tsx",
-        "js",
-        "jsx",
-        "mjs",
-        "cjs",
-        "md",
-        "mdx",
-        "rst",
-        "txt",
-        "adoc",
-        "rs",
-        "rb",
-        "java",
-        "kt",
-        "kts",
-        "scala",
-        "swift",
-        "c",
-        "h",
-        "cc",
-        "cpp",
-        "cxx",
-        "hpp",
-        "hh",
-        "cs",
-        "php",
-        "pl",
-        "pm",
-        "lua",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "ps1",
-        "bat",
-        "cmd",
-        "sql",
-        "html",
-        "htm",
-        "css",
-        "scss",
-        "sass",
-        "less",
-        "vue",
-        "svelte",
-        "xml",
-    }
-)
-
-
-def _names_kubeconfig(name: str) -> bool:
-    """Return whether *name* is a kubeconfig data file, not its source or docs."""
-    if name.endswith((".pub", ".sample", ".template", ".example")):
-        return False
-    tokens = [token for token in re.split(r"[._-]+", name) if token]
-    if "kubeconfig" not in tokens:
-        return False
-    return not any(token in _KUBECONFIG_SOURCE_TOKENS for token in tokens)
-
-
-def _normalized(part: str) -> str:
-    """Lower-case a name part and drop trailing spaces and dots.
-
-    Some file systems drop them when a file is opened, so ``.netrc .`` is
-    ``.netrc``; the name rules compare what is left.
-    """
-    return part.rstrip(" .").lower()
-
-
-def _named_as_credential_store(path: PurePosixPath) -> bool:
-    """Return whether the name alone marks *path* as a credential store."""
-    name = _normalized(path.name)
-    if name.startswith(".env") or name in _CREDENTIAL_NAMES:
-        return True
-    if name.endswith(_CREDENTIAL_SUFFIXES):
-        return True
-    if name.startswith(_PRIVATE_KEY_PREFIXES) and not name.endswith(".pub"):
-        return True
-    parent = _normalized(path.parent.name)
-    if (parent, name) in _DIRECTORY_FILES:
-        return True
-    if ".ssh" in (_normalized(part) for part in path.parts[:-1]):
-        return not name.endswith(".pub") and name not in _SSH_PUBLIC_NAMES
-    if parent == "gh" and name == "hosts.yml" and _normalized(path.parent.parent.name) == ".config":
-        return True
-    if _names_kubeconfig(name):
-        return True
-    if name.startswith(("service-account", "client_secret")) and name.endswith(".json"):
-        return True
-    parts = name.split(".")
-    return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES
 
 
 def is_credential_file(rel: str, *, root: Path) -> bool:
@@ -232,14 +33,13 @@ def is_credential_file(rel: str, *, root: Path) -> bool:
         root (Path): Directory *rel* is relative to.
 
     Returns:
-        bool: ``True`` when *rel* names a credential file. The caller decides
-        whether it is withheld (a file new to the comparison base is) and must
-        not read a withheld file's bytes.
+        bool: ``True`` for an untracked credential file. The caller must not
+        read the file's bytes.
     """
-    path = PurePosixPath(Path(rel).as_posix())
-    if _named_as_credential_store(path):
+    path = Path(rel)
+    if path.name.startswith(".env"):
         return True
-    if "/".join(_normalized(part) for part in path.parts) == _LOCAL_CONFIG_REL:
+    if path.as_posix() == _LOCAL_CONFIG_REL:
         return True
 
     from mergecraft.config.env import LocalDotEnv, from_env

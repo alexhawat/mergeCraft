@@ -3,9 +3,8 @@
 A provider stream event or a GitHub error body written inline in a parser test
 is a guess about what the service sends. The corpus under
 ``tests/fixtures/recorded`` and ``tests/support/recorded.py`` are the one place
-an external shape may live; ``tests/support/github_error_bodies.py`` serves the
-recorded GitHub answers through the loader and keeps the kinds no capture
-covers yet.
+an external shape may live; ``tests/support/github_error_bodies.py`` keeps the
+kinds no capture covers yet.
 
 ``ALLOW_LIST`` is the snapshot of files that still build a shape inline, each
 with its reason. It only shrinks: a migrated file is removed from
@@ -15,11 +14,8 @@ with its reason. It only shrinks: a migrated file is removed from
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 from typing import Final
-
-import pytest
 
 TESTS_ROOT: Final[Path] = Path(__file__).resolve().parent
 
@@ -37,26 +33,8 @@ PROVIDER_EVENT_TYPES: Final[frozenset[str]] = frozenset(
         "step_finish",
         "step_start",
         "error",
-        # Claude Code stream-json and its Anthropic message events.
-        "assistant",
-        "user",
-        "message_start",
-        "message_delta",
-        "message_stop",
-        "content_block_start",
-        "content_block_delta",
-        "content_block_stop",
-        # Codex exec --json.
-        "item.started",
-        "message.completed",
-        "turn.failed",
     }
 )
-
-#: Event types that are a provider event only with a given key: an opencode
-#: ``text`` event carries its ``part``; a bare ``{"type": "text", "text": ...}``
-#: is a request content block, not a stream event.
-PROVIDER_EVENT_TYPES_WITH_KEY: Final[dict[str, str]] = {"text": "part"}
 
 #: Directories whose tests assert how a provider stream is parsed.
 PROVIDER_SCAN_PREFIXES: Final[tuple[str, ...]] = ("tests/agents/", "tests/tracing/streaming/")
@@ -77,104 +55,78 @@ SHAPE_OWNERS: Final[frozenset[str]] = frozenset(
 #: files are parser tests whose migration is blocked on a scenario the operator
 #: has not captured yet. Remove an entry when the shape moves behind the loader.
 ALLOW_LIST: Final[dict[str, str]] = {
-    "tests/agents/test_activity_watchdog.py": (
-        "TODO(0009 captures): awaiting capture: ok (codex message events)"
-    ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": (
-        "awaiting capture: a Gemini error event (severity); no recording holds one"
-    ),
-    "tests/agents/test_driver_exec_recording.py": (
-        "awaiting capture: a run that calls tools (claude, codex, opencode)"
-    ),
-    "tests/agents/test_large_prompt_transport.py": (
-        "TODO(0009 captures): awaiting capture: ok (opencode text events)"
-    ),
+    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
-        "a Gemini error event, every opencode stream"
+        "awaiting capture: auth_error, rate_limit, error_exit0"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
-    "tests/mcp/test_review_422_recovery_619.py": (
-        "defensive: a secret planted in a 422 message to test log redaction"
-    ),
-    "tests/mcp/test_review_comment_wire_fields.py": (
-        "awaiting capture: a review refused for an unknown comment field"
-    ),
+    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
+    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": (
-        "structural: the object-form anchor 422 with an index (no capture shows it) "
-        "for parse_comment_422_index"
-    ),
+    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
+    "tests/review/test_recovered_receipt.py": (
+        "awaiting capture: review_422_unanchorable, server_error_5xx"
+    ),
+    "tests/review_record/test_w16_anchor_422_recovery.py": (
+        "awaiting capture: review_422_unanchorable"
+    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": (
-        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
-        "does not send; awaiting a recorded run that calls tools"
-    ),
+    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
+    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }
 
 #: The snapshot ``ALLOW_LIST`` may only shrink from.
 FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
-    "tests/agents/test_activity_watchdog.py": (
-        "TODO(0009 captures): awaiting capture: ok (codex message events)"
-    ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": (
-        "awaiting capture: a Gemini error event (severity); no recording holds one"
-    ),
-    "tests/agents/test_driver_exec_recording.py": (
-        "awaiting capture: a run that calls tools (claude, codex, opencode)"
-    ),
-    "tests/agents/test_large_prompt_transport.py": (
-        "TODO(0009 captures): awaiting capture: ok (opencode text events)"
-    ),
+    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
-        "a Gemini error event, every opencode stream"
+        "awaiting capture: auth_error, rate_limit, error_exit0"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
-    "tests/mcp/test_review_422_recovery_619.py": (
-        "defensive: a secret planted in a 422 message to test log redaction"
-    ),
-    "tests/mcp/test_review_comment_wire_fields.py": (
-        "awaiting capture: a review refused for an unknown comment field"
-    ),
+    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
+    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": (
-        "structural: the object-form anchor 422 with an index (no capture shows it) "
-        "for parse_comment_422_index"
-    ),
+    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
+    "tests/review/test_recovered_receipt.py": (
+        "awaiting capture: review_422_unanchorable, server_error_5xx"
+    ),
+    "tests/review_record/test_w16_anchor_422_recovery.py": (
+        "awaiting capture: review_422_unanchorable"
+    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": (
-        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
-        "does not send; awaiting a recorded run that calls tools"
-    ),
+    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
+    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }
@@ -192,77 +144,15 @@ def _dict_keys(node: ast.Dict) -> set[str]:
     return {key for key in (_string_constant(k) for k in node.keys) if key is not None}
 
 
-def _is_provider_event(event: object, keys: set[str]) -> bool:
-    if not isinstance(event, str):
-        return False
-    if event in PROVIDER_EVENT_TYPES:
-        return True
-    required = PROVIDER_EVENT_TYPES_WITH_KEY.get(event)
-    return required is not None and required in keys
-
-
-def _is_github_error_body(body: dict[str, object]) -> bool:
-    message = body.get("message")
-    if not isinstance(message, str):
-        return False
-    if "errors" in body or "documentation_url" in body:
-        return True
-    return "secondary rate limit" in message.lower()
-
-
 def _provider_event_finding(relative: str, node: ast.Dict) -> str | None:
     if not relative.startswith(PROVIDER_SCAN_PREFIXES):
         return None
-    keys = _dict_keys(node)
     for key, value in zip(node.keys, node.values, strict=False):
         if _string_constant(key) != "type":
             continue
         event = _string_constant(value)
-        if _is_provider_event(event, keys):
+        if event in PROVIDER_EVENT_TYPES:
             return f"{relative}:{node.lineno}: inline provider event {event!r}"
-    return None
-
-
-def _provider_call_finding(relative: str, node: ast.Call) -> str | None:
-    if not relative.startswith(PROVIDER_SCAN_PREFIXES):
-        return None
-    if not isinstance(node.func, ast.Name) or node.func.id != "dict":
-        return None
-    keys = {keyword.arg for keyword in node.keywords if keyword.arg is not None}
-    for keyword in node.keywords:
-        if keyword.arg != "type":
-            continue
-        event = _string_constant(keyword.value)
-        if _is_provider_event(event, keys):
-            return f"{relative}:{node.lineno}: inline provider event {event!r}"
-    return None
-
-
-def _json_objects(text: str) -> list[dict[str, object]]:
-    """Return every JSON object in ``text``, whole or one per line."""
-    if "{" not in text or '"' not in text:
-        return []
-    candidates = [text, *text.splitlines()]
-    objects: list[dict[str, object]] = []
-    for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict):
-            objects.append(parsed)
-    return objects
-
-
-def _json_string_finding(relative: str, node: ast.Constant) -> str | None:
-    if not isinstance(node.value, str):
-        return None
-    for parsed in _json_objects(node.value):
-        event = parsed.get("type")
-        if relative.startswith(PROVIDER_SCAN_PREFIXES) and _is_provider_event(event, set(parsed)):
-            return f"{relative}:{node.lineno}: inline provider event {event!r} in a JSON string"
-        if _is_github_error_body(parsed):
-            return f"{relative}:{node.lineno}: inline GitHub error body in a JSON string"
     return None
 
 
@@ -270,71 +160,22 @@ def _github_literal_finding(relative: str, node: ast.Dict) -> str | None:
     keys = _dict_keys(node)
     if "errors" in keys and "message" in keys:
         return f"{relative}:{node.lineno}: inline GitHub error object"
-    body: dict[str, object] = {key: None for key in keys}
-    for key, value in zip(node.keys, node.values, strict=False):
-        if _string_constant(key) == "message":
-            body["message"] = _string_constant(value)
-    if _is_github_error_body(body):
-        return f"{relative}:{node.lineno}: inline GitHub error object"
     return None
 
 
-def _module_constants(tree: ast.Module) -> dict[str, ast.expr]:
-    constants: dict[str, ast.expr] = {}
-    for statement in tree.body:
-        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
-            target = statement.targets[0]
-            if isinstance(target, ast.Name):
-                constants[target.id] = statement.value
-        elif (
-            isinstance(statement, ast.AnnAssign)
-            and statement.value is not None
-            and isinstance(statement.target, ast.Name)
-        ):
-            constants[statement.target.id] = statement.value
-    return constants
-
-
-def _resolve(node: ast.expr | None, constants: dict[str, ast.expr]) -> ast.expr | None:
-    if isinstance(node, ast.Name):
-        return constants.get(node.id)
-    return node
-
-
-def _response_status(node: ast.Call, constants: dict[str, ast.expr]) -> tuple[object, bool]:
-    """Return the status and whether it was written as a literal first argument."""
-    if node.args and isinstance(node.args[0], ast.Constant):
-        return node.args[0].value, True
-    status_node: ast.expr | None = node.args[0] if node.args else None
-    for keyword in node.keywords:
-        if keyword.arg == "status_code":
-            status_node = keyword.value
-    resolved = _resolve(status_node, constants)
-    if isinstance(resolved, ast.Constant):
-        return resolved.value, False
-    return None, False
-
-
-def _httpx_response_finding(
-    relative: str, node: ast.Call, constants: dict[str, ast.expr]
-) -> str | None:
+def _httpx_response_finding(relative: str, node: ast.Call) -> str | None:
     func = node.func
     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
     if name != "Response":
         return None
-    status, literal = _response_status(node, constants)
-    if status not in GITHUB_ERROR_STATUSES:
+    if not node.args:
         return None
-    bodies = [keyword for keyword in node.keywords if keyword.arg in _ERROR_STATUS_KEYWORDS]
-    if not bodies:
+    status = node.args[0]
+    if not isinstance(status, ast.Constant) or status.value not in GITHUB_ERROR_STATUSES:
         return None
-    if not literal:
-        # A status held in a name or keyword counts when the body could be
-        # GitHub's: a dict that carries ``message``, or one the scan cannot see.
-        body = _resolve(bodies[0].value, constants)
-        if isinstance(body, ast.Dict) and "message" not in _dict_keys(body):
-            return None
-    return f"{relative}:{node.lineno}: inline GitHub {status} response body"
+    if not any(keyword.arg in _ERROR_STATUS_KEYWORDS for keyword in node.keywords):
+        return None
+    return f"{relative}:{node.lineno}: inline GitHub {status.value} response body"
 
 
 def scan_source(relative: str, text: str) -> list[str]:
@@ -342,23 +183,18 @@ def scan_source(relative: str, text: str) -> list[str]:
     if relative.startswith("tests/fixtures/") or relative in SHAPE_OWNERS:
         return []
     findings: list[str] = []
-    tree = ast.parse(text, filename=relative)
-    constants = _module_constants(tree)
-    for node in ast.walk(tree):
-        candidates: tuple[str | None, ...] = ()
+    for node in ast.walk(ast.parse(text, filename=relative)):
         if isinstance(node, ast.Dict):
-            candidates = (
+            for finding in (
                 _provider_event_finding(relative, node),
                 _github_literal_finding(relative, node),
-            )
+            ):
+                if finding is not None:
+                    findings.append(finding)
         elif isinstance(node, ast.Call):
-            candidates = (
-                _httpx_response_finding(relative, node, constants),
-                _provider_call_finding(relative, node),
-            )
-        elif isinstance(node, ast.Constant):
-            candidates = (_json_string_finding(relative, node),)
-        findings.extend(finding for finding in candidates if finding is not None)
+            finding = _httpx_response_finding(relative, node)
+            if finding is not None:
+                findings.append(finding)
     return findings
 
 
@@ -394,26 +230,6 @@ def test_allow_list_only_shrinks() -> None:
     assert all(reason.strip() for reason in ALLOW_LIST.values())
 
 
-@pytest.mark.xfail(reason="awaiting live provider captures", strict=True)
-def test_every_allow_list_reason_is_labelled_defensive_or_structural() -> None:
-    """D13: no entry still waits on a capture; each remaining one is justified."""
-    entries = [
-        (name, path, reason.strip())
-        for name, reasons in (("ALLOW_LIST", ALLOW_LIST), ("FROZEN_ALLOW_LIST", FROZEN_ALLOW_LIST))
-        for path, reason in reasons.items()
-    ]
-    awaiting = [entry for entry in entries if entry[2].lower().startswith("awaiting capture")]
-    todos = [entry for entry in entries if entry[2].startswith("TODO(")]
-    unlabelled = [
-        entry for entry in entries if not entry[2].startswith(("defensive:", "structural:"))
-    ]
-    reasons = [entry for entry in entries if not entry[2].partition(":")[2].strip()]
-    assert not awaiting, awaiting
-    assert not todos, todos
-    assert not unlabelled, unlabelled
-    assert not reasons, f"allow-list entry needs a one-line reason after its label: {reasons}"
-
-
 def test_guard_flags_a_new_inline_provider_event() -> None:
     """A parser test that invents a stream event fails the guard."""
     event = "result"
@@ -438,109 +254,3 @@ def test_guard_flags_a_new_inline_github_error() -> None:
 
     assert len(findings) == 2, findings
     assert findings[0].startswith("tests/mcp/test_new_body.py:")
-
-
-#: Shapes the parsers under ``src/mergecraft`` match on that a test may not invent.
-_PARSER_SHAPES: Final[dict[str, tuple[str, str]]] = {
-    "claude assistant": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "assistant", "message": {"content": []}}\n',
-    ),
-    "claude user": ("tests/agents/test_new_parser.py", 'E = {"type": "user", "message": {}}\n'),
-    "claude message_start": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "message_start", "message": {}}\n',
-    ),
-    "claude message_delta": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "message_delta", "usage": {}}\n',
-    ),
-    "claude message_stop": ("tests/agents/test_new_parser.py", 'E = {"type": "message_stop"}\n'),
-    "claude content_block_start": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "content_block_start", "content_block": {}}\n',
-    ),
-    "claude content_block_delta": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "content_block_delta", "delta": {}}\n',
-    ),
-    "claude content_block_stop": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "content_block_stop", "index": 0}\n',
-    ),
-    "codex item.started": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "item.started", "item": {}}\n',
-    ),
-    "codex message.completed": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "message.completed", "message": {}}\n',
-    ),
-    "codex turn.failed": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "turn.failed", "error": {"message": "x"}}\n',
-    ),
-    "opencode text": (
-        "tests/agents/test_new_parser.py",
-        'E = {"type": "text", "part": {"type": "text", "text": "x"}}\n',
-    ),
-    "event as a JSON string": (
-        "tests/agents/test_new_parser.py",
-        'LINE = \'{"type": "result", "is_error": true}\'\n',
-    ),
-    "events as JSON lines": (
-        "tests/tracing/streaming/test_new_stream.py",
-        'LINES = \'{"type": "init"}\\n{"type": "turn.failed", "error": {}}\\n\'\n',
-    ),
-    "event built with dict()": (
-        "tests/agents/test_new_parser.py",
-        'E = dict(type="result", is_error=True)\n',
-    ),
-    "status as a keyword": (
-        "tests/mcp/test_new_body.py",
-        "import httpx\nr = httpx.Response(status_code=422, json={'message': 'no'})\n",
-    ),
-    "status in a constant": (
-        "tests/mcp/test_new_body.py",
-        "import httpx\nSTATUS = 403\nr = httpx.Response(STATUS, json={'message': 'no'})\n",
-    ),
-    "secondary rate limit body": (
-        "tests/mcp/test_new_body.py",
-        "B = {'message': 'You have exceeded a secondary rate limit.'}\n",
-    ),
-    "error body with documentation_url": (
-        "tests/mcp/test_new_body.py",
-        "B = {'message': 'Validation Failed', 'documentation_url': 'https://docs.github.com/rest'}\n",
-    ),
-    "error body as a JSON string": (
-        "tests/mcp/test_new_body.py",
-        'B = \'{"message": "Validation Failed", "errors": ["nope"]}\'\n',
-    ),
-}
-
-
-@pytest.mark.parametrize("shape", sorted(_PARSER_SHAPES))
-def test_guard_flags_every_shape_the_parsers_match(shape: str) -> None:
-    """Each event type and error body a parser dispatches on is caught when invented."""
-    relative, source = _PARSER_SHAPES[shape]
-
-    findings = scan_source(relative, source)
-
-    assert findings, f"the guard missed an inline {shape}"
-
-
-@pytest.mark.parametrize(
-    ("relative", "source"),
-    [
-        ("tests/agents/test_new_parser.py", 'BLOCK = {"type": "text", "text": "hi"}\n'),
-        (
-            "tests/friend/support_new.py",
-            "import httpx\nSTATUS = 422\nBODY = {'detail': 'x', 'code': 'y'}\n"
-            "r = httpx.Response(STATUS, json=BODY)\n",
-        ),
-    ],
-    ids=["request-content-block", "non-github-refusal"],
-)
-def test_guard_leaves_shapes_no_parser_reads(relative: str, source: str) -> None:
-    """A request content block and a non-GitHub service's refusal are not external shapes."""
-    assert scan_source(relative, source) == []

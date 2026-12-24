@@ -59,7 +59,7 @@ from mergecraft.utils.process_scope import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from mergecraft.analyzers.adapters import AdapterRunResult
@@ -223,7 +223,6 @@ def _build_pre_merge_summary(
     *,
     lockfile_digest_value: str,
     ledger: DispositionLedger | None = None,
-    base_comparison_notes: Sequence[str] = (),
 ) -> str:
     ran = [row for row in rows if row.status in {"passed", "failed"}]
     skipped = [row for row in rows if row.status == "unavailable"]
@@ -248,17 +247,8 @@ def _build_pre_merge_summary(
         dispositions = ledger.row_summary()
         if dispositions:
             parts.append(dispositions)
-    missing = incomplete_analyzers(rows)
-    if missing:
-        parts.append(f"incomplete ({', '.join(missing)})")
-    parts.extend(base_comparison_notes)
     parts.append(f"lock {lockfile_digest_value}")
     return "; ".join(parts)
-
-
-def incomplete_analyzers(rows: Sequence[AnalyzerStatusRow]) -> list[str]:
-    """List selected analyzers that supplied no verdict, including timeouts."""
-    return [row.id for row in rows if row.could_not_run or row.status == "tool-error"]
 
 
 def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
@@ -277,7 +267,7 @@ def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
         return CatalogScanStatus.UNAVAILABLE
     if state.findings:
         return CatalogScanStatus.FINDINGS
-    if incomplete_analyzers(state.analyzers):
+    if any(row.status == "tool-error" for row in state.analyzers):
         return CatalogScanStatus.INCOMPLETE
     return CatalogScanStatus.CLEAN
 
@@ -299,17 +289,8 @@ def _apply_baseline_suppression(
     head_succeeded_manifest_ids: frozenset[str] | None = None,
     ledger: DispositionLedger | None = None,
     analyzers_settings: AnalyzersSettings | None = None,
-    base_comparison_notes: list[str] | None = None,
-    local_review: bool = False,
 ) -> list[Finding]:
-    """Annotate ``introduced_by_pr`` and run base-vs-head suppression when eligible.
-
-    Suppression is decided per analyzer. An analyzer whose base run did not
-    succeed (it raised, was skipped or errored) gets none: its head findings
-    are all reported with ``introduced_by_pr`` unknown, while analyzers whose
-    base run succeeded keep theirs. A base run that raised is appended to
-    ``base_comparison_notes`` as ``base comparison incomplete: <id> (<type>)``.
-    """
+    """Annotate ``introduced_by_pr`` and run base-vs-head suppression when eligible."""
     if not should_run_baseline_suppression(
         diff_text=diff_text,
         base_comparison=base_comparison,
@@ -331,45 +312,26 @@ def _apply_baseline_suppression(
         offline=offline,
         allow_repo_binaries=allow_repo_binaries,
         analyzers_settings=analyzers_settings,
-        local_review=local_review,
     )
-    for analyzer_id, exception_type in collection.failures:
-        note = f"base comparison incomplete: {analyzer_id} ({exception_type})"
-        logger.warning("baseline suppression: {}", note)
-        if base_comparison_notes is not None:
-            base_comparison_notes.append(note)
     # A diff-only analyzer never runs at base, so its head success is not owed there.
     expected = (
         head_succeeded_manifest_ids - DIFF_ONLY_ANALYZER_IDS
         if head_succeeded_manifest_ids is not None
         else collection.succeeded_manifest_ids
     )
-    if not collection.collected:
+    if not collection.collected or collection.succeeded_manifest_ids != expected:
         logger.info(
-            "baseline suppression: base collection unavailable — leaving introduced_by_pr unknown"
+            "baseline suppression: base collection incomplete "
+            "(head={} base={}) — leaving introduced_by_pr unknown",
+            sorted(expected),
+            sorted(collection.succeeded_manifest_ids),
         )
         return annotate_introduced_by_pr(scoped, base_run_performed=base_run_performed)
 
-    candidates: list[tuple[int, Finding]] = list(enumerate(scoped))
-    held_back: list[tuple[int, Finding]] = []
-    base_findings = collection.findings
-    if collection.succeeded_manifest_ids != expected:
-        compared = (collection.succeeded_manifest_ids & expected) | DIFF_ONLY_ANALYZER_IDS
-        logger.info(
-            "baseline suppression: base collection incomplete "
-            "(head={} base={}) — no suppression for {}",
-            sorted(expected),
-            sorted(collection.succeeded_manifest_ids),
-            sorted(expected - collection.succeeded_manifest_ids),
-        )
-        held_back = [(index, item) for index, item in candidates if item.tool not in compared]
-        candidates = [(index, item) for index, item in candidates if item.tool in compared]
-        base_findings = [item for item in base_findings if item.tool in compared]
-
-    marked = introduced_by_base_diff([item for _index, item in candidates], base_findings)
+    scoped = introduced_by_base_diff(scoped, collection.findings)
     suppression = suppress_baseline_findings(
-        head_findings=marked,
-        base_findings=base_findings,
+        head_findings=scoped,
+        base_findings=collection.findings,
         diff_text=diff_text,
         base_comparison=base_comparison,
         scope=diff_scope,
@@ -381,16 +343,7 @@ def _apply_baseline_suppression(
         len(suppression.reported),
         len(suppression.suppressed),
     )
-    if not held_back:
-        return suppression.reported
-    unsuppressed = annotate_introduced_by_pr(
-        [item for _index, item in held_back], base_run_performed=base_run_performed
-    )
-    position = {id(item): index for (index, _old), item in zip(candidates, marked, strict=True)}
-    position.update(
-        {id(item): index for (index, _old), item in zip(held_back, unsuppressed, strict=True)}
-    )
-    return sorted([*suppression.reported, *unsuppressed], key=lambda item: position[id(item)])
+    return suppression.reported
 
 
 def run_analyzer_pipeline(
@@ -411,10 +364,8 @@ def run_analyzer_pipeline(
     settings_resolved_from: str | None = None,
     settings_detail: str | None = None,
     adapter_diff_text: str = "",
-    full_changed_paths: list[str] | None = None,
     learnings_text: str | None = None,
     memory_root: Path | None = None,
-    local_review: bool = False,
 ) -> AnalyzerRunState:
     """Run enabled analyzers end-to-end and return scoped, budgeted findings.
 
@@ -589,12 +540,7 @@ def run_analyzer_pipeline(
                 elif isinstance(result, (KeyError, OSError, ValueError)):
                     logger.info("analyzer {} unavailable: {}", manifest.id, result)
                     rows.append(
-                        AnalyzerStatusRow(
-                            id=manifest.id,
-                            status="unavailable",
-                            reason=str(result),
-                            could_not_run=True,
-                        )
+                        AnalyzerStatusRow(id=manifest.id, status="unavailable", reason=str(result))
                     )
                     run_attrs["analyzer.exit_code"] = 1
                     run_attrs["analyzer.findings_count"] = 0
@@ -610,7 +556,6 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="tool-error" if result.tool_error else "unavailable",
                                 reason=result.skip_reason,
-                                could_not_run=result.could_not_run,
                             )
                         )
                         run_attrs["analyzer.skipped"] = True
@@ -622,7 +567,6 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="failed" if result.findings else "passed",
                                 reason=result.pass_reason,
-                                could_not_run=result.could_not_run,
                                 finding_count=findings_count,
                             )
                         )
@@ -657,9 +601,6 @@ def run_analyzer_pipeline(
                 learnings_text=pinned_learnings,
                 scope=diff_scope,
                 ledger=ledger,
-                changed_paths=full_changed_paths
-                if full_changed_paths is not None
-                else changed_files,
             )
         else:
             scoped = suppress_withdrawn_findings(raw_findings, pinned_learnings, ledger=ledger)
@@ -678,7 +619,6 @@ def run_analyzer_pipeline(
             base_comparison=settings.base_comparison,
             offline=offline,
         )
-        base_comparison_notes: list[str] = []
         scoped = _apply_baseline_suppression(
             scoped,
             repo_root=repo_root,
@@ -695,8 +635,6 @@ def run_analyzer_pipeline(
             head_succeeded_manifest_ids=frozenset(head_succeeded_manifest_ids),
             ledger=ledger,
             analyzers_settings=settings,
-            base_comparison_notes=base_comparison_notes,
-            local_review=local_review,
         )
 
         # Analyzer path: dedupe only — rubric/causality stay on agent findings.
@@ -730,12 +668,7 @@ def run_analyzer_pipeline(
 
         lock_path = repo_root / ".mergecraft" / "analyzers.lock"
         digest = lock_digest(lock_path)
-        summary = _build_pre_merge_summary(
-            rows,
-            lockfile_digest_value=digest,
-            ledger=ledger,
-            base_comparison_notes=base_comparison_notes,
-        )
+        summary = _build_pre_merge_summary(rows, lockfile_digest_value=digest, ledger=ledger)
         deferred_findings = [finding_to_deferred_row(finding) for finding in placement.deferred]
 
         executed = [row for row in rows if row.status in {"passed", "failed"}]

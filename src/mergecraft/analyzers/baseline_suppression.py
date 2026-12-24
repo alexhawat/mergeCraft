@@ -17,7 +17,7 @@ from mergecraft.analyzers.scope import DiffScope, changed_paths_from_scope, pars
 from mergecraft.diff import diff_lines
 from mergecraft.errors import ConfigurationError
 from mergecraft.review_policy.paths import normalize_repo_path
-from mergecraft.utils.git_hardening import git_argv, run_offline_git
+from mergecraft.utils.git_hardening import git_argv
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.dispositions import DispositionLedger
@@ -60,16 +60,11 @@ class SuppressionResult:
 
 @dataclass(frozen=True, slots=True)
 class BaseCollectionResult:
-    """Outcome of running analyzers at the base ref.
-
-    ``failures`` names each analyzer whose base run raised, with the exception
-    type, so the run can record its base comparison as incomplete.
-    """
+    """Outcome of running analyzers at the base ref."""
 
     findings: list[Finding]
     collected: bool
     succeeded_manifest_ids: frozenset[str] = frozenset()
-    failures: tuple[tuple[str, str], ...] = ()
 
 
 def _touched_paths(diff_text: str, *, scope: DiffScope | None = None) -> set[str]:
@@ -97,48 +92,23 @@ def should_run_baseline_suppression(*, diff_text: str, base_comparison: str) -> 
     )
 
 
-def _checkout_base_worktree(
-    repo_root: Path, base_ref: str, *, local_review: bool = False
-) -> Path | None:
+def _checkout_base_worktree(repo_root: Path, base_ref: str) -> Path | None:
     worktree = Path(tempfile.mkdtemp(prefix="mergecraft-base-"))
     try:
-        if local_review:
-            result = run_offline_git(
-                ["worktree", "add", "--detach", str(worktree), base_ref],
-                cwd=repo_root,
-                timeout_s=_GIT_WORKTREE_TIMEOUT_S,
-            )
-        else:
-            result = subprocess.run(
-                git_argv(
-                    [
-                        "-C",
-                        str(repo_root),
-                        "worktree",
-                        "add",
-                        "--detach",
-                        str(worktree),
-                        base_ref,
-                    ]
-                ),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=_GIT_WORKTREE_TIMEOUT_S,
-            )
+        result = subprocess.run(
+            git_argv(
+                ["-C", str(repo_root), "worktree", "add", "--detach", str(worktree), base_ref]
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_WORKTREE_TIMEOUT_S,
+        )
     except subprocess.TimeoutExpired:
         logger.info(
             "baseline suppression: timed out materializing base worktree at {} after {}s",
             base_ref,
             _GIT_WORKTREE_TIMEOUT_S,
-        )
-        shutil.rmtree(worktree, ignore_errors=True)
-        return None
-    except ConfigurationError as exc:
-        logger.info(
-            "baseline suppression: could not materialize base worktree at {}: {}",
-            base_ref,
-            exc,
         )
         shutil.rmtree(worktree, ignore_errors=True)
         return None
@@ -203,15 +173,8 @@ def collect_base_analyzer_findings(
     offline: bool = False,
     allow_repo_binaries: bool = True,
     analyzers_settings: AnalyzersSettings | None = None,
-    local_review: bool = False,
 ) -> BaseCollectionResult:
-    """Run the same enabled analyzers at ``base_ref`` and return their findings.
-
-    Each analyzer's base run is contained on its own: any ``Exception`` it
-    raises (its parser included) costs that analyzer its base findings and is
-    recorded in ``failures``; the others still run. ``BaseException``
-    (cancellation, interrupt) propagates.
-    """
+    """Run the same enabled analyzers at ``base_ref`` and return their findings."""
     from mergecraft.analyzers.adapters import run_adapter
     from mergecraft.analyzers.contracts import resolve_analyzer_base_ref
 
@@ -229,17 +192,13 @@ def collect_base_analyzer_findings(
             [*changed_files, *(normalize_repo_path(finding.path) for finding in head_findings)]
         )
     )
-    if local_review:
-        worktree = _checkout_base_worktree(repo_root, resolved, local_review=True)
-    else:
-        worktree = _checkout_base_worktree(repo_root, resolved)
+    worktree = _checkout_base_worktree(repo_root, resolved)
     if worktree is None:
         return BaseCollectionResult(findings=[], collected=False)
     _hand_worktree_to_drop_target(worktree)
 
     base_findings: list[Finding] = []
     succeeded: set[str] = set()
-    failures: list[tuple[str, str]] = []
     try:
         for manifest in manifests:
             if manifest.id in DIFF_ONLY_ANALYZER_IDS:
@@ -255,13 +214,12 @@ def collect_base_analyzer_findings(
                     allow_repo_binaries=allow_repo_binaries,
                     analyzers_settings=analyzers_settings,
                 )
-            except Exception as exc:  # one analyzer's base run never aborts the others
+            except (KeyError, OSError, ValueError) as exc:
                 logger.info(
-                    "baseline suppression: analyzer {} failed at base: {}",
+                    "baseline suppression: analyzer {} unavailable at base: {}",
                     manifest.id,
-                    type(exc).__name__,
+                    exc,
                 )
-                failures.append((manifest.id, type(exc).__name__))
                 continue
             if result.skipped:
                 continue
@@ -274,7 +232,6 @@ def collect_base_analyzer_findings(
         findings=base_findings,
         collected=bool(succeeded_ids),
         succeeded_manifest_ids=succeeded_ids,
-        failures=tuple(failures),
     )
 
 

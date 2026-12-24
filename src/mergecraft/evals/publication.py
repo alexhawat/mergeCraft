@@ -33,7 +33,6 @@ from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
     LabelAgreement,
     LabelResolutionPin,
-    LabelSeals,
     LabelSet,
     LabelSetCase,
     LabelSetPin,
@@ -164,20 +163,16 @@ def validate_campaign_artifacts(
     *,
     manifest_root: Path,
     first_run_at: datetime | None = None,
-    seals: LabelSeals | None = None,
 ) -> JudgeCalibrationReport | None:
     """Verify current corpus artifacts and the required prerequisite receipts.
 
-    The two-rater label receipt is always required, and checked against the
-    campaign's label seals when ``seals`` is given. The judge-calibration
+    The two-rater label receipt is always required. The judge-calibration
     receipt is required only when the campaign is scored by a model judge.
     """
     for case in manifest.cases:
         _resolve_verified(manifest_root, case.patch_path, case.patch_sha256)
         _resolve_verified(manifest_root, case.baseline_path, case.baseline_sha256)
-    load_label_receipt(
-        manifest, manifest_root=manifest_root, first_run_at=first_run_at, seals=seals
-    )
+    load_label_receipt(manifest, manifest_root=manifest_root, first_run_at=first_run_at)
     if manifest.scoring == "location":
         return None
     if (

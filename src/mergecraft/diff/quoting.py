@@ -9,7 +9,6 @@ decodes paths through this module so a file has one name everywhere.
 
 Exports:
     unquote_git_path: Decode one possibly-quoted path token.
-    unquote_git_path_bytes: Decode one possibly-quoted path token to raw bytes.
     split_diff_git_paths: Split ``a/<old> b/<new>`` into the two decoded paths.
 """
 
@@ -35,25 +34,26 @@ _C_ESCAPES: dict[str, int] = {
 _OCTAL_DIGITS = frozenset("01234567")
 
 
-def unquote_git_path_bytes(token: str) -> bytes | None:
-    """Decode a Git C-style quoted path to its raw bytes.
+def unquote_git_path(token: str) -> str | None:
+    """Decode a Git C-style quoted path, or return an unquoted token unchanged.
 
-    An unquoted token is returned UTF-8 encoded. Unlike :func:`unquote_git_path`
-    the bytes need not be valid UTF-8, so a caller can still name a path Git
-    stored in another encoding.
+    The decoded bytes are interpreted as UTF-8.
 
     Args:
         token (str): One path token as Git printed it.
 
     Returns:
-        bytes | None: The path's bytes, or ``None`` for malformed quoting.
+        str | None: The decoded path, or ``None`` for malformed quoting or bytes
+        that are not valid UTF-8.
 
     Examples:
-        >>> unquote_git_path_bytes('"caf\\\\351.pem"')
-        b'caf\\xe9.pem'
+        >>> unquote_git_path('"caf\\\\303\\\\251.md"')
+        'café.md'
+        >>> unquote_git_path("my notes.txt")
+        'my notes.txt'
     """
     if not token.startswith('"'):
-        return token.encode("utf-8", "surrogateescape")
+        return token
     if len(token) < 2 or not token.endswith('"'):
         return None
     body = token[1:-1]
@@ -83,34 +83,8 @@ def unquote_git_path_bytes(token: str) -> bytes | None:
             index += 3
             continue
         return None
-    return bytes(out)
-
-
-def unquote_git_path(token: str) -> str | None:
-    """Decode a Git C-style quoted path, or return an unquoted token unchanged.
-
-    The decoded bytes are interpreted as UTF-8.
-
-    Args:
-        token (str): One path token as Git printed it.
-
-    Returns:
-        str | None: The decoded path, or ``None`` for malformed quoting or bytes
-        that are not valid UTF-8.
-
-    Examples:
-        >>> unquote_git_path('"caf\\\\303\\\\251.md"')
-        'café.md'
-        >>> unquote_git_path("my notes.txt")
-        'my notes.txt'
-    """
-    if not token.startswith('"'):
-        return token
-    raw = unquote_git_path_bytes(token)
-    if raw is None:
-        return None
     try:
-        return raw.decode("utf-8")
+        return out.decode("utf-8")
     except UnicodeDecodeError:
         return None
 
@@ -176,4 +150,4 @@ def split_diff_git_paths(body: str) -> tuple[str, str] | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
-__all__ = ["split_diff_git_paths", "unquote_git_path", "unquote_git_path_bytes"]
+__all__ = ["split_diff_git_paths", "unquote_git_path"]

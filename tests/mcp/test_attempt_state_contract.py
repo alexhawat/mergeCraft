@@ -36,12 +36,6 @@ from mergecraft.mcp.tool_state import (
 # Run-level state. Identity, trust, resolved settings, budgets and usage, the
 # ``tool_calls`` audit trail, analyzer results (except their ``verified_ids``),
 # checkout/repo state, and every record of a GitHub side effect.
-#
-# ``reviewer_dispatch_runs``, ``reviewer_dispatch_errors`` and
-# ``dispatched_lens_ids`` are not here: they were once classified as run-level,
-# but they record what the attempt's secondary reviewers produced, and keeping
-# them let a failed attempt's findings be published and its reviewers satisfy a
-# required-reviewer rule. Their spend lives in ``usage_entries``, which stays.
 RETAINED_ATTEMPT_FIELDS = {
     "active_file_groups",
     "agent_deadline_s",
@@ -52,8 +46,6 @@ RETAINED_ATTEMPT_FIELDS = {
     "analyzer_run",
     "attempt_id",
     "author",
-    "approval_check_run_head",
-    "approval_check_run_id",
     "author_association",
     "authority_trust",
     "autopromote_learnings",
@@ -69,6 +61,7 @@ RETAINED_ATTEMPT_FIELDS = {
     "credential_degradations",
     "dependency_installation",
     "diff_budget_reason",
+    "dispatched_lens_ids",
     "evidence_run_id",
     "existing_plan_comment_id",
     "fallback_index",
@@ -102,11 +95,6 @@ RETAINED_ATTEMPT_FIELDS = {
     "policy_evaluation",
     "pr_number",
     "pr_untrusted_instruction_paths",
-    # Gemini context-file guard: the running CLIs' trees, and a refusal that
-    # must stick for the rest of the run.
-    "gemini_tree_guards",
-    "gemini_tree_refusal",
-    "in_place_operations",
     "prepush_failure_count",
     "previous_plan_body",
     "primary_repo_key",
@@ -137,6 +125,8 @@ RETAINED_ATTEMPT_FIELDS = {
     "review_skills_ledger",
     "review_stamp",
     "review_tree_baseline",
+    "reviewer_dispatch_errors",
+    "reviewer_dispatch_runs",
     "risk_classification",
     "risk_settings",
     "run_bound_progress_comment_id",
@@ -154,7 +144,6 @@ RETAINED_ATTEMPT_FIELDS = {
     "summary_file_path",
     "summary_persist_attempted",
     "summary_seed",
-    "superseded_at_checkout",
     "terminal_publication_failed",
     "terminal_publication_mismatch",
     "todo_tracker",
