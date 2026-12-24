@@ -40,9 +40,10 @@ class ModeScm(FakeScm):
         is_contents = "/contents/" in path
         is_tree = "/git/trees/" in path
         sha = path.rsplit("/", 1)[-1] if is_tree else ""
-        assert not is_contents or params == {"ref": HEAD}
-        assert not is_tree or sha in {BASE, HEAD}
-        assert not is_tree or params is None
+        expected = {"per_page": 100, "page": 1} if path.endswith("/files") else None
+        assert params == ({"ref": HEAD} if is_contents else expected)
+        assert sha in ({BASE, HEAD} if is_tree else {""})
+
         if path.endswith("/pulls/7"):
             return {
                 "base": {"sha": BASE},

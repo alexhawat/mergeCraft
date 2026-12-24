@@ -167,7 +167,9 @@ def test_staging_directory_skips_write_without_changing_record(
 
     assert marker.read_text(encoding="utf-8") == "untouched\n"
     assert list(staging.iterdir()) == [marker]
-    assert not existing_record or lock_path.read_bytes() == before
+    assert (lock_path.read_bytes() if lock_path.exists() else None) == (
+        before if existing_record else None
+    )
     assert read_lock(lock_path) == ([_ENTRY] if existing_record else [])
     assert existing_record or not lock_path.exists()
     assert existing_record or lock_digest(lock_path) == "empty"

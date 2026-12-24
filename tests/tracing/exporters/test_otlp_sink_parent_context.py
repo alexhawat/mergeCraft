@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 from tests.tracing.exporters.conftest import export_events_via_otlp_sink
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 _CANARY_ENDPOINT = "http://127.0.0.1:1/canary-374-parent-context"
 _TRACE_ID_HEX = "37400000000000000000000000000001"
 # First 16 hex chars must differ — OTel span_id is 64-bit (16 hex digits).

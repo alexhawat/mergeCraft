@@ -108,7 +108,10 @@ def test_provider_table_recommended_model_is_what_provider_auth_seeds() -> None:
         row = next(line for line in table.splitlines() if f"provider auth {label}`" in line)
         assert provider.display_name in row
         has_preferred = any(model.preferred for model in provider.models.values())
-        assert not has_preferred or f"`{preferred_model_slug(label)}`" in row
+        expected_model = (
+            f"`{preferred_model_slug(label)}`" if has_preferred else provider.display_name
+        )
+        assert expected_model in row
 
 
 def test_every_catalog_provider_is_in_the_compatibility_matrix() -> None:

@@ -23,7 +23,7 @@ from mergecraft.action.inputs import (
 from mergecraft.config.settings import RepoSettings
 
 
-def _settings_with(**overrides: object) -> RepoSettings:
+def _settings_with(*, setup_timeout_s: int) -> RepoSettings:
     """Build a ``RepoSettings`` with explicit overrides.
 
     ``RepoSettings`` declares ``setup_timeout_s: int = 600``; we
@@ -31,7 +31,7 @@ def _settings_with(**overrides: object) -> RepoSettings:
     distinguish the "YAML layer was preserved" case from "YAML layer
     was clobbered by the default".
     """
-    return RepoSettings(**overrides)
+    return RepoSettings.model_validate({"setup_timeout_s": setup_timeout_s})
 
 
 def test_action_input_wins_over_yaml(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:

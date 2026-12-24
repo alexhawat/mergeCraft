@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 # ---------------------------------------------------------------------------
 # W7.1 — `logfire` and `otel` share one code path (D5).
 # ---------------------------------------------------------------------------

@@ -36,10 +36,8 @@ def test_ci_yml_has_blocking_eval_gate_job() -> None:
     gate = ci_eval_gate_job()
     assert gate.get("continue-on-error") in (None, False)
     if_expr = gate.get("if")
-    assert not isinstance(if_expr, str) or (
-        "needs.changes.outputs.code == 'true'" in if_expr.casefold()
-        or "pull_request" not in if_expr.casefold()
-    ), "only a docs-only PR (code != 'true') may skip the eval gate"
+    assert isinstance(if_expr, str)
+    assert "needs.changes.outputs.code == 'true'" in if_expr.casefold()
 
 
 def test_removing_eval_gate_job_fails() -> None:

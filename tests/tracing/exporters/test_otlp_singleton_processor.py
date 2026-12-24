@@ -21,6 +21,8 @@ import pytest
 from loguru import logger
 from tests.tracing.exporters.conftest import assert_otlp_emit_path_ready
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 _N_CONSTRUCTIONS = 5
 
 
@@ -184,7 +186,7 @@ def test_get_tracer_from_settings_does_not_multiply_otlp_exports(
 
     warning_messages: list[str] = []
     warning_sink_id = logger.add(
-        lambda record: warning_messages.append(record["message"]),
+        lambda message: warning_messages.append(str(message)),
         level="WARNING",
         filter=lambda record: "trace otel sink write failed" in record["message"],
     )
@@ -197,7 +199,11 @@ def test_get_tracer_from_settings_does_not_multiply_otlp_exports(
     finally:
         logger.remove(warning_sink_id)
 
-    flush = getattr(tracers[-1].sink, "flush", None)
+    from mergecraft.tracing.tracer import Tracer
+
+    tracer = tracers[-1]
+    assert isinstance(tracer, Tracer)
+    flush = getattr(tracer.sink, "flush", None)
     if callable(flush):
         flush()
 

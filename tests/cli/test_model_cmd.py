@@ -25,7 +25,7 @@ from tests.cli.support_provider_registry import (
     read_env_file,
     scaffold_mergecraft_home,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -48,8 +48,8 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str, **kwargs: object) -> object:
-    return runner.invoke(app, list(argv), env=_DUMB_ENV, **kwargs)
+def _invoke(*argv: str) -> Result:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
 def _require_model_command() -> None:

@@ -138,9 +138,7 @@ def test_openai_base_url_points_at_loopback_broker_without_model_providers_opena
     assert openai_base_url == broker_base
 
     providers = parsed.get("model_providers")
-    assert not isinstance(providers, dict) or "openai" not in providers, (
-        "broker must not occupy model_providers.openai — Codex 0.149 reserves that id"
-    )
+    assert providers is None, "broker must not write a model_providers override"
 
 
 def test_mcp_table_unchanged_under_broker(
@@ -221,31 +219,8 @@ def test_broker_start_failure_does_not_silently_reinject_openai_key(
 
     prepare = codex_broker.prepare_codex_brokered_run
 
-    # Implementation may refuse (exception) or return an explicit unbrokered record.
-    outcome: Any
-    refusal_message = ""
-    try:
-        outcome = prepare(ctx, openai_api_key=REAL_OPENAI_API_KEY_FIXTURE)
-    except Exception as exc:
-        refusal_message = str(exc).casefold()
-
-    assert not refusal_message or "broker" in refusal_message or "credential" in refusal_message
-    if refusal_message:
-        return
-    assert outcome is not None
-
-    env = outcome.agent_env
-    record = broker_run_record_fields(outcome.posture)
-    record_text = json.dumps(record).casefold()
-    disclosed = (
-        "unbrokered" in record_text
-        or "inactive" in record_text
-        or "failed" in record_text
-        or "refused" in record_text
-    )
-    assert disclosed, "broker failure must be recorded explicitly (D10)"
-    if env.get("OPENAI_API_KEY") == REAL_OPENAI_API_KEY_FIXTURE:
-        pytest.fail("silent fallback re-injected the live OPENAI_API_KEY")
+    with pytest.raises(RuntimeError, match="broker refused to start"):
+        prepare(ctx, openai_api_key=REAL_OPENAI_API_KEY_FIXTURE)
 
 
 def test_build_env_does_not_reference_lane_b_sandbox_symbols() -> None:

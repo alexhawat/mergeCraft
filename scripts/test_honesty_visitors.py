@@ -487,14 +487,21 @@ class _HonestyVisitor(ast.NodeVisitor):
         self, node: ast.stmt, *, conditional: bool, previous: ast.stmt | None = None
     ) -> None:
         if isinstance(node, ast.Assert):
-            if conditional:
+            test = node.test
+            guarded = (
+                isinstance(test, ast.BoolOp)
+                and isinstance(test.op, ast.Or)
+                and isinstance(test.values[0], ast.UnaryOp)
+                and isinstance(test.values[0].op, ast.Not)
+            )
+            if conditional or guarded or isinstance(test, ast.IfExp):
                 base = _source_line_anchor(self.lines, node.lineno, prefix="assert:")
                 self._maybe_add(
                     HonestyFinding(
                         path=self.rel_path,
                         line_no=node.lineno,
                         rule=RULE_CONDITIONAL_ASSERT,
-                        detail="assert only runs on a conditional branch",
+                        detail="assertion depends on a conditional branch",
                         anchor=self._scoped_anchor(RULE_CONDITIONAL_ASSERT, base),
                     )
                 )

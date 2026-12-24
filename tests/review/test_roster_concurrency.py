@@ -130,11 +130,9 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
     )
     assert summary.dispatched_agent_ids == expected
     assert (summary.hard_error is not None) == (failure is not None)
-    assert not failure or "reviewer2" in state.reviewer_dispatch_errors
-    assert (
-        not failure
-        or failure == "cancelled"
-        or "second provider failed" in state.reviewer_dispatch_errors["reviewer2"]
+    assert ("reviewer2" in state.reviewer_dispatch_errors) is (failure is not None)
+    assert ("second provider failed" in state.reviewer_dispatch_errors.get("reviewer2", "")) is (
+        failure is not None and failure != "cancelled"
     )
     runs = state.reviewer_dispatch_runs
     assert runs

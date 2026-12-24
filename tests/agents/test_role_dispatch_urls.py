@@ -34,7 +34,7 @@ def _assert_role_path(url: str, expected_path: str) -> None:
     assert parsed.scheme == "http", url
     assert parsed.hostname == "127.0.0.1", url
     assert parsed.path == expected_path, url
-    assert not parsed.path.endswith(MCP_ENDPOINT) or expected_path == MCP_ENDPOINT, url
+    assert not parsed.path.endswith(MCP_ENDPOINT), url
 
 
 async def test_primary_reviewer_dispatch_url_ends_with_reviewer_endpoint(

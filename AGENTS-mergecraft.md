@@ -105,7 +105,7 @@ only (see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) and
 [`docs/_standards/coding-standards.md`](docs/_standards/coding-standards.md)).
 
 ```bash
-make setup      # uv sync --extra dev + pre-commit
+make setup      # uv sync --extra dev --extra tracing + pre-commit
 make lint       # ruff + format + loguru-only
 make typecheck  # mypy strict (make pyright runs the supplemental Pyright pass)
 make test       # unit tests (not integration)

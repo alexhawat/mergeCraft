@@ -536,9 +536,7 @@ def test_no_credential_value_is_logged_or_stored(
         "skip_reason",
     ):
         value = getattr(result, attr, None)
-        assert not isinstance(value, str) or _CANARY_VALUE not in value, (
-            f"credential value stored on result.{attr}"
-        )
+        assert _CANARY_VALUE not in str(value), f"credential value stored on result.{attr}"
 
 
 @pytest.mark.parametrize(

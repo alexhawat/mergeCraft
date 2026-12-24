@@ -5,7 +5,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -41,13 +42,25 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+@contextmanager
+def _preserve_redactor() -> Iterator[None]:
+    from mergecraft.utils import log
+
+    before = log._MESSAGE_REDACTOR
+    try:
+        yield
+    finally:
+        log.set_message_redactor(before)
+
+
 @pytest.fixture(autouse=True)
 def _restore_loguru_stderr() -> Iterator[None]:
     """Detach any stderr sink a test configured on a temporary capture stream."""
     from mergecraft.utils import log
 
     handler_id = log._STDERR_HANDLER_ID
-    yield
+    with _preserve_redactor():
+        yield
     if handler_id != log._STDERR_HANDLER_ID:
         log.configure_logging(force=True)
 
@@ -173,10 +186,41 @@ def _venv_inode_guard() -> Iterator[None]:
     assert Path(sys.prefix).stat().st_ino == baseline
 
 
+_TRACING_SKIP_FRAGMENTS = (
+    "requires the tracing extra for OTLP",
+    "could not import 'opentelemetry",
+    'could not import "opentelemetry',
+    "could not import 'logfire",
+    'could not import "logfire',
+)
+
+
+def _check_tracing_skip(report: pytest.TestReport) -> None:
+    """Missing optional exporters are local skips, but unit CI installs tracing."""
+    if (
+        os.environ.get("CI") == "true"
+        and report.skipped
+        and any(fragment in str(report.longrepr) for fragment in _TRACING_SKIP_FRAGMENTS)
+    ):
+        report.outcome = "failed"
+        report.longrepr = (
+            f"{report.nodeid}: CI did not run the tracing test. Install the tracing extra."
+        )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport() -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    _check_tracing_skip(report)
+    return report
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int | pytest.ExitCode) -> None:
     """Fail the session when any XPASS slipped through (CQ-1 / #276)."""
+    from _pytest.terminal import TerminalReporter
+
     tr = session.config.pluginmanager.getplugin("terminalreporter")
-    if tr is None:
+    if not isinstance(tr, TerminalReporter):
         return
 
     mod = _load_check_xpass()
