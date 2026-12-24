@@ -22,7 +22,6 @@ from typing import Any
 
 import pytest
 import yaml
-from scripts.check_hook_pins import TRACKED_HOOKS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCKERFILES = ["docker/Dockerfile", "docker/Dockerfile.analyzers"]
@@ -83,7 +82,6 @@ def test_agent_clis_come_from_lockfile() -> None:
     lock = _REPO_ROOT / "docker" / "agent-clis" / "package-lock.json"
     assert pkg.is_file(), "docker/agent-clis/package.json missing"
     assert lock.is_file(), "docker/agent-clis/package-lock.json missing"
-    assert _DOCKERFILES
     for dockerfile in _DOCKERFILES:
         content = _read(_REPO_ROOT / dockerfile)
         assert "npm ci" in content, f"{dockerfile}: agent CLIs not installed via npm ci"
@@ -122,9 +120,7 @@ def test_dependabot_groups_batch_patch_and_minor() -> None:
     the thing that keeps that queue reviewable, so it is asserted rather than
     left to drift back on the next edit of this file.
     """
-    updates = _dependabot_updates()
-    assert updates
-    for entry in updates:
+    for entry in _dependabot_updates():
         ecosystem = entry["package-ecosystem"]
         groups = entry.get("groups", {})
         assert groups, f"{ecosystem}: no groups — bumps will open one PR per package"
@@ -176,33 +172,6 @@ def test_dependabot_batches_tracing_apart_from_python() -> None:
     assert {"logfire", "opentelemetry-*"} <= set(catch_all.get("exclude-patterns", []))
 
 
-@pytest.mark.parametrize("package", [hook.dep_name for hook in TRACKED_HOOKS])
-def test_dependabot_batches_sha_frozen_hook_pins_apart_from_python(package: str) -> None:
-    """A package whose pre-commit hook is frozen to a SHA bumps in its own group.
-
-    ``scripts/check_hook_pins.py`` fails ``make lint`` until the hook's commit
-    SHA moves with the ``pyproject.toml`` pin, and ``uv.lock`` cannot supply that
-    SHA. In the catch-all, such a bump would hold every other Python package
-    red until someone hand-edited the batch PR (and lost the edit whenever
-    Dependabot superseded it). The tracked set is read from the checker, so a
-    newly tracked hook has to be split out here too.
-    """
-    groups = dict(_python_update()["groups"].items())
-    names = list(groups)
-    own = [
-        name
-        for name, group in groups.items()
-        if group.get("applies-to", "version-updates") == "version-updates"
-        and package in group.get("patterns", [])
-    ]
-    assert own, f"{package}: no version-update group of its own: {names}"
-    assert names.index(own[0]) < names.index("python-patch-minor"), names
-    assert {"patch", "minor"} <= set(groups[own[0]].get("update-types", [])), own[0]
-    assert package in groups["python-patch-minor"].get("exclude-patterns", []), (
-        f"python-patch-minor must exclude {package}"
-    )
-
-
 def test_dependabot_never_groups_major_bumps() -> None:
     """Majors stay ungrouped so each still gets its own PR and a human read.
 
@@ -210,19 +179,16 @@ def test_dependabot_never_groups_major_bumps() -> None:
     review this repo does not want to skip. An empty/absent ``update-types`` is
     also a failure: Dependabot reads that as "every update type".
     """
-    version_groups = [
-        (entry["package-ecosystem"], name, group)
-        for entry in _dependabot_updates()
-        for name, group in entry.get("groups", {}).items()
-        if group.get("applies-to", "version-updates") == "version-updates"
-    ]
-    assert version_groups
-    for ecosystem, name, group in version_groups:
-        update_types = group.get("update-types", [])
-        assert update_types, f"{ecosystem}/{name}: no update-types — this groups majors too"
-        assert not [t for t in update_types if "major" in t], (
-            f"{ecosystem}/{name}: groups major bumps ({update_types})"
-        )
+    for entry in _dependabot_updates():
+        ecosystem = entry["package-ecosystem"]
+        for name, group in entry.get("groups", {}).items():
+            if group.get("applies-to", "version-updates") != "version-updates":
+                continue
+            update_types = group.get("update-types", [])
+            assert update_types, f"{ecosystem}/{name}: no update-types — this groups majors too"
+            assert not [t for t in update_types if "major" in t], (
+                f"{ecosystem}/{name}: groups major bumps ({update_types})"
+            )
 
 
 @pytest.mark.parametrize("job_name", ["wait-for-ci", "review"])
@@ -264,9 +230,7 @@ def test_changelog_preview_does_not_skip_dependabot() -> None:
     Plain jobs do not have this problem, which is why ``mergecraft.yml`` may
     skip and this may not.
     """
-    jobs = list(_workflow("changelog-preview.yml")["jobs"].items())
-    assert jobs
-    for job_name, job in jobs:
+    for job_name, job in _workflow("changelog-preview.yml")["jobs"].items():
         condition = " ".join(str(job.get("if", "")).split())
         assert "dependabot" not in condition, (
             f"changelog-preview.yml:{job_name} skips dependabot; a skipped "
@@ -284,16 +248,13 @@ def test_bot_exemption_gates_on_pr_author_not_actor(workflow: str) -> None:
     actor-based guard silently re-arms the gate mid-PR.
     """
     doc = _workflow(workflow)
-    conditions = [
-        (job_name, " ".join(str(job.get("if", "")).split()))
-        for job_name, job in doc["jobs"].items()
-    ]
-    offenders = [
-        f"{workflow}:{job_name} gates the bot exemption on github.actor: {condition!r}"
-        for job_name, condition in conditions
-        if "dependabot" in condition and "github.actor" in condition
-    ]
-    assert not offenders, offenders[0]
+    for job_name, job in doc["jobs"].items():
+        condition = " ".join(str(job.get("if", "")).split())
+        if "dependabot" not in condition:
+            continue
+        assert "github.actor" not in condition, (
+            f"{workflow}:{job_name} gates the bot exemption on github.actor: {condition!r}"
+        )
 
 
 def _workflow(name: str) -> dict[str, Any]:
@@ -319,9 +280,7 @@ def test_release_pipeline_least_privilege() -> None:
     doc = _workflow("release.yml")
     jobs = doc.get("jobs", {})
     assert len(jobs) >= 2, f"release pipeline not split into least-privilege jobs: {list(jobs)}"
-    job_items = list(jobs.items())
-    assert job_items
-    for job_name, job in job_items:
+    for job_name, job in jobs.items():
         assert "permissions" in job or "uses" in job, (
             f"release.yml job {job_name!r} declares no permissions block"
         )

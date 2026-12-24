@@ -27,21 +27,9 @@ export const ROUTES = [
     nav: true,
   },
   {
-    path: "/decisions",
-    module: "pages/decisions.js",
-    title: "Needs a decision",
-    nav: true,
-  },
-  {
     path: "/save/:workspace",
     module: "pages/save.js",
     title: "Review and save",
-    nav: false,
-  },
-  {
-    path: "/my-ci/:owner/:name",
-    module: "pages/my-ci.js",
-    title: "my-ci",
     nav: false,
   },
 ];

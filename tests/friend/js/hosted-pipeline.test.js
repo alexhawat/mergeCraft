@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage, slotAt } from "./fake-host.js";
+import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -21,19 +21,6 @@ const BASE_TEXT = [
 ].join("\n");
 
 const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
-
-const CATALOG = {
-  roles: ["reviewer", "verifier"],
-  lenses: [{ id: "security", title: "Security" }],
-  providers: [],
-  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
-  models: [
-    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
-    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
-  ],
-  templates: [],
-  notes: [],
-};
 
 const SETTINGS = {
   review: true,
@@ -137,7 +124,7 @@ const VIEW = {
 
 function baseAnswers(overrides = {}) {
   return {
-    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly: false },
+    ready: { contract: 1, theme: "light", repo: "o/r", readOnly: false },
     load: {
       settings: SETTINGS,
       pipeline: [[SLOT]],
@@ -168,9 +155,6 @@ function baseAnswers(overrides = {}) {
       }
       if (name === "stage-render") {
         return { text: "" };
-      }
-      if (name === "catalog") {
-        return CATALOG;
       }
       return {};
     },
@@ -205,11 +189,8 @@ async function start({ answers = baseAnswers(), hash = "#/pipeline" } = {}) {
 function protocolNames(page) {
   return page
     .messages()
-    .filter((message) => !["dirty", "open"].includes(message.type))
-    .map((message) => (message.type === "compute" ? message.payload.name : message.type))
-    // The catalog is asked only once the page has one to ask for: before it is
-    // part of the contract the same session has one message fewer.
-    .filter((name) => name !== "catalog");
+    .filter((message) => message.type !== "dirty" && message.type !== "open")
+    .map((message) => (message.type === "compute" ? message.payload.name : message.type));
 }
 
 function control(root, labelText) {
@@ -268,7 +249,7 @@ test("the header shows the base branch and the short commit", async () => {
   }
 });
 
-test("the toolbar has four entries and no dry-run or repository entry", async () => {
+test("the toolbar has four entries and no dry-run, template or repository entry", async () => {
   const running = await start();
   try {
     const labels = allElements(running.dom.app)
@@ -277,7 +258,7 @@ test("the toolbar has four entries and no dry-run or repository entry", async ()
       .filter((text) => ["+ Reviewer", "Undo", "Redo", "Review and save"].includes(text));
     assert.deepEqual(labels, ["+ Reviewer", "Undo", "Redo", "Review and save"]);
     const text = textOf(running.dom.app);
-    for (const hidden of ["Dry-run", "Repositories", "Library"]) {
+    for (const hidden of ["Dry-run", "Apply template", "Repositories", "Library"]) {
       assert.ok(!text.includes(hidden), hidden);
     }
   } finally {
@@ -291,18 +272,16 @@ test("changing a slot's model changes the draft and sends effective then view, n
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const input = allElements(running.dom.app).find(
-      (element) =>
-        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
-        element.value === "openai/gpt-5",
+      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
     );
-    assert.ok(input, "the my-ci reviewer form holds the model as a control");
+    assert.ok(input, "the my-ci reviewer form holds the model as a text input");
     input.value = "anthropic/claude-sonnet";
     input.fire("change");
     await flush();
 
     assert.deepEqual(protocolNames(running.page).slice(5), ["effective", "view"]);
     const effective = running.page.sent("effective").at(-1);
-    assert.equal(slotAt(effective.payload.pipeline, 0, 0).model, "anthropic/claude-sonnet");
+    assert.equal(effective.payload.pipeline[0][0].model, "anthropic/claude-sonnet");
     assert.equal(
       running.page.messages().filter((message) => message.type === "compute" && message.payload.name === "edit").length,
       0,
@@ -344,9 +323,7 @@ test("dirty is sent once per flip", async () => {
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const input = allElements(running.dom.app).find(
-      (element) =>
-        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
-        element.value === "openai/gpt-5",
+      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
     );
     input.value = "anthropic/claude-sonnet";
     input.fire("change");
@@ -365,39 +342,4 @@ test("dirty is sent once per flip", async () => {
   } finally {
     running.done();
   }
-});
-
-test("template requirements use exact catalog slugs including backup slots", async () => {
-  const { missingTemplateModels } = await import("../../../src/mergecraft/friend/static/pages/hosted-pipeline.js");
-  const template = {pipeline: [{chain: [{model: "a/M"}, {model: "b/M"}]}]};
-  assert.deepEqual(missingTemplateModels(template, {models: [{slug: "a/M"}, {slug: "b/m"}]}), ["b/M"]);
-});
-test("duplicate after creates one undoable reviewer and an explicit dependency", async () => {
-  const running = await start();
-  try {
-    const { app } = running.dom;
-    app.querySelector('[data-node="reviewer"]').fire("contextmenu");
-    await flush();
-    buttonByText(app, "Duplicate after").fire("click");
-    await flush();
-    const effective = running.page.sent("effective").at(-1).payload.pipeline;
-    assert.equal(effective[1].after, effective[0].name);
-    assert.notEqual(effective[1].name, effective[0].name);
-    assert.deepEqual(effective[1].chain, effective[0].chain);
-    buttonByText(app, "Undo").fire("click");
-    await flush();
-    assert.deepEqual(running.page.sent("dirty").map((m) => m.payload.dirty), [true, false]);
-  } finally {
-    running.done();
-  }
-});
-
-test("template requirements include models registered in the base document", async () => {
-  const { missingTemplateModels, catalogAvailable } = await import(
-    "../../../src/mergecraft/friend/static/pages/hosted-pipeline.js"
-  );
-  const catalog = { models: [], providers: [{ label: "Acme", models: ["acme/only"] }] };
-  const template = { pipeline: [{ chain: [{ model: "acme/only" }] }] };
-  assert.equal(catalogAvailable({ catalog }), true);
-  assert.deepEqual(missingTemplateModels(template, catalog), []);
 });

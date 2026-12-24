@@ -5,14 +5,12 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from mergecraft.config.yaml_unique import YAML_LIMIT_MESSAGE, YamlLimitError
 from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
 from mergecraft.friend.safe_files import UnsafePath
@@ -28,22 +26,6 @@ _STATIC_PACKAGE = "mergecraft.friend"
 def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
     """Answer every route with the same refusal for a linked pipeline path."""
     return JSONResponse({"error": {"code": "unsafe-path", "message": str(exc)}}, status_code=409)
-
-
-def yaml_limit_response(_request: Request, _exc: Exception) -> JSONResponse:
-    """Answer an over-limit or self-referencing YAML document with the fixed 422."""
-    return JSONResponse(
-        {"error": {"code": "yaml-limit", "message": YAML_LIMIT_MESSAGE}},
-        status_code=422,
-    )
-
-
-async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
-    """Answer a bad body with its first error's location and message, never a value."""
-    first = cast("RequestValidationError", exc).errors()[0]  # reason: this error only
-    location = ".".join(str(part) for part in first.get("loc", ()))
-    message = f"{location}: {first.get('msg', 'invalid request')}"
-    return JSONResponse({"error": {"code": "bad-request", "message": message}}, status_code=422)
 
 
 def static_directory() -> Path:
@@ -68,15 +50,10 @@ def create_friend_app(state: FriendState) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.friend = state
-    routers = [
-        (name, router) for name, router in ROUTERS if name != "my-ci" or state.my_ci is not None
-    ]
-    app.state.features = [name for name, _router in routers]
+    app.state.features = [name for name, _router in ROUTERS]
     app.add_exception_handler(UnsafePath, unsafe_path_response)
-    app.add_exception_handler(YamlLimitError, yaml_limit_response)
-    app.add_exception_handler(RequestValidationError, validation_error)
 
-    for _name, router in routers:
+    for _name, router in ROUTERS:
         app.include_router(router, prefix="/api")
     app.mount("/", StaticFiles(directory=str(static_directory()), html=True), name="static")
     app.add_middleware(FriendGuard, token=state.token, port=state.port)

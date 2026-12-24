@@ -61,6 +61,13 @@ sys.stdout.flush()
 raise SystemExit(0)
 """
 
+_PINNED_VERSIONS = {
+    "claude": "2.1.330",
+    "codex": "0.171.0",
+    "gemini": "0.70.0",
+    "opencode": "2.3.2",
+}
+
 
 def _flags(argv: list[str]) -> tuple[str, ...]:
     return tuple(sorted({arg for arg in argv if arg.startswith("-") and arg != "-"}))
@@ -78,23 +85,15 @@ def _script() -> ModuleType:
     return module
 
 
-def _pinned_version(module: ModuleType, source: str) -> str:
-    """The version the script requires for *source*, read through its own ``_pins()``.
-
-    The pin lives in ``docker/agent-clis/package.json``, which Dependabot moves;
-    a literal here would fail every agent-CLI bump until hand-edited.
-    """
-    pins: dict[str, str] = module._pins()
-    return pins[module.PACKAGE_BY_SOURCE[source]]
-
-
-def _write_fake(bin_dir: Path, name: str, source: str, *, version: str) -> Path:
+def _write_fake(bin_dir: Path, name: str, source: str) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     script = (
         "#!"
         + sys.executable
         + "\n"
-        + _FAKE.replace("STREAM", repr(_STREAMS[source])).replace("VERSION", repr(version))
+        + _FAKE.replace("STREAM", repr(_STREAMS[source])).replace(
+            "VERSION", repr(_PINNED_VERSIONS[name])
+        )
     )
     path = bin_dir / name
     path.write_text(script, encoding="utf-8")
@@ -141,9 +140,7 @@ def test_the_capture_invocation_matches_the_product(
 ) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
-    _write_fake(
-        bin_dir, driver.binary, driver.source, version=_pinned_version(module, driver.source)
-    )
+    _write_fake(bin_dir, driver.binary, driver.source)
     log = tmp_path / "argv.log"
     # The operator runs the capture by hand, never inside CI, so the table is the
     # non-CI argv. Pin CI off: claude otherwise adds --dangerously-skip-permissions
@@ -189,49 +186,9 @@ def test_the_capture_invocation_matches_the_product(
     )
     script_argv = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
 
-    # A capture-only flag is one the product does not pass (none today; Gemini's
-    # ``--skip-trust`` was one); once the product passes it too, it belongs in
-    # CAPTURE_INVOCATIONS.
-    extra = list(module.CAPTURE_ONLY_FLAGS.get(driver.source, ()))
-    assert not set(extra) & set(product_argv), (
-        f"the product now passes {extra}; move it into CAPTURE_INVOCATIONS"
-    )
     assert code == 0
     assert (
-        _flags([*product_argv, *extra])
+        _flags(product_argv)
         == _flags(script_argv)
-        == _flags([*module.CAPTURE_INVOCATIONS[driver.source], *extra])
+        == _flags(list(module.CAPTURE_INVOCATIONS[driver.source]))
     ), (driver.source, product_argv, script_argv, module.CAPTURE_INVOCATIONS[driver.source])
-
-
-def _home_overrides(env: dict[str, str]) -> set[str]:
-    """Names of home-like variables ``env`` points somewhere other than this process does."""
-    return {
-        name
-        for name, value in env.items()
-        if (name == "HOME" or name.endswith(("_HOME", "CONFIG_DIR")))
-        and value != os.environ.get(name)
-    }
-
-
-@pytest.mark.parametrize(
-    "driver",
-    [driver for driver in _DRIVERS if driver.source != "opencode"],
-    ids=[driver.source for driver in _DRIVERS if driver.source != "opencode"],
-)
-def test_the_capture_isolates_the_home_the_product_isolates(
-    driver: _Driver, tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """``ISOLATED_HOME_ENV`` names exactly the home variable the product's env overrides."""
-    module = _script()
-    for name in ("RUNNER_TEMP", "GITHUB_WORKSPACE", "MERGECRAFT_CODEX_HOME_PARENT", "CI"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    product = importlib.import_module(driver.module_name)
-    ctx = make_agent_run_context(tmp_path, resolved_model=None)
-
-    env = product._build_env(ctx)
-
-    home = module.ISOLATED_HOME_ENV.get(driver.source)
-    expected = {home} if home else set()
-    assert _home_overrides(env) == expected, (driver.source, _home_overrides(env))

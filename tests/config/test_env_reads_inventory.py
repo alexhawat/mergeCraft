@@ -35,10 +35,9 @@ from __future__ import annotations
 import ast
 import functools
 import importlib
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, TypeGuard
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from pydantic_settings import BaseSettings
@@ -122,7 +121,6 @@ def _action_input_names() -> tuple[InScope, ...]:
         "INPUT_REVIEW_EVENT",
         "INPUT_ANALYZERS",
         "INPUT_SARIF_UPLOAD",
-        "INPUT_REVIEW_ARTIFACTS",
         "INPUT_OUTPUT_SCHEMA",
         "INPUT_ALLOW_PR_TARGET_COMMENTS",
         "INPUT_PROVIDER_BASE_URL",
@@ -191,14 +189,15 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("MERGECRAFT_AGENT_PROTOCOL", "PS8", "CliSessionEnv"),
     InScope("MERGECRAFT_MCP_PORT", "PS8", "McpEnv"),
     InScope("MERGECRAFT_MCP_TOKEN", "PS8", "McpEnv"),
-    InScope("MERGECRAFT_MY_CI_TOKEN", "PS8", "MyCiEnv"),
     InScope("MERGECRAFT_API_URL", "PS8", "McpEnv"),
     InScope("MERGECRAFT_CACHE_DIR", "PS8", "PathsEnv"),
     InScope("MERGECRAFT_TEMP_PARENT", "PS8", "PathsEnv"),
     InScope("MERGECRAFT_STICKY_ONLY_NEUTRAL", "PS8", None),
     # Operational knobs: the remaining packages.
+    InScope("MERGECRAFT_AUDIT_ROOT", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_EVIDENCE_DIR", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_KEEP_TMP", "PS9", "PathsEnv"),
+    InScope("MERGECRAFT_CDP_URL", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_ANALYZERS", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_CI_WAIT_STATE", "PS9", "RunInputsEnv"),
     InScope("CI_STATE", "PS9", "RunInputsEnv"),
@@ -220,7 +219,6 @@ REGISTERED_MODELS: Final[tuple[str, ...]] = (
     "LoggingEnv",
     "CliSessionEnv",
     "McpEnv",
-    "MyCiEnv",
     "PathsEnv",
     "RunInputsEnv",
 )
@@ -232,7 +230,6 @@ SECRET_NAMES: Final[tuple[str, ...]] = (
     "TYPESAFE_API_KEY",
     "MERGECRAFT_CUSTOM_PROVIDER_API_KEY",
     "MERGECRAFT_MCP_TOKEN",
-    "MERGECRAFT_MY_CI_TOKEN",
 )
 
 #: The exact-``"1"`` control switches and the lattice of raw values the model
@@ -371,12 +368,6 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "MERGECRAFT_TEMP_DIR",
         "message bus",
         "the writer itself: it restores the value it set for the run",
-    ),
-    AllowedRead(
-        "src/mergecraft/analyzers/detect.py",
-        "MERGECRAFT_TEMP_DIR",
-        "message bus",
-        "written by git setup and read back for the repo-native npm install scratch directory",
     ),
     AllowedRead(
         "src/mergecraft/agents/codex.py",
@@ -519,6 +510,12 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "the provider descriptor labels it; the per-provider JSON read is on the model",
     ),
     AllowedRead(
+        "src/mergecraft/enterprise/audit.py",
+        "MERGECRAFT_AUDIT_ROOT",
+        "descriptor",
+        "the constant labels the directory variable; the path read is on the model",
+    ),
+    AllowedRead(
         "src/mergecraft/evidence/run_packet.py",
         "MERGECRAFT_EVIDENCE_DIR",
         "descriptor",
@@ -588,6 +585,24 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
     ),
     # ── classes that stay out by decision ──────────────────────────────────
     AllowedRead(
+        "src/mergecraft/harbor/agent.py",
+        "MERGECRAFT_MODEL",
+        "generated",
+        "the Harbor bench harness reads the values it constructs for a benchmark",
+    ),
+    AllowedRead(
+        "src/mergecraft/harbor/agent.py",
+        "MERGECRAFT_AGENT",
+        "generated",
+        "the Harbor bench harness reads the values it constructs for a benchmark",
+    ),
+    AllowedRead(
+        "src/mergecraft/harbor/agent.py",
+        "MERGECRAFT_INSTALL_REF",
+        "generated",
+        "the Harbor bench harness installs a pinned ref it selects itself",
+    ),
+    AllowedRead(
         "src/mergecraft/utils/token.py",
         "INPUT_TOKEN",
         "github credential chain",
@@ -609,7 +624,7 @@ class ReadSite:
     kind: str
 
 
-def _is_env_name(value: object) -> TypeGuard[str]:
+def _is_env_name(value: object) -> bool:
     if not isinstance(value, str) or not value:
         return False
     if value.endswith("_"):
@@ -622,21 +637,12 @@ def _is_env_name(value: object) -> TypeGuard[str]:
     )
 
 
-def _constant_env_name(node: ast.AST | None) -> str | None:
-    """Return the env name a constant AST node holds, if it is one."""
-    if not isinstance(node, ast.Constant):
-        return None
-    literal = node.value
-    return literal if _is_env_name(literal) else None
-
-
 def _names(node: ast.AST) -> list[str]:
     """Return every env name in *node* that is a literal or a module constant."""
     found: list[str] = []
     for child in ast.walk(node):
-        literal = _constant_env_name(child)
-        if literal is not None:
-            found.append(literal)
+        if isinstance(child, ast.Constant) and _is_env_name(child.value):
+            found.append(child.value)
     return found
 
 
@@ -689,11 +695,10 @@ def _constants_in_module(tree: ast.Module) -> dict[str, str]:
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             targets = [node.target]
             value = node.value
-        literal = _constant_env_name(value)
-        if literal is not None:
+        if isinstance(value, ast.Constant) and _is_env_name(value.value):
             for target in targets:
                 if isinstance(target, ast.Name) and target.id.isupper():
-                    constants[target.id] = literal
+                    constants[target.id] = value.value
     return constants
 
 
@@ -722,15 +727,14 @@ def _global_constants() -> dict[str, str]:
 
 def _resolve(node: ast.AST, constants: dict[str, str]) -> str | None:
     """Resolve one argument to an environment-variable name, if it is literal."""
-    literal = _constant_env_name(node)
-    if literal is not None:
-        return literal
+    if isinstance(node, ast.Constant) and _is_env_name(node.value):
+        return node.value
     if isinstance(node, ast.Name) and node.id in constants:
         return constants[node.id]
     return None
 
 
-def _reads_the_environment(nodes: Sequence[ast.AST]) -> bool:
+def _reads_the_environment(nodes: list[ast.AST]) -> bool:
     """True when any of *nodes* reads the process environment."""
     for node in nodes:
         for child in ast.walk(node):
@@ -930,8 +934,8 @@ def _scan_tree(
             # A module constant that *is* an environment name is a read-site
             # surrogate where the name is used dynamically — but only while the
             # constant is referenced; a dead export is not a read.
-            literal = _constant_env_name(node.value)
-            if literal is not None:
+            value = node.value
+            if isinstance(value, ast.Constant) and _is_env_name(value.value):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for target in targets:
                     if (
@@ -939,7 +943,7 @@ def _scan_tree(
                         and target.id.isupper()
                         and _referenced(tree, target.id)
                     ):
-                        sites.append(ReadSite(rel, node.lineno, literal, "constant"))
+                        sites.append(ReadSite(rel, node.lineno, value.value, "constant"))
             continue
         if isinstance(node, ast.Call):
             callee = _callee(node.func)
@@ -1110,10 +1114,10 @@ def test_in_scope_name_is_declared_by_its_model(row: InScope) -> None:
     models = _env_models()
     declaring = _declaring(models, row.name)
 
-    assert row.model != "LocalDotEnv" or "LocalDotEnv" in declaring, (
-        f"{row.name} must be declared by LocalDotEnv; declared by {declaring}"
-    )
     if row.model == "LocalDotEnv":
+        assert "LocalDotEnv" in declaring, (
+            f"{row.name} must be declared by LocalDotEnv; declared by {declaring}"
+        )
         return
 
     process_declaring = [name for name in declaring if name != "LocalDotEnv"]
@@ -1121,9 +1125,10 @@ def test_in_scope_name_is_declared_by_its_model(row: InScope) -> None:
         f"{row.name} must be declared by exactly one process-env model, "
         f"found {process_declaring or 'none'}"
     )
-    assert row.model is None or process_declaring == [row.model], (
-        f"{row.name} must be declared by {row.model}, found {process_declaring}"
-    )
+    if row.model is not None:
+        assert process_declaring == [row.model], (
+            f"{row.name} must be declared by {row.model}, found {process_declaring}"
+        )
 
 
 @pytest.mark.parametrize("model_name", REGISTERED_MODELS)
@@ -1173,7 +1178,6 @@ def test_secret_names_are_secretstr_and_never_leak() -> None:
 
     models = _env_models()
     canary = "inv-canary-secret-value"
-    assert SECRET_NAMES
     for name in SECRET_NAMES:
         declaring = _declaring(models, name)
         assert declaring, f"{name} must be declared by a model"
@@ -1198,7 +1202,6 @@ def test_control_switch_fields_are_exact_flags_and_never_listed() -> None:
     assert "ControlSwitches" in models, "mergecraft.config.env must export ControlSwitches"
     raw_values = ["1", " 1", "1 ", "01", "true", "yes", "on", "t", "", None]
 
-    assert CONTROL_SWITCHES
     for name in CONTROL_SWITCHES:
         field_name = _field_name(models, "ControlSwitches", name)
         field = models["ControlSwitches"].model_fields[field_name]
@@ -1209,7 +1212,6 @@ def test_control_switch_fields_are_exact_flags_and_never_listed() -> None:
         assert (field.json_schema_extra or {}).get("control_switch") is True, (
             f"ControlSwitches.{field_name} must carry json_schema_extra control_switch=True"
         )
-        assert raw_values
         for raw in raw_values:
             env = {name: raw} if raw is not None else {}
             value = getattr(from_env(models["ControlSwitches"], env), field_name)
@@ -1233,7 +1235,6 @@ def test_control_switch_fields_are_exact_flags_and_never_listed() -> None:
 
 def test_allowlist_rows_carry_a_known_class_and_a_reason() -> None:
     """The allowlist is self-describing: a class from the vocabulary and a reason."""
-    assert ALLOWED_READS
     for entry in ALLOWED_READS:
         assert entry.kind in ALLOWED_KINDS, f"{entry.path}:{entry.name} has class {entry.kind!r}"
         assert len(entry.reason.strip()) >= 12, (

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -12,11 +11,12 @@ from loguru import logger
 from mergecraft.prep.node import install_node_dependencies
 from mergecraft.prep.python import install_python_dependencies
 from mergecraft.prep.types import (
+    DEFAULT_PREP_TIMEOUT_S,
     PrepOptions,
     PrepResult,
     is_prep_install_failure,
 )
-from mergecraft.utils.git_hardening import git_argv, run_offline_git
+from mergecraft.utils.git_hardening import git_argv
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -29,19 +29,7 @@ _PREP_STEPS: Sequence[PrepDefinition] = (
 )
 
 
-async def _dirty_tracked_paths(*, local_review: bool = False) -> set[str]:
-    if local_review:
-        completed = await asyncio.to_thread(
-            run_offline_git, ["diff", "--name-only", "HEAD"], cwd=Path.cwd()
-        )
-        if completed.returncode != 0:
-            msg = (
-                "git diff --name-only HEAD failed "
-                f"(exit {completed.returncode}): "
-                f"{(completed.stderr or completed.stdout or '').strip() or '(no stderr)'}"
-            )
-            raise RuntimeError(msg)
-        return {line for line in completed.stdout.splitlines() if line}
+async def _dirty_tracked_paths() -> set[str]:
     proc = await asyncio.create_subprocess_exec(
         *git_argv(["diff", "--name-only", "HEAD"]),
         stdout=asyncio.subprocess.PIPE,
@@ -57,12 +45,8 @@ async def _dirty_tracked_paths(*, local_review: bool = False) -> set[str]:
     return {line for line in stdout.decode().splitlines() if line}
 
 
-async def _restore_prep_dirtied_files(pre_dirty: set[str], *, local_review: bool = False) -> None:
-    dirtied = [
-        path
-        for path in await _dirty_tracked_paths(local_review=local_review)
-        if path not in pre_dirty
-    ]
+async def _restore_prep_dirtied_files(pre_dirty: set[str]) -> None:
+    dirtied = [path for path in await _dirty_tracked_paths() if path not in pre_dirty]
     if not dirtied:
         return
     proc = await asyncio.create_subprocess_exec(
@@ -85,17 +69,13 @@ async def _restore_prep_dirtied_files(pre_dirty: set[str], *, local_review: bool
     )
 
 
-async def _log_prep_dirtied_files(pre_dirty: set[str], *, local_review: bool = False) -> None:
+async def _log_prep_dirtied_files(pre_dirty: set[str]) -> None:
     """Name tracked files that changed during prep without touching them.
 
     The agent shares the checkout while prep runs, so a changed file may be its
     edit; restoring it would silently revert that work.
     """
-    dirtied = sorted(
-        path
-        for path in await _dirty_tracked_paths(local_review=local_review)
-        if path not in pre_dirty
-    )
+    dirtied = sorted(path for path in await _dirty_tracked_paths() if path not in pre_dirty)
     if dirtied:
         logger.info(
             "» {} tracked file(s) changed while prep ran; left as they are because the "
@@ -182,7 +162,7 @@ async def run_prep_phase(options: PrepOptions | None = None) -> list[PrepResult]
     tracer = get_tracer_from_settings(RepoSettings())
     with tracer.start_span("mergecraft.prep") as _prep_span:
         try:
-            pre_dirty = await _dirty_tracked_paths(local_review=opts.local_review)
+            pre_dirty = await _dirty_tracked_paths()
         except Exception as exc:
             logger.debug("» prep dirty snapshot skipped: {}", exc)
             pre_dirty = set()
@@ -192,9 +172,9 @@ async def run_prep_phase(options: PrepOptions | None = None) -> list[PrepResult]
         finally:
             try:
                 if opts.agent_owned_tree:
-                    await _log_prep_dirtied_files(pre_dirty, local_review=opts.local_review)
+                    await _log_prep_dirtied_files(pre_dirty)
                 else:
-                    await _restore_prep_dirtied_files(pre_dirty, local_review=opts.local_review)
+                    await _restore_prep_dirtied_files(pre_dirty)
             except Exception as exc:
                 logger.debug("» prep restore skipped: {}", exc)
 
@@ -269,6 +249,7 @@ class PrepRun:
 
 
 __all__ = [
+    "DEFAULT_PREP_TIMEOUT_S",
     "PrepOptions",
     "PrepResult",
     "PrepRun",

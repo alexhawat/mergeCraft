@@ -165,35 +165,13 @@ def _stop(hosted: _Hosted) -> int:
     return code
 
 
-def test_the_socket_is_bound_at_its_final_mode(socket_dir: Path) -> None:
-    """The socket the process serves is ``0660`` from the moment it exists.
-
-    uvicorn would create the path under the process umask and chmod it after it
-    starts listening, so a reader could observe a wider mode; the socket is
-    bound here and handed to uvicorn instead.
-    """
-    from mergecraft.cli.friend_cmd import _bind_socket
-
-    path = socket_dir / "bound.sock"
-    previous = os.umask(0o022)
-    try:
-        bound = _bind_socket(path)
-    finally:
-        os.umask(previous)
-    try:
-        assert stat.S_ISSOCK(path.stat().st_mode)
-        assert stat.S_IMODE(path.stat().st_mode) == 0o660
-    finally:
-        bound.close()
-        path.unlink()
-
-
 def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) -> None:
     import httpx
 
     hosted = _start(socket_dir)
     try:
         assert hosted.token
+        assert stat.S_IMODE(hosted.socket_path.stat().st_mode) == 0o660
         assert stat.S_IMODE(hosted.token_path.stat().st_mode) == 0o640
 
         transport = httpx.HTTPTransport(uds=str(hosted.socket_path))
@@ -201,15 +179,12 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
             # The token file appears before uvicorn has rebound the socket, so
             # wait for the first answer instead of assuming the socket is live.
             anonymous = _await_meta(client)
-            assert stat.S_IMODE(hosted.socket_path.stat().st_mode) == 0o660
             assert anonymous.status_code == 401
             authorised = client.get(
                 "/api/hosted/meta", headers={"Authorization": f"Bearer {hosted.token}"}
             )
             assert authorised.status_code == 200
-            from mergecraft.friend.hosted import CONTRACT_VERSION
-
-            assert authorised.json()["contract"] == CONTRACT_VERSION
+            assert authorised.json()["contract"] == 1
             # A compute request writes into a per-request temporary directory;
             # it must work in the real process, whose socket setup must not
             # leave a umask behind that makes every directory unwritable.

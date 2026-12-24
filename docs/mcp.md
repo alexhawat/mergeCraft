@@ -8,13 +8,13 @@ runtime harness at `/mcp/reviewer`.
 Registry namespace: `mcp-name: io.github.alexhawat/mergecraft` (generated
 [`server.json`](../server.json)). Tool schemas: [`docs/mcp-tools.md`](mcp-tools.md).
 
-**Prereqs:** install the CLI (`uv tool install mergecraft-action==0.1.0a9`)
+**Prereqs:** install the CLI (`uv tool install mergecraft-action==0.1.0a7`)
 and authenticate a provider for local stdio (`mergecraft provider auth <label> --scope local`, or
 `--scope both` if you also use GitHub Actions). Run `mergecraft init` in the repo
 you want reviewed so `.mergecraft/config.yaml` exists.
 
 Docs on `main` may describe unreleased behavior. Use the
-[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs)
+[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
 for the pinned install; newer MCP behavior may require an unreleased source commit.
 
 **Not in this release:** hosted HTTP remote MCP, OAuth connectors, or ChatGPT Apps /
@@ -32,7 +32,7 @@ The public MCP profile gives an external agent a **verifier layer** on local cha
 | `review_change` | Run mergeCraft on a workspace-relative diff; persist a `CompletedReview` and return `MC-…` short ids |
 | `get_review` | Load a stored review by id |
 | `inspect_finding` | Resolve one finding by `MC-…` id or fingerprint |
-| `explain_finding` | Same payload keys as the offline finding explanation |
+| `explain_finding` | Same payload keys as `mergecraft explain` for one finding |
 | `get_capabilities` | Read-only allowed vs forbidden actions (`capabilities_manifest`) |
 | `get_policy` | Read-only gate policy for this serve context (not a setter) |
 
@@ -40,7 +40,7 @@ Use this when your coding agent should **ask mergeCraft to review** and **consum
 findings** without opening the full in-run reviewer tool bag (`checkout_pr`,
 `create_pull_request_review`, CI log miners, etc.).
 
-**Runtime harness (different job):** the experimental `mergecraft mcp serve` without `--role public`
+**Runtime harness (different job):** `mergecraft mcp serve` without `--role public`
 still serves the reviewer's in-run MCP surface at `/mcp/reviewer` with Bearer auth.
 That path is for mergeCraft's own reviewing agent during a run — see
 [`skills/mergecraft/SKILL.md`](../skills/mergecraft/SKILL.md).
@@ -52,7 +52,6 @@ That path is for mergeCraft's own reviewing agent during a run — see
 All snippets below spawn:
 
 ```text
-# experimental command
 mergecraft mcp serve --role public --transport stdio
 ```
 
@@ -198,7 +197,7 @@ OpenCode V2 nests servers under `mcp.servers` and uses `disabled` (not
 Or let the CLI write it, then confirm the connection:
 
 ```bash
-opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental
+opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
 opencode mcp list
 ```
 
@@ -223,7 +222,7 @@ the install path for Desktop and other stdio hosts.
 
 ### HTTP public (advanced)
 
-The experimental `mergecraft mcp serve --role public` (default `--transport http`) mounts `/mcp/public`
+`mergecraft mcp serve --role public` (default `--transport http`) mounts `/mcp/public`
 on an ephemeral port and prints `MERGECRAFT_MCP_BEARER=<token>` to stderr. Every
 request needs `Authorization: Bearer …`. This is **not** the copy-paste path for
 Cursor or Claude Desktop.

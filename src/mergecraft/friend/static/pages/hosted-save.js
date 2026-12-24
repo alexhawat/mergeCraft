@@ -6,9 +6,7 @@
  */
 
 import { humanise } from "../forms.js";
-import { missingKeys, ownerOf, pipelinesEqual } from "../hosted-model.js";
-import { freeTierWarning, previewRows } from "../preview.js";
-import { motionAllowed } from "../motion.js";
+import { missingKeys, ownerOf } from "../hosted-model.js";
 import { element, notice, renderDiff } from "../widgets.js";
 
 const MY_CI_EFFECT =
@@ -16,16 +14,6 @@ const MY_CI_EFFECT =
 const BASE_EFFECT =
   "takes effect after the pull request merges, because my-ci reads the base branch";
 const SUMMARY_MAX = 50;
-const FREE_TIER_WARNING =
-  "This pipeline starts with a free model. The diff, the source the reviewer reads and CI " +
-  "excerpts go to that provider's free endpoint first, for private repositories too. Check " +
-  "the provider's terms.";
-const NO_REVIEWER =
-  "Neither the base config nor my-ci's pipeline names a reviewer, so there is no order or " +
-  "model to show. The pipeline page marks mergeCraft's built-in agents as implicit.";
-const PATHS_NOTE = "changed paths are not known here";
-const TRY_LABEL = "Run the saved pipeline on this pull request";
-const TRY_DIRTY = "save first: my-ci runs the saved pipeline";
 
 function show(value) {
   if (value === null || value === undefined) {
@@ -35,37 +23,6 @@ function show(value) {
     return value;
   }
   return JSON.stringify(value);
-}
-
-/** Return a chain of a pipeline in either shape. */
-function chainSlots(item) {
-  if (!item) {
-    return [];
-  }
-  return Array.isArray(item) ? item : item.chain || [];
-}
-
-/** Describe a reviewer's own options when they changed. */
-function reviewerOptions(before, after, index) {
-  if (Array.isArray(before) || Array.isArray(after)) {
-    return [];
-  }
-  const lines = [];
-  for (const [key, word] of [
-    ["name", "name"],
-    ["label", "label"],
-    ["after", "runs after"],
-    ["lens", "lens"],
-    ["required", "required"],
-    ["timeoutSeconds", "timeout"],
-  ]) {
-    if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
-      lines.push(
-        `Reviewer ${index + 1} ${word}: ${show(before[key])} changes to ${show(after[key])}`,
-      );
-    }
-  }
-  return lines;
 }
 
 function capped(lines) {
@@ -86,33 +43,22 @@ export function describeMyCiChanges(state) {
   }
   const before = state.loadPipeline || [];
   const after = draft.pipeline || [];
-  if (!pipelinesEqual(before, after)) {
-    lines.push(...describePipelineChanges(before, after));
-  }
-  return capped(lines);
-}
-
-/** Describe the pipeline rows that differ, in words and never a key value. */
-export function describePipelineChanges(before, after) {
-  const lines = [];
   const chains = Math.max(before.length, after.length);
   for (let index = 0; index < chains; index += 1) {
     const was = before[index];
     const now = after[index];
     if (!was) {
-      lines.push(`Reviewer ${index + 1} added: ${chainSlots(now).map((slot) => slot.model).join(", ")}`);
+      lines.push(`Reviewer ${index + 1} added: ${(now || []).map((slot) => slot.model).join(", ")}`);
       continue;
     }
     if (!now) {
-      lines.push(`Reviewer ${index + 1} removed: ${chainSlots(was).map((slot) => slot.model).join(", ")}`);
+      lines.push(`Reviewer ${index + 1} removed: ${was.map((slot) => slot.model).join(", ")}`);
       continue;
     }
-    const oldChain = chainSlots(was);
-    const newChain = chainSlots(now);
-    const slots = Math.max(oldChain.length, newChain.length);
+    const slots = Math.max(was.length, now.length);
     for (let slot = 0; slot < slots; slot += 1) {
-      const old = oldChain[slot];
-      const current = newChain[slot];
+      const old = was[slot];
+      const current = now[slot];
       if (!old) {
         lines.push(`Reviewer ${index + 1}, model ${slot + 1} added: ${current.model}`);
       } else if (!current) {
@@ -121,21 +67,18 @@ export function describePipelineChanges(before, after) {
         lines.push(
           `Reviewer ${index + 1}, ${current.label || old.label || `model ${slot + 1}`}: ${old.model} changes to ${current.model}`,
         );
-      }
-      if (old && current && old.label !== current.label) {
+      } else if (old.label !== current.label) {
         lines.push(
           `Reviewer ${index + 1}, model ${slot + 1}: label ${old.label} changes to ${current.label}`,
         );
-      }
-      if (old && current && old.credential !== current.credential) {
+      } else if (old.credential !== current.credential) {
         lines.push(
           `Reviewer ${index + 1}, ${current.label}: key ${old.credential} changes to ${current.credential}`,
         );
       }
     }
-    lines.push(...reviewerOptions(was, now, index));
   }
-  return lines;
+  return capped(lines);
 }
 
 /** Describe the base-side operations of the log in words. */
@@ -177,124 +120,6 @@ function button(label, onClick, reason, readOnly) {
   return node;
 }
 
-function pullSelect(state, context, results) {
-  const label = element("label", "field-label", "Pull request");
-  const select = element("select");
-  select.setAttribute("aria-label", "Pull request");
-  const pulls = state.pulls || [];
-  const empty = element("option", null, "choose a pull request");
-  empty.value = "";
-  select.appendChild(empty);
-  for (const pull of pulls) {
-    const option = element("option", null, `#${pull.number} ${pull.title}`);
-    option.value = String(pull.number);
-    select.appendChild(option);
-  }
-  select.value = state.previewPull === null ? "" : String(state.previewPull);
-  select.addEventListener("change", () => {
-    const number = select.value === "" ? null : Number(select.value);
-    const pending = element("p", "muted", number ? "Checking this pull request…" : "");
-    pending.setAttribute("role", "status");
-    results.replaceChildren(pending);
-    context.previewPull(number);
-  });
-  label.appendChild(select);
-  return label;
-}
-
-/** Draw the preview panel: the pulls, my-ci's skip, the plan and the try button. */
-function previewPanel(state, context) {
-  if (state.absent.preview) {
-    return null;
-  }
-  const panel = group("Preview");
-  panel.appendChild(
-    element(
-      "p",
-      "muted",
-      "This shows what my-ci would run. It calls no model and starts nothing.",
-    ),
-  );
-  const card = element("div", "preview-results");
-  panel.appendChild(pullSelect(state, context, card));
-  panel.appendChild(card);
-  if (state.pullError) {
-    card.appendChild(notice(state.pullError));
-  }
-  const preview = previewRows(state.plan, state.previewSkip, state.view);
-  if (preview.skip) card.appendChild(notice(preview.skip));
-  if (!state.plan) return panel;
-  const stopped = state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined";
-  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. No usage data was supplied."));
-  card.appendChild(element("p", "muted", PATHS_NOTE));
-  if (!preview.rows.length && !stopped && !preview.verifier) {
-    card.appendChild(notice(NO_REVIEWER));
-  }
-  const list = element("ol", "plan-levels");
-  const addLevel = (label) => {
-    const heading = element("li", "plan-level");
-    heading.appendChild(element("span", "plan-level-label", label));
-    const rows = element(
-      "ul",
-      stopped ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
-    );
-    heading.appendChild(rows);
-    list.appendChild(heading);
-    return rows;
-  };
-  let current = null;
-  let currentLevel = -1;
-  for (const row of preview.rows) {
-    if (row.level !== currentLevel) {
-      currentLevel = row.level;
-      current = addLevel(`Level ${row.level + 1}`);
-    }
-    const item = element("li", "plan-row", row.text);
-    const siblings = current.querySelectorAll(".plan-row").length;
-    if (motionAllowed() && siblings < 16) {
-      item.style.animationDelay = `${siblings * 24}ms`;
-    }
-    current.appendChild(item);
-  }
-  if (preview.verifier) {
-    addLevel("Verifier, after the reviewers").appendChild(
-      element("li", "plan-row", preview.verifier),
-    );
-  }
-  card.appendChild(list);
-  if (!state.readOnly && !state.absent.try) {
-    card.appendChild(element("p", "muted", "Retry uses the saved configuration and asks my-ci for confirmation."));
-    const run = element("button", "save-button", TRY_LABEL);
-    run.type = "button";
-    if (state.retryPending || stopped) {
-      run.disabled = true;
-      run.appendChild(element("span", "muted", state.retryPending ? " — retry pending" : " — review blocked or skipped"));
-    } else if (state.needsReload || state.settingEdits?.size) {
-      run.disabled = true;
-      run.appendChild(element("span", "muted", " — resolve draft conflicts first"));
-    } else if (state.store.isDirty()) {
-      run.disabled = true;
-      run.setAttribute("title", TRY_DIRTY);
-      run.appendChild(element("span", "muted", ` — ${TRY_DIRTY}`));
-    } else {
-      const selected = state.previewPull;
-      run.addEventListener("click", () => {
-        run.disabled = true;
-        context.tryRun(selected);
-      });
-    }
-    card.appendChild(run);
-  }
-  if (state.runId !== null && state.runId !== undefined) {
-    const link = element("button", "small run-link", `Open run ${state.runId}`);
-    link.type = "button";
-    link.addEventListener("click", () => context.openRun(state.runId));
-    card.appendChild(link);
-    card.appendChild(element("p", "muted", "my-ci queued the saved pipeline for this pull request."));
-  }
-  return panel;
-}
-
 function group(title) {
   const section = element("section", "save-group");
   section.appendChild(element("h2", null, title));
@@ -313,17 +138,11 @@ export async function render(state, context) {
 
   const section = element("section", "hosted-save");
   section.appendChild(element("h1", null, "Review and save"));
-  if (freeTierWarning(draft, state.catalog)) {
-    section.appendChild(notice(FREE_TIER_WARNING));
-  }
 
   let refused = [];
   let routeError = null;
   try {
-    const route = await context.route(
-      log.filter((operation) => !operation.local),
-      origins,
-    );
+    const route = await context.route(log, origins);
     refused = Array.isArray(route.refused) ? route.refused : [];
   } catch (error) {
     routeError = error.message;
@@ -361,24 +180,8 @@ export async function render(state, context) {
     section.appendChild(notice(routeError));
   }
 
-  const invalid = state.settingEdits?.size > 0;
-  if (invalid) {
-    const back = element("button", "small", "Review unresolved my-ci settings");
-    back.type = "button";
-    back.addEventListener("click", () => {
-      state.focusInvalidSetting = true;
-      context.select("my-ci");
-      window.location.hash = context.pipelineHref || "#/pipeline";
-    });
-    section.appendChild(back);
-    if (!summary.length && context.resetGroup && !state.readOnly) {
-      section.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
-      ));
-    }
-  }
-  const blocked = invalid || refused.length > 0 || routeError !== null;
-  const blockedReason = invalid ? "Resolve pending or invalid settings first" : refused.length
+  const blocked = refused.length > 0 || routeError !== null;
+  const blockedReason = refused.length
     ? refused.map((entry) => entry.reason).join("; ")
     : routeError;
 
@@ -398,9 +201,6 @@ export async function render(state, context) {
     );
     if (save) {
       myCi.appendChild(save);
-      if (context.resetGroup) myCi.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
-      ));
     }
     section.appendChild(myCi);
   }
@@ -460,19 +260,12 @@ export async function render(state, context) {
     );
     if (save) {
       base.appendChild(save);
-      if (context.resetGroup) base.appendChild(button(
-        "Reset base edits", () => context.resetGroup("base"), null, false,
-      ));
     }
     section.appendChild(base);
   }
 
-  if (!invalid && !summary.length && !baseChanged) {
+  if (!summary.length && !baseChanged) {
     section.appendChild(notice("Nothing has changed yet."));
-  }
-  const preview = previewPanel(state, context);
-  if (preview) {
-    section.appendChild(preview);
   }
   return section;
 }

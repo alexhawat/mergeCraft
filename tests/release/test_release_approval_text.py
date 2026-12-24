@@ -67,16 +67,7 @@ def test_publish_creates_the_release_retags_the_images_and_opens_the_merge_back(
     scripts = _publish_scripts()
     assert "gh release create" in scripts
     assert "imagetools create" in scripts
-    assert 'gh pr create --base "$LANDING_BRANCH"' in scripts
-
-
-def test_the_merge_back_targets_test_the_only_branch_that_merges_into_main() -> None:
-    """A merge-back into ``main`` fails ``Merge source (test only)`` and never merges."""
-    step = next(s for s in _publish_steps() if s.get("name") == "Open the merge-back PR")
-    assert (step.get("env") or {}).get("LANDING_BRANCH") == "test"
-    run = str(step.get("run"))
-    assert 'gh pr list --base "$LANDING_BRANCH" --head "$MERGE_BACK_BRANCH"' in run
-    assert "--base main" not in _publish_scripts()
+    assert "gh pr create --base main" in scripts
 
 
 def test_publish_fails_closed_when_the_build_did_not_succeed() -> None:
@@ -148,9 +139,7 @@ def test_the_pypi_upload_is_resumable() -> None:
 
 
 def test_no_publish_run_text_expands_a_template() -> None:
-    steps = _publish_steps()
-    assert steps
-    for step in steps:
+    for step in _publish_steps():
         run = str(step.get("run", ""))
         assert "${{" not in run, f"{step.get('name')} interpolates a template into run:"
 
@@ -166,10 +155,7 @@ def test_the_publish_job_bumps_the_next_development_version_first() -> None:
     post = names.index("Bump to the next development version")
     merge = names.index("Open the merge-back PR")
     assert post < merge
-    bump_script = _publish_steps()[post]["run"]
-    assert 'scripts/post-release.sh "" "$RELEASE_VERSION"' in bump_script
-    stage = next(line for line in bump_script.splitlines() if line.startswith("git add "))
-    assert ".claude-plugin/plugin.json" in stage.split()
+    assert 'scripts/post-release.sh "" "$RELEASE_VERSION"' in _publish_scripts()
 
 
 def test_the_github_release_targets_the_release_sha() -> None:

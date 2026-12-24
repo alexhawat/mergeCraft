@@ -5,9 +5,8 @@
  * page's handlers; this module decides nothing about validity.
  */
 
-import { addModelField, modelPicker } from "./model-picker.js";
 import { fieldModels, renderForm } from "./forms.js";
-import { applySettingsOperation, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
+import { chainIndexFor, PIPELINE_LIMITS } from "./hosted-model.js";
 import { element } from "./widgets.js";
 
 const SKIP_SENTENCE =
@@ -65,87 +64,14 @@ function textInput(label, value, onInput) {
   return wrapper;
 }
 
-function reviewSelect(labelText, ariaLabel, options, value, onChange) {
-  const wrapper = element("label", "field-label", labelText);
-  const select = element("select");
-  select.setAttribute("aria-label", ariaLabel);
-  for (const [optionValue, optionLabel] of options) {
-    const option = element("option", null, optionLabel);
-    option.value = optionValue;
-    if (optionValue === value) {
-      option.setAttribute("selected", "selected");
-    }
-    select.appendChild(option);
-  }
-  select.value = value;
-  select.addEventListener("change", () => onChange(select.value));
-  wrapper.appendChild(select);
-  return wrapper;
-}
-
-function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
-  const block = element("div", "reviewer-controls");
-  const earlier = [["", "nothing"]];
-  pipeline.forEach((other, position) => {
-    if (position < index && other && other.name) {
-      earlier.push([other.name, other.name]);
-    }
-  });
-  block.appendChild(
-    reviewSelect("Runs after", "Runs after", earlier, reviewer.after || "", (value) =>
-      handlers.setReviewer(index, "after", value === "" ? null : value),
-    ),
-  );
-  const lenses = [["", "none"]];
-  for (const lens of (state.catalog && state.catalog.lenses) || []) {
-    lenses.push([lens.id, lens.title || lens.id]);
-  }
-  block.appendChild(
-    reviewSelect("Lens", "Lens", lenses, reviewer.lens || "", (value) =>
-      handlers.setReviewer(index, "lens", value === "" ? null : value),
-    ),
-  );
-  const requiredLabel = element("label", "field-label", "Required");
-  const required = element("input");
-  required.type = "checkbox";
-  required.setAttribute("aria-label", "Required");
-  required.checked = Boolean(reviewer.required);
-  required.addEventListener("change", () =>
-    handlers.setReviewer(index, "required", required.checked),
-  );
-  requiredLabel.appendChild(required);
-  block.appendChild(requiredLabel);
-
-  const timeoutLabel = element("label", "field-label", "Timeout (seconds)");
-  const timeout = element("input");
-  timeout.type = "number";
-  timeout.setAttribute("aria-label", "Timeout");
-  timeout.setAttribute("min", "60");
-  timeout.setAttribute("max", "900");
-  timeout.value =
-    reviewer.timeoutSeconds === null || reviewer.timeoutSeconds === undefined
-      ? ""
-      : String(reviewer.timeoutSeconds);
-  timeout.addEventListener("change", () =>
-    handlers.setReviewer(
-      index,
-      "timeoutSeconds",
-      timeout.value === "" ? null : Number(timeout.value),
-    ),
-  );
-  timeoutLabel.appendChild(timeout);
-  block.appendChild(timeoutLabel);
-  return block;
-}
-
 function slotRow(slot, index, agent, state, handlers) {
   const row = element("li", "slot-row");
   row.setAttribute("data-slot", String(index));
   row.appendChild(textInput("Label", slot.label, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, label: value }),
   ));
-  row.appendChild(modelPicker(state.catalog, slot.model, (model) =>
-    handlers.setSlot(agent.name, index, { ...slot, model }),
+  row.appendChild(textInput("Model", slot.model, (value) =>
+    handlers.setSlot(agent.name, index, { ...slot, model: value }),
   ));
   row.appendChild(textInput("Credential", slot.credential, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, credential: value }),
@@ -180,14 +106,10 @@ function slotRow(slot, index, agent, state, handlers) {
   return row;
 }
 
-function backupForm(name, index, handlers, catalog) {
+function backupForm(name, index, handlers) {
   const form = element("div", "card add-slot");
   const fields = {};
   for (const label of ["Label", "Model", "Credential"]) {
-    if (label === "Model") {
-      fields.Model = addModelField(form, catalog);
-      continue;
-    }
     const wrapper = element("label", "field-label", label);
     const input = element("input");
     input.type = "text";
@@ -204,7 +126,6 @@ function backupForm(name, index, handlers, catalog) {
       model: fields.Model.value.trim(),
       credential: fields.Credential.value.trim(),
     };
-    if (fields.Model.reportValidity?.() === false) return;
     if (!slot.label || !slot.model || !slot.credential) {
       return;
     }
@@ -221,22 +142,8 @@ function backupForm(name, index, handlers, catalog) {
   section.appendChild(element("h2", null, agent.name));
   section.appendChild(element("p", "muted", "A reviewer my-ci runs its pipeline with."));
 
-  const index = reviewerIndex(state.draft.pipeline, agent.name);
-  const reviewers = state.draft.pipeline || [];
-  if (index < 0 || !reviewers[index]) {
-    section.appendChild(
-      element(
-        "p",
-        "warning-line",
-        "This reviewer is not in the draft pipeline. Reload the page to draw it again.",
-      ),
-    );
-    return section;
-  }
-  const reviewer = reviewers[index];
-  // A contract 1 my-ci stores chains and a contract 2 one stores reviewers; the
-  // form draws the same models for both.
-  const chain = Array.isArray(reviewer) ? reviewer : reviewer.chain || [];
+  const index = chainIndexFor(agent.name);
+  const chain = (state.draft.pipeline || [])[index] || [];
   const list = element("ul", "slots");
   chain.forEach((slot, slotIndex) => {
     list.appendChild(slotRow(slot, slotIndex, agent, state, handlers));
@@ -257,7 +164,7 @@ function backupForm(name, index, handlers, catalog) {
   section.appendChild(addBackup);
 
   if (state.addingBackup === agent.name) {
-    section.appendChild(backupForm(agent.name, chain.length, handlers, state.catalog));
+    section.appendChild(backupForm(agent.name, chain.length, handlers));
   }
 
   const earlier = element("button", "small", "Move earlier");
@@ -272,22 +179,6 @@ function backupForm(name, index, handlers, catalog) {
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeReviewer(index));
   section.appendChild(remove);
-  if (Array.isArray(reviewers[index])) {
-    // A contract 1 my-ci stores chains: reviewers run in sequence, with no lens,
-    // timeout or required flag, so the four options are not offered for it.
-    section.appendChild(
-      element(
-        "p",
-        "muted",
-        "This my-ci speaks contract 1: its reviewers run in sequence, with no lens, " +
-          "timeout or required flag.",
-      ),
-    );
-    return section;
-  }
-  section.appendChild(
-    reviewerControls(agent, index, reviewer, state, handlers, reviewers),
-  );
   return section;
 }
 
@@ -337,29 +228,14 @@ export function renderMyCiPanel(container, state, handlers) {
   handlers
     .schema("my-ci")
     .then((answer) => {
-      // A refused value stays in its field with the reason beside it; the draft does
-      // not hold it.
-      const edits = Array.from(state.settingEdits?.values() || []);
-      const shown = edits.reduce(
-        (settings, { path, value }) =>
-          applySettingsOperation(settings, { kind: "settings.set", path, value }),
-        state.draft.settings,
-      );
-      const models = fieldModels(answer.schema || { properties: {} }, shown, "");
+      const models = fieldModels(answer.schema || { properties: {} }, state.draft.settings, "");
       renderForm(form, models, {
-        destination: "my-ci settings",
-        issues: edits.filter((edit) => edit.message).map(({ path, message }) => ({
-          severity: "error", code: "not-applied", path, message,
-        })),
+        issues: [],
         optionLabel,
         onChange: (path, value) => handlers.setSetting(path, value),
         onUnset: (path) => handlers.setSetting(path, null),
         onYaml: () => Promise.resolve(),
       });
-      if (state.focusInvalidSetting) {
-        state.focusInvalidSetting = false;
-        form.querySelector('[aria-invalid="true"]')?.focus?.();
-      }
     })
     .catch((error) => {
       form.replaceChildren(element("p", "error", error.message));

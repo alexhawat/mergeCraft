@@ -17,14 +17,7 @@ from mergecraft.friend.operations import BadOperation as LaptopBadOperation
 from mergecraft.friend.stages import STAGES
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from mergecraft.friend.hosted.models import (
-        Effective,
-        MyCiReviewer,
-        MyCiSettings,
-        Origins,
-    )
+    from mergecraft.friend.hosted.models import Effective, MyCiSettings, MyCiSlot, Origins
 
 #: my-ci's own key in the base file; mergeCraft refuses it, so it is set aside.
 SKIP_KEY = "skipWhenOnly"
@@ -66,7 +59,6 @@ LAPTOP_OPERATION_KINDS: frozenset[str] = frozenset(
 MY_CI_OPERATION_KINDS: frozenset[str] = frozenset(
     {
         "pipeline.add",
-        "pipeline.set",
         "pipeline.remove",
         "pipeline.move",
         "slot.set",
@@ -235,39 +227,29 @@ def my_ci_summary(settings: MyCiSettings) -> str:
     return f"{THRESHOLD_WORDS[settings.failureThreshold]} · {waits} · {settings.timeoutSeconds} s"
 
 
-def pipeline_agent_names(reviewers: Sequence[MyCiReviewer]) -> list[str]:
-    """Return the reviewer names of *reviewers*, in pipeline order."""
-    return [str(reviewer.name) for reviewer in reviewers]
+def pipeline_agent_names(chains: Sequence[Any]) -> list[str]:
+    """Return the agent names my-ci gives its chains, in chain order."""
+    return ["reviewer" if index == 0 else f"reviewer-{index + 1}" for index in range(len(chains))]
 
 
-def check_effective_origins(effective: Effective) -> Mapping[str, Any]:
-    """Raise :class:`BadEffective` unless the origins name the config's agents.
-
-    Return the ``agents`` mapping of ``effective.config``.
-    """
+def check_effective(effective: Effective, pipeline: Sequence[Sequence[MyCiSlot]]) -> None:
+    """Raise :class:`BadEffective` when the origins do not describe the config."""
     raw_agents = effective.config.get("agents")
-    config_agents: Mapping[str, Any] = raw_agents if isinstance(raw_agents, Mapping) else {}
+    config_agents = raw_agents if isinstance(raw_agents, Mapping) else {}
     origins_agents = effective.origins.agents
     if {str(name) for name in config_agents} != {str(name) for name in origins_agents}:
         msg = "origins.agents and config.agents must name the same agents"
         raise BadEffective(msg)
-    return config_agents
-
-
-def check_effective(effective: Effective, reviewers: Sequence[MyCiReviewer]) -> None:
-    """Raise :class:`BadEffective` when the origins do not describe the config."""
-    config_agents = check_effective_origins(effective)
-    names = pipeline_agent_names(reviewers)
-    my_ci = sorted(name for name, origin in effective.origins.agents.items() if origin == "my-ci")
+    names = pipeline_agent_names(pipeline)
+    my_ci = sorted(name for name, origin in origins_agents.items() if origin == "my-ci")
     if set(my_ci) != set(names):
         msg = "the my-ci agents are not the reviewers the pipeline creates"
         raise BadEffective(msg)
-    by_name = {str(reviewer.name): reviewer for reviewer in reviewers}
-    for name in names:
+    for index, name in enumerate(names):
         entry = config_agents.get(name)
         chain = entry.get("modelChain") if isinstance(entry, Mapping) else None
         length = len(chain) if isinstance(chain, list) else 0
-        if len(by_name[name].chain) != length:
+        if len(pipeline[index]) != length:
             msg = f"the chain for {name!r} does not match its modelChain"
             raise BadEffective(msg)
 
@@ -275,21 +257,21 @@ def check_effective(effective: Effective, reviewers: Sequence[MyCiReviewer]) -> 
 def label_view(
     payload: dict[str, Any],
     effective: Effective,
-    reviewers: Sequence[MyCiReviewer],
+    pipeline: Sequence[Sequence[MyCiSlot]],
     settings: MyCiSettings,
     base_issues: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Return *payload* with origins, locks, key status, issues and the my-ci stage."""
     origins_agents = effective.origins.agents
     secret_names = set(effective.secretNames)
-    by_name = {str(reviewer.name): reviewer for reviewer in reviewers}
+    names = pipeline_agent_names(pipeline)
     for agent in payload["agents"]:
         name = str(agent["name"])
         origin = origins_agents.get(name, "base")
         agent["origin"] = origin
         agent["locked"] = origin == "fixed"
         if origin == "my-ci":
-            chain = by_name[name].chain
+            chain = pipeline[names.index(name)]
             for index, entry in enumerate(agent["modelChain"]):
                 stored = chain[index].credential in secret_names
                 entry["credential"] = "stored" if stored else "missing"
@@ -308,11 +290,10 @@ def label_view(
             "summary": my_ci_summary(settings),
         },
     )
+    payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
     issues = [dict(item) for item in base_issues]
     issues.extend(_blocker_issues([blocker.model_dump() for blocker in effective.blockers]))
     payload["issues"] = issues
-    # A card grows with what it says, and an issue can add a line to it.
-    payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
     return payload
 
 
@@ -387,11 +368,9 @@ def _my_ci_operation_owner(
     operation: Mapping[str, Any], kind: str, agents: Mapping[str, str]
 ) -> str:
     """Return the bucket a my-ci operation belongs to, or the owner that refuses it."""
-    if kind.startswith("slot.") or kind == "pipeline.set":
+    if kind.startswith("slot."):
         reviewer = str(operation.get("reviewer", ""))
-        if reviewer and agents.get(reviewer) == OWNER_FIXED:
-            return OWNER_FIXED
-        return BUCKET_MY_CI
+        return OWNER_FIXED if agents.get(reviewer) == OWNER_FIXED else BUCKET_MY_CI
     if kind == "agent.convert":
         name = str(operation.get("name", ""))
         origin = agents.get(name, OWNER_BASE)
@@ -433,7 +412,6 @@ __all__ = [
     "apply_operation",
     "apply_skip_paths",
     "apply_stage_set",
-    "check_effective_origins",
     "key_origin",
     "path_is_in_a_stage",
     "route_operations",

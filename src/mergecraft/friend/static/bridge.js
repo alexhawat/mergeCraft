@@ -12,7 +12,7 @@ const FRIEND = 1;
 //: How long a compute request waits for its answer, in milliseconds.
 const TIMEOUT_MS = 20000;
 //: The requests that wait on a person in the host and so never time out.
-const NO_TIMEOUT = new Set(["save-my-ci", "save-base", "set-key", "try"]);
+const NO_TIMEOUT = new Set(["save-my-ci", "save-base", "set-key"]);
 //: The host events the page listens for.
 const HOST_EVENTS = new Set(["theme", "reload", "closing"]);
 //: The stage paths the page may ask the compute API for.
@@ -128,17 +128,7 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
     return promise;
   }
 
-  function onHostEvent(listener) {
-    hostListeners.push(listener);
-  }
-
-  return { call: stageApi(request), request, onHostEvent };
-}
-
-
-/** Restrict shared stage forms to the same compute routes on either host. */
-export function stageApi(request) {
-  return function call(path, options = {}) {
+  function call(path, options = {}) {
     for (const entry of STAGE_PATHS) {
       const match = entry.pattern.exec(path);
       if (!match) {
@@ -153,5 +143,11 @@ export function stageApi(request) {
     return Promise.reject(
       refusal("not-in-hosted-mode", `${path} is not a hosted compute route`),
     );
-  };
+  }
+
+  function onHostEvent(listener) {
+    hostListeners.push(listener);
+  }
+
+  return { call, request, onHostEvent };
 }

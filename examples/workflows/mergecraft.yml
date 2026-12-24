@@ -44,18 +44,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         with:
-          # On pull_request check out the base commit, not the PR merge commit:
-          # the reviewer CLI must start on a tree without the pull request's
-          # own instruction, settings and MCP files. On workflow_dispatch the
-          # expression is empty and actions/checkout keeps its default ref.
-          ref: ${{ github.event.pull_request.base.sha }}
           # Do not persist the checkout token into .git/config: mergeCraft adds
           # its own Authorization header, and git sends both on one request.
           persist-credentials: false
 
       - name: Run mergeCraft
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-        uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
         with:
           prompt: >
             ${{ github.event_name == 'pull_request'
@@ -68,14 +63,14 @@ jobs:
           # ``model_pin: enabled`` ONLY if you want to suppress fallbacks.
           model: anthropic/claude-sonnet
           # model_pin: enabled   # uncomment to suppress fallbacks (legacy semantics)
-          # Post mergecraft / mergecraft-approval check runs (gate on approval).
+          # Post mergecraft / mergecraft-approval commit-status checks (gate on approval).
           status_checks: enabled
         env:
           # The pin this job runs (#641). The container cannot read the
           # `uses:` line above, so it learns the pin only from here — omit it and
           # the run records an empty Action pin and cannot report a pin/image
           # mismatch. Keep it equal to the `uses:` ref.
-          MERGECRAFT_ACTION_SHA: 7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a
+          MERGECRAFT_ACTION_SHA: ca65b4c95c7afbbefa58033cea1b31b1197d0372
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
@@ -88,8 +83,8 @@ jobs:
       - name: Report merge queue approval
         if: github.event_name == 'merge_group'
         id: mergecraft_merge_group
-        uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
+        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
         with:
           status_checks: enabled
         env:
-          MERGECRAFT_ACTION_SHA: 7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a
+          MERGECRAFT_ACTION_SHA: ca65b4c95c7afbbefa58033cea1b31b1197d0372

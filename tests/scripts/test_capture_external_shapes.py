@@ -16,15 +16,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pytest
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+    import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 _GH_TOKEN = "ghp_" + "A" * 36
 _EMAIL = "someone@corp.example"
+
+_PINNED_VERSIONS = {
+    "claude": "2.1.330",
+    "codex": "0.171.0",
+    "gemini": "0.70.0",
+    "opencode": "2.3.2",
+}
 
 _OK_STDOUT = (
     '{"type": "system", "api_key": "' + _GH_TOKEN + '"}\n'
@@ -33,7 +41,7 @@ _OK_STDOUT = (
 )
 
 _FAKE_CLI = r"""
-import json, os, sys
+import json, os, sys, time
 
 argv = sys.argv[1:]
 log = os.environ.get("CAPTURE_ARGV_LOG")
@@ -48,6 +56,9 @@ sys.stdout.write(STDOUT)
 sys.stdout.flush()
 sys.stderr.write(STDERR)
 sys.stderr.flush()
+if FOREVER:
+    while True:
+        time.sleep(0.02)
 raise SystemExit(EXIT_CODE)
 """
 
@@ -64,20 +75,6 @@ def _script() -> ModuleType:
     return module
 
 
-def _pinned_versions() -> dict[str, str]:
-    """Binary name -> the version the script requires, read through its own ``_pins()``.
-
-    The pin lives in ``docker/agent-clis/package.json``, which Dependabot moves;
-    a literal table here would fail every agent-CLI bump until hand-edited.
-    """
-    module = _script()
-    pins = module._pins()
-    return {
-        module.CAPTURE_INVOCATIONS[source][0]: pins[package]
-        for source, package in module.PACKAGE_BY_SOURCE.items()
-    }
-
-
 def _fake_cli(
     bin_dir: Path,
     name: str,
@@ -86,6 +83,7 @@ def _fake_cli(
     stdout: str = _OK_STDOUT,
     stderr: str = "",
     exit_code: int = 0,
+    forever: bool = False,
 ) -> Path:
     """Write an executable fake CLI that records its argv and prints ``stdout``."""
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -93,10 +91,11 @@ def _fake_cli(
         "#!"
         + sys.executable
         + "\n"
-        + _FAKE_CLI.replace("VERSION", repr(version or _pinned_versions()[name]))
+        + _FAKE_CLI.replace("VERSION", repr(version or _PINNED_VERSIONS[name]))
         .replace("STDOUT", repr(stdout))
         .replace("STDERR", repr(stderr))
         .replace("EXIT_CODE", str(exit_code))
+        .replace("FOREVER", repr(forever))
     )
     path = bin_dir / name
     path.write_text(script, encoding="utf-8")
@@ -133,7 +132,7 @@ def test_an_ok_capture_is_labelled_and_sanitised(
     assert (directory / "stderr.txt").is_file()
     assert manifest["source"] == "claude-code"
     assert manifest["scenario"] == "ok"
-    assert manifest["tool_version"] == _pinned_versions()["claude"]
+    assert manifest["tool_version"] == _PINNED_VERSIONS["claude"]
     assert manifest["captured_on"]
     assert manifest["exit_code"] == 0
     assert manifest["command"]
@@ -173,9 +172,7 @@ def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
 
-    code = module.main(
-        ["--providers", "claude-code", "--scenarios", "ok,error_exit0", "--out", str(out)]
-    )
+    code = module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
 
     assert code == 0
     directory = _capture(out, "claude-code", "error_exit0")
@@ -187,18 +184,17 @@ def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
 def test_a_truncated_capture_keeps_complete_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``truncated`` is cut from the ok stream, so it needs ``ok`` in the same run."""
     module = _script()
     bin_dir = tmp_path / "bin"
     endless = "".join(
         json.dumps({"type": "item.completed", "seq": number}) + "\n" for number in range(2000)
     )
-    _fake_cli(bin_dir, "claude", stdout=endless)
+    _fake_cli(bin_dir, "claude", stdout=endless, forever=True)
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
 
     code = module.main(
-        ["--providers", "claude-code", "--scenarios", "ok,truncated", "--out", str(out)]
+        ["--providers", "claude-code", "--scenarios", "truncated", "--out", str(out)]
     )
 
     assert code == 0
@@ -207,7 +203,6 @@ def test_a_truncated_capture_keeps_complete_lines(
     lines = (directory / "stream.ndjson").read_text(encoding="utf-8").splitlines()
     assert manifest["truncated_by_capture"] is True
     assert manifest["kept_lines"] == len(lines)
-    assert manifest["exit_code"] is None
     assert 1 <= len(lines) < 2000
     for line in lines:
         json.loads(line)
@@ -218,7 +213,6 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
 ) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
-    assert _pinned_versions()["claude"] != "9.9.9", "the drift version must differ from the pin"
     _fake_cli(bin_dir, "claude", version="9.9.9")
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
@@ -251,50 +245,6 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
     assert "9.9.9" in manifest["notes"]
 
 
-def test_the_pin_is_read_from_the_pins_file_and_a_mismatch_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Synthetic pins, not the live ones: the refusal compares against ``PINS_FILE``.
-
-    The other tests derive the fake CLI's version from the same ``_pins()`` the
-    script uses, so on their own they could not tell a script that reads the
-    pin from one that ignores it. Here the pins file names a version no real
-    release has; a CLI reporting it is captured, and a CLI reporting the live
-    pin is refused.
-    """
-    module = _script()
-    live = _pinned_versions()["claude"]
-    synthetic = "0.0.7"
-    assert live != synthetic
-    pins_file = tmp_path / "package.json"
-    pins_file.write_text(
-        json.dumps({"dependencies": {"@anthropic-ai/claude-code": synthetic}}), encoding="utf-8"
-    )
-    monkeypatch.setattr(module, "PINS_FILE", pins_file)
-    bin_dir = tmp_path / "bin"
-    _env(bin_dir, monkeypatch, tmp_path)
-    args = ["--providers", "claude-code", "--scenarios", "ok"]
-
-    _fake_cli(bin_dir, "claude", version=synthetic)
-    matched = tmp_path / "matched"
-    assert module.main([*args, "--out", str(matched)]) == 0
-    manifest = json.loads(
-        (_capture(matched, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
-    )
-    assert manifest["tool_version"] == synthetic
-
-    _fake_cli(bin_dir, "claude", version=live)
-    drifted = tmp_path / "drifted"
-    assert module.main([*args, "--out", str(drifted)]) != 0
-    assert not _capture(drifted, "claude-code", "ok").exists()
-    index = json.loads((drifted / "index.json").read_text(encoding="utf-8"))
-    refused = next(entry for entry in index["captures"] if entry["scenario"] == "ok")
-    assert refused["status"] == "not_captured"
-    assert refused["reason"] == (
-        f"claude {live} differs from the pin {synthetic}; re-run with --allow-version-drift"
-    )
-
-
 def test_a_second_provider_records_its_own_error_exit0_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -317,7 +267,7 @@ def test_a_second_provider_records_its_own_error_exit0_reason(
                 "--providers",
                 "claude-code,codex",
                 "--scenarios",
-                "ok,error_exit0",
+                "ok",
                 "--out",
                 str(out),
             ]
@@ -333,7 +283,7 @@ def test_a_second_provider_records_its_own_error_exit0_reason(
     assert "error event" in rows[("codex", "error_exit0")]["reason"]
 
 
-def test_the_github_created_review_body_leaks_no_owner_or_login(
+def test_the_github_201_review_body_leaks_no_owner_or_login(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A created review's URL fields carry the real owner and login (round 3 finding)."""
@@ -382,9 +332,9 @@ def test_the_github_created_review_body_leaks_no_owner_or_login(
     code = module.main(
         [
             "--github-repo",
-            "octo-scratch/sandbox-repo",
+            "example/scratch",
             "--scenarios",
-            "review_created",
+            "review_created_201",
             "--out",
             str(out),
         ]
@@ -392,16 +342,16 @@ def test_the_github_created_review_body_leaks_no_owner_or_login(
 
     assert code == 0
     body = json.loads(
-        (_capture(out, "github-rest", "review_created") / "response.json").read_text(
+        (_capture(out, "github-rest", "review_created_201") / "response.json").read_text(
             encoding="utf-8"
         )
     )
     before_fragment, fragment = body["html_url"].split("#", 1)
     assert before_fragment == "https://github.com/acme/demo/pull/7"
-    assert fragment.startswith("pullrequestreview-")
+    assert fragment.startswith("review-")
     assert body["user"]["html_url"] == f"https://github.com/{body['user']['login']}"
     avatar_tail = body["user"]["avatar_url"].rsplit("/u/", 1)[-1].split("?")[0]
-    assert int(avatar_tail) == body["user"]["id"]
+    assert avatar_tail.startswith("id-placeholder-")
     rendered = json.dumps(body)
     assert "octo-org" not in rendered
     assert "secret-name" not in rendered
@@ -468,7 +418,7 @@ def test_a_422_scenario_does_not_accept_a_server_error(
     code = module.main(
         [
             "--github-repo",
-            "octo-scratch/sandbox-repo",
+            "example/scratch",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -552,7 +502,7 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
     code = module.main(
         [
             "--github-repo",
-            "octo-scratch/sandbox-repo",
+            "example/scratch",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -602,7 +552,7 @@ def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
             "--providers",
             "claude-code",
             "--github-repo",
-            "octo-scratch/sandbox-repo",
+            "example/scratch",
             "--out",
             str(out),
         ]
@@ -643,14 +593,11 @@ class _FakeGitHub:
 
     Creating a ref that already exists is refused with 422. Updating an existing
     file without the current blob ``sha`` is refused with 422; a matching ``sha``
-    writes a new commit and advances the branch head. A review is accepted with
-    ``review_status`` on any commit of the pull request, the head or an earlier
-    one, as the first live run recorded (200), and refused with 422 on a commit
-    that is not part of it.
+    writes a new commit and advances the branch head. A review on any commit but
+    the head is refused with 422.
     """
 
-    def __init__(self, *, existing_refs: set[str] | None = None, review_status: int = 200) -> None:
-        self.review_status = review_status
+    def __init__(self, *, existing_refs: set[str] | None = None) -> None:
         self.refs: dict[str, str] = dict.fromkeys(existing_refs or set(), "f" * 40)
         self.blob_shas: list[str] = []
         self.heads: list[str] = []
@@ -690,11 +637,9 @@ class _FakeGitHub:
                 201, request=request, json={"number": 7, "head": {"sha": self.heads[-1]}}
             )
         if path.endswith("/reviews"):
-            if body.get("commit_id") not in self.heads:
+            if body.get("commit_id") != self.heads[-1]:
                 return _refusal(request, 422, {"message": "Unprocessable Entity"})
-            return httpx.Response(
-                self.review_status, request=request, json={"id": 1, "state": "COMMENTED"}
-            )
+            return httpx.Response(201, request=request, json={"id": 1, "state": "COMMENTED"})
         if request.method == "DELETE":
             return httpx.Response(204, request=request)
         return httpx.Response(200, request=request, json={"default_branch": "main"})
@@ -718,7 +663,7 @@ def _run_against(
     _env(tmp_path / "bin", monkeypatch, tmp_path)
     out = tmp_path / "recorded"
     code = module.main(
-        ["--github-repo", "octo-scratch/sandbox-repo", "--scenarios", scenario, "--out", str(out)]
+        ["--github-repo", "example/scratch", "--scenarios", scenario, "--out", str(out)]
     )
     return code, out
 
@@ -737,12 +682,12 @@ def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
 
     monkeypatch.setattr(fake, "handler", _refuse_every_ref)
 
-    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created")
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
 
     assert code != 0
     assert not any(method == "DELETE" for method, _ in fake.seen), fake.seen
     assert not any("/contents/" in path or path.endswith("/pulls") for _, path in fake.seen)
-    assert not _capture(out, "github-rest", "review_created").exists()
+    assert not _capture(out, "github-rest", "review_created_201").exists()
 
 
 def test_each_run_creates_and_deletes_only_its_own_branch(
@@ -751,24 +696,20 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     """A branch left by an earlier run does not collide with, or get deleted by, this run."""
     fake = _FakeGitHub(existing_refs={"refs/heads/mergecraft-capture"})
 
-    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created")
+    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
 
     assert code == 0
     assert len(fake.created_refs) == 1
     created = fake.created_refs[0]
     assert created != "refs/heads/mergecraft-capture"
     deleted = [path for method, path in fake.seen if method == "DELETE"]
-    assert deleted == [f"/repos/octo-scratch/sandbox-repo/git/{created}"]
+    assert deleted == [f"/repos/example/scratch/git/{created}"]
 
 
-def test_the_stale_commit_scenario_advances_the_head_and_records_the_answer(
+def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The second write is an update, so it carries the blob sha and moves the head.
-
-    GitHub accepts a review on an earlier commit of the pull request (the first
-    live run got 200, not 422); the capture records that answer and its status.
-    """
+    """The second write is an update, so it carries the blob sha and moves the head."""
     fake = _FakeGitHub()
 
     code, out = _run_against(fake, tmp_path, monkeypatch, "review_stale_commit")
@@ -780,43 +721,6 @@ def test_the_stale_commit_scenario_advances_the_head_and_records_the_answer(
     assert len(fake.heads) == 2
     manifest = json.loads(
         (_capture(out, "github-rest", "review_stale_commit") / "manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert manifest["http_status"] == 200
-
-
-@pytest.mark.parametrize("status", [200, 201])
-def test_a_created_review_is_captured_with_the_status_github_sent(
-    status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """GitHub answered a created review with 200 in the first live run; 201 is accepted too."""
-    fake = _FakeGitHub(review_status=status)
-
-    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created")
-
-    assert code == 0
-    manifest = json.loads(
-        (_capture(out, "github-rest", "review_created") / "manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert manifest["http_status"] == status
-    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
-    row = next(entry for entry in index["captures"] if entry["scenario"] == "review_created")
-    assert row["status"] == "captured"
-
-
-def test_a_review_on_a_commit_outside_the_pull_request_still_expects_422(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = _FakeGitHub()
-
-    code, out = _run_against(fake, tmp_path, monkeypatch, "review_422_commit_not_in_pr")
-
-    assert code == 0
-    manifest = json.loads(
-        (_capture(out, "github-rest", "review_422_commit_not_in_pr") / "manifest.json").read_text(
             encoding="utf-8"
         )
     )

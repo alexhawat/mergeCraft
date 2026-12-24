@@ -1,14 +1,12 @@
 {
   "body": {
-    "contract": 2,
+    "contract": 1,
     "features": [
       "check",
       "edit",
       "view",
       "route",
-      "stages",
-      "plan",
-      "catalog"
+      "stages"
     ],
     "version": "<version>"
   },
