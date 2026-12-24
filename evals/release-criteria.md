@@ -33,10 +33,11 @@ All criteria must be met before tagging 1.0.
 
 The [repeated detection harness](README.md#repeated-held-out-detection-campaign)
 implements the campaign and credential-free rescore. Publication depends on
-independent human adjudication and judge calibration
-([#736](https://github.com/alexhawat/mergeCraft/issues/736),
-[#735](https://github.com/alexhawat/mergeCraft/issues/735)) and on recorded
-live runs. [#780](https://github.com/alexhawat/mergeCraft/issues/780), the first
+independent two-rater human adjudication and on recorded live runs. Judge
+calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
+[#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
+claims only; a campaign scored by the deterministic location scorer on
+closed-world, two-rater labels needs no judge receipt. [#780](https://github.com/alexhawat/mergeCraft/issues/780), the first
 adjudication batch, was closed as not planned on 2026-11-23. Batch 002's
 nine candidates were confirmed by one human rater on 2026-11-25
 ([#1551](https://github.com/alexhawat/mergeCraft/issues/1551)); they supply no

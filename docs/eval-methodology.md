@@ -180,6 +180,36 @@ hypotheses until a live result set fills them.
 
 ## Reproducible live campaign
 
+### Case selection protocol
+
+Case selection is frozen before the first provider call, so nobody — not the
+operator, not an agent — can choose the cases after seeing the results.
+
+**Pool.** Public GitHub repositories are fixed in advance, covering at least
+four languages. mergeCraft, `sevn-bot/tripll`, and every repository whose pull
+requests mergeCraft has reviewed are excluded: a case the reviewer has already
+seen is contamination. The licence is read from GitHub's licence API at the
+pinned commit and must be permissive — MIT, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, ISC or MPL-2.0. Copyleft licences are excluded because the
+campaign redistributes patches and pre-patch context.
+
+**Window and size.** Merged pull requests in a fixed date window, 5–400 changed
+lines, at most 10 files, and not documentation-only, lockfile-only, generated
+or vendored.
+
+**Defective case.** A merged pull request P with a later commit F (within 180
+days) that repairs lines P added or changed. The repair is identified by a
+revert of P, or by a `Fixes`/linked issue describing the bug plus `git blame` of
+F's removed lines pointing at P. The defect is the location in P's diff.
+
+**Clean case.** A merged pull request with no revert and no later commit
+touching its changed lines within 180 days.
+
+**Sampling and exclusions.** Candidates are enumerated by a recorded query and
+sampled with a recorded seed. Every exclusion is decided and written with a
+reason before any review run. After the first run receipt no case is added,
+dropped or relabelled; a defect discovered later belongs to the next campaign.
+
 `make eval-gate` and `make eval-replay` check structural case integrity and
 replay expected decisions without a provider. They do not measure live detection.
 Use `make bench-detect BENCH_DETECT_ARGS='--model PROVIDER/IMMUTABLE_MODEL_ID --model-pin PROVIDER/IMMUTABLE_MODEL_ID --detection-corpus PATH --results-dir PATH --json'`

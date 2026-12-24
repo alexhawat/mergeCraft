@@ -27,6 +27,7 @@ from mergecraft.cli.exits import (
 from mergecraft.cli.local_env import local_env_path_for_process_cwd
 from mergecraft.cli.typer_group import mergecraft_typer
 from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_ignore import NotIgnoredError, ensure_git_ignored
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -769,8 +770,20 @@ def write_env_value(env_path: Path, key: str, value: str) -> bool:
     labels are, and quoting them made downstream grep / ``diff`` noisy), while
     anything else — ``CODEX_AUTH_JSON`` is raw JSON, with spaces, braces and
     double quotes — is quoted so the line survives ``source .env``.
+
+    Before any byte is written, the file must be one git does not track *and*
+    one git ignores: a missing rule is added to the work-tree root's
+    ``.gitignore``. When it cannot be made ignored, the write is refused rather
+    than leaving a credential in a path ``git add -A`` would publish.
     """
     _refuse_tracked_env(env_path, key)
+    try:
+        ensure_git_ignored(env_path)
+    except NotIgnoredError as exc:
+        cli_bail(
+            f"refusing to write {key} to {env_path}: {exc}. "
+            "Add it to `.gitignore` or point MERGECRAFT_ENV at a file outside the repository."
+        )
     quote_mode = "never" if _ENV_WORD_SAFE.match(value) else "always"
     if env_path.exists():
         # Narrow first: tightening afterwards still publishes the credential at

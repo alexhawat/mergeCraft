@@ -32,12 +32,14 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.config import load_repo_settings
+from mergecraft.evals.artifacts import resolve_verified as _resolve_verified
 from mergecraft.evals.benchmark import (
     BenchmarkResultSet,
     DetectionCase,
     run_structural_replay,
     write_result_set,
 )
+from mergecraft.evals.labelling import load_label_receipt
 from mergecraft.evals.live_run import (
     ReviewBudget,
     ReviewOutcome,
@@ -50,7 +52,6 @@ from mergecraft.evals.publication import (
     BenchmarkCampaignManifest,
     _percentile,
     _provider_metrics,
-    _resolve_verified,
     _validate_common_protocol,
     validate_campaign_artifacts,
 )
@@ -121,7 +122,7 @@ class _Campaign:
     manifest_path: Path
     manifest: BenchmarkCampaignManifest
     cases: list[DetectionCase]
-    judge: JudgeCalibrationReport
+    judge: JudgeCalibrationReport | None
 
 
 @dataclass
@@ -140,12 +141,17 @@ class _Spend:
 class _Counts(NamedTuple):
     """One case attempt's counts for the clustered statistics."""
 
-    found: int
-    issues: int
-    reported: int
-    clean_reviews: int
-    clean_reviews_with_findings: int
-    clean_findings: int
+    found: int = 0
+    issues: int = 0
+    reported: int = 0
+    attempts: int = 0
+    defect_reviews: int = 0
+    clean_reviews: int = 0
+    clean_reviews_with_findings: int = 0
+    clean_findings: int = 0
+    unsafe_approvals: int = 0
+    false_blocks: int = 0
+    unverified_reviews: int = 0
 
 
 def context_sha256(root: Path) -> str:
@@ -388,7 +394,11 @@ def _review_fn(
             if any(not isinstance(row, dict) for row in findings):
                 raise ReviewRunFailed(f"{case.case_id}: invalid structured findings")
             load_reported_findings(payload)
-            return ReviewOutcome(findings=findings, cost_usd=cost)
+            return ReviewOutcome(
+                findings=findings,
+                cost_usd=cost,
+                verdict=packet.agent_terminal_verdict or "none",
+            )
 
     return review
 
@@ -470,11 +480,7 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
 
 def _sum_counts(rows: list[_Counts]) -> _Counts:
     """Pool counts before taking a ratio."""
-    return (
-        _Counts(*(sum(column) for column in zip(*rows, strict=True)))
-        if rows
-        else _Counts(0, 0, 0, 0, 0, 0)
-    )
+    return _Counts(*(sum(column) for column in zip(*rows, strict=True))) if rows else _Counts()
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -487,6 +493,9 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
     randomizer = random.Random(_BOOTSTRAP_SEED)
     precision: list[float] = []
     recall: list[float] = []
+    unsafe: list[float] = []
+    false_block: list[float] = []
+    verified = not any(counts.unverified_reviews for counts in clusters)
     if len(clusters) >= 2:
         for _ in range(_BOOTSTRAP_SAMPLES):
             counts = _sum_counts(randomizer.choices(clusters, k=len(clusters)))
@@ -494,15 +503,30 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
                 precision.append(counts.found / counts.reported)
             if counts.issues:
                 recall.append(counts.found / counts.issues)
-    return {
+            if counts.defect_reviews:
+                unsafe.append(counts.unsafe_approvals / counts.defect_reviews)
+            if counts.clean_reviews:
+                false_block.append(counts.false_blocks / counts.clean_reviews)
+    intervals = {
         f"{name}_interval_95": (_percentile(values, 0.025), _percentile(values, 0.975))
         if values
         else None
-        for name, values in (("precision", precision), ("recall", recall))
+        for name, values in (
+            ("precision", precision),
+            ("recall", recall),
+            ("unsafe_approval_rate", unsafe),
+            ("false_block_rate", false_block),
+        )
     }
+    if not verified:
+        # A review with no recorded verdict is unknown, not safe: the two
+        # verdict-based rates are undefined for the whole provider.
+        intervals["unsafe_approval_rate_interval_95"] = None
+        intervals["false_block_rate_interval_95"] = None
+    return intervals
 
 
-def _score_case(raw: bytes, case: DetectionCase, slack: int) -> _Counts:
+def _score_case(raw: bytes, case: DetectionCase, slack: int, verdict: str) -> _Counts:
     """Rescore verified raw findings after dropping same-location duplicates."""
     issues = load_baseline_issues(json.loads(case.baseline_path.read_bytes()))
     findings = load_reported_findings(json.loads(raw))
@@ -514,9 +538,14 @@ def _score_case(raw: bytes, case: DetectionCase, slack: int) -> _Counts:
         scored.found,
         len(issues),
         len(unique),
+        1,
+        int(not clean),
         int(clean),
         int(clean and bool(unique)),
         len(unique) if clean else 0,
+        int(not clean and verdict == "approve"),
+        int(clean and verdict == "request_changes"),
+        int(verdict == "none"),
     )
 
 
@@ -551,7 +580,12 @@ def _summarize_provider(
             raw = Path(receipt.raw_findings_path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != receipt.raw_findings_sha256:
                 raise ValueError(f"case {row.case_id} raw findings hash drift")
-            counts = _score_case(raw, cases[row.case_id], result.pins.line_slack)
+            counts = _score_case(
+                raw,
+                cases[row.case_id],
+                result.pins.line_slack,
+                receipt.verdict,
+            )
             run_rows.append(counts)
             clusters[row.case_id].append(counts)
             latencies.append(receipt.elapsed_seconds)
@@ -564,12 +598,20 @@ def _summarize_provider(
             {
                 "precision": _ratio(run.found, run.reported),
                 "recall": _ratio(run.found, run.issues),
+                "unsafe_approval_rate": (
+                    None
+                    if run.unverified_reviews
+                    else _ratio(run.unsafe_approvals, run.defect_reviews)
+                ),
+                "false_block_rate": (
+                    None if run.unverified_reviews else _ratio(run.false_blocks, run.clean_reviews)
+                ),
             }
         )
     count_clusters = [_sum_counts(rows) for _, rows in sorted(clusters.items())]
     total = _sum_counts(count_clusters)
     stdev = {}
-    for metric in ("precision", "recall"):
+    for metric in ("precision", "recall", "unsafe_approval_rate", "false_block_rate"):
         values = [value for row in per_run if (value := row[metric]) is not None]
         stdev[f"{metric}_run_stdev"] = statistics.stdev(values) if len(values) > 1 else None
     reviews = len(latencies)
@@ -583,6 +625,14 @@ def _summarize_provider(
         "precision": _ratio(total.found, total.reported),
         "recall": _ratio(total.found, total.issues),
         "f1": f1,
+        "unsafe_approval_rate": (
+            None
+            if total.unverified_reviews
+            else _ratio(total.unsafe_approvals, total.defect_reviews)
+        ),
+        "false_block_rate": (
+            None if total.unverified_reviews else _ratio(total.false_blocks, total.clean_reviews)
+        ),
         **_intervals(count_clusters),
         **stdev,
         "per_run": per_run,
@@ -647,8 +697,13 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
             all_results[model].append((result, receipt))
             result_hashes[path.name] = result_sha256
             result_hashes[receipt_path.name] = hashlib.sha256(receipt_bytes).hexdigest()
-    _validate_common_protocol(
-        [result for runs in all_results.values() for result, _ in runs], campaign.judge
+    loaded_runs = [result for runs in all_results.values() for result, _ in runs]
+    _validate_common_protocol(loaded_runs, campaign.judge)
+    # Convention 14: the labels were frozen before the first provider call.
+    label_receipt = load_label_receipt(
+        campaign.manifest,
+        manifest_root=campaign.manifest_path.parent,
+        first_run_at=min(result.pins.recorded_at for result in loaded_runs),
     )
     providers = [
         _summarize_provider(campaign, model, results) for model, results in all_results.items()
@@ -673,6 +728,13 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "repetitions": campaign.protocol.repetitions,
         "bootstrap_samples": _BOOTSTRAP_SAMPLES,
         "bootstrap_seed": _BOOTSTRAP_SEED,
+        "label_receipt": {
+            "raters": label_receipt.raters,
+            "case_kappa": label_receipt.agreement.case_kappa if label_receipt.agreement else None,
+            "location_agreement": (
+                label_receipt.agreement.location_agreement if label_receipt.agreement else None
+            ),
+        },
         "providers": providers,
     }
 

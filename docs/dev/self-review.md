@@ -58,7 +58,8 @@ Tokens have real post-job revocation through the pinned official token action.
 
 This repository has no separate App approval workflow. Self-review publishes a
 COMMENT review and the `mergecraft review` job; that job is a required check of
-`require-ci-on-main` (with ten `Verify (…)` checks) and enforces the gate from
+`require-ci-on-main` (with ten `Verify (…)` checks and
+`Merge source (test only)`) and enforces the gate from
 the run's own verdict. The `mergecraft-approval` check-run corroborates that
 verdict. `protect-main` requires a pull request and resolved review threads, but
 no approving review is required (`required_approving_review_count: 0`), and the

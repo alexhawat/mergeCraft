@@ -3,8 +3,8 @@
 These tests pin the contracts of the proportionate-CI wave: a pull request
 measures the coverage delta once, `ci-cd.yml` reuses `ci.yml`'s result for the
 same commit on a branch push instead of re-running the suite, the platform
-matrix follows the pushed range, and the eleven required contexts keep
-reporting under their exact names.
+matrix follows the pushed range, and the required contexts keep reporting
+under their exact names.
 """
 
 from __future__ import annotations
@@ -261,7 +261,7 @@ def test_required_contexts_are_still_produced() -> None:
     contexts = {check["context"] for check in rule["required_status_checks"]}
 
     produced: set[str] = set()
-    for workflow in ("ci.yml", "mergecraft.yml"):
+    for workflow in ("ci.yml", "mergecraft.yml", "merge-source.yml"):
         produced |= _job_names(load_workflow(workflow))
 
     assert contexts - produced == set(), "every required context needs a matching job"

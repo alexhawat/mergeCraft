@@ -3,12 +3,21 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-run detection-summarize detection-context-sha256
+.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/tests
-	cd .. && $(UV) run --no-sync mypy evals/repeated_detection.py
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py
+	@found=0; for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
+		[ -f "$$summary" ] || continue; \
+		found=1; \
+		campaign=$$(basename "$$(dirname "$$summary")"); \
+		( cd .. && $(UV) run --no-sync python -m evals.quality_report check \
+			"$$summary" "evals/campaigns/$$campaign/cases.json" \
+			"$$(dirname "$$summary")/report.md" ) || exit 1; \
+	done; \
+	[ "$$found" = 1 ] || echo "quality-report-check: no published campaign yet"
 	$(MAKE) test
 
 test:
@@ -22,3 +31,21 @@ detection-summarize:
 
 detection-context-sha256:
 	@cd .. && $(UV) run --no-sync python -m evals.repeated_detection context-sha256 "$(CONTEXT)"
+
+campaign-cases-check:
+	@cd .. && $(UV) run --no-sync python -m evals.campaign_cases validate "$(CASES)" $(if $(MANIFEST),--manifest "$(MANIFEST)",)
+
+adjudication-blank:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair blank "$(CASES)" "$(RATER)" "$(OUTPUT)"
+
+adjudication-compare:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair compare "$(LABELS_A)" "$(LABELS_B)" "$(OUTPUT)" --slack $(or $(SLACK),3)
+
+adjudication-freeze:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair freeze "$(MANIFEST)" "$(CASES)" "$(LABELS_A)" "$(LABELS_B)" "$(RESOLUTION)" "$(OUTPUT)" --slack $(or $(SLACK),3)
+
+quality-report:
+	@cd .. && $(UV) run --no-sync python -m evals.quality_report render "$(SUMMARY)" "$(CASES)" "$(OUTPUT)"
+
+quality-report-check:
+	@cd .. && $(UV) run --no-sync python -m evals.quality_report check "$(SUMMARY)" "$(CASES)" "$(REPORT)"

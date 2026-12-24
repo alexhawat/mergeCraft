@@ -5,6 +5,10 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -22,6 +26,164 @@ def load_helper(name: str, relative: str) -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+EXPECTED_FAILURE_MODES: dict[str, tuple[str, set[str]]] = {
+    mode: (outcome, set(conclusions))
+    for mode, (outcome, conclusions) in load_helper(
+        "action_assertions_expectations", "assert_e2e_outputs.py"
+    ).PROVIDER_MODE_EXPECTATIONS.items()
+}
+
+
+def _gha_env(
+    tmp_path: Path,
+    api_url: str,
+    event_name: str,
+    *,
+    shim_dir: Path | None = None,
+) -> dict[str, str]:
+    """Build the Action runtime environment the image test also uses."""
+    fake = load_helper("action_fake_env", "fake-provider-cli/fake_provider.py")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {
+        "PATH": f"{shim_dir or E2E / 'fake-provider-cli'}:{Path(sys.executable).parent}:/usr/bin:/bin",
+        "HOME": str(home),
+        "PYTHONPATH": str(ROOT / "src"),
+        "GITHUB_ACTIONS": "true",
+        "CI": "true",
+        "GITHUB_WORKSPACE": str(tmp_path / "workspace"),
+        "GITHUB_EVENT_PATH": str(tmp_path / "github" / "event.json"),
+        "GITHUB_EVENT_NAME": event_name,
+        "GITHUB_REPOSITORY": "acme/demo",
+        "GITHUB_API_URL": api_url,
+        "GITHUB_OUTPUT": str(tmp_path / "github" / "output"),
+        "GITHUB_STATE": str(tmp_path / "github" / "state"),
+        "RUNNER_TEMP": str(tmp_path / "runner-temp"),
+        "MERGECRAFT_TEMP_PARENT": str(tmp_path / "runner-temp"),
+        "INPUT_PROMPT": "Review pull request #42",
+        "INPUT_TOKEN": "ghs_e2e_fake_token",
+        "INPUT_STATUS_CHECKS": "enabled",
+        "INPUT_SHELL": "restricted",
+        "INPUT_PUSH": "restricted",
+        "INPUT_ANALYZERS": "auto",
+        "INPUT_OUTPUT_SCHEMA": json.dumps(fake.OUTPUT_SCHEMA),
+        "INPUT_MODEL": "anthropic/claude-sonnet",
+        "INPUT_MODEL_PIN": "enabled",
+        "ANTHROPIC_API_KEY": "sk-e2e-fake-anthropic-key",
+        "MERGECRAFT_RUN_TIMEOUT_S": "120",
+        "LOGFIRE_SEND_TO_LOGFIRE": "false",
+        "LANG": "en_US.UTF-8",
+    }
+    if "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return env
+
+
+async def _run_gha_fixture(
+    tmp_path: Path, shim_dir: Path
+) -> tuple[dict[str, Any], Path, subprocess.CompletedProcess[str]]:
+    """Run ``gha`` against a prepared pull_request fixture with ``shim_dir`` on PATH."""
+    import httpx
+
+    prepare = load_helper("action_prepare_fixture", "prepare_fixture.py")
+    mock = load_helper("action_mock_api", "mock_github_api.py")
+    event = await asyncio.to_thread(prepare.prepare, tmp_path, "pull_request", container=False)
+    records = tmp_path / "records"
+    server = mock.create_server("127.0.0.1", 0, records)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    api_url = f"http://127.0.0.1:{server.server_port}"
+    async with httpx.AsyncClient() as http:
+        (await http.post(api_url + "/_e2e/fixture", json=event)).raise_for_status()
+    env = _gha_env(tmp_path, api_url, "pull_request", shim_dir=shim_dir)
+    try:
+        completed = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, "-c", "from mergecraft.cli.app import main; main()", "gha"],
+            cwd=tmp_path / "workspace",
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=150,
+        )
+        await asyncio.to_thread(
+            (tmp_path / "gha.log").write_text, completed.stdout + completed.stderr
+        )
+        return event, records, completed
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _shim_copy(tmp_path: Path, mode: str | None = None) -> Path:
+    """Copy the fake-provider shim directory and optionally select a mode."""
+    shim = tmp_path / "shim"
+    shutil.copytree(E2E / "fake-provider-cli", shim)
+    if mode is not None:
+        (shim / "mode").write_text(mode + "\n", encoding="utf-8")
+    return shim
+
+
+def _write_failure_mode_records(
+    tmp_path: Path,
+    *,
+    outcome: str,
+    approval_conclusion: str | None = "neutral",
+    reviews: list[dict[str, Any]] | None = None,
+) -> tuple[Path, Path, str]:
+    """Write a synthetic result output, check-run records and review POSTs."""
+    sha = "c" * 40
+    payload: dict[str, Any] = {"outcome": outcome}
+    if outcome != "passed":
+        payload["error"] = {"code": f"mergecraft.{outcome}"}
+    output = tmp_path / "output"
+    output.write_text("result=" + json.dumps(payload) + "\n", encoding="utf-8")
+    records = tmp_path / "records"
+    requests = records / "requests"
+    requests.mkdir(parents=True)
+    if approval_conclusion is not None:
+        body = {
+            "name": "mergecraft-approval",
+            "head_sha": sha,
+            "status": "completed",
+            "conclusion": approval_conclusion,
+        }
+        record = {"method": "POST", "path": "/repos/acme/demo/check-runs", "body": body}
+        (records / "0001.json").write_text(json.dumps(record), encoding="utf-8")
+        (requests / "0001.json").write_text(json.dumps(record), encoding="utf-8")
+    for index, review in enumerate(reviews or [], start=2):
+        record = {
+            "method": "POST",
+            "path": "/repos/acme/demo/pulls/42/reviews",
+            "body": review,
+        }
+        (requests / f"{index:04d}.json").write_text(json.dumps(record), encoding="utf-8")
+    return output, records, sha
+
+
+def _run_assertions_cli(
+    output: Path, records: Path, sha: str, mode: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(E2E / "assert_e2e_outputs.py"),
+            "--github-output",
+            str(output),
+            "--check-runs-dir",
+            str(records),
+            "--provider-mode",
+            mode,
+            "--expected-head-sha",
+            sha,
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
 
 
 @pytest.mark.hermetic_integration
@@ -276,7 +438,6 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
     tmp_path: Path,
     event_name: str,
 ) -> None:
-    import os
     import subprocess
     import sys
 
@@ -284,7 +445,6 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
 
     prepare = load_helper("action_prepare", "prepare_fixture.py")
     mock = load_helper("action_mock", "mock_github_api.py")
-    fake = load_helper("action_fake", "fake-provider-cli/fake_provider.py")
     assertions = load_helper("action_assertions", "assert_e2e_outputs.py")
     event = await asyncio.to_thread(prepare.prepare, tmp_path, event_name, container=False)
     records = tmp_path / "records"
@@ -294,39 +454,7 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
     api_url = f"http://127.0.0.1:{server.server_port}"
     async with httpx.AsyncClient() as http:
         (await http.post(api_url + "/_e2e/fixture", json=event)).raise_for_status()
-    home = tmp_path / "home"
-    await asyncio.to_thread(home.mkdir)
-    env = {
-        "PATH": f"{E2E / 'fake-provider-cli'}:{Path(sys.executable).parent}:/usr/bin:/bin",
-        "HOME": str(home),
-        "PYTHONPATH": str(ROOT / "src"),
-        "GITHUB_ACTIONS": "true",
-        "CI": "true",
-        "GITHUB_WORKSPACE": str(tmp_path / "workspace"),
-        "GITHUB_EVENT_PATH": str(tmp_path / "github" / "event.json"),
-        "GITHUB_EVENT_NAME": event_name,
-        "GITHUB_REPOSITORY": "acme/demo",
-        "GITHUB_API_URL": api_url,
-        "GITHUB_OUTPUT": str(tmp_path / "github" / "output"),
-        "GITHUB_STATE": str(tmp_path / "github" / "state"),
-        "RUNNER_TEMP": str(tmp_path / "runner-temp"),
-        "MERGECRAFT_TEMP_PARENT": str(tmp_path / "runner-temp"),
-        "INPUT_PROMPT": "Review pull request #42",
-        "INPUT_TOKEN": "ghs_e2e_fake_token",
-        "INPUT_STATUS_CHECKS": "enabled",
-        "INPUT_SHELL": "restricted",
-        "INPUT_PUSH": "restricted",
-        "INPUT_ANALYZERS": "auto",
-        "INPUT_OUTPUT_SCHEMA": json.dumps(fake.OUTPUT_SCHEMA),
-        "INPUT_MODEL": "anthropic/claude-sonnet",
-        "INPUT_MODEL_PIN": "enabled",
-        "ANTHROPIC_API_KEY": "sk-e2e-fake-anthropic-key",
-        "MERGECRAFT_RUN_TIMEOUT_S": "120",
-        "LOGFIRE_SEND_TO_LOGFIRE": "false",
-        "LANG": "en_US.UTF-8",
-    }
-    if "SYSTEMROOT" in os.environ:
-        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    env = _gha_env(tmp_path, api_url, event_name)
     try:
         completed = await asyncio.to_thread(
             subprocess.run,
@@ -355,3 +483,111 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
         await asyncio.to_thread(server.shutdown)
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.hermetic_integration
+@pytest.mark.parametrize("mode", sorted(EXPECTED_FAILURE_MODES))
+async def test_gha_entrypoint_failure_modes(tmp_path: Path, mode: str) -> None:
+    expected_outcome, _allowed_conclusions = EXPECTED_FAILURE_MODES[mode]
+    shim = _shim_copy(tmp_path, mode)
+    event, records, completed = await _run_gha_fixture(tmp_path, shim)
+    assert completed.returncode == (0 if expected_outcome == "passed" else 30), (
+        completed.stdout[-5000:] + completed.stderr[-5000:]
+    )
+    assertions = load_helper("action_assertions_failure_modes", "assert_e2e_outputs.py")
+    outputs = assertions._parse_github_output(tmp_path / "github" / "output")
+    result = json.loads(outputs["result"])
+    assert result["outcome"] == expected_outcome
+    expected_error = None if expected_outcome == "passed" else f"mergecraft.{expected_outcome}"
+    assert (result.get("error") or {}).get("code") == expected_error
+    assertions.validate_failure_mode(
+        outputs,
+        assertions._load_check_runs(records),
+        assertions._load_check_runs(records / "requests"),
+        mode=mode,
+        expected_sha=event["pull_request"]["head"]["sha"],
+    )
+
+
+def test_failure_mode_cli_rejects_an_approve_review(tmp_path: Path) -> None:
+    output, records, sha = _write_failure_mode_records(tmp_path, outcome="inconclusive")
+    record = {
+        "method": "POST",
+        "path": "/repos/acme/demo/pulls/42/reviews",
+        "body": {"event": "APPROVE", "commit_id": sha},
+    }
+    (records / "requests" / "0002.json").write_text(json.dumps(record), encoding="utf-8")
+    completed = _run_assertions_cli(output, records, sha, "no-submission")
+    assert completed.returncode == 1
+    assert "APPROVE" in completed.stderr
+
+
+def test_failure_mode_cli_rejects_a_successful_approval_check(tmp_path: Path) -> None:
+    output, records, sha = _write_failure_mode_records(
+        tmp_path, outcome="inconclusive", approval_conclusion="success"
+    )
+    completed = _run_assertions_cli(output, records, sha, "no-submission")
+    assert completed.returncode == 1
+
+
+def test_failure_mode_cli_rejects_a_missing_approval_check(tmp_path: Path) -> None:
+    output, records, sha = _write_failure_mode_records(
+        tmp_path, outcome="inconclusive", approval_conclusion=None
+    )
+    completed = _run_assertions_cli(output, records, sha, "no-submission")
+    assert completed.returncode == 1
+
+
+def test_failure_mode_cli_rejects_the_wrong_outcome(tmp_path: Path) -> None:
+    output, records, sha = _write_failure_mode_records(tmp_path, outcome="passed")
+    completed = _run_assertions_cli(output, records, sha, "crash")
+    assert completed.returncode == 1
+
+
+def test_failure_mode_cli_accepts_a_neutral_run(tmp_path: Path) -> None:
+    output, records, sha = _write_failure_mode_records(tmp_path, outcome="inconclusive")
+    completed = _run_assertions_cli(output, records, sha, "no-submission")
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_run_action_e2e_accepts_a_provider_mode() -> None:
+    script = (E2E / "run_action_e2e.sh").read_text(encoding="utf-8")
+    assert "E2E_PROVIDER_MODE:-approve" in script
+    assert 'cp -R "${E2E_DIR}/fake-provider-cli" "${SHIM_DIR}"' in script
+    assert '> "${SHIM_DIR}/mode"' in script
+    assert "${SHIM_DIR}:/opt/e2e-shim:ro" in script
+    assert '--provider-mode "${PROVIDER_MODE}"' in script
+
+
+def test_e2e_pr_job_runs_every_failure_mode() -> None:
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text())
+    steps = workflow["jobs"]["e2e-pr"]["steps"]
+    runs = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "E2E_PROVIDER_MODE" in runs
+    missing = [mode for mode in EXPECTED_FAILURE_MODES if mode not in runs]
+    assert missing == []
+
+
+@pytest.mark.hermetic_integration
+async def test_no_mode_file_means_approve(tmp_path: Path) -> None:
+    shim = _shim_copy(tmp_path)
+    event, records, completed = await _run_gha_fixture(tmp_path, shim)
+    assert completed.returncode == 0, completed.stdout[-5000:] + completed.stderr[-5000:]
+    assertions = load_helper("action_assertions_default_mode", "assert_e2e_outputs.py")
+    assertions.validate_outputs(
+        assertions._parse_github_output(tmp_path / "github" / "output"),
+        assertions._load_check_runs(records),
+        assertions._load_check_runs(records / "requests"),
+        expected_outcome="passed",
+        expected_sha=event["pull_request"]["head"]["sha"],
+        require_checks=True,
+    )
+
+
+def test_expected_outcome_for_mode_covers_approve_and_failure_modes() -> None:
+    helper = load_helper("action_assertions_outcomes", "assert_e2e_outputs.py")
+    assert helper.expected_outcome_for_mode("approve") == "passed"
+    observed = {mode: helper.expected_outcome_for_mode(mode) for mode in EXPECTED_FAILURE_MODES}
+    assert observed == {mode: outcome for mode, (outcome, _) in EXPECTED_FAILURE_MODES.items()}
