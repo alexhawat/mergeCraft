@@ -109,9 +109,14 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 - kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
   `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
   `kubeconfig.yml`, `kubeconfig.dev`, `prod.kubeconfig`, `kubeconfig-prod`);
-  source and document names carrying code or documentation extensions
-  (`kubeconfig.go`, `test_kubeconfig.py`, `kubeconfig_loader.ts`,
-  `docs/kubeconfig.md`) stay review input;
+  source and document names whose name tokens include a code or documentation
+  extension (`.go`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+  `.md`, `.mdx`, `.rst`, `.txt`, `.adoc`, `.rs`, `.rb`, `.java`, `.kt`, `.kts`,
+  `.scala`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.cs`,
+  `.php`, `.pl`, `.pm`, `.lua`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.bat`,
+  `.cmd`, `.sql`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`,
+  `.svelte`, `.xml`) stay review input, for example `kubeconfig.go`,
+  `test_kubeconfig.py`, `kubeconfig_loader.ts` and `docs/kubeconfig.md`;
 - `service-account*.json`, `client_secret*.json`, and names starting with
   `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
   `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
@@ -123,8 +128,9 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
   `.auto.tfvars.json`, `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`
   (`*.tfvars.example` and `*.tfvars.sample` are not withheld).
 
-Except for the fail-closed `.env.example` rule, names ending in `.pub`,
-`.example`, `.sample` or `.template` are not withheld by these name rules.
+The new name rules do not withhold names ending in `.pub`, `.example`,
+`.sample` or `.template` (the existing `.env*` and `.ssh` rules keep their
+documented behavior, so `.env.example` remains withheld).
 
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
