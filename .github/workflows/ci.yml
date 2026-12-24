@@ -74,7 +74,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci_tree_reuse.py --jobs --tree "$(git rev-parse HEAD^{tree})"
+        run: python3 scripts/ci_tree_reuse.py --jobs --tree "$(git rev-parse "HEAD^{tree}")"
 
   deployment-candidate:
     name: Verify changed deployment candidates
