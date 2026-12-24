@@ -490,6 +490,13 @@ Run `make evals-check` from the repository root to lint, type-check, and test
 the harness without provider credentials. Both `make ci-static` and
 `make ci-resume` require this check.
 
+## Labeled PR accuracy (synthetic corpus)
+
+`evals/labeled_pr_accuracy/` is a self-contained precision/recall suite over
+synthetic diffs with frozen ground truth. Use **replay** in CI (recorded
+findings JSON); use **live** to score a real `run_offline_diff_review` run when
+credentials are available. See [labeled_pr_accuracy/README.md](labeled_pr_accuracy/README.md).
+
 ### Operator checklist for a live campaign
 
 Every step runs before the first provider call; each produces a file the
@@ -511,11 +518,19 @@ operator keeps for publication.
 5. Pilot on two non-campaign cases, record the reported cost per review, set
    `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
    ceiling approved. Pilot cases are not campaign cases.
-6. Hash-seal steps 1–4 before the first campaign run.
-7. `make -C evals detection-run PROTOCOL=… RESULTS=…`, then
-   `detection-summarize`; keep the raw outputs.
-8. An incomplete run makes the comparison ineligible: re-run that provider's
-   set as a new run and never edit recorded results.
+6. Record the draw in the manifest: fix `campaign_id` and each class's
+   population first, then let `make -C evals detection-draw POPULATION=…
+   CAMPAIGN_ID=… SIZE=…` write the class's `samples` entry with the seed
+   derived from the population and the campaign id; add the written
+   exclusions, set every case's `selected_by` to
+   `sample:<seed>:<population-sha256>:<n>`, and set `max_attempts_per_case`.
+7. `make -C evals detection-run PROTOCOL=… RESULTS=<campaign dir>/runs`, then
+   `detection-summarize`; keep the raw outputs. The run seals the label sets
+   and the resolution in `<campaign dir>/seals.json` before its first review
+   and logs every attempt in `<campaign dir>/attempts.jsonl`.
+8. An incomplete run makes the comparison ineligible: move the run directory
+   aside, keep `seals.json` and `attempts.jsonl`, and re-run with
+   `DISCARD_REASON="…"`; never edit recorded results or the attempt log.
 9. Keep the sealed inputs under `evals/campaigns/<id>/` and copy the run
    outputs unchanged into `evals/results/campaigns/<id>/`; render `report.md`
    with `make -C evals quality-report`, and confirm
@@ -524,4 +539,7 @@ operator keeps for publication.
    than 30 clean and 30 defect-bearing cases is published with its intervals
    and reported as `below_release_bar`.
 
-See the [1.0 exit criteria](release-criteria.md) for the publication bar.
+See the [1.0 exit criteria](release-criteria.md) for the publication bar and
+the rules the gate checks, and the
+[operator runbook](../docs/dev/live-captures-and-campaign.md) for the exact
+commands.

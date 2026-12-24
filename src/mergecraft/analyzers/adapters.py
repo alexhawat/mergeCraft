@@ -44,7 +44,8 @@ class AdapterRunResult:
     """What one adapter run produced.
 
     ``tool_error`` marks a run that executed but exited non-zero without a
-    single parsed diagnostic (a crash, a config error, an unreadable file). It
+    single parsed diagnostic (a crash, a config error, an unreadable file), or
+    that exited cleanly with output that could not be parsed. It
     is always ``skipped`` too, so every caller that only knows "skipped" keeps
     treating it as "no evidence"; the pipeline reports it as ``tool-error``.
     """
@@ -718,19 +719,22 @@ def run_adapter(
         # Empty output means the analyzer never produced anything (sandbox
         # unavailable outside CI), not that it emitted garbage. Bandit empty
         # stdout never reaches this branch: ``parse_bandit_json`` returns ``[]``
-        # (#467) instead of raising.
+        # (#467) instead of raising. Output that is there but does not parse is
+        # a tool error: the analyzer ran and its verdict is unknown, which must
+        # never read as a clean scan.
         if not raw.strip():
             reason = (
                 f"skipped {tool_id}: no output (analyzer did not run — "
                 "likely sandbox unavailable outside CI)"
             )
-        else:
-            reason = (
-                f"skipped {tool_id}: failed to parse analyzer output; "
-                "unparsable analyzer output omitted"
-            )
+            logger.info("{}: {}", reason, exc)
+            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        reason = (
+            f"skipped {tool_id}: failed to parse analyzer output; "
+            "unparsable analyzer output omitted"
+        )
         logger.info("{}: {}", reason, exc)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, tool_error=True)
 
     # Mypy reserves exit 2 for tool failure, even after emitting diagnostics.
     if outcome.exit_code and (not findings or (tool_id == "mypy" and outcome.exit_code == 2)):

@@ -1,18 +1,19 @@
-"""The ``test`` integration branch: review only on the way in, the only way into ``main``.
+"""The ``test`` integration branch: review and one CI tier on the way in, the only way into ``main``.
 
 Every change lands on ``test`` first and reaches ``main`` through a promotion
 pull request whose head is ``test``. Three facts hold that lane together, and
 each lives in a workflow trigger or in the committed ruleset expectation:
 
-* a pull request into ``test`` gets the mergeCraft review and no CI: the review
-  workflow lists ``test``, and no ``pull_request`` or ``push`` trigger selects
-  it. Workflows are discovered by parsing ``.github/workflows/``, so one added
-  later is covered without editing this module;
+* a pull request into ``test`` gets the mergeCraft review and one CI tier
+  (``ci-test.yml``: lint, type check, unit suite): the review workflow lists
+  ``test``, and no other ``pull_request`` trigger and no ``push`` trigger
+  selects it. Workflows are discovered by parsing ``.github/workflows/``, so
+  one added later is covered without editing this module;
 * ``merge-source.yml`` fails a pull request into ``main`` whose head is not
   ``test`` in this repository, and it cannot be skipped or edited by the pull
   request it judges;
 * ``require-ci-on-main`` requires that check, and ``protect-test`` requires the
-  review and nothing else.
+  review and nothing else (the CI tier is advisory until the ruleset names it).
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ INTEGRATION: Final = "test"
 REVIEW_WORKFLOW: Final = "mergecraft.yml"
 GUARD_WORKFLOW: Final = "merge-source.yml"
 GUARD_CONTEXT: Final = "Merge source (test only)"
+# The one CI workflow that runs for a pull request into ``test``
+# (``tests/ci/test_ci_test_tier.py`` pins what it runs).
+TEST_TIER_WORKFLOW: Final = "ci-test.yml"
 REVIEW_CONTEXT: Final = "mergecraft review"
 _GITHUB_ACTIONS_APP: Final = 15368
 _REPOSITORY: Final = "alexhawat/mergeCraft"
@@ -128,7 +132,7 @@ def _required_checks(ruleset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# --- A pull request into test gets the review and no CI ----------------------------------
+# --- A pull request into test gets the review and the test tier ---------------------------
 
 
 def test_the_review_workflow_lists_the_integration_branch_literally() -> None:
@@ -140,13 +144,15 @@ def test_the_review_workflow_lists_the_integration_branch_literally() -> None:
     assert "main" in branches, f"{REVIEW_WORKFLOW}: the promotion into main lost its review"
 
 
-def test_no_pull_request_workflow_runs_ci_for_the_integration_branch() -> None:
-    """No ``pull_request`` trigger selects ``test`` unless it is allow-listed with a reason."""
-    offenders = sorted(
+def test_only_the_test_tier_runs_ci_for_the_integration_branch() -> None:
+    """Besides the tier, no ``pull_request`` trigger selects ``test`` unless allow-listed."""
+    selecting = {
         name
         for name, block in _workflows_with("pull_request").items()
-        if selects_branch(block, INTEGRATION) and name not in _PULL_REQUEST_ALLOWED
-    )
+        if selects_branch(block, INTEGRATION)
+    }
+    assert TEST_TIER_WORKFLOW in selecting, f"{TEST_TIER_WORKFLOW} no longer runs for 'test'"
+    offenders = sorted(selecting - {TEST_TIER_WORKFLOW} - set(_PULL_REQUEST_ALLOWED))
     assert offenders == [], (
         "pull_request workflows that would run for a pull request into 'test' "
         f"(add `branches-ignore: [test]` or an explicit branch list): {offenders}"

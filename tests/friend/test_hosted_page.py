@@ -241,7 +241,9 @@ def test_pipeline_limits_match_plan_0001_models() -> None:
     assert len(MyCiPipeline.model_validate([[slot] for _ in range(reviewers)]).root) == reviewers
     with pytest.raises(ValidationError):
         MyCiPipeline.model_validate([[slot] for _ in range(reviewers + 1)])
-    assert len(MyCiPipeline.model_validate([[slot] * slots]).root[0]) == slots
+    chain = MyCiPipeline.model_validate([[slot] * slots]).root[0]
+    assert isinstance(chain, list)
+    assert len(chain) == slots
     with pytest.raises(ValidationError):
         MyCiPipeline.model_validate([[slot] * (slots + 1)])
 

@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/counter.py",
+      "start_line": 8,
+      "end_line": 9,
+      "severity": "Major",
+      "category": "Stability & Availability",
+      "message": "race on shared counter"
+    }
+  ]
+}

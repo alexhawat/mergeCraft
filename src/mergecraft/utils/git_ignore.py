@@ -12,6 +12,8 @@ credential into a checkable path.
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -24,6 +26,33 @@ _CHECK_IGNORE_TIMEOUT_S = 15.0
 
 class NotIgnoredError(RuntimeError):
     """Raised when a credential file cannot be made invisible to git."""
+
+
+class UnsafeIgnoreFileError(NotIgnoredError):
+    """Raised when the ``.gitignore`` to append to is a link or not a regular file.
+
+    The message names only the relative path: a link's target is the cloned
+    repository's choice and is never printed.
+    """
+
+
+def _refuse_unsafe_gitignore(gitignore: Path) -> None:
+    """Raise unless ``gitignore`` is absent or a regular file (checked without following links)."""
+    try:
+        info = os.lstat(gitignore)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        msg = f"cannot inspect `.gitignore` ({type(exc).__name__}); nothing was written"
+        raise UnsafeIgnoreFileError(msg) from exc
+    if stat.S_ISREG(info.st_mode):
+        return
+    kind = "a symbolic link" if stat.S_ISLNK(info.st_mode) else "not a regular file"
+    msg = (
+        f"`.gitignore` at the repository root is {kind}, so no ignore rule is "
+        "written through it; nothing was written"
+    )
+    raise UnsafeIgnoreFileError(msg)
 
 
 def _run_git(
@@ -116,6 +145,9 @@ def ensure_git_ignored(path: Path) -> None:
     Raises:
         NotIgnoredError: When git cannot ignore the file (a deeper negation, an
             unreadable or unwritable ``.gitignore``, a failing ``check-ignore``).
+        UnsafeIgnoreFileError: When the rule would be appended to a
+            ``.gitignore`` that is a symbolic link or not a regular file; the
+            file is neither read nor written.
     """
     root = _git_root(path.parent)
     if root is None:
@@ -130,6 +162,7 @@ def ensure_git_ignored(path: Path) -> None:
         return
 
     gitignore = root / ".gitignore"
+    _refuse_unsafe_gitignore(gitignore)
     rule = _ignore_rule(rel)
     try:
         existing = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
@@ -153,4 +186,4 @@ def ensure_git_ignored(path: Path) -> None:
         raise NotIgnoredError(msg)
 
 
-__all__ = ["NotIgnoredError", "ensure_git_ignored"]
+__all__ = ["NotIgnoredError", "UnsafeIgnoreFileError", "ensure_git_ignored"]

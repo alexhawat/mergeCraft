@@ -108,12 +108,13 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             "",
             "## Results per provider",
             "",
-            "| Provider / model | Cases | Completed reviews | Failed attempts | Precision (95% CI) | "
+            "| Provider / model | Cases | Completed reviews | Failed attempts | "
+            "Discarded attempts | Precision (95% CI) | "
             "Recall (95% CI) | F1 | Unsafe-approval rate (95% CI) | "
             "False-block rate (95% CI) | Clean-case false-positive rate | "
             "Between-run SD (precision / recall / unsafe / false-block) | "
             "Median latency | Cost |",
-            "|---|---:|---:|---:|---|---|---:|---|---|---:|---|---:|",
+            "|---|---:|---:|---:|---:|---|---|---:|---|---|---:|---|---:|",
         ]
     )
     for provider in summary.get("providers", []):
@@ -122,6 +123,7 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             f"| `{provider.get('model')}` | {summary.get('case_count')} | "
             f"{provider.get('completed_reviews')} | "
             f"{counts.get('attempts', 0) - provider.get('completed_reviews', 0)} | "
+            f"{provider.get('discarded_attempts', 'not recorded')} | "
             f"{_rate(provider.get('precision'))} {_interval(provider.get('precision_interval_95'))} | "
             f"{_rate(provider.get('recall'))} {_interval(provider.get('recall_interval_95'))} | "
             f"{_number(provider.get('f1'))} | "

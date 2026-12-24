@@ -32,6 +32,7 @@ from mergecraft.ci.red_green import RedGreenEvidence
 from mergecraft.config.settings import RepoSettings, default_settings
 from mergecraft.mcp.tool_state import init_tool_state
 from tests.review.test_fast_path_lite_gate import _PIN_DIFF, _fast_path, _LiteDriver
+from tests.support.fast_path_policy import assume_policy_evaluated
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -276,6 +277,7 @@ def lite_phases(monkeypatch: pytest.MonkeyPatch, phases: dict[str, Any]) -> _Lit
     monkeypatch.setattr(main_mod, "_triage_gate", _REAL_TRIAGE_GATE)
     monkeypatch.setattr(review_policy, "run_lite_review", driver, raising=False)
     monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
+    assume_policy_evaluated(monkeypatch)
     return driver
 
 

@@ -1304,6 +1304,51 @@ async def _verify_files_api_head(ctx: ToolContext, *, pull_number: int, head_sha
         raise RuntimeError(msg)
 
 
+_RUN_BOUND_EVENTS = frozenset({"pull_request", "pull_request_target"})
+_FULL_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def _run_bound_head(ctx: ToolContext) -> str:
+    """The head SHA a ``pull_request`` / ``pull_request_target`` run was started for.
+
+    ``""`` for any other event, or when the event names no full commit id. A
+    comment or a dispatch asks for the pull request as it is now, so only a run
+    started by a push to the pull request is bound to one commit (#1704).
+    """
+    from mergecraft.config.trust_policy import bound_head_sha
+
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    if event_name not in _RUN_BOUND_EVENTS or not isinstance(ctx.gh_event, dict):
+        return ""
+    head = bound_head_sha(ctx.gh_event, event_name=event_name)
+    return head if _FULL_SHA_RE.fullmatch(head) else ""
+
+
+def _refuse_superseded_head(ctx: ToolContext, *, pull_number: int, live_sha: str) -> None:
+    """Refuse a checkout of a newer head than the one this run was started for (#1704).
+
+    The pre-dispatch gate skips a run whose pull request has already moved, but the
+    pull request can still move before the agent, or a fallback agent, calls
+    ``checkout_pr``. Checking out the live head then would review a commit this run
+    was not started for and publish there, in place of that commit's own run. The
+    refusal is recorded so the orchestrator ends the run with the superseded skip.
+    """
+    bound = _run_bound_head(ctx)
+    if not bound or not _FULL_SHA_RE.fullmatch(live_sha) or live_sha.lower() == bound.lower():
+        return
+    from mergecraft.review_policy.same_head_review import superseded_head_decision
+
+    ctx.tool_state.superseded_at_checkout = superseded_head_decision(
+        head_sha=bound, live_sha=live_sha
+    )
+    msg = (
+        f"refusing to check out PR #{pull_number}: this run was started for head "
+        f"{bound[:12]}, and the pull request is now at {live_sha[:12]}. The run for "
+        "the newer head reviews it. Stop here: do not review or publish anything."
+    )
+    raise RuntimeError(msg)
+
+
 def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
     async def _preflight(params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         params = normalize_pull_number_aliases(params, _CHECKOUT_PR_INPUT_SCHEMA)
@@ -1341,6 +1386,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             raise RuntimeError(msg)
 
         pr = await ctx.scm.get_pull(ctx.repo.owner, ctx.repo.name, pull_number)
+        _refuse_superseded_head(
+            ctx, pull_number=pull_number, live_sha=str((pr.get("head") or {}).get("sha") or "")
+        )
         # Use the same head/base repository identity comparison as preflight.
         is_fork = is_fork_pull_request({"pull_request": pr})
 
@@ -1363,7 +1411,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         head = pr.get("head") or {}
         base = pr.get("base") or {}
         head_ref = head.get("ref") or ""
-        head_sha = head.get("sha") or ""
+        # With no head in the API answer, the commit the run was started for is the
+        # one the fetched ref must match.
+        head_sha = head.get("sha") or _run_bound_head(ctx)
         base_ref = base.get("ref") or ""
         is_fork = is_fork_pull_request({"pull_request": pr})
 

@@ -32,6 +32,7 @@ from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.run_outcome import RunOutcome
 from tests.review.test_fast_path_gate import FakeScm, _check, _files_from_diff
 from tests.review.test_fast_path_whitespace_modes import ModeScm
+from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.publication import record_accepted
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
@@ -237,6 +238,7 @@ def triage_inputs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         )
 
     monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
+    assume_policy_evaluated(monkeypatch)
     return state
 
 
