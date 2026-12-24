@@ -98,3 +98,29 @@ async def test_bound_rename_requests() -> None:
     diff = await _diff_from_pull_files(ctx, pull_number=1, base_sha="base", head_sha="head")
     assert diff.unreviewable_paths == ["new50.py", "new51.py"]
     assert get.await_count == 52
+
+
+@pytest.mark.parametrize(
+    ("name", "missing"),
+    [
+        pytest.param(
+            "Gemfile", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)
+        ),
+        pytest.param("tool", True, marks=pytest.mark.xfail(reason="green after W3", strict=True)),
+        ("logo.png", False),
+    ],
+)
+async def test_a_patchless_rename_of_any_reviewable_type_is_compared(
+    name: str, missing: bool
+) -> None:
+    files = [
+        {"filename": f"b/{name}", "previous_filename": f"a/{name}", "status": "renamed", "sha": "x"}
+    ]
+    get = AsyncMock(side_effect=[files, {"merge_base_commit": {"sha": "common"}}, {"sha": "y"}])
+    ctx: Any = SimpleNamespace(
+        repo=SimpleNamespace(owner="owner", name="repo"), scm=SimpleNamespace(get=get)
+    )
+
+    diff = await _diff_from_pull_files(ctx, pull_number=1, base_sha="base", head_sha="head")
+
+    assert diff.unreviewable_paths == ([f"b/{name}"] if missing else [])

@@ -140,6 +140,68 @@ async def test_source_that_cannot_be_shown_is_unreviewable(tmp_path: Path) -> No
     assert "run.sh" in gap
 
 
+# Text that a tool reads, then bytes that nobody can.
+_MIXED = b"run = 1\n__END__\n" + bytes(range(256)) * 8
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("Gemfile", _MIXED),
+        ("config.ru", _MIXED),
+        ("lib/x.erb", _MIXED),
+        ("x.phtml", _MIXED),
+        ("x.psm1", _MIXED),
+        ("x.rake", _MIXED),
+        ("x.inc", _MIXED),
+        ("x.mk", _MIXED),
+        ("x.cmake", _MIXED),
+        ("CMakeLists.txt", _MIXED),
+        ("x.jsp", _MIXED),
+        ("deploy", _MIXED),
+        ("module.psm1", ("run = 1\n" * 9).encode("utf-16")),
+        ("page.cshtml", ("run = 1\n" * 9).encode("utf-16")),
+    ],
+)
+@pytest.mark.xfail(reason="green after W3", strict=True)
+async def test_a_file_without_readable_text_is_unreviewable_whatever_its_name(
+    tmp_path: Path, name: str, content: bytes
+) -> None:
+    repo, _ = _repo(tmp_path, {name: content, "logo.png": _PNG})
+
+    ctx, result, _ = await _run(repo, tmp_path)
+
+    assert result.get("unreviewablePaths") == [name]
+    _read(ctx, f"cat {result['diffPath']}")
+    gap = state_fresh_approval_gap(ctx.tool_state)
+    assert gap is not None
+    assert name in gap
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+async def test_text_under_an_opaque_name_is_unreviewable(tmp_path: Path) -> None:
+    repo, _ = _repo(tmp_path, {"logo.png": b"import os\n" * 50 + b"# \x00\xff\n"})
+
+    _, result, _ = await _run(repo, tmp_path)
+
+    assert result.get("unreviewablePaths") == ["logo.png"]
+
+
+@pytest.mark.parametrize("name", ["tool", "Gemfile", "app.py", "data.bin"])
+@pytest.mark.xfail(reason="green after W3", strict=True)
+async def test_a_large_file_pointer_is_unreviewable_whatever_its_name(
+    tmp_path: Path, name: str
+) -> None:
+    pointer = f"version https://hawser.github.com/spec/v1\noid sha256:{'a' * 64}\nsize 9\n"
+    repo, _ = _repo(tmp_path, {name: pointer.encode()}, base={name: b"run = 1\n"})
+
+    ctx, result, _ = await _run(repo, tmp_path)
+
+    assert result.get("unreviewablePaths") == [name]
+    _read(ctx, f"cat {result['diffPath']}")
+    assert state_fresh_approval_gap(ctx.tool_state) is not None
+
+
 async def test_marked_source_with_invalid_bytes_is_unreviewable(tmp_path: Path) -> None:
     """Without a NUL only the attribute hides it, and its bytes still can't be shown."""
     repo, _ = _repo(
@@ -225,3 +287,28 @@ async def test_the_files_api_fallback_names_source_sent_without_lines(
     assert is_error is False, result
     assert isinstance(result, dict)
     assert result["unreviewablePaths"] == ["app.py"]
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+async def test_the_files_api_fallback_names_every_file_sent_without_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp.checkout import _EMPTY_BLOB_SHA
+
+    repo, _ = _repo(tmp_path, {"app.py": b"second = 2\n"})
+    _fail_merge_base_diff(monkeypatch)
+    counts = {"additions": 0, "deletions": 0}
+    files = [
+        {"filename": "Gemfile", "sha": "a" * 40, "status": "added", **counts},
+        {"filename": "deploy", "sha": "b" * 40, "status": "modified", **counts},
+        {"filename": "empty", "sha": _EMPTY_BLOB_SHA, "status": "added", **counts},
+        {"filename": "logo.png", "sha": "c" * 40, "status": "added", **counts},
+        {"filename": "libx.so.1", "sha": "d" * 40, "status": "added", **counts},
+        {"filename": "gone", "sha": "e" * 40, "status": "removed", **counts},
+    ]
+
+    is_error, result = await _checkout(_ctx_for(repo, _StubGitHub(pages={1: files}), tmp_path))
+
+    assert is_error is False, result
+    assert isinstance(result, dict)
+    assert result.get("unreviewablePaths") == ["Gemfile", "deploy"]

@@ -36,12 +36,12 @@ def _materialize(repo: Path, out: Path, mode: str) -> DiffMaterialization:
     return materialize_resolved_diff(workspace, spec=spec, out_dir=out)
 
 
-def _change(repo: Path, mode: str, content: bytes) -> None:
+def _change(repo: Path, mode: str, content: bytes, *, name: str = "a.py") -> None:
     if mode in {"range", "refs"}:
         _git(repo, "checkout", "-q", "-b", "feature")
-    (repo / "a.py").write_bytes(content)
+    (repo / name).write_bytes(content)
     if mode in {"staged", "range", "refs"}:
-        _git(repo, "add", "a.py")
+        _git(repo, "add", name)
     if mode in {"range", "refs"}:
         _git(repo, "commit", "-q", "-m", "feature")
 
@@ -73,6 +73,64 @@ def test_source_without_readable_text_is_a_limitation(
     built = _materialize(repo, tmp_path / "out", mode)
 
     assert built.coverage_limitations == ("file without readable text not reviewed: a.py",)
+
+
+_MIXED = b"run = 1\n__END__\n" + bytes(range(256)) * 8
+
+
+@pytest.mark.parametrize("name", ["Gemfile", "page.erb", "deploy", "module.psm1"])
+@pytest.mark.parametrize("mode", sorted(_SPECS))
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_every_source_names_a_file_without_readable_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, name: str
+) -> None:
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path)
+    (repo / name).write_text("run = 0\n", encoding="utf-8")
+    _git(repo, "add", name)
+    _git(repo, "commit", "-q", "-m", "tracked")
+    _change(repo, mode, _MIXED, name=name)
+
+    built = _materialize(repo, tmp_path / "out", mode)
+
+    assert built.coverage_limitations == (f"file without readable text not reviewed: {name}",)
+
+
+@pytest.mark.parametrize("mode", sorted(_SPECS))
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_every_source_names_a_large_file_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path)
+    (repo / "tool").write_text("run = 0\n", encoding="utf-8")
+    _git(repo, "add", "tool")
+    _git(repo, "commit", "-q", "-m", "tracked")
+    pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{'a' * 64}\nsize 9\n"
+    _change(repo, mode, pointer.encode(), name="tool")
+
+    built = _materialize(repo, tmp_path / "out", mode)
+
+    assert built.coverage_limitations == ("large-file pointer not reviewed: tool",)
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_a_supplied_diff_names_its_files_without_readable_text(tmp_path: Path) -> None:
+    from mergecraft.utils.offline_diff import materialize_diff
+
+    source = tmp_path / "input.diff"
+    source.write_text(
+        "".join(
+            f"diff --git a/{name} b/{name}\nindex 1..2 100644\n"
+            f"Binary files a/{name} and b/{name} differ\n"
+            for name in ("Gemfile", "logo.png")
+        ),
+        encoding="utf-8",
+    )
+
+    built = materialize_diff(cwd=tmp_path, out_dir=tmp_path / "out", diff_file=source)
+
+    assert built.coverage_limitations == ("file without readable text not reviewed: Gemfile",)
 
 
 def test_an_untracked_file_shows_its_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

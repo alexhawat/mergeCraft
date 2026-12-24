@@ -50,13 +50,101 @@ def _reveal(path: str, body: str) -> tuple[str, tuple[str, ...]]:
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("zeros.dat", "+" + "\0" * 5000 + "\n"),
         ("pack.tar", "+name\0\0\n" + "+plain text\n" * 50),
-        ("program", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("libx.a", "+!<arch>\n+x.o\0\n" + "+plain text\n" * 50),
+        ("libx.so", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("libx.so.1.2", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("LOGO.PNG", "+\ufffdPNG\r\n+" + "\0\ufffd" * 500 + "\n"),
+        ("m.pyc", "+\ufffd\r\r\n" + "+a long docstring\n" * 50),
+        pytest.param(
+            "bun.lockb",
+            "+#!/usr/bin/env bun\n+bun-lockfile-format-v0\n+" + "\0\2" * 500 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
     ],
 )
-def test_binary_content_stays_out_of_the_diff(path: str, body: str) -> None:
+def test_opaque_content_stays_out_of_the_diff(path: str, body: str) -> None:
     assert _reveal(path, body) == (_binary(path), ())
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        pytest.param(
+            "zeros.dat",
+            "+" + "\0" * 5000 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
+        pytest.param(
+            "program",
+            "+\x7fELF" + "\0\ufffd" * 500 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
+        pytest.param(
+            "Gemfile",
+            "+gem 'x'\n+__END__\n+" + "\0\ufffd" * 500 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
+        pytest.param(
+            "model.pkl",
+            "+\ufffd\4" + "\0\ufffd" * 500 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
+        ("libx.so.py", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        pytest.param(
+            "release.1",
+            "+\x7fELF" + "\0\ufffd" * 500 + "\n",
+            marks=pytest.mark.xfail(reason="green after W3", strict=True),
+        ),
+    ],
+)
+def test_a_type_that_is_not_opaque_is_reported(path: str, body: str) -> None:
+    assert _reveal(path, body) == (_binary(path), (path,))
+
+
+@pytest.mark.parametrize("path", ["logo.png", "font.woff2", "clip.mp4", "libx.so", "m.pyc"])
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_text_under_an_opaque_name_is_reported(path: str) -> None:
+    """A little unreadable content does not turn a text file into media."""
+    assert _reveal(path, "+import os\n" * 50 + "+# \0\ufffd\n") == (_binary(path), (path,))
+
+
+@pytest.mark.parametrize("path", ["logo.png", "pack.tar", "libx.so"])
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_a_script_under_an_opaque_name_is_reported(path: str) -> None:
+    body = "+#!/bin/sh\n+echo one\n+" + "\0\ufffd" * 500 + "\n"
+
+    assert _reveal(path, body) == (_binary(path), (path,))
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_text_that_replaces_a_real_image_is_reported() -> None:
+    """The removed bytes are the old file's: they say nothing about the new one."""
+    rendered = _text("logo.png").replace(
+        "@@ -1 +1 @@\n-old\n+new\n",
+        "@@ -1 +1,21 @@\n-" + "\0\ufffd" * 500 + "\n" + "+import os\n" * 20 + "+# \ufffd\n",
+    )
+
+    assert reveal_hidden_text(_binary("logo.png"), lambda _specs: rendered) == (
+        _binary("logo.png"),
+        ("logo.png",),
+    )
+
+
+def test_a_removed_image_is_not_reported() -> None:
+    rendered = _text("logo.png").replace(
+        "@@ -1 +1 @@\n-old\n+new\n", "@@ -1 +0,0 @@\n-" + "\0\ufffd" * 500 + "\n"
+    )
+
+    assert reveal_hidden_text(_binary("logo.png"), lambda _specs: rendered) == (
+        _binary("logo.png"),
+        (),
+    )
+
+
+def test_readable_text_under_an_opaque_name_is_shown() -> None:
+    assert _reveal("logo.png", "+import os\n")[1] == ()
+    assert "+import os\n" in _reveal("logo.png", "+import os\n")[0]
 
 
 @pytest.mark.parametrize(
