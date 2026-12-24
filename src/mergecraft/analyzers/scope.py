@@ -411,6 +411,10 @@ def apply_scope_exceptions(
     withheld = set(changed_paths or ()) - scope.hunk_ranges.keys()
     kept: list[Finding] = []
     for finding in findings:
+        if finding.path in withheld:
+            if ledger is not None:
+                ledger.record_withheld(finding)
+            continue
         # Project-level findings have no line; their path is often a config
         # file that is not in the diff (tsc → tsconfig.json on a .ts-only PR).
         if finding.start_line is None:
@@ -422,8 +426,6 @@ def apply_scope_exceptions(
         on_hunk = _line_intersects_hunks(finding.path, finding.start_line, finding.end_line, scope)
         if on_hunk or _matches_scope_exception(finding.path, scope):
             kept.append(finding)
-        elif ledger is not None and finding.path in withheld:
-            ledger.record_withheld(finding)
         else:
             _record_out_of_scope(ledger, finding)
     return kept

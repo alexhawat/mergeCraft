@@ -39,6 +39,9 @@ _CONFIDENCE_ALIASES: dict[str, str] = {
 
 # Evidence label for a SARIF URI that cannot be mapped into the repository root.
 OUTSIDE_REPO_ROOT_LABEL = "outside repository root"
+# Path for a valid finding whose tool reports no location (project-wide/global
+# diagnostics). It is body-only: no line anchor and no invented file path.
+NO_LOCATION_PATH = "(no location)"
 
 
 def taxonomy_category(manifest: AnalyzerManifest) -> str:

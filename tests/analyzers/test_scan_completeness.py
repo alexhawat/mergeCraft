@@ -125,6 +125,43 @@ def test_withheld_hit_is_named_without_its_contents(tmp_path: Path) -> None:
     assert "other.py" not in summary
 
 
+@pytest.mark.parametrize("rule_id", ["RUSTSEC-2024-0001", "analyzers.sandbox-unavailable"])
+def test_withheld_path_level_finding_is_metadata_only(rule_id: str) -> None:
+    from mergecraft.analyzers.dispositions import DispositionLedger
+    from mergecraft.analyzers.finding import make_finding
+    from mergecraft.analyzers.scope import scope_findings
+
+    finding = make_finding(
+        tool="cargo-audit",
+        rule_id=rule_id,
+        category="Security & Privacy",
+        severity="Major",
+        confidence="certain",
+        message="private report details",
+        path="Cargo.lock",
+        start_line=None,
+        end_line=None,
+        source="analyzer",
+    )
+    ledger = DispositionLedger()
+    ledger.register_raw([finding])
+    diff = "diff --git a/src/app.py b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n"
+
+    kept = scope_findings(
+        [finding],
+        diff_text=diff,
+        ledger=ledger,
+        changed_paths=["src/app.py", "Cargo.lock"],
+    )
+
+    assert kept == []
+    assert ledger.summary().dropped_by_stage == {"withheld": 1}
+    summary = ledger.withheld_summary()
+    assert "Cargo.lock" in summary
+    assert rule_id in summary
+    assert "private report details" not in summary
+
+
 @pytest.mark.parametrize("kind", ["sandbox", "egress", "isolation"])
 def test_adapter_refusals(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mergecraft.analyzers import adapters, sandbox

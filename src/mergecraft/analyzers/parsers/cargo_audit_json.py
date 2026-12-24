@@ -97,7 +97,9 @@ def parse_cargo_audit_json(
         for group in warnings.values():
             require_rows(group, "warnings")
             for entry in group:
-                require_fields(entry, advisory=dict)
+                require_fields(entry, package=dict)
+                if entry.get("advisory") is not None:
+                    require_fields(entry, advisory=dict)
                 finding = _advisory_finding(
                     entry,
                     manifest=manifest,

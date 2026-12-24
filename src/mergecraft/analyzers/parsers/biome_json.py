@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.analyzers.parsers._common import (
+    NO_LOCATION_PATH,
     line_at_byte_offset,
     map_confidence,
     map_native_severity,
@@ -66,12 +67,19 @@ def parse_biome_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -
         require_fields(diagnostic, category=str, severity=str, description=str)
         raw_path, span, source = _location(diagnostic)
         path = resolve_repo_relative_path(raw_path, repo_root=repo_root)
-        start_line = end_line = 1
-        if span and len(span) >= 1:
-            text = source if source is not None else read_repo_text(repo_root, path)
-            if text is not None:
-                start_line = line_at_byte_offset(text, span[0])
-                end_line = line_at_byte_offset(text, span[-1]) if len(span) > 1 else start_line
+        start_line: int | None = 1
+        end_line: int | None = 1
+        if not path.strip():
+            path = NO_LOCATION_PATH
+            start_line = None
+            end_line = None
+        elif span and len(span) >= 1:
+            source_text = source if source is not None else read_repo_text(repo_root, path)
+            if source_text is not None:
+                start_line = line_at_byte_offset(source_text, span[0])
+                end_line = (
+                    line_at_byte_offset(source_text, span[-1]) if len(span) > 1 else start_line
+                )
         rule_id = str(diagnostic.get("category") or "biome")
         findings.append(
             make_finding(
@@ -83,7 +91,11 @@ def parse_biome_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -
                 message=str(diagnostic.get("description") or rule_id),
                 path=path,
                 start_line=start_line,
-                end_line=max(end_line, start_line),
+                end_line=(
+                    max(end_line, start_line)
+                    if start_line is not None and end_line is not None
+                    else None
+                ),
                 source="analyzer",
             )
         )

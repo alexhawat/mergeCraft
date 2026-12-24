@@ -9,6 +9,7 @@ from loguru import logger
 
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.analyzers.parsers._common import (
+    NO_LOCATION_PATH,
     OUTSIDE_REPO_ROOT_LABEL,
     coerce_line,
     map_confidence,
@@ -197,7 +198,16 @@ def _parse_run(
         location = locations[0] if locations else {}
         if not isinstance(location, dict):
             location = {}
-        path, start_line, end_line, outside_root = _parse_location(location, repo_root=repo_root)
+        parsed_path, parsed_start, parsed_end, outside_root = _parse_location(
+            location, repo_root=repo_root
+        )
+        path = parsed_path
+        start_line: int | None = parsed_start
+        end_line: int | None = parsed_end
+        if not path.strip():
+            path = NO_LOCATION_PATH
+            start_line = None
+            end_line = None
         evidence: list[str] = []
         if outside_root:
             evidence.append(f"path={OUTSIDE_REPO_ROOT_LABEL}")

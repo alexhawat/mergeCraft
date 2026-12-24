@@ -230,6 +230,26 @@ def test_tsc_project_diagnostic_survives_ts_only_diff_scope() -> None:
     assert kept[0].start_line is None
 
 
+def test_cargo_audit_warning_without_advisory_is_still_parsed() -> None:
+    raw = (
+        '{"vulnerabilities":{"list":[]},"warnings":{"yanked":['
+        '{"advisory":null,"package":{"name":"old-crate","version":"0.1.0"}}]}}'
+    )
+
+    findings = _parse("cargo_audit_json", raw, tool_id="cargo-audit")
+
+    assert len(findings) == 1
+    assert findings[0].path == "Cargo.lock"
+    assert findings[0].start_line is None
+
+
+def test_cargo_audit_malformed_warning_row_is_rejected() -> None:
+    raw = '{"vulnerabilities":{"list":[]},"warnings":{"yanked":[{"error":"x"}]}}'
+
+    with pytest.raises(ValueError, match="JSON field"):
+        _parse("cargo_audit_json", raw, tool_id="cargo-audit")
+
+
 def test_cargo_audit_lockfile_finding_omits_invented_line() -> None:
     raw = (FIXTURES_DIR / "native/cargo-audit-minimal.json").read_text(encoding="utf-8")
     findings = _parse("cargo_audit_json", raw, tool_id="cargo-audit")
