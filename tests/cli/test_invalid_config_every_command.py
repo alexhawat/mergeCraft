@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 import uvicorn
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 from tests.support.cli_text import compact_cli_text
 from typer import _click
 from typer.core import TyperArgument, TyperGroup
@@ -293,6 +293,24 @@ def test_a_rejected_setting_outside_the_config_file_names_its_group() -> None:
 
     text = config_error_text(caught.value)
     assert text.startswith("config validation failed: PortSettings: port: Input should be")
+    assert CANARY not in text
+
+
+def test_a_validator_message_that_repeats_the_value_is_not_printed() -> None:
+    class ModeSettings(BaseModel):
+        mode: str
+
+        @field_validator("mode")
+        @classmethod
+        def _refuse(cls, value: str) -> str:
+            msg = f"unknown mode {value}"
+            raise ValueError(msg)
+
+    with pytest.raises(ValidationError) as caught:
+        ModeSettings.model_validate({"mode": CANARY})
+
+    text = config_error_text(caught.value)
+    assert "ModeSettings: mode: value not accepted (value_error)" in text
     assert CANARY not in text
 
 
