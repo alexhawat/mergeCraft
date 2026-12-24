@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import stat
 import tempfile
 from contextvars import ContextVar
@@ -126,6 +127,23 @@ def _protected_bundle_parent() -> Path:
     return Path(tempfile.gettempdir())
 
 
+def _create_bundle_dir(parent: Path) -> Path:
+    """Create a uniquely named ``0755`` directory in *parent*.
+
+    The agent runs as another user and must read the public CA bundle, while only
+    the owner may write. ``mkdir`` applies ``0755 & ~umask``, so the umask is
+    ``022`` while the directory is created and restored right after. ``mkdir``
+    refuses an existing path, so a pre-created name is never adopted.
+    """
+    bundle_dir = parent / f"mergecraft-ca-{secrets.token_hex(16)}"
+    previous = os.umask(0o022)
+    try:
+        bundle_dir.mkdir(mode=0o755)
+    finally:
+        os.umask(previous)
+    return bundle_dir
+
+
 def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
     """Write default CAs plus *ca_path* in a root-owned directory outside the agent temp."""
     try:
@@ -135,11 +153,8 @@ def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
         raise CustomCAError(msg) from exc
     parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
     payload = b"\n".join(parts) + b"\n"
-    bundle_dir = Path(
-        tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(_protected_bundle_parent()))
-    )
+    bundle_dir = _create_bundle_dir(_protected_bundle_parent())
     try:
-        os.chmod(bundle_dir, 0o755)
         descriptor, name = tempfile.mkstemp(
             prefix="ca-",
             suffix=".pem",
