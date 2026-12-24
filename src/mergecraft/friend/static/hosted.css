@@ -11,6 +11,11 @@
   --code-ground: #1c1917;
   --code-ink: #ece7e1;
   --code-muted: #c9c1b7;
+  --motion-duration-fast: 150ms;
+  --motion-duration-medium: 220ms;
+  --motion-duration-slow: 320ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   color-scheme: light;
 }
 
@@ -27,6 +32,11 @@
   --code-ground: #100f0e;
   --code-ink: #ece7e1;
   --code-muted: #c9c1b8;
+  --motion-duration-fast: 150ms;
+  --motion-duration-medium: 220ms;
+  --motion-duration-slow: 320ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   color-scheme: dark;
 }
 

@@ -290,7 +290,13 @@ a reviewed file is reviewed. File modes, which the compare API omits, must
 match at `P`/`H` and at both merge bases. A source edit hidden in a merge
 resolution, a new or deleted file, a mode change, a changed policy or target
 branch, a force-push that rewrote `P`, a 300-file compare listing, or any read
-failure is the normal review. The result is published on the exact new head:
+failure is the normal review. Re-approval does not skip policy either: before
+the prior pass is reused, the repository's policy rules are evaluated on the
+pull request's complete changed-path list, read for the run's own head and base
+commits, with the operator's base-side policy snapshot that re-approval
+already requires. Any policy row on that list, or a policy check that cannot be
+done (a listing that cannot be pinned or is truncated, an evaluation error), is
+the normal review. The result is published on the exact new head:
 both checks state `Tier: skip (reapproval)`, the prior review link, the
 compared SHAs and merge bases, the qualifying path, how every changed path was
 accounted for, what ran on this head, what was reused and what was skipped;
@@ -760,7 +766,13 @@ The block always contains, in order:
    static checks from `deterministic_checks`, CI intelligence pointer, trust
    tier.
 3. **Change-scoped findings** — typed packet rows (`scope="change"`); `_No
-   change-scoped findings recorded._` when empty.
+   change-scoped findings recorded._` when empty. When the review stopped
+   before the reviewer stated a result, the block opens by saying that the
+   review did not finish and has to be run again, and what the reviewer had
+   drafted by then is listed after it in a separate collapsed **Unverified
+   draft notes — not findings** block: plain sentences with no severity,
+   location or suggested fix (see
+   [`draft_notes`](evidence-packet.md#draft_notes--listfinding-added-in-1240)).
 4. **Run health** — collapsed `<details>` with `scope="run"` findings when
    present; omitted when none.
 5. **Agent summary or rejection** — when a verdict exists, the agent's summary

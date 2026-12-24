@@ -398,7 +398,7 @@ export async function render(state, context) {
   });
   section.appendChild(graph);
 
-  const inspector = element("aside", "inspector-pane");
+  const inspector = element("aside", "inspector-pane inspector-pane--open");
   section.appendChild(inspector);
   drawInspector(inspector, state, context);
 

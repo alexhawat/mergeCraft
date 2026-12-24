@@ -65,6 +65,69 @@ def test_pin_requires_manifest_already_in_target_branch(
     assert not _git(repo, "status", "--porcelain")
 
 
+def _consumer_fixture(repo: Path, pinned: str) -> Path:
+    path = repo / ".github/workflows/mergecraft.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f'env:\n  MERGECRAFT_ACTION_SHA: "{pinned}"\njobs:\n  review:\n    steps:\n'
+        f"      - uses: alexhawat/mergeCraft@{pinned}\n"
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: consumer fixture")
+    return path
+
+
+def test_pin_is_prepared_on_test_before_the_manifest_reaches_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C is merged into ``test`` first; ``main`` gets it with the next promotion."""
+    from types import SimpleNamespace
+
+    module = _module(monkeypatch)
+    repo, source, manifest = _history(tmp_path)
+    path = _consumer_fixture(repo, source)
+    _git(repo, "update-ref", "refs/remotes/origin/main", source)
+    _git(repo, "update-ref", "refs/remotes/origin/test", manifest)
+    monkeypatch.setattr(
+        module,
+        "verify_manifest",
+        lambda repo, commit: SimpleNamespace(
+            source_revision=source, image_digest="sha256:" + "b" * 64
+        ),
+    )
+    with pytest.raises(module.VerificationError):
+        module.prepare_pin(repo, manifest, "main")
+    assert not _git(repo, "status", "--porcelain")
+    result = module.prepare_pin(repo, manifest, "test")
+    assert result["state"] == "pin-change-prepared"
+    assert result["manifest_commit"] == manifest
+    assert path.read_text().count(manifest) == 2
+    assert source not in path.read_text()
+
+
+def test_pin_on_test_still_requires_the_manifest_in_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P must descend from C, so no promotion can carry P to ``main`` without C."""
+    module = _module(monkeypatch)
+    repo, source, manifest = _history(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/test", manifest)
+    _git(repo, "checkout", "--detach", source)
+    with pytest.raises(module.VerificationError):
+        module.prepare_pin(repo, manifest, "test")
+    assert not _git(repo, "status", "--porcelain")
+
+
+def test_pin_rejects_a_branch_that_is_not_a_pin_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _module(monkeypatch)
+    repo, _source, manifest = _history(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/dep_test", manifest)
+    with pytest.raises(module.VerificationError, match="consumer pins target test"):
+        module.prepare_pin(repo, manifest, "dep_test")
+
+
 def test_consumer_pin_uses_c_and_never_built_source_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -385,9 +448,38 @@ def test_both_stages_push_and_open_a_pr_with_the_app_token() -> None:
     assert "action-manifest-prepare" in scripts
     assert "action-pin-prepare" in scripts
     assert "git push --force-with-lease origin" in scripts
-    assert "gh pr create --base main" in scripts
+    assert 'gh pr create --base "$LANDING_BRANCH"' in scripts
     pr_step = _step(id="pr")
     assert (pr_step.get("env") or {}).get("GH_TOKEN") == "${{ " + _APP_TOKEN + " }}"
+
+
+def test_both_stages_land_on_test_the_only_branch_that_merges_into_main() -> None:
+    """A pull request into ``main`` from a pin-cycle branch could never merge."""
+    from tests.ci.workflow_support import workflow_run_scripts
+
+    doc = _pin_workflow()
+    assert (doc.get("env") or {}).get("LANDING_BRANCH") == "test"
+    scripts = "\n".join(workflow_run_scripts(doc))
+    assert "--base main" not in scripts
+    assert 'RELEASE_BASE_BRANCH="$LANDING_BRANCH" make action-pin-prepare' in scripts
+    assert "RELEASE_BASE_BRANCH=main" not in scripts
+
+
+def test_the_pin_stage_checks_out_test_and_the_manifest_stage_main() -> None:
+    """S is ``main``'s tip; C is merged into ``test`` and P must descend from it.
+
+    The stage is resolved before the checkout, and the checkout falls back to
+    ``main`` for any stage value other than ``pin``. It can never fall back to
+    the event's own ref, which for a closed pull request is its merge ref.
+    """
+    steps = _steps()
+    checkout = _step(uses="actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
+    assert steps.index(_step(id="mode")) < steps.index(checkout)
+    ref = str((checkout.get("with") or {}).get("ref"))
+    assert ref == "${{ steps.mode.outputs.stage == 'pin' && env.LANDING_BRANCH || 'main' }}"
+    resolve = _step(id="image")
+    assert resolve.get("if") == "steps.mode.outputs.stage == 'manifest'"
+    assert 'source_sha="$(git rev-parse HEAD)"' in str(resolve.get("run"))
 
 
 def test_the_pin_cycle_never_merges_or_bypasses_review() -> None:
