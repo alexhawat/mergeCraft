@@ -18,7 +18,7 @@ import pytest
 from tests.ci.workflow_support import REPO_ROOT
 from tests.evals.support_eval_calibration import STRUCTURAL_BASELINE, structural_baseline_path
 
-from mergecraft.evals.gate import eval_gate, eval_structural_replay_gate, load_result_set
+from mergecraft.evals.gate import eval_gate, load_result_set
 
 
 def _format_pr_gate_summary(report: object) -> str:
@@ -53,15 +53,6 @@ def test_clean_committed_baseline_passes_eval_gate() -> None:
     report = eval_gate(candidate=baseline, baseline=baseline)
     assert report.passed is True
     assert report.regressed_metrics == ()
-
-
-def test_clean_committed_baseline_passes_structural_zero_regression_gate() -> None:
-    """CI gate mode — identical replay has zero regressions on the current bank."""
-    baseline = load_result_set(structural_baseline_path())
-    report = eval_structural_replay_gate(candidate=baseline, baseline=baseline)
-    assert report.passed is True
-    assert report.regressions == ()
-    assert report.cases_total_baseline == report.cases_total_candidate
 
 
 def test_committed_baseline_self_compare_carries_the_inconclusive_rate_row() -> None:

@@ -178,16 +178,6 @@ class MyCiClient:
             raise MyCiError("bad-answer", "my-ci's repos answer is not a list")
         return [_row(row) for row in body]
 
-    def decisions(self) -> list[dict[str, Any]]:
-        """Return pull requests waiting on a human decision, as my-ci ranks them."""
-        from mergecraft.friend.decisions import DecisionsRefused, parse_decisions_payload
-
-        _status, body = self._request("decisions", "GET", "/decisions")
-        try:
-            return parse_decisions_payload(body)
-        except DecisionsRefused as exc:
-            raise MyCiError(exc.code, exc.message) from None
-
     def load(self, owner: str, name: str) -> dict[str, Any]:
         """Return the stored review settings, pipeline and base text of one repository."""
         _status, body = self._request("load", "GET", f"/repos/{owner}/{name}")

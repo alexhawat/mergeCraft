@@ -1,8 +1,4 @@
-"""Merge-attention grade — human heuristic, not a merge gate (#1609).
-
-Package-level type exports are deprecated. Import the same names from
-`mergecraft.merge_attention.types` before the next major release.
-"""
+"""Merge-attention grade — human heuristic, not a merge gate (#1609)."""
 
 from mergecraft.merge_attention.types import (
     AXIS_ORDER,

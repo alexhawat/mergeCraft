@@ -5,10 +5,7 @@
  * `textContent`.
  */
 
-import { animateMotion, markEnter, motionAllowed, motionMs } from "./motion.js";
-
 const SVG_NS = "http://www.w3.org/2000/svg";
-const MOUNT_ATTR = "data-graph-mount";
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -113,12 +110,6 @@ export function nodeModels(view, selectedId = null) {
     }
     const extra = originLines(agent);
     if (extra.length) {
-      if (agent.origin === "my-ci") {
-        const timeout = agent.timeoutS ? agent.timeoutS + "s" : "default";
-        const count = Math.max(0, (agent.modelChain || []).length - 1);
-        extra.unshift(`${count} fallback${count === 1 ? "" : "s"} · timeout ${timeout}`);
-        if (!agent.required) extra.push("optional");
-      }
       const blocked = blockedSlots(agent, view);
       for (const entry of agent.modelChain || []) {
         if (blocked.has(String(entry.slot).replace(/^p/, "")) || blocked.has(entry.slot)) {
@@ -143,24 +134,17 @@ export function nodeModels(view, selectedId = null) {
   return models;
 }
 
-function edgeId(path, index) {
-  if (path.from != null && path.to != null) {
-    return `${path.from}|${path.to}|${path.kind || "flow"}`;
-  }
-  return `path-${index}`;
-}
-
 /**
  * Return one plain edge model per layout path: an SVG path string and its kind.
  */
 export function edgeModels(view) {
   const paths = (view.layout && view.layout.paths) || [];
-  return paths.map((path, index) => {
+  return paths.map((path) => {
     const [first, ...rest] = path.points;
     const d = `M ${first[0]} ${first[1]}${rest
       .map(([x, y]) => ` L ${x} ${y}`)
       .join("")}`;
-    return { id: edgeId(path, index), d, kind: path.kind };
+    return { d, kind: path.kind };
   });
 }
 
@@ -174,53 +158,32 @@ function rosterRegion(view) {
   }
   const left = Math.min(...agentBoxes.map((box) => box.x)) - 24;
   const right = Math.max(...agentBoxes.map((box) => box.x + box.w));
-  const top = 216 + (view.layout.topGrowth || 0);
+  const top = 216;
   const bottom = Math.max(...agentBoxes.map((box) => box.y + box.h));
   return { x: left, y: top, w: right - left + 48, h: bottom - top + 24 };
-}
-
-function connectAnchor(canvas, sourceId) {
-  const button = canvas.querySelector(`[data-node="${sourceId}"]`);
-  if (!button) {
-    return null;
-  }
-  const left = Number.parseFloat(button.style.left) || 0;
-  const top = Number.parseFloat(button.style.top) || 0;
-  const width = Number.parseFloat(button.style.width) || 0;
-  const height = button.offsetHeight || Number.parseFloat(button.style.height) || 0;
-  return {
-    x: left + width,
-    y: top + Math.floor(height / 2),
-  };
 }
 
 /**
  * Start a pointer connection from one agent's handle; drop on an agent button.
  */
-function startConnect(event, sourceId, canvas, svg, handlers) {
+function startConnect(event, model, canvas, svg, handlers) {
   if (event.preventDefault) {
     event.preventDefault();
   }
-  const start = connectAnchor(canvas, sourceId);
-  if (!start) {
-    return;
-  }
-  const targets = handlers.connectionError
-    ? [...canvas.querySelectorAll(".graph-node")].filter(
-        (node) => !handlers.connectionError(sourceId, node.getAttribute("data-node")),
-      )
-    : [];
-  for (const target of targets) target.classList.add("connection-target");
   const preview = svgElement("path", "edge edge-preview");
   svg.appendChild(preview);
+  const start = {
+    x: model.box.x + model.box.w,
+    y: model.box.y + Math.floor(model.box.h / 2),
+  };
   const point = (pointerEvent) => {
     const rect =
       typeof canvas.getBoundingClientRect === "function"
         ? canvas.getBoundingClientRect()
         : { left: 0, top: 0 };
     return {
-      x: Math.round((pointerEvent.clientX - rect.left) / (handlers.presentation?.scale || 1)),
-      y: Math.round((pointerEvent.clientY - rect.top) / (handlers.presentation?.scale || 1)),
+      x: Math.round(pointerEvent.clientX - rect.left),
+      y: Math.round(pointerEvent.clientY - rect.top),
     };
   };
   const move = (moveEvent) => {
@@ -233,7 +196,6 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       document.removeEventListener("pointerup", finish);
       document.removeEventListener("pointercancel", cancel);
     }
-    for (const target of targets) target.classList.remove("connection-target");
     if (typeof preview.remove === "function") {
       preview.remove();
     }
@@ -251,8 +213,8 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       return;
     }
     const targetId = target.getAttribute("data-node");
-    if (targetId && (targetId !== sourceId || handlers.connectionError) && handlers.connect) {
-      handlers.connect(sourceId, targetId);
+    if (targetId && targetId !== model.id && handlers.connect) {
+      handlers.connect(model.id, targetId);
     }
   };
   const cancel = () => finish({ type: "pointercancel" });
@@ -272,20 +234,31 @@ function fitScale(container, width, height) {
   return Math.min(1, availableWidth / width, availableHeight / height);
 }
 
-function edgeMarker(endKind) {
-  return `url(#edge-head-${endKind === "after" ? "after" : "flow"})`;
-}
+/**
+ * Draw the graph into *container* and call *handlers.select* when a node is chosen.
+ */
+export function renderGraph(container, view, selectedId, handlers = {}) {
+  const layout = view.layout;
+  const canvas = element("div", "graph-canvas");
+  canvas.style.width = `${layout.width}px`;
+  canvas.style.height = `${layout.height}px`;
 
-function graphEdgePaths(svg) {
-  return [...svg.querySelectorAll("path")].filter((path) => path.getAttribute("data-edge"));
-}
-
-function ensureEdgeDefs(svg) {
-  let defs = svg.querySelector("defs");
-  if (defs) {
-    return defs;
+  const region = rosterRegion(view);
+  if (region) {
+    const roster = element("div", "roster-region");
+    roster.style.left = `${region.x}px`;
+    roster.style.top = `${region.y}px`;
+    roster.style.width = `${region.w}px`;
+    roster.style.height = `${region.h}px`;
+    roster.appendChild(element("span", "roster-label", "Agent roster"));
+    canvas.appendChild(roster);
   }
-  defs = svgElement("defs");
+
+  const svg = svgElement("svg", "graph-edges");
+  svg.setAttribute("width", String(layout.width));
+  svg.setAttribute("height", String(layout.height));
+  svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
+  const defs = svgElement("defs");
   for (const kind of ["flow", "after"]) {
     const marker = svgElement("marker", `edge-head edge-head-${kind}`);
     marker.setAttribute("id", `edge-head-${kind}`);
@@ -300,566 +273,66 @@ function ensureEdgeDefs(svg) {
     marker.appendChild(head);
     defs.appendChild(marker);
   }
-  if (svg.firstChild) {
-    svg.insertBefore(defs, svg.firstChild);
-  } else {
-    svg.appendChild(defs);
-  }
-  return defs;
-}
-
-function applyBoxStyle(node, box) {
-  node.style.left = `${box.x}px`;
-  node.style.top = `${box.y}px`;
-  node.style.width = `${box.w}px`;
-  node.style.height = `${box.h}px`;
-}
-
-function syncNodeLines(button, model) {
-  const title = button.querySelector(".node-title");
-  if (title) {
-    title.textContent = model.title;
-  }
-  const lines = button.querySelectorAll(".node-line");
-  for (let index = 0; index < model.lines.length; index += 1) {
-    if (lines[index]) {
-      lines[index].textContent = model.lines[index];
-    } else {
-      button.appendChild(element("span", "node-line", model.lines[index]));
-    }
-  }
-  for (let index = model.lines.length; index < lines.length; index += 1) {
-    lines[index].remove();
-  }
-}
-
-function nodeClass(model) {
-  return `graph-node graph-node-${model.kind}${model.selected ? " selected" : ""}`;
-}
-
-function createNodeButton(model, canvas, svg, handlers) {
-  const button = element("button", nodeClass(model));
-  button.type = "button";
-  button.setAttribute("aria-label", model.label);
-  button.setAttribute("title", model.label);
-  button.setAttribute("data-node", model.id);
-  button.setAttribute("data-kind", model.kind);
-  applyBoxStyle(button, model.box);
-  button.appendChild(element("span", "node-title", model.title));
-  for (const line of model.lines) {
-    button.appendChild(element("span", "node-line", line));
-  }
-  button.addEventListener("click", (event) => {
-    if (button._dragged && event.detail) return;
-    handlers.select?.(model.id);
-  });
-  button.addEventListener("focus", () => handlers.focus?.(model.id));
-  canvas.appendChild(button);
-  if (model.kind === "agent") {
-    const handle = element("button", "node-handle", "⇢");
-    handle.type = "button";
-    handle.setAttribute("data-handle-for", model.id);
-    handle.setAttribute("aria-label", `Connect ${model.id} to another agent`);
-    handle.setAttribute("title", `Drag to an agent that ${model.id} should run after`);
-    handle.style.left = `${model.box.x + model.box.w - 18}px`;
-    handle.style.top = `${model.box.y - 10}px`;
-    handle.addEventListener("pointerdown", (event) =>
-      startConnect(event, model.id, canvas, svg, handlers),
-    );
-    canvas.appendChild(handle);
-  }
-  return button;
-}
-
-function clearEdgeDash(path) {
-  path.style.strokeDasharray = "";
-  path.style.strokeDashoffset = "";
-}
-
-function animateEdgeDraw(path) {
-  if (!motionAllowed() || typeof path.getTotalLength !== "function") {
-    return;
-  }
-  const length = path.getTotalLength();
-  if (!length) {
-    return;
-  }
-  path.style.strokeDasharray = String(length);
-  path.style.strokeDashoffset = String(length);
-  animateMotion(path, { strokeDashoffset: 0 }, { duration: motionMs("--motion-duration-medium", 220) });
-}
-
-function setEdgePath(path, d) {
-  clearEdgeDash(path);
-  path.setAttribute("d", d);
-  if (motionAllowed()) {
-    animateMotion(path, { opacity: 0.55 }, { duration: motionMs("--motion-duration-fast", 150) }).finished.then(
-      () => {
-        animateMotion(path, { opacity: 1 }, { duration: motionMs("--motion-duration-fast", 150) });
-      },
-    );
-  }
-}
-
-function removeGraphNode(canvas, button) {
-  const id = button.getAttribute("data-node");
-  const handle = canvas.querySelector(`[data-handle-for="${id}"]`);
-  const nodes = [button, handle].filter(Boolean);
-  if (!motionAllowed()) {
-    for (const node of nodes) {
-      node.remove();
-    }
-    return;
-  }
-  for (const node of nodes) {
-    animateMotion(node, { opacity: 0 }, { duration: motionMs("--motion-duration-fast", 150) }).finished.then(
-      () => node.remove(),
-    );
-  }
-}
-
-function syncRoster(canvas, view) {
-  const region = rosterRegion(view);
-  let roster = canvas.querySelector(".roster-region");
-  if (!region) {
-    roster?.remove();
-    return;
-  }
-  if (!roster) {
-    roster = element("div", "roster-region");
-    roster.appendChild(element("span", "roster-label", "Agent roster"));
-    canvas.insertBefore(roster, canvas.firstChild);
-  }
-  roster.style.left = `${region.x}px`;
-  roster.style.top = `${region.y}px`;
-  roster.style.width = `${region.w}px`;
-  roster.style.height = `${region.h}px`;
-}
-
-function ensureFitTools(mount, pane) {
-  if (mount._fitTools) {
-    return;
-  }
-  const canvas = mount.querySelector(".graph-canvas");
-  const fit = mount.querySelector(".graph-tool-fit");
-  const reset = mount.querySelector(".graph-tool-reset");
-  if (!canvas || !fit || !reset) {
-    return;
-  }
-  mount._fitTools = true;
-  fit.addEventListener("click", () => {
-    const current = mount._layout;
-    if (!current) {
-      return;
-    }
-    canvas.style.transform = `scale(${fitScale(pane, current.width, current.height)})`;
-  });
-  reset.addEventListener("click", () => {
-    canvas.style.transform = "none";
-  });
-}
-
-function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
-  mount._layout = layout;
-  const canvas = mount.querySelector(".graph-canvas");
-  const svg = canvas.querySelector("svg");
-  canvas.style.width = `${layout.width}px`;
-  canvas.style.height = `${layout.height}px`;
-  svg.setAttribute("width", String(layout.width));
-  svg.setAttribute("height", String(layout.height));
-  svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
-  ensureEdgeDefs(svg);
-
-  syncRoster(canvas, view);
-
-  const edges = edgeModels(view);
-  const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
-  for (const path of graphEdgePaths(svg)) {
-    const id = path.getAttribute("data-edge");
-    const next = id ? edgeById.get(id) : null;
-    if (!next) {
-      if (!motionAllowed()) {
-        path.remove();
-      } else {
-        animateMotion(path, { opacity: 0 }, { duration: motionMs("--motion-duration-fast", 150) }).finished.then(
-          () => path.remove(),
-        );
-      }
-      continue;
-    }
-    if (path.getAttribute("d") !== next.d) {
-      setEdgePath(path, next.d);
-    }
-    path.setAttribute("class", `edge edge-${next.kind}`);
-    path.setAttribute("marker-end", edgeMarker(next.kind));
-    path.setAttribute("data-kind", next.kind);
-    edgeById.delete(id);
-  }
-  for (const edge of edgeById.values()) {
-    const path = svgElement("path", `edge edge-${edge.kind}`);
-    path.setAttribute("d", edge.d);
-    path.setAttribute("data-edge", edge.id);
-    path.setAttribute("marker-end", edgeMarker(edge.kind));
-    path.setAttribute("data-kind", edge.kind);
-    if (motionAllowed()) {
-      path.style.opacity = "0";
-    }
-    svg.appendChild(path);
-    if (motionAllowed()) {
-      animateMotion(path, { opacity: 1 }, { duration: motionMs("--motion-duration-fast", 150) });
-    }
-    animateEdgeDraw(path);
-  }
-
-  const models = nodeModels(view, selectedId);
-  const modelById = new Map(models.map((model) => [model.id, model]));
-  for (const button of [...canvas.querySelectorAll(".graph-node")]) {
-    const id = button.getAttribute("data-node");
-    const next = id ? modelById.get(id) : null;
-    if (!next) {
-      removeGraphNode(canvas, button);
-      continue;
-    }
-    button.className = nodeClass(next);
-    button.setAttribute("aria-label", next.label);
-    button.setAttribute("title", next.label);
-    syncNodeLines(button, next);
-    const box = next.box;
-    const moved =
-      button.style.left !== `${box.x}px` ||
-      button.style.top !== `${box.y}px` ||
-      button.style.width !== `${box.w}px` ||
-      button.style.height !== `${box.h}px`;
-    if (moved && motionAllowed()) {
-      animateMotion(
-        button,
-        { left: box.x, top: box.y, width: box.w, height: box.h },
-        { duration: motionMs("--motion-duration-medium", 220) },
-      );
-      const handle = canvas.querySelector(`[data-handle-for="${id}"]`);
-      if (handle) {
-        animateMotion(
-          handle,
-          { left: box.x + box.w - 18, top: box.y - 10 },
-          { duration: motionMs("--motion-duration-medium", 220) },
-        );
-      }
-    } else {
-      applyBoxStyle(button, box);
-      const handle = canvas.querySelector(`[data-handle-for="${id}"]`);
-      if (handle) {
-        handle.style.left = `${box.x + box.w - 18}px`;
-        handle.style.top = `${box.y - 10}px`;
-      }
-    }
-    modelById.delete(id);
-  }
-  for (const model of modelById.values()) {
-    const button = createNodeButton(model, canvas, svg, handlers);
-    if (motionAllowed()) {
-      button.style.opacity = "0";
-      animateMotion(button, { opacity: 1 }, { duration: motionMs("--motion-duration-fast", 150) });
-      const handle = canvas.querySelector(`[data-handle-for="${model.id}"]`);
-      if (handle) {
-        handle.style.opacity = "0";
-        animateMotion(handle, { opacity: 1 }, { duration: motionMs("--motion-duration-fast", 150) });
-      }
-    }
-    markEnter(button, "graph-node-enter");
-  }
-
-  ensureFitTools(mount, pane);
-}
-
-function createGraphMount(pane, layout, view, selectedId, handlers) {
-  const mount = element("div", "graph-mount");
-  mount.setAttribute(MOUNT_ATTR, "");
-
-  const canvas = element("div", "graph-canvas");
-  canvas.style.width = `${layout.width}px`;
-  canvas.style.height = `${layout.height}px`;
-  canvas.style.transformOrigin = "top left";
-
-  syncRoster(canvas, view);
-
-  const svg = svgElement("svg", "graph-edges");
-  svg.setAttribute("width", String(layout.width));
-  svg.setAttribute("height", String(layout.height));
-  svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
-  ensureEdgeDefs(svg);
+  svg.appendChild(defs);
   for (const edge of edgeModels(view)) {
     const path = svgElement("path", `edge edge-${edge.kind}`);
     path.setAttribute("d", edge.d);
-    path.setAttribute("data-edge", edge.id);
-    path.setAttribute("marker-end", edgeMarker(edge.kind));
+    path.setAttribute("marker-end", `url(#edge-head-${edge.kind === "after" ? "after" : "flow"})`);
     path.setAttribute("data-kind", edge.kind);
     svg.appendChild(path);
   }
   canvas.appendChild(svg);
 
   for (const model of nodeModels(view, selectedId)) {
-    createNodeButton(model, canvas, svg, handlers);
+    const button = element(
+      "button",
+      `graph-node graph-node-${model.kind}${model.selected ? " selected" : ""}`,
+    );
+    button.type = "button";
+    button.setAttribute("aria-label", model.label);
+    button.setAttribute("title", model.label);
+    button.setAttribute("data-node", model.id);
+    button.setAttribute("data-kind", model.kind);
+    button.style.left = `${model.box.x}px`;
+    button.style.top = `${model.box.y}px`;
+    button.style.width = `${model.box.w}px`;
+    button.style.height = `${model.box.h}px`;
+    button.appendChild(element("span", "node-title", model.title));
+    for (const line of model.lines) {
+      button.appendChild(element("span", "node-line", line));
+    }
+    button.addEventListener("click", () => handlers.select?.(model.id));
+    button.addEventListener("focus", () => handlers.focus?.(model.id));
+    canvas.appendChild(button);
+    if (model.kind === "agent") {
+      const handle = element("button", "node-handle", "⇢");
+      handle.type = "button";
+      handle.setAttribute("aria-label", `Connect ${model.id} to another agent`);
+      handle.setAttribute("title", `Drag to an agent that ${model.id} should run after`);
+      handle.style.left = `${model.box.x + model.box.w - 18}px`;
+      handle.style.top = `${model.box.y - 10}px`;
+      handle.addEventListener("pointerdown", (event) =>
+        startConnect(event, model, canvas, svg, handlers),
+      );
+      canvas.appendChild(handle);
+    }
   }
-  mount.appendChild(canvas);
+
+  canvas.style.transformOrigin = "top left";
+  container.appendChild(canvas);
 
   const tools = element("div", "graph-tools");
-  const fit = element("button", "graph-tool graph-tool-fit", "Fit");
+  const fit = element("button", "graph-tool", "Fit");
   fit.type = "button";
-  const reset = element("button", "graph-tool graph-tool-reset", "100%");
+  fit.addEventListener("click", () => {
+    canvas.style.transform = `scale(${fitScale(container, layout.width, layout.height)})`;
+  });
+  const reset = element("button", "graph-tool", "100%");
   reset.type = "button";
+  reset.addEventListener("click", () => {
+    canvas.style.transform = "none";
+  });
   tools.appendChild(fit);
   tools.appendChild(reset);
-  mount.appendChild(tools);
-
-  mount._layout = layout;
-  ensureFitTools(mount, pane);
-
-  if (motionAllowed()) {
-    for (const path of graphEdgePaths(svg)) {
-      animateEdgeDraw(path);
-    }
-    for (const button of canvas.querySelectorAll(".graph-node")) {
-      markEnter(button, "graph-node-enter");
-    }
-  }
-  return mount;
-}
-
-/**
- * Draw the graph into *container* and call *handlers.select* when a node is chosen.
- */
-export function renderGraph(container, view, selectedId, handlers = {}) {
-  const layout = view.layout;
-  if (!layout) {
-    container.replaceChildren();
-    return;
-  }
-  const mount = container.querySelector(`[${MOUNT_ATTR}]`);
-  if (!mount) {
-    container.replaceChildren();
-    const created = createGraphMount(container, layout, view, selectedId, handlers);
-    container.appendChild(created);
-    if (handlers.presentation) hostedTools(container, created, view, selectedId, handlers);
-    return;
-  }
-  syncGraphMount(mount, layout, view, selectedId, handlers, container);
-}
-
-/**
- * Preserve the server's horizontal lanes. Wrapped cards and manual spacing push
- * later cards in the same column down. Extend the existing right-angle routes
- * to the new ports, keeping the cross-column corridor below the last card.
- */
-export function reflowCards(view, heights, offsets) {
-  const { layout } = view;
-  const nodes = Object.fromEntries(
-    Object.entries(layout.nodes).map(([id, box]) => [
-      id, { ...box, h: Math.max(box.h, heights.get(id) || 0) },
-    ]),
-  );
-  const agents = (view.agents || []).map((agent) => agent.name).filter((id) => nodes[id]);
-  const stages = (view.stages || []).map((stage) => stage.id).filter((id) => nodes[id]);
-  const terminal = (id) => id === "publish" || id === "verdict";
-  const topGrowth = Math.max(0, ...stages.filter((id) => !terminal(id))
-    .map((id) => nodes[id].h - layout.nodes[id].h));
-  const columns = new Map();
-  let bottomGrowth = topGrowth;
-  for (const id of agents.sort((a, b) => nodes[a].y - nodes[b].y)) {
-    const box = nodes[id];
-    const delta = (columns.get(box.x) ?? topGrowth) + (offsets.get(id) || 0);
-    box.y += delta;
-    const growth = delta + box.h - layout.nodes[id].h;
-    columns.set(box.x, growth);
-    bottomGrowth = Math.max(bottomGrowth, growth);
-  }
-  for (const id of stages.filter(terminal)) nodes[id].y += bottomGrowth;
-  const paths = (layout.paths || []).map((path) => {
-    const points = path.points.map(([x, y]) => [x, y]);
-    const last = points.length - 1;
-    const start = nodes[path.from];
-    const end = nodes[path.to];
-    const center = (box) => box.y + Math.floor(box.h / 2);
-    if (start && points[0][0] === points[1][0]) {
-      points[0][1] = start.y + start.h;
-      points[1][1] += topGrowth;
-      points[2][1] += topGrowth;
-    } else if (start) {
-      points[0][1] = center(start);
-      if (last > 1) points[1][1] = center(start);
-    }
-    if (end && points[last][0] === points[last - 1][0]) {
-      points[last][1] = end.y;
-    } else if (end) {
-      points[last][1] = center(end);
-      if (last > 1) points[last - 1][1] = center(end);
-    }
-    if (last === 5) {
-      points[2][1] += bottomGrowth;
-      points[3][1] += bottomGrowth;
-    }
-    return { ...path, points };
-  });
-  const height = Math.max(layout.height, ...Object.values(nodes).map((b) => b.y + b.h + 48));
-  return { ...layout, nodes, paths, height, topGrowth };
-}
-
-function hostedTools(pane, mount, view, selected, handlers) {
-  const presentation = handlers.presentation;
-  const canvas = mount.querySelector(".graph-canvas");
-  const tools = mount.querySelector(".graph-tools");
-  const svg = canvas.querySelector("svg");
-  const buttons = [...canvas.querySelectorAll(".graph-node")];
-  const handles = new Map([...canvas.querySelectorAll(".node-handle")]
-    .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
-  const paths = graphEdgePaths(svg);
-  const position = () => {
-    const heights = new Map(buttons.map((button) => [button.getAttribute("data-node"), button.offsetHeight]));
-    const layout = reflowCards(view, heights, presentation.offsets);
-    mount._layout = layout;
-    canvas.style.height = layout.height + "px";
-    svg.setAttribute("height", String(layout.height));
-    svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
-    const adjusted = { ...view, layout };
-    syncRoster(canvas, adjusted);
-    edgeModels(adjusted).forEach((edge, index) => {
-      const path = paths[index];
-      path.setAttribute("d", edge.d);
-      const { from, to } = layout.paths[index];
-      path.classList.toggle("edge-selected", Boolean(selected && [from, to].includes(selected)));
-    });
-    for (const button of buttons) {
-      const id = button.getAttribute("data-node");
-      const box = layout.nodes[id];
-      button.style.top = box.y + "px";
-      const handle = handles.get(id);
-      if (handle) handle.style.top = box.y - 10 + "px";
-    }
-    if (presentation.fit) fit();
-  };
-  const zoom = (scale) => {
-    presentation.scale = scale;
-    canvas.style.transform = "scale(" + scale + ")";
-  };
-  const fit = () => zoom(fitScale(pane, mount._layout.width, mount._layout.height));
-  const tool = (id, label, action) => {
-    const button = element("button", "graph-tool graph-tool-" + id, label);
-    button.type = "button";
-    button.addEventListener("click", action);
-    tools.appendChild(button);
-  };
-  const search = element("input", "graph-tool-find");
-  search.type = "search";
-  search.placeholder = "Find a card";
-  search.setAttribute("aria-label", "Find a card");
-  const find = () => {
-    const query = search.value.trim().toLowerCase();
-    const card = buttons.find((node) => node.getAttribute("aria-label").toLowerCase().includes(query));
-    if (card) card.focus();
-    else {
-      search.setCustomValidity("No matching cards");
-      search.reportValidity();
-    }
-  };
-  search.addEventListener("input", () => search.setCustomValidity(""));
-  search.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") find();
-  });
-  tools.appendChild(search);
-  tool("search", "Find", find);
-  for (const [id, label, step] of [["in", "Zoom in", 0.25], ["out", "Zoom out", -0.25]]) {
-    tool(id, label, () => {
-      presentation.fit = false;
-      zoom(Math.min(3, Math.max(0.25, (presentation.scale || 1) + step)));
-    });
-  }
-  mount.querySelector(".graph-tool-fit").addEventListener("click", () => {
-    presentation.fit = true;
-    fit();
-    pane.scrollTo?.(0, 0);
-  });
-  mount.querySelector(".graph-tool-reset").addEventListener("click", () => {
-    presentation.fit = false;
-    zoom(1);
-  });
-  tool("layout", "Auto-layout", () => {
-    presentation.offsets.clear();
-    position();
-  });
-  const expand = element("button", "graph-tool", "Expand graph");
-  expand.type = "button";
-  expand.setAttribute("aria-pressed", "false");
-  const full = (on) => {
-    pane.classList.toggle("graph-full", on);
-    expand.setAttribute("aria-pressed", String(on));
-    expand.textContent = on ? "Exit expanded graph" : "Expand graph";
-  };
-  expand.addEventListener("click", () => full(!pane.classList.contains("graph-full")));
-  pane.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") full(false);
-  });
-  tools.appendChild(expand);
-  for (const node of buttons) {
-    const id = node.getAttribute("data-node");
-    node.style.minHeight = node.style.height;
-    node.style.height = "auto";
-    node.setAttribute("aria-pressed", String(id === selected));
-    const edit = (event) => {
-      event.preventDefault?.();
-      handlers.expand(id);
-    };
-    node.addEventListener("contextmenu", edit);
-    node.addEventListener("dblclick", edit);
-    node.addEventListener("keydown", (event) => {
-      if (event.key === "F2" || (event.shiftKey && event.key === "F10")) edit(event);
-    });
-    const handle = handles.get(id);
-    if (!handle) continue;
-    handle.addEventListener("click", (event) => {
-      if (event.detail === 0) edit(event);
-    });
-    const move = (offset) => {
-      presentation.offsets.set(id, Math.max(0, Math.min(800, offset)));
-      position();
-    };
-    node.setAttribute("aria-keyshortcuts", "F2 Alt+ArrowUp Alt+ArrowDown");
-    node.addEventListener("keydown", (event) => {
-      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
-    });
-    node.addEventListener("pointerdown", (event) => {
-      node._dragged = false;
-      if (event.button !== 0 || event.pointerType === "touch") return;
-      const start = presentation.offsets.get(id) || 0;
-      const drag = (next) => {
-        if (next.pointerId !== event.pointerId) return;
-        const dy = next.clientY - event.clientY;
-        if (Math.abs(dy) > 4) {
-          node._dragged = true;
-          node.setPointerCapture(event.pointerId);
-          move(start + Math.round(dy / (presentation.scale || 1)));
-        }
-      };
-      const end = () => {
-        document.removeEventListener("pointermove", drag);
-        document.removeEventListener("pointerup", end);
-        document.removeEventListener("pointercancel", end);
-      };
-      document.addEventListener("pointermove", drag);
-      document.addEventListener("pointerup", end);
-      document.addEventListener("pointercancel", end);
-    });
-  }
-  zoom(presentation.scale || 1);
-  if (typeof ResizeObserver !== "undefined") {
-    const observer = new ResizeObserver(() => {
-      if (!mount.isConnected) {
-        observer.disconnect();
-        return;
-      }
-      position();
-    });
-    for (const button of buttons) observer.observe(button);
-    observer.observe(pane);
-  }
+  container.appendChild(tools);
 }

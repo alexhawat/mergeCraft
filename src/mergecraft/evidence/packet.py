@@ -33,16 +33,10 @@ from mergecraft.analyzers.dispositions import (  # noqa: TC001 — pydantic fiel
     DispositionEntry,
     SuppressionAuditRow,
 )
-from mergecraft.analyzers.finding import (
-    Finding,  # noqa: TC001 — Pydantic resolves model fields at runtime
-)
+from mergecraft.analyzers.finding import Finding  # noqa: TC001 — Pydantic resolves model fields at runtime
 from mergecraft.classify import BlastRadiusClassification  # noqa: TC001
-from mergecraft.evals.eval_metadata import (
-    EvalMetadata,  # noqa: TC001 — Pydantic resolves model fields at runtime
-)
-from mergecraft.evidence.trajectory import (
-    TrajectoryRecord,  # noqa: TC001 — Pydantic resolves model fields at runtime
-)
+from mergecraft.evals.eval_metadata import EvalMetadata  # noqa: TC001 — Pydantic resolves model fields at runtime
+from mergecraft.evidence.trajectory import TrajectoryRecord  # noqa: TC001 — Pydantic resolves model fields at runtime
 from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC001
 
 # D7 — the packet is versioned from day one. Any field-level change (additive
@@ -152,15 +146,7 @@ from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC00
 #   ``unread_added_lines_at_first_verdict`` and ``depth_preflight_refused``.
 # - 1.23.0 — #1609 adds optional ``merge_attention``: human-attention grade only;
 #   it never feeds ``decide_approval``. Additive; defaults to ``None``.
-# - 1.24.0 — #1623 adds ``draft_notes``: the reviewer's own claims from a review
-#   that ended without a result (no recorded verdict, no review it published, no
-#   structured output). They are partitioned out of ``findings`` at assembly, the
-#   way run-scoped rows go to ``run_health``, so no gate, count or record reads a
-#   claim from an unfinished review as a finding. Additive; defaults to ``[]``.
-# - 1.25.0 — ``coverage.hunks_credited`` and ``coverage.credited_pulls``: on a promotion,
-#   the hunks no read covered but a trusted review of the pull request that brought them
-#   did (``review.promotionCredit``). Additive; default to ``0`` and ``[]``.
-PACKET_SCHEMA_VERSION = "1.25.0"
+PACKET_SCHEMA_VERSION = "1.23.0"
 
 
 class _PinnedRequiredFieldInfo(FieldInfo):  # type: ignore[misc]  # — FieldInfo.__init_subclass__ is not typed in pydantic stubs; subclassing is intentional
@@ -377,10 +363,6 @@ class CoverageSection(BaseModel):
     they differ, because a hunk inside the delivered diff counts as covered once any
     read was observed. They are ``None`` when no read was observed, where the count
     is unknown rather than zero.
-
-    ``hunks_credited`` counts the hunks of a promotion that this run did not read but
-    the trusted review of one of ``credited_pulls`` did. They are never part of
-    ``hunks_covered``, so a credited hunk cannot be mistaken for one read here.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -393,8 +375,6 @@ class CoverageSection(BaseModel):
     complete: bool
     added_lines_total: int | None = None
     added_lines_read: int | None = None
-    hunks_credited: int = 0
-    credited_pulls: list[int] = Field(default_factory=list)
 
 
 class ReapprovalSection(BaseModel):
@@ -490,10 +470,6 @@ class MergeEvidencePacket(BaseModel):
     agent: AgentMetadata
     files_changed: list[str]
     findings: list[Finding]
-    # #1623 — the reviewer's claims from a review that reached no result. Kept
-    # for diagnosis only: never an input to ``decide_approval``, a finding count
-    # or a fix hand-off. Empty for every run whose review reached a result.
-    draft_notes: list[Finding] = Field(default_factory=list)
     run_health: RunHealth | None = None
     deterministic_checks: list[DeterministicCheck]
     self_assessment: SelfAssessment | None = None

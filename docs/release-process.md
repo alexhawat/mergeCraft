@@ -13,9 +13,7 @@ changelog section.
 
 Releases are cut from `main` only. Changes reach `main` through the `test`
 integration branch ([Integration branch](../.github/CONTRIBUTING.md#integration-branch));
-a release does not wait for a promotion of `test`, with one exception: the
-previous release's [merge-back](#merge-back) must have been promoted. The
-`dep_test` staging branch
+a release never waits for a promotion of `test`. The `dep_test` staging branch
 ([Staging branch](../.github/CONTRIBUTING.md#staging-branch)) is never a release
 source, and a release never waits for a `dep_test` promotion: changes still on
 `dep_test` ship in the next release after they are promoted.
@@ -38,10 +36,9 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    change being listed as both unreleased and released.
    Craft also bumps
    `pyproject.toml`, `server.json`, and `uv.lock` in step. The same transaction
-   updates `docs/consumer-release.json`, consumer install pins, and matching
-   release documentation links. `llms-full.txt` is built and attached by the
-   release job, not tracked or bumped. It does **not** regenerate the generated
-   Agent Skills packages. The bump rewrites the install pins and the
+   updates `docs/consumer-release.json`, consumer install pins, matching release
+   documentation links, and `llms-full.txt`. It does **not** regenerate the
+   per-harness agent packages. The bump rewrites the install pins and the
    `tree/v<release>/docs` links, while `scripts/gen_agent_packages.py` also
    resolves the `{{DOCUMENTATION_REF}}` prose and every `blob/v<release>/` docs
    link, so a prepared branch keeps the previous tag there and fails its own
@@ -64,56 +61,6 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    (`src/targets/docker.ts`, `publish()` → `copy()`, pinned `getsentry/craft`
    `3f2abdc5`). A release moves only `:<version>` and `:analyzers-<version>`. Do
    **not** call the cut stable yet.
-
-## First prerelease through the release path
-
-The new release path has not yet carried a prerelease end to end. Use this
-checklist for the first `a` prerelease after the test-tier and review changes
-are promoted.
-
-**Preconditions**
-
-- The promotion gates and review changes are merged and promoted to `main`
-  (both the CI/test-tier change and the review change), and `main` is green.
-- `.github/rulesets.policy.json` is satisfied on the live `protect-main` and
-  `protect-test` rulesets (the operator checklist in
-  [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md#operator-branch-protection)).
-
-**Dispatch**
-
-1. Dispatch **Release** (`release.yml`) with the next prerelease `a` version
-   (for example `0.1.0a9`), either from the Actions UI or with
-   `gh workflow run release.yml -f version=<version>`.
-2. Watch these jobs and record what each shows:
-   - **Prepare release branch** — creates `release/<version>`, normalizes the
-     changelog and generated agent packages, and reports the prepared branch
-     and normalized SHA.
-   - **Dispatch CI/CD on the release branch** — dispatches `ci-cd.yml` on that
-     branch; GitHub does not start workflows from the preparation push itself.
-   - **Require full CI on the prepared release SHA** — dispatches full CI on
-     the prepared branch and requires success on the prepared SHA.
-   - **Eval regression gate** — runs the published-detection check. For a
-     prerelease with no published detection inputs yet, the detection step
-     emits its warning annotation and lets the prerelease continue; a refusal
-     or crash is an error and blocks publish.
-   - **Publish release** — waits for the `pypi` environment approval, then
-     creates the tag `v<version>`, the GitHub release marked **prerelease**,
-     the PyPI distributions by Trusted Publishing, the GHCR version tags, and
-     the merge-back pull request into `test`.
-
-**After the run**
-
-- Confirm the tag, GitHub prerelease, PyPI files, GHCR tags and the merge-back
-  pull request exist; record the workflow run URL, the prepared SHA, the
-  version, the `pypi` approval, and the merge-back pull request URL in the
-  release tracking issue or pull request.
-- Merge the merge-back pull request with a merge commit, then promote `test`
-  into `main` with a merge commit before cutting the next release.
-
-Before handing the checklist to the operator, dry-run every step an agent can:
-`uv run python scripts/release_detection_gate.py --version <next a version>`,
-`make test-wheel-corpus`, and `actionlint` over the workflows. A failure caused
-by the tree is fixed before handover; anything else is a finding.
 
 ## Where the dist artifact comes from
 
@@ -147,32 +94,9 @@ approval. After approval it:
 2. Verifies the signed slim image for that SHA, records its digest in `action.yml` and tags the manifest commit.
 3. Retags the slim and analyzer images. Registry readback must match the source digests, and the published slim digest must match `action.yml` at the Git version tag.
 4. Creates the GitHub release with the changelog notes and publishes the distributions to PyPI using Trusted Publishing (OIDC).
-5. Opens the merge-back PR against `test` with the App token. Merge it with a merge commit; see [Merge-back](#merge-back).
+5. Opens the merge-back PR with the App token. Merge it with a merge commit.
 
 A rerun verifies the existing tag and image digests before continuing. PyPI skips distributions already uploaded for the release.
-
-### Merge-back
-
-The merge-back branch holds the release commits, including the commit tagged
-`v<version>`, plus the next-development-version bump. Its pull request targets
-`test`, because only `test` merges into `main`: a pull request from the
-merge-back branch into `main` fails the required `Merge source (test only)`
-check. A pull request into `test` requires both the mergeCraft review and
-the test-tier CI check.
-
-1. Merge the merge-back PR into `test` with a merge commit.
-2. Promote `test` into `main` with a merge commit. The promotion runs the full
-   CI. Neither merge rewrites a commit, so the tagged commit keeps its SHA and
-   ends up in `main`'s history.
-3. Cut the next release only after that promotion. Until then `main` still has
-   the previous version number, and its `## [Unreleased]` block still lists the
-   entries that were just released.
-
-Changelog entries that exist only on `test` at the cut sit under the
-`## [Unreleased]` heading the release emptied, so the merge-back can conflict
-with them in `CHANGELOG.md`. Keep those entries under `## [Unreleased]` when
-resolving: they were not released. Cutting right after a promotion, while `test`
-is level with `main`, avoids the conflict.
 
 **One-time setup:** the PyPI project has a Trusted Publisher for
 `alexhawat/mergeCraft`, workflow `release.yml`, environment `pypi`; the repository
@@ -229,33 +153,22 @@ unsigned canonical tag that blocks a fresh attempt. Existing source tags are reu
 when the same source and trusted provenance verify; an unsigned collision or
 registry outage fails rather than overwriting an immutable tag.
 
-A push to `main` starts CI/CD when its CI run succeeds, and that run scans, signs,
-verifies and publishes the images without a manual dispatch. When the built commit
-is still the tip of `main`, it also moves `:latest` and `:analyzers`. The
-certificate of such a run names the tip of `main` at the time CI finished. If
-`main` moved while CI was running, that differs from the built commit, so
-`verify-images` fails and nothing is published for the older commit; the run for
-the newer commit publishes its own images.
-
 After an approved CI/CD run completes, prepare **two separate reviewed changes**:
 
 1. In a clean isolated worktree checked out at S, set `SOURCE_REVISION` to that
    full commit and `IMAGE_DIGEST` to the verified slim digest, then run
    `make action-manifest-prepare`. This verifies provenance and changes only
-   `action.yml`. Review, commit and merge this change into `test`. Record its
-   resulting manifest commit C; if squash merging, record the actual merged commit.
+   `action.yml`. Review, commit and merge this change. Record its resulting
+   manifest commit C; if squash merging, record the actual merged commit.
    For the post-release cycle, check the worktree out at S rather than at the
    default branch's tip even when the trees are equal: the command refuses any
    commit that changes more than `action.yml` relative to the image source.
 2. Fetch the target branch. In a clean isolated worktree based on that branch,
-   set `MANIFEST_COMMIT` to C and `RELEASE_BASE_BRANCH` to `test`, then run
-   `make action-pin-prepare`. This requires C to be in the fetched target branch
-   and in the checkout, verifies C's image, and updates consumer references to
-   C. Review and merge this second change P into `test`. `RELEASE_BASE_BRANCH`
-   also accepts `main` and `pre-0.0.1`, for a C that is already on that branch.
-3. Promote `test` into `main` with a merge commit; see
-   [Reaching `main` through `test`](#reaching-main-through-test).
-4. Run `make action-image-digest-check` against the updated consumer checkout.
+   set `MANIFEST_COMMIT` to C and `RELEASE_BASE_BRANCH` to `main` or `pre-0.0.1`,
+   then run `make action-pin-prepare`. This requires C to be in the fetched
+   target branch, verifies C's image, and updates consumer references to C.
+   Review and merge this second change P.
+3. Run `make action-image-digest-check` against the updated consumer checkout.
    Successful output records the manifest commit, image digest and built source.
    Observe an actual Action run at C before declaring deployment verified.
 
@@ -295,46 +208,6 @@ Local contract tests do not establish that production images have been signed
 or deployed. Required live acceptance remains a successful release run with
 E2E, build, scan, signing, attestation, verification and promotion, followed by
 an observed consumer Action run resolving C to D.
-
-### Reaching `main` through `test`
-
-Only `test` merges into `main`, so C and P are both pull requests into `test`
-and reach `main` with a promotion. `.github/workflows/bump-action-pin.yml` opens
-both:
-
-- **Manifest stage.** It checks out `main` and takes its tip as S. CI/CD
-  publishes images for commits on `main`, never for `test`, so S is always a
-  commit on `main`. The manifest branch is S plus the one `action.yml` commit C,
-  and its pull request targets `test`.
-- **Pin stage.** It starts when the manifest pull request merges. C is then on
-  `test` and not yet on `main`, so the stage checks out `test`, requires C to be
-  in `origin/test` and in the checkout, and opens the pin pull request against
-  `test`. P therefore descends from C, and no promotion can carry P to `main`
-  without C.
-
-The manifest merge, the pin merge and the promotion are all **merge commits**.
-A squash at any of the three rewrites C, and P would then name a commit that is
-not in `main`'s history.
-
-The new pin takes effect when the promotion merges. `mergecraft.yml` runs on
-`pull_request_target`, so GitHub reads it, and the pin in it, from `main`.
-
-Two checks read the pin on the way:
-
-- **Freshness, on the promotion pull request.** `make action-pin-check` requires
-  `main`'s current pin to be an ancestor of the new one and at most
-  `MERGECRAFT_MAX_ACTION_PIN_DRIFT` commits behind it (250). The limit is waived
-  for a pin that is already on `main`, and for a manifest commit C cut directly
-  from a commit on `main` whose only change is the image digest in `action.yml`.
-  The second case is the normal cycle, where C and P are promoted together. If C
-  was prepared any other way, the limit applies: promote `test` after the
-  manifest pull request merges, then merge the pin pull request and promote
-  again, so that C is on `main` by then.
-- **Staleness, on each push to `main`.** The lag is counted from C to `main`'s
-  tip, so product changes promoted together with the pin count against
-  `MERGECRAFT_MAX_ACTION_PIN_PRODUCT_LAG`. Start the manifest stage right after
-  a promotion, and hold product-side merges into `test` until the pin has been
-  promoted.
 
 ### Recovery and pending pin automation
 

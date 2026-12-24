@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { allElements, installDom } from "./dom-stub.js";
-
 const GRAPH = "../../../src/mergecraft/friend/static/graph.js";
 
 const VIEW = {
@@ -116,94 +114,4 @@ test("a selected id marks exactly one model", async () => {
   assert.ok(
     models.filter((model) => model.id !== "reviewer").every((model) => !model.selected),
   );
-});
-
-test("renderGraph sync updates edge geometry via the d attribute", async () => {
-  installDom();
-  globalThis.matchMedia = (query) => ({
-    matches: query.includes("reduce"),
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  });
-  const { renderGraph, edgeModels } = await graph();
-  const container = globalThis.document.createElement("div");
-  const initial = structuredClone(VIEW);
-  renderGraph(container, initial, null, {});
-  const path = allElements(container).find(
-    (node) => node.tagName === "PATH" && node.getAttribute("data-edge"),
-  );
-  assert.ok(path);
-  const edgeId = path.getAttribute("data-edge");
-  const moved = structuredClone(VIEW);
-  moved.layout.nodes.reviewer.x = 64;
-  moved.layout.paths[0].points = [
-    [296, 304],
-    [336, 304],
-    [336, 304],
-    [343, 304],
-  ];
-  renderGraph(container, moved, null, {});
-  const expected = edgeModels(moved).find((edge) => edge.id === edgeId);
-  assert.ok(expected);
-  assert.equal(path.getAttribute("d"), expected.d);
-});
-
-test("renderGraph sync keeps fit scale layout current on the mount", async () => {
-  installDom();
-  globalThis.matchMedia = (query) => ({
-    matches: query.includes("reduce"),
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  });
-  const { renderGraph } = await graph();
-  const container = globalThis.document.createElement("div");
-  const initial = structuredClone(VIEW);
-  renderGraph(container, initial, null, {});
-  const mount = container.querySelector("[data-graph-mount]");
-  assert.ok(mount);
-  assert.equal(mount._layout.width, initial.layout.width);
-  const taller = structuredClone(VIEW);
-  taller.layout.height = 920;
-  renderGraph(container, taller, null, {});
-  assert.equal(mount._layout.height, 920);
-  assert.equal(mount._fitTools, true);
-});
-
-test("hosted reflow leaves configuration alone and reconnects wrapped, offset cards", async () => {
-  const { reflowCards } = await graph();
-  const view = structuredClone(VIEW);
-  view.layout.nodes.parallel = { x: 32, y: 380, w: 232, h: 96 };
-  view.agents.push({ name: "parallel", role: "reviewer", level: 0 });
-  const original = structuredClone(view);
-  const layout = reflowCards(view, new Map([["reviewer", 278]]), new Map([["reviewer", 48]]));
-  assert.deepEqual(view, original);
-  assert.equal(layout.nodes.reviewer.y, 304);
-  assert.equal(layout.nodes.reviewer.h, 278);
-  assert.ok(layout.nodes.parallel.y > 582);
-  assert.equal(layout.nodes.reviewer2.y, 256);
-  assert.deepEqual(layout.paths[0].points[0], [264, 443]);
-  assert.deepEqual(layout.paths[0].points[1], [304, 443]);
-  assert.deepEqual(layout.paths[0].points.at(-1), [343, 304]);
-  assert.ok(layout.height >= layout.nodes.parallel.y + 96);
-});
-
-test("hosted graph exposes edit from keyboard and context menu", async () => {
-  installDom();
-  const { renderGraph } = await graph();
-  const pane = document.createElement("div");
-  const selections = [];
-  renderGraph(pane, VIEW, "reviewer", {
-    select: (id) => selections.push(id),
-    expand: (id) => selections.push(id + ":edit"),
-    presentation: { offsets: new Map() },
-  });
-  const node = pane.querySelector('[data-node="reviewer"]');
-  node.fire("click");
-  node.fire("contextmenu");
-  node.fire("dblclick");
-  assert.deepEqual(selections, ["reviewer", "reviewer:edit", "reviewer:edit"]);
-  assert.ok(pane.querySelector(".graph-tool-layout"));
-  assert.ok(pane.querySelector(".graph-tool-find"));
 });

@@ -229,55 +229,6 @@ def validate_label_sets(label_sets: list[TrajectoryLabelSet]) -> None:
             seen_digests.add(case.trajectory_sha256)
 
 
-DEFAULT_TRAJECTORY_CASE_BANK_DIRS: Final[tuple[Path, ...]] = (
-    Path("evals/trajectories/development"),
-    Path("evals/trajectories/valid-bank"),
-)
-
-
-def load_trajectory_case_bank(
-    *dirs: Path,
-    repo_root: Path | None = None,
-) -> list[TrajectoryLabelSet]:
-    """Load every trajectory label set under the standard case-bank directories."""
-    root = repo_root or Path(__file__).resolve().parents[3]
-    sources = dirs or DEFAULT_TRAJECTORY_CASE_BANK_DIRS
-    label_sets: list[TrajectoryLabelSet] = []
-    for relative in sources:
-        label_sets.extend(load_trajectory_label_sets(root / relative))
-    validate_label_sets(label_sets)
-    return label_sets
-
-
-def _case_is_valid_pass(case: TrajectoryLabelCase) -> bool:
-    """True when the case is labelled as passing every check (all negative truths)."""
-    return all(label.truth == "negative" for label in case.labels)
-
-
-def count_trajectory_false_blocks(
-    label_sets: list[TrajectoryLabelSet],
-) -> tuple[int, list[TrajectoryFalseBlock]]:
-    """Count valid cases that received a finding on a check labelled negative."""
-    false_blocks: list[TrajectoryFalseBlock] = []
-    for label_set in label_sets:
-        for case in label_set.cases:
-            if not _case_is_valid_pass(case):
-                continue
-            negative_rules = {label.rule_id for label in case.labels if label.truth == "negative"}
-            predictions = audit_trajectory(case.trajectory)
-            for finding in predictions:
-                if finding.rule_id not in negative_rules:
-                    continue
-                false_blocks.append(
-                    TrajectoryFalseBlock(
-                        case_id=case.case_id,
-                        rule_id=finding.rule_id,
-                        path=finding.path,
-                    )
-                )
-    return len(false_blocks), false_blocks
-
-
 def load_trajectory_label_sets(path: Path) -> list[TrajectoryLabelSet]:
     """Load one label-set JSON file or every JSON file below a directory."""
     paths = sorted(path.rglob("*.json")) if path.is_dir() else [path]
@@ -289,15 +240,6 @@ def load_trajectory_label_sets(path: Path) -> list[TrajectoryLabelSet]:
         label_sets.append(TrajectoryLabelSet.model_validate(payload))
     validate_label_sets(label_sets)
     return label_sets
-
-
-def _ensure_contracts_aligned() -> None:
-    from mergecraft.evidence.trajectory_constraints import (
-        TrajectoryConstraintSet,
-        validate_contracts,
-    )
-
-    validate_contracts(TrajectoryConstraintSet.load())
 
 
 class TrajectoryProtocol(BaseModel):
@@ -448,16 +390,6 @@ class TrajectoryLabelSetReference(BaseModel):
     case_ids: list[str]
 
 
-class TrajectoryFalseBlock(BaseModel):
-    """A valid case that incorrectly received a trajectory finding."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    case_id: str
-    rule_id: str
-    path: str
-
-
 class TrajectoryScoreReport(BaseModel):
     """Reproducible labelled report for the running trajectory auditor."""
 
@@ -468,8 +400,6 @@ class TrajectoryScoreReport(BaseModel):
     auditor_version: str = TRAJECTORY_AUDITOR_VERSION
     label_sets: int = Field(ge=1)
     cases_total: int = Field(ge=1)
-    false_blocks: int = Field(ge=0)
-    false_block_details: list[TrajectoryFalseBlock] = Field(default_factory=list)
     inputs: list[TrajectoryLabelSetReference]
     per_check: list[TrajectoryRuleMetrics]
     micro: TrajectoryMicroMetrics
@@ -624,7 +554,6 @@ def score_trajectory_labels(
     report stays advisory and nothing is enforced.
     """
     validate_label_sets(label_sets)
-    _ensure_contracts_aligned()
     aggregate: dict[str, list[int]] = {rule_id: [0, 0, 0] for rule_id in _RULE_IDS}
     label_counts: dict[str, Counter[str]] = {rule_id: Counter() for rule_id in _RULE_IDS}
     provenance_counts: Counter[str] = Counter()
@@ -632,7 +561,6 @@ def score_trajectory_labels(
     disagreements: list[TrajectoryDisagreement] = []
     eligible_cases = 0
     exact_cases = 0
-    false_block_count, false_block_details = count_trajectory_false_blocks(label_sets)
 
     for label_set in label_sets:
         for case in label_set.cases:
@@ -769,8 +697,6 @@ def score_trajectory_labels(
     return TrajectoryScoreReport(
         label_sets=len(label_sets),
         cases_total=len(all_cases),
-        false_blocks=false_block_count,
-        false_block_details=false_block_details,
         inputs=[
             TrajectoryLabelSetReference(
                 split=label_set.split,
@@ -825,7 +751,6 @@ def score_trajectory_labels(
 
 
 __all__ = [
-    "DEFAULT_TRAJECTORY_CASE_BANK_DIRS",
     "DEFAULT_TRAJECTORY_PROTOCOL_PATH",
     "TRAJECTORY_LABEL_SCHEMA_VERSION",
     "TRAJECTORY_PROTOCOL_SCHEMA_VERSION",
@@ -836,7 +761,6 @@ __all__ = [
     "TrajectoryDisagreement",
     "TrajectoryEligibility",
     "TrajectoryExactMatch",
-    "TrajectoryFalseBlock",
     "TrajectoryLabelCase",
     "TrajectoryLabelCounts",
     "TrajectoryLabelProvenance",
@@ -852,8 +776,6 @@ __all__ = [
     "canonical_label_set_sha256",
     "canonical_trajectory_sha256",
     "compare_trajectory_report",
-    "count_trajectory_false_blocks",
-    "load_trajectory_case_bank",
     "load_trajectory_label_sets",
     "load_trajectory_protocol",
     "score_trajectory_labels",

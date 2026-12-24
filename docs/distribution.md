@@ -50,8 +50,7 @@ craft prepare <version>          # explicit version, not `auto`
 Then dispatch **Release** (`.github/workflows/release.yml`) with `version: <version>`
 and approve the `pypi` deployment. The workflow publishes PyPI via Trusted
 Publishing, creates the GitHub release, retags the signed GHCR digests to
-`:<version>` / `:analyzers-<version>`, and opens the merge-back PR against
-`test` ([Merge-back](release-process.md#merge-back)).
+`:<version>` / `:analyzers-<version>`, and opens the merge-back PR.
 
 Post-publish smoke — the version you just published:
 
@@ -98,6 +97,12 @@ pinned runtime without managing Python versions should use the **Docker Action**
 (`alexhawat/mergeCraft@…`) — the image ships a compatible runtime; no local Python
 install is required.
 
+## Shipped package names
+
+| Path | Status |
+|------|--------|
+| `src/mergecraft/yes/` | **Live** — async retry primitive (`mergecraft.yes.op`) used by `mergecraft watch`. Name is intentional; not renamed in this release (API surface). |
+
 ## Prototype residue removed for 0.1.0
 
 - `docs/meat-spike.md` — spike write-up (issue #60 exploration).
@@ -112,7 +117,7 @@ Repo-root [`server.json`](../server.json) is **generated** by
 `pyproject.toml` version. Regenerate with `make mcp-server-json`; CI runs
 `make mcp-server-json-check` (schema validation against a vendored snapshot plus
 `--check` drift gate). The artifact advertises the **public** six-tool stdio
-profile (experimental `mergecraft mcp serve --role public --transport stdio`) and PyPI
+profile (`mergecraft mcp serve --role public --transport stdio`) and PyPI
 package `mergecraft-action` — not the runtime reviewer/verifier harness bag.
 
 **Live registry publish is operator-owned (G3):** after a tagged release, run

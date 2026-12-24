@@ -9,7 +9,7 @@ Deliberately planted findings for adapter and catalog waves. Paths are relative 
 | Valid composite action — **no** workflow-schema findings (#1210) | `.github/actions/bootstrap/action.yml` | W6 actionlint (negative) |
 | Unquoted shell variable | `scripts/deploy.sh` | W6 ShellCheck |
 | `FROM …:latest` Dockerfile tag | `Dockerfile` | W6 Hadolint |
-| Vulnerable pin (`urllib3==1.26.18`) planted only in the temporary test copy | `requirements.txt` | Catalog C2 (OSV/Trivy) |
+| Vulnerable pinned dependency (`requests==2.25.0`) | `requirements.txt` | Catalog C2 (OSV/Trivy) |
 | Canary fake secret (D8 escape test) | `.env.example` | W4 redaction / W6+ |
 | Lock-heavy SQL migration (unsafe DDL) | `db/migrations/001_add_users.sql` | Catalog C4 Squawk |
 | Breaking OpenAPI change (removed field) | `openapi/v1.yaml` + `openapi/v1.base.yaml` | Catalog C4 oasdiff |

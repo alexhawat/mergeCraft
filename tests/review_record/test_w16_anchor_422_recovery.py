@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 from loguru import logger
 
@@ -12,7 +13,6 @@ from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
 from tests.support.github_fakes import StrictGitHubClient
-from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import bind_review_publication_scope, github_client_from_ctx
 
 if TYPE_CHECKING:
@@ -35,11 +35,20 @@ class _RecordingGitHub(StrictGitHubClient):
         self.review_payload = payload
         self.review_payloads.append(payload)
         if self.approve_rejected and payload.get("event") == "APPROVE":
-            # GitHub's recorded refusal of an APPROVE on one's own pull request.
-            raise recorded_github_error("review_422_approve_own_pr")
+            request = httpx.Request("POST", "https://api.github.com/reviews")
+            response = httpx.Response(422, request=request, json={"message": "Unprocessable"})
+            raise httpx.HTTPStatusError("422", request=request, response=response)
         if self.reject_all_comments and payload.get("comments"):
-            # GitHub's recorded refusal of an unanchorable inline comment.
-            raise recorded_github_error("review_422_unanchorable")
+            request = httpx.Request("POST", "https://api.github.com/reviews")
+            response = httpx.Response(
+                422,
+                request=request,
+                json={
+                    "message": "Validation Failed",
+                    "errors": [{"field": "comments", "code": "invalid"}],
+                },
+            )
+            raise httpx.HTTPStatusError("422", request=request, response=response)
         return {
             "id": 1,
             "node_id": "n1",
@@ -141,9 +150,6 @@ async def test_all_anchors_rejected_still_posts_body_and_verdict(tmp_path: Path)
 async def test_approve_comment_422_fallback_still_works(tmp_path: Path) -> None:
     github = _RecordingGitHub(approve_rejected=True)
     ctx = _ctx(tmp_path, github)
-    from tests.support.approval import record_read_evidence
-
-    record_read_evidence(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute({"pull_number": 7, "body": "Looks good.", "approved": True})
     assert result.is_error is False

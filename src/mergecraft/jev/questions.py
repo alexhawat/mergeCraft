@@ -82,20 +82,12 @@ class QuestionSpec(BaseModel):
     legend: dict[int, str] = Field(default_factory=dict)
 
     def as_system_one(self) -> dict[str, Any]:
-        """Render the TypeSafe question object for one ``system_one`` call.
-
-        The SDK validates score questions client-side and rejects any score
-        question without a ``criteria`` key before the request leaves the
-        process — a status-less ``TypeSafeError`` the client folds into
-        ``transport_error``. The wire contract is an ordered rubric list,
-        one description per score from zero, so the integer-keyed legend is
-        rendered in ascending key order.
-        """
+        """Render the TypeSafe question object for one ``system_one`` call."""
         payload: dict[str, Any] = {"type": self.kind, "instructions": self.instructions}
         if self.kind == "choice":
             payload["criteria"] = dict(self.criteria)
         if self.kind == "score":
-            payload["criteria"] = [self.legend[score] for score in sorted(self.legend)]
+            payload["legend"] = dict(self.legend)
         return payload
 
 
@@ -515,7 +507,7 @@ def _lens_confidence_floor(settings: RepoSettings | None = None) -> float:
         from mergecraft.config.settings import default_settings
 
         settings = default_settings()
-    value = settings.jev.threshold("lens/v1.likely")
+    value = settings.jev.thresholds.get("lens/v1.likely")
     if isinstance(value, int | float) and not isinstance(value, bool):
         return float(value)
     return LIKELY_CONFIDENCE_FLOOR

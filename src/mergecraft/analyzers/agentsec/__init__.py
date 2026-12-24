@@ -9,6 +9,7 @@ from loguru import logger
 
 from mergecraft.analyzers.agentsec.mcp_manifest import discover_mcp_documents
 from mergecraft.analyzers.agentsec.policy import (
+    NativeRule,
     RuleMatch,
     apply_rules,
     load_native_rules,
@@ -105,6 +106,7 @@ def _finding_from_match(match: RuleMatch) -> Finding:
 
 __all__ = [
     "AgentSecScanResult",
+    "NativeRule",
     "load_native_rules",
     "scan_manifests",
 ]

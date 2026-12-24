@@ -61,7 +61,6 @@ from typing import TYPE_CHECKING, Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from mergecraft.evals.benchmark import BenchmarkResultSet
-from mergecraft.evals.store import CASE_STATUS_PASSED
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -139,21 +138,6 @@ class GateReport(BaseModel):
     #: Names of every metric that regressed beyond the band, in comparison
     #: order. Empty iff ``passed``.
     regressed_metrics: tuple[str, ...]
-
-
-class StructuralReplayGateReport(BaseModel):
-    """Per-case zero-regression outcome for deterministic structural replay (CI)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    passed: bool
-    cases_total_baseline: int
-    cases_total_candidate: int
-    baseline_passing: int
-    regressions: tuple[str, ...]
-    missing: tuple[str, ...]
-    #: Baseline not ``passed`` → candidate ``passed`` (allowed; refresh baseline).
-    fixes: tuple[str, ...]
 
 
 def _regressed(
@@ -299,90 +283,6 @@ def _append_dg1_precision_floor(deltas: list[MetricDelta]) -> None:
             tolerance=0.0,
         )
     )
-
-
-def eval_structural_replay_gate(
-    *,
-    candidate: BenchmarkResultSet,
-    baseline: BenchmarkResultSet,
-) -> StructuralReplayGateReport:
-    """Gate structural replay with per-case zero regression on baseline passes.
-
-    Pure: compares replay ``status`` by ``case_id`` only — no aggregate rate
-    tolerances. A baseline case that ``passed`` must still ``passed`` on the
-    candidate. New passes (fixes) are allowed. Every baseline id must appear
-    on the candidate and ``cases_total`` must not shrink (incomplete run).
-    """
-    candidate_rows = {row.case_id: row for row in candidate.case_results}
-    missing: list[str] = []
-    regressions: list[str] = []
-    fixes: list[str] = []
-
-    for base_row in baseline.case_results:
-        row = candidate_rows.get(base_row.case_id)
-        if row is None:
-            missing.append(base_row.case_id)
-            continue
-        if base_row.status == CASE_STATUS_PASSED:
-            if row.status != CASE_STATUS_PASSED:
-                regressions.append(base_row.case_id)
-        elif row.status == CASE_STATUS_PASSED:
-            fixes.append(base_row.case_id)
-
-    incomplete = candidate.metrics.cases_total < baseline.metrics.cases_total
-    passed = not missing and not regressions and not incomplete
-    baseline_passing = sum(1 for row in baseline.case_results if row.status == CASE_STATUS_PASSED)
-    return StructuralReplayGateReport(
-        passed=passed,
-        cases_total_baseline=baseline.metrics.cases_total,
-        cases_total_candidate=candidate.metrics.cases_total,
-        baseline_passing=baseline_passing,
-        regressions=tuple(regressions),
-        missing=tuple(missing),
-        fixes=tuple(fixes),
-    )
-
-
-def format_structural_replay_gate_summary(report: StructuralReplayGateReport) -> str:
-    """Render the PR/release structural replay gate summary for step logs."""
-    if not isinstance(report, StructuralReplayGateReport):
-        msg = "format_structural_replay_gate_summary requires a StructuralReplayGateReport"
-        raise TypeError(msg)
-
-    outcome = "passed" if report.passed else "failed"
-    lines = [
-        "This check proves structural replay, not live detection quality.",
-        "",
-        (
-            "Structural replay regression gate: "
-            f"{outcome} (zero regression on baseline-passing cases, per case id)."
-        ),
-        (
-            f"Bank: {report.cases_total_baseline} baseline cases, "
-            f"{report.cases_total_candidate} candidate cases; "
-            f"{report.baseline_passing} passed on baseline; "
-            f"regressions {len(report.regressions)}."
-        ),
-    ]
-    if report.missing:
-        lines.append("")
-        lines.append("Missing baseline cases:")
-        for case_id in report.missing:
-            lines.append(f"- {case_id}")
-    if report.regressions:
-        lines.append("")
-        lines.append("Regressions (baseline passed → candidate did not):")
-        for case_id in report.regressions:
-            lines.append(f"- {case_id}")
-    if report.fixes:
-        lines.append("")
-        lines.append(
-            "Fixes (new passes vs baseline — allowed; refresh "
-            "`evals/results/latest.json` from this commit when intentional):"
-        )
-        for case_id in report.fixes:
-            lines.append(f"- {case_id}")
-    return "\n".join(lines)
 
 
 def eval_gate(
@@ -533,11 +433,8 @@ __all__ = [
     "Direction",
     "GateReport",
     "MetricDelta",
-    "StructuralReplayGateReport",
     "eval_gate",
-    "eval_structural_replay_gate",
     "format_delta_value",
     "format_pr_gate_summary",
-    "format_structural_replay_gate_summary",
     "load_result_set",
 ]

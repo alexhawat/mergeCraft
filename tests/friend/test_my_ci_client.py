@@ -36,8 +36,6 @@ def _call(stub: Stub, method: str) -> Any:
     if method == "save_review":
         body = answer("review")["request"]["body"]
         return client_.save_review("o", "r", body["revision"], body["settings"], body["pipeline"])
-    if method == "decisions":
-        return client_.decisions()
     raise AssertionError(method)
 
 
@@ -48,14 +46,12 @@ def test_each_method_sends_the_right_verb_and_path() -> None:
     _call(stub, "load")
     _call(stub, "effective")
     _call(stub, "save_review")
-    _call(stub, "decisions")
     assert stub.calls == [
         ("GET", "/api/agent/v1/editor"),
         ("GET", "/api/agent/v1/editor/repos"),
         ("GET", "/api/agent/v1/editor/repos/o/r"),
         ("POST", "/api/agent/v1/editor/repos/o/r/effective"),
         ("PUT", "/api/agent/v1/editor/repos/o/r/review"),
-        ("GET", "/api/agent/v1/editor/decisions"),
     ]
 
 
@@ -77,8 +73,6 @@ def test_every_recorded_answer_parses() -> None:
     assert loaded["repo"] == "o/r"
     assert _call(stub, "effective")["config"]
     assert _call(stub, "save_review")["revision"]
-    decisions = _call(stub, "decisions")
-    assert len(decisions) == 4
 
 
 def test_an_unknown_key_is_bad_answer() -> None:
@@ -205,36 +199,3 @@ def test_the_token_is_not_in_any_error_text() -> None:
     error = _error(lambda: _client_with(httpx.MockTransport(handler)).repos())
     assert MARK not in str(error)
     assert MARK not in repr(error)
-
-
-def test_the_client_bounds_each_call_with_the_ten_second_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """D12: the outbound client is built with the 10 second timeout."""
-    from mergecraft.friend.hosted import client as my_ci_client
-
-    seen: dict[str, Any] = {}
-    real = httpx.Client
-
-    def factory(*args: Any, **kwargs: Any) -> Any:
-        seen.update(kwargs)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "Client", factory)
-    _client_with(Stub().transport())
-
-    assert my_ci_client.TIMEOUT_SECONDS == 10.0
-    assert seen["timeout"] == my_ci_client.TIMEOUT_SECONDS
-
-
-def test_a_timed_out_answer_is_unreachable_and_does_not_leak_the_token() -> None:
-    """A timeout is refused as unreachable without echoing the bearer token."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout(
-            f"timed out with {request.headers.get('authorization')}", request=request
-        )
-
-    error = _error(lambda: _client_with(httpx.MockTransport(handler)).meta())
-    assert error.code == "unreachable"
-    assert MARK not in str(error)

@@ -24,28 +24,19 @@ Per-harness payload coverage (OB3 — recorded, not faked; plan §OB3.1 note):
       is left unset there rather than guessed (D11 — a guessed value would
       fake the fallback signal). The ``opencode run`` CLI fallback is not
       payload-wired.
-    - **claude** (``stream-json``): ``assistant`` message snapshots carry text +
+    - **claude** (``stream-json``): assistant message snapshots carry text +
       thinking blocks → output messages and reasoning (incl.
-      ``redacted_thinking`` → ``provider_redacted``) and the message's
-      ``usage``; they open one ``provider.call`` / ``llm.call`` per
-      ``message.id`` (several snapshots of one message, or the same message
-      also sent as ``stream_event``-wrapped streaming-API events, count once).
-      ``tool_use`` blocks open ``tool.call`` spans and feed the read-boundary
-      audit; ``tool_result`` blocks in ``user`` messages close them.
-      ``--effort`` is the one exposed request knob. The raw API request
-      (system prompt, tools) is never seen.
+      ``redacted_thinking`` → ``provider_redacted``); ``--effort`` is the one
+      exposed request knob. The raw API request (system prompt, tools) is
+      never seen.
     - **codex** (``exec --json``): ``message.completed`` carries assistant
       text → output messages; ``reasoning`` items carry reasoning text;
       ``turn.completed`` usage carries ``output_tokens_details.reasoning_tokens``;
       ``model_reasoning_effort`` (written into ``config.toml`` by mergeCraft)
       is the one exposed request knob.
     - **gemini** (``--output-format stream-json``): assistant ``message``
-      events carry text (``"delta": true`` chunks, concatenated) → output
-      messages. No reasoning text or request-parameter visibility. The
-      ``result`` stats carry no separate thinking count: ``total_tokens -
-      input_tokens - output_tokens`` is charged at the output rate and stamped
-      as ``mergecraft.usage.reasoning_tokens``, an upper bound for thinking if
-      the CLI folds other tokens (tool-use prompts) into the total.
+      events carry text → output messages. No reasoning or request-parameter
+      visibility.
     - **cursor / other CLI harnesses**: no payload visibility at all — nothing
       is emitted rather than faked.
     In every case the bodies route through OB2's ``capture_text`` under the
@@ -86,11 +77,9 @@ EventHandler = Callable[["StreamSpanAccumulator", dict[str, Any]], None]
 class StreamSpanAccumulator:
     """Per-run aggregator: folds partial usage events into a final ``AgentUsage``.
 
-    Claude ``stream-json`` reports each message's usage on its ``assistant``
-    snapshots (and, with partial messages, on ``message_start`` /
-    ``message_delta``), not as a single terminal record; the driver folds in
-    only what a message adds, and the terminal ``result`` replaces the
-    totals. The accumulator buffers them so the final ``AgentUsage`` matches
+    Claude ``stream-json`` and ``codex exec --json`` emit usage on
+    ``message_start`` and ``message_delta`` events, not as a single terminal
+    record. The accumulator buffers them so the final ``AgentUsage`` matches
     what the legacy blob parser would have surfaced.
     """
 
@@ -123,10 +112,6 @@ class StreamSpanAccumulator:
         text = (message or "").strip()
         if text and self.stream_error is None:
             self.stream_error = text
-
-    def clear_stream_error(self) -> None:
-        """Forget a reported error the provider itself recovered from."""
-        self.stream_error = None
 
     def absorb_usage(self, usage_payload: Mapping[str, Any] | None) -> None:
         """Fold one event's ``usage`` mapping into the accumulator totals."""

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from tests.support.github_fakes import StrictGitHubClient
@@ -17,7 +18,6 @@ from tests.support.publication import (
     submit_verdict,
     unified_diff,
 )
-from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import (
     bind_github_client,
     bind_review_publication_scope,
@@ -60,8 +60,9 @@ class _RecordingGitHub(StrictGitHubClient):
         self.review_payload = payload
         self.review_payloads.append(payload)
         if self.approve_rejected and payload.get("event") == "APPROVE":
-            # GitHub's recorded refusal of an APPROVE on one's own pull request.
-            raise recorded_github_error("review_422_approve_own_pr")
+            request = httpx.Request("POST", "https://api.github.com/reviews")
+            response = httpx.Response(422, request=request, json={"message": "Unprocessable"})
+            raise httpx.HTTPStatusError("422", request=request, response=response)
         return {"id": 1, "node_id": "n1", "html_url": "https://x/1", "state": "COMMENTED"}
 
 
@@ -553,9 +554,6 @@ async def test_approve_422_falls_back_to_comment_and_keeps_approval(tmp_path: Pa
         trust_tier="trusted",
     )
     bind_review_publication_scope(ctx)
-    from tests.support.approval import record_read_evidence
-
-    record_read_evidence(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute(
         {"pull_number": 7, "body": "Looks good.", "approved": True},

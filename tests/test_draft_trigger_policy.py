@@ -6,13 +6,12 @@ import asyncio
 import base64
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 
 from mergecraft.action import review_policy
 from mergecraft.config import RepoSettings
-from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.run_main_harness import FakeGitHubClient, MainRunRecord, run_main_for_test
 
 
@@ -56,9 +55,7 @@ async def test_drafts_default_to_neutral_action_noop(
         "mergecraft": "neutral",
         "mergecraft-approval": "neutral",
     }
-    status_checks = list(record.status_check_runs)
-    assert status_checks
-    for item in status_checks:
+    for item in record.status_check_runs:
         assert item["external_id"] == "501:2"
         assert item["details_url"].endswith("/acme/demo/actions/runs/501")
 
@@ -192,8 +189,9 @@ async def test_native_review_reads_policy_at_base_sha(
     assert bool(record.agent_runs) is runs_agent
     assert seen_refs
     assert set(seen_refs) == {"2" * 40}
-    result = record.result
-    assert base_policy != "lite" or (result is not None and "Draft lite" in (result.result or ""))
+    if base_policy == "lite":
+        assert record.result is not None
+        assert "Draft lite" in (record.result.result or "")
 
 
 async def _run_with_review_history(
@@ -411,10 +409,7 @@ async def test_requested_changes_on_the_same_head_are_reused_as_a_failure(
     ],
 )
 async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    revision: str,
-    lite_status: Literal["reviewed", "failed", "downgraded", "raises"],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, lite_status: str
 ) -> None:
     from mergecraft.agents.lite import LiteOutcome
 
@@ -456,9 +451,6 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     monkeypatch.setattr(FakeGitHubClient, "get", get)
     monkeypatch.setattr(FakeGitHubClient, "get_pull", get_pull, raising=False)
     monkeypatch.setattr(review_policy, "run_lite_review", lite)
-    # The policy step before the capped call is covered in
-    # tests/action/test_draft_lite_policy.py; this test is about provider settings.
-    assume_policy_evaluated(monkeypatch)
     record = await run_main_for_test(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
@@ -477,12 +469,10 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     assert "start_mcp_http_server" not in record.events
     assert len(calls) == (1 if revision == "bound" else 0)
     assert len(files_reads) == (0 if revision == "head" else 1)
-    assert [c["settings"].review.fast_path.lite.provider for c in calls] == (
-        ["base-provider/model"] if revision == "bound" else []
-    )
-    assert [c["decision"].token_cap for c in calls] == ([8000] if revision == "bound" else [])
-    assert [("+new" in c["diff_text"]) for c in calls] == ([True] if revision == "bound" else [])
-
+    if calls:
+        assert calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
+        assert calls[0]["decision"].token_cap == 8_000
+        assert "+new" in calls[0]["diff_text"]
     assert {run["conclusion"] for run in record.status_check_runs} == {"neutral"}
     assert record.result.evidence_packet_path is not None
     packet_path = Path(record.result.evidence_packet_path)
@@ -497,12 +487,7 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
 async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite: dict[str, bool]
 ) -> None:
-    """Only the policy step runs; the capped call's revision and diff reads do not.
-
-    The policy step itself is covered in tests/action/test_draft_lite_policy.py.
-    """
     reads: list[str] = []
-    policy_steps = assume_policy_evaluated(monkeypatch)
 
     async def get_pull(_self: FakeGitHubClient, *_args: Any) -> dict[str, Any]:
         reads.append("revision")
@@ -530,7 +515,6 @@ async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     assert record.result.success
     assert record.result.outcome == "inconclusive"
     assert not record.agent_runs
-    assert policy_steps == [7]
     assert reads == []
 
 

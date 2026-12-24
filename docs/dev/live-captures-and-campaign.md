@@ -1,0 +1,216 @@
+# Live captures and the detection campaign
+
+How an operator records the provider and GitHub shapes the parser tests load,
+and how a published detection campaign is run so that the release gate accepts
+it. This is maintainer material for this repository.
+
+**Both need real credentials and people.** A capture calls the provider APIs
+with the operator's own keys and opens a pull request on the operator's own
+scratch repository. A campaign needs two people who label every case
+independently, a third who settles the disagreements in writing, an approved
+spend ceiling and provider keys for the reviews. Neither runs in CI, and no
+file either writes may be produced any other way: a capture or a campaign
+result made without the live service is a fabricated record.
+
+## Captures
+
+### Prerequisites
+
+- The Action image, or a machine with the CLI versions pinned in
+  `docker/agent-clis/package.json`. A different version is refused unless
+  `--allow-version-drift` is passed; the drift is recorded in the manifest's
+  `notes`.
+- Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The CLIs read them; the script
+  never reads a key from a file and never prints one.
+- Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
+  `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
+  rate-limited, for the `rate_limit` scenario.
+- `GH_TOKEN` with write access to a scratch repository the operator owns. The
+  script refuses `alexhawat/mergeCraft`. Pick an owner and repository name
+  that do not occur in the placeholder vocabulary the sanitiser writes
+  (`acme`, `demo`, `example`, `invalid`, `placeholder`): they are registered
+  as private values, and a name the sanitiser itself writes would refuse every
+  capture.
+
+### Commands
+
+```bash
+# What would run, with no request made
+uv run python scripts/capture_external_shapes.py --dry-run --providers all \
+    --github-repo <owner>/<scratch-repo>
+
+# Every provider and GitHub scenario
+uv run python scripts/capture_external_shapes.py --providers all \
+    --github-repo <owner>/<scratch-repo>
+
+# Selected scenarios only
+uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-repo> \
+    --scenarios review_422_unanchorable,review_422_approve_own_pr
+```
+
+Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
+`truncated`. GitHub scenarios: `review_created_201`,
+`review_422_unanchorable`, `review_422_mixed`, `review_422_approve_own_pr`,
+`review_stale_commit`, `review_422_commit_not_in_pr`,
+`secondary_rate_limit_403` (only with `--allow-secondary-limit-probe`, which
+deliberately trips the limit on the scratch repository) and
+`server_error_5xx`.
+
+Before its first request the script registers the run's private values as
+forbidden literals, each under a label: `github-token`, every provider key,
+`repository-owner`, `repository-name`, `api-host` (when the GitHub API is not
+api.github.com), `user-name`, `home-directory`, `host-name` and each
+`--forbid-literal <value>`. Every capture is rewritten by
+`scripts/capture_sanitiser.py` and then checked: if the rewritten text still
+holds a registered value, in any letter case, the whole run is refused, and the
+message names the label only. Every other file the run writes is checked the
+same way: each `manifest.json` (its `notes` included) and `index.json`, whose
+reasons can carry exception text or a CLI's `--version` output; a reason that
+holds a registered value is replaced by a notice naming the label, and the run
+fails.
+
+Two kinds of value are skipped with a notice that names only the label: one
+shorter than four characters, and one that equals, in any letter case, a key
+or enum word of the captured formats (`user`, `admin`, `runner`, `root`,
+`owner`, `name`, `login`, `type`, `bot` and the rest of `FORMAT_WORDS` in the
+script). A login named `user` would otherwise refuse every GitHub capture,
+whose review bodies hold a `"user"` key. **A skipped value is not checked:
+search the written files for it by eye before committing them.**
+
+The check has two known gaps; read for them by eye as well:
+
+- a registered value inside a larger base64 blob (for example the token in an
+  encoded `user:token` pair) is not found: only the value's own base64 forms
+  are compared;
+- a value split across lines (a wrapped header or a chunked stream) is not
+  found.
+
+### What it writes
+
+Under `--out` (default `tests/fixtures/recorded`):
+
+- `<source>/<scenario>/manifest.json` with the tool version, command, exit code or
+  HTTP status, and sanitiser rule counts;
+- `stream.ndjson` and `stderr.txt` for a provider capture, or `response.json`
+  for a GitHub capture;
+- `index.json`, naming every (source, scenario) as `captured` or
+  `not_captured` with a reason, also when the run is refused part-way.
+
+The GitHub scenarios open and close a pull request and delete their branch on
+the scratch repository.
+
+### What to commit
+
+Read every written file before committing it; the sanitiser is a check, not a
+review. Commit the scenario directories and `index.json` under
+`tests/fixtures/recorded/`. Then migrate the parser tests that wait on that
+scenario to `tests/support/recorded.py`, and remove their entries from
+`ALLOW_LIST` and `FROZEN_ALLOW_LIST` in `tests/test_recorded_fixture_guard.py`
+(entries marked `TODO(0009 captures)` included). The allow-list only shrinks.
+
+## Detection campaign
+
+### Prerequisites
+
+- Two raters and a third person to settle disagreements; none of them sees
+  reviewer output before labelling.
+- Provider keys for the two pinned reviewers, and a spend ceiling approved
+  after the pilot.
+- The operator checklist in [evals/README.md](../../evals/README.md) and the
+  bar in [evals/release-criteria.md](../../evals/release-criteria.md).
+
+### Commands
+
+Inputs live in `evals/campaigns/<id>/`; results in
+`evals/results/campaigns/<id>/`.
+
+The release workflow checks one campaign: the directories
+`evals/campaigns/published/` and `evals/results/campaigns/published/`
+([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
+check"). Run the campaign a release should rest on with `<id>` = `published`.
+Until those two directories hold a passing campaign, a prerelease is published
+with a warning and any other release is refused. A check that crashes instead
+of refusing fails every release, prereleases included.
+
+```bash
+# 1. Case list against the manifest
+make -C evals campaign-cases-check CASES=evals/campaigns/<id>/cases.json \
+    MANIFEST=evals/campaigns/<id>/manifest.json
+
+# 2. Labelling: one blank sheet per rater, compare, settle in writing, freeze
+make -C evals adjudication-blank CASES=… RATER=<rater> OUTPUT=…
+make -C evals adjudication-compare LABELS_A=… LABELS_B=… OUTPUT=…
+make -C evals adjudication-freeze MANIFEST=… CASES=… LABELS_A=… LABELS_B=… \
+    RESOLUTION=… OUTPUT=…
+
+# 3. Context digests for the manifest
+make -C evals detection-context-sha256 CONTEXT=<case>/repo
+
+# 4. The runs (three repetitions per provider)
+make -C evals detection-run PROTOCOL=evals/campaigns/<id>/protocol.json \
+    RESULTS=evals/results/campaigns/<id>/runs
+
+# 5. Summary, report and gate
+make -C evals detection-summarize PROTOCOL=… RESULTS=… \
+    > evals/results/campaigns/<id>/summary.json
+make -C evals quality-report SUMMARY=evals/results/campaigns/<id>/summary.json \
+    CASES=evals/campaigns/<id>/cases.json OUTPUT=evals/results/campaigns/<id>/report.md
+uv run mergecraft eval gate --require-published-detection evals/results/campaigns/<id> \
+    --published-manifest-root evals/campaigns/<id>
+```
+
+Before step 4 the manifest records the draw: each class's `samples` entry
+(population of pull-request URLs, seed, size, and every drawn candidate
+excluded with a written reason), each case's `selected_by` as
+`sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
+seed is not chosen. Fix `campaign_id` and the population, then write the
+entry with
+`make -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
+which derives the seed from the population hash and the campaign id; the gate
+refuses any other seed. `max_attempts_per_case` may be at most 3. The
+runner refuses a case list that is not that draw. Draw each class from one
+population of at least 60 candidates, and draw at most half of it. Exclude
+at most a tenth of a draw (at least one candidate), each with a reason that
+starts with `unavailable`, `not-a-pull-request`, `duplicate` or
+`labelling-impossible` (for example
+`labelling-impossible: documentation-only change`).
+
+If a run fails or is incomplete, move its run directory aside, keep
+`seals.json` and `attempts.jsonl`, and re-run with a written reason:
+
+```bash
+make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="provider outage"
+```
+
+A disagreement settled after the seals were written goes in one addendum file
+below the manifest, sealed with
+`make -C evals detection-seal-addendum PROTOCOL=… RESULTS=… ADDENDUM=<path>`;
+it may only settle cases where the two sealed label sets differ.
+
+### What it writes
+
+- `runs/`: one result set and one receipt per provider and repetition, and the
+  per-case raw-findings records the gate rescores;
+- `seals.json`: the hash and time of each label set and of the resolution,
+  written before the first review attempt;
+- `attempts.jsonl` records each attempt's start and end. Discarding a completed
+  attempt for a rerun appends a separate `discard` line with the reason.
+- `summary.json` and `report.md` from step 5.
+
+### What to commit
+
+The sealed inputs under `evals/campaigns/<id>/` (manifest, protocol, cases,
+both label sets, the resolution and any sealed addendum) and everything under
+`evals/results/campaigns/<id>/` exactly as written, including the attempt lines
+of discarded runs in `attempts.jsonl`. Never edit a recorded result, a seal
+or the attempt log; the gate recomputes the numbers and refuses any of these
+that do not match.
+
+## See also
+
+- [evals/release-criteria.md](../../evals/release-criteria.md) — the
+  publication bar and the rules the gate checks
+- [evals/README.md](../../evals/README.md) — the campaign harness and the
+  operator checklist
+- [Test honesty lint](test-honesty.md) — other mechanical checks on `tests/`

@@ -82,6 +82,12 @@ WRITE_CAPABLE_MODE_NAMES: Final[frozenset[str]] = frozenset(
 _WRITE_CAPABLE_MODE_NAMES_CF: Final[frozenset[str]] = frozenset(
     name.casefold() for name in WRITE_CAPABLE_MODE_NAMES
 )
+REVIEWER_SHAPED_MODE_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        Review.NAME,
+        IncrementalReview.NAME,
+    }
+)
 
 # Production registry is review-only.
 _MODE_DEFS: Final[list[tuple[str, str, str]]] = [
@@ -290,6 +296,8 @@ modes: list[Mode] = compute_modes("opencode")
 
 __all__ = [
     "PR_SUMMARY_FORMAT",
+    "REVIEWER_SHAPED_MODE_NAMES",
+    "WRITE_CAPABLE_MODE_NAMES",
     "_MODE_DEFS",
     "Mode",
     "_custom_modes",

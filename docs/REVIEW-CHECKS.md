@@ -60,9 +60,7 @@ verdict; everything else is advisory. Concretely:
   signal. The other three are honest skips, never silent passes.
   Analyzer catalog rows add one more: `tool-error`, for an analyzer that
   ran but exited non-zero without reporting a single diagnostic (a crash,
-  a config error, an unreadable file), or that exited zero with non-empty
-  output its parser could not read (any exception is a tool error and makes
-  the scan `incomplete`, never clean). It judged nothing, like a skip.
+  a config error, an unreadable file). It judged nothing, like a skip.
   A manifest can declare documented "nothing to scan" exits
   (`benign_exits`, for example osv-scanner's `128`); those report
   `passed` with a `nothing to scan` reason instead, and the pre-merge
@@ -86,6 +84,15 @@ check-run summary or in the agent's prose:
 - A "green" status with no underlying typed finding — `unavailable` /
   `declared-but-cannot-run` / `timed_out` are explicit and visible; the
   absence of evidence is itself evidence the verdict must surface.
+
+A behaviour-verification report (from `mergecraft verify-behavior`, consumed
+via `--verification-report`) is **not** a typed `Finding` and is **not**
+mechanical evidence for the approval gate. It is a separate artifact: page
+text and console output the change under review can control, so it is fenced
+before any prompt. Treat it as evidence about the running app, not a
+substitute for reading the diff. `skipped` and `blocked` are not a pass —
+`blocked` names the missing input and stays visible; omitting the report
+leaves the review unchanged.
 
 A fail-then-pass receipt is how a fix pull request proves itself, and mergeCraft
 still never runs a consumer's tests to get one. The repository's own CI runs
@@ -154,70 +161,34 @@ duplicate every inline thread), and the run reports `inconclusive`, naming the
 verdict GitHub shows and the one it recorded. A published review that shows
 fewer findings inline than were recorded lists the missing ones in the publish
 response. A recorded verdict that never reached GitHub reports `inconclusive`
-with its own reason. An object-form anchor 422 (`pull_request_review_thread.line`)
-keeps every comment that still anchors, demoting only the ones that cannot; a
-second refusal falls back to a body-only review (`publicationIncomplete`), and
-a run whose published review is missing any recorded finding inline ends
-`inconclusive`. Each fresh run still posts its own review.
-
-**GitHub rate limits.** A review write refused with a rate limit waits for the reset
-GitHub names when it fits the run's budget (`min(900 s, time left before the run deadline
-minus 120 s)`, or 60 s when the run has no deadline); a primary limit's reset wait is
-padded by one second. A reset beyond the budget stops the write at once with a named
-rate-limit error reporting the reset time in UTC, instead of waiting and re-sending a
-refusal GitHub will repeat. Read retries follow the same rule within their 60 s cap; a
-`Retry-After` within the budget is still honoured as asked.
+with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* only when every added line in
-it lies in an observed read range; a partly read hunk is uncovered and its
-unread added-line spans are reported. Receiving the diff is not evidence that it was read, so
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
 reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned. When the output was cut, only the lines that came back count: the
-end of a long `shell` output, the start of a `git show` preview, and none where the
-harness does not say which lines it kept. A read that failed or ran in the background
-covers nothing. A changed file Git prints as binary is shown as text when it is
-readable, whatever `.gitattributes` says; source that still has no readable text is
-listed as unreviewable.
+the lines it returned.
 Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
 not count against completeness. Before the verdict is accepted, one nudge names
 exactly the unread ranges so the reviewer can read them and submit again; that
-nudge fires once per session, or up to three times while at least 200 lines
-and more than a tenth of the change are still unread. Removed lines count too when
-only the diff can show them, such as a deleted file. A re-review is asked for the
-whole pull request, as the gate is, and a review posted directly gets the same nudge.
-If anything is still
+nudge fires once per session, or up to three times while at least 200 added
+lines and more than a tenth of the change are still unread. If anything is still
 uncovered, the run is
 `inconclusive` (a `neutral` check)
 even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap.
-
-Claude Code's numbered read results and Gemini CLI's read results count
-alongside OpenCode reads and observable shell commands. A request alone earns
-no credit: Claude Code is credited with the numbered lines a result returned,
-Gemini CLI with a file it returned in full or with the line range it reports.
-A read whose result shortened a long line, a search, a failed read and a read
-made by a Claude Code subagent earn nothing. Cursor Cloud does not review pull
-requests; a permitted cloud run needs a reachable MCP server and observable reads. If the
-cloud run supplies no read evidence, coverage remains `not_observed`.
-
-On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
-that only already-reviewed pull requests touched; see
-[Promotion credit](workflows.md#promotion-credit).
-
-`review.coverage.onIncomplete: warn` keeps the run's outcome, and never approves:
-while any changed hunk is unread, `mergecraft-approval` concludes `neutral` and
-an `approve` verdict is published as a comment rather than an APPROVE review.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -319,13 +290,7 @@ a reviewed file is reviewed. File modes, which the compare API omits, must
 match at `P`/`H` and at both merge bases. A source edit hidden in a merge
 resolution, a new or deleted file, a mode change, a changed policy or target
 branch, a force-push that rewrote `P`, a 300-file compare listing, or any read
-failure is the normal review. Re-approval does not skip policy either: before
-the prior pass is reused, the repository's policy rules are evaluated on the
-pull request's complete changed-path list, read for the run's own head and base
-commits, with the operator's base-side policy snapshot that re-approval
-already requires. Any policy row on that list, or a policy check that cannot be
-done (a listing that cannot be pinned or is truncated, an evaluation error), is
-the normal review. The result is published on the exact new head:
+failure is the normal review. The result is published on the exact new head:
 both checks state `Tier: skip (reapproval)`, the prior review link, the
 compared SHAs and merge bases, the qualifying path, how every changed path was
 accounted for, what ran on this head, what was reused and what was skipped;
@@ -464,11 +429,11 @@ Ruby, …) — each is YAML plus an existing parser, not bespoke adapter code.
 
 Reference: [`docs/ANALYZERS.md`](ANALYZERS.md) (generated from manifests; CI-enforced).
 Contributor path: [`docs/CONTRIBUTING-ANALYZERS.md`](CONTRIBUTING-ANALYZERS.md).
-Offline inspection: `mergecraft review --dry-run` renders the prompt without calling a model; the analyzer catalog is in [`docs/ANALYZERS.md`](ANALYZERS.md).
+Offline inspection: `mergecraft analyzers list|detect|run|explain|export --sarif|lock`.
 
 **Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. A `managed` analyzer runs only when its manifest pins a download for the platform; container analyzers are not run by the Action or the CLI, so a `container` row is always skipped; a skipped analyzer is skipped — never a finding, never a failed pre-merge row. The provisioning state of each analyzer is on the generated [catalogue page](ANALYZERS.md).
 
-**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `mergecraft review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `mergecraft review` runs analyzers at trusted tier without shell.
+**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `diff-review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `diff-review` runs analyzers at trusted tier without shell.
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
@@ -477,19 +442,6 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 **Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
 
 **Verification:** Critical/Major analyzer hits are **hypotheses** until the read-only `mergecraft-verifier` subagent confirms, downgrades, or drops them. Drops write a reason under `## Withdrawn review findings (known non-issues)` **and** are recorded against the hit in the disposition ledger (`dropped:verifier`, or `downgraded` with the old and new severity).
-
-**Incomplete scans.** The check summary names selected analyzers that timed out,
-could not start, or returned an invalid report. Disabled tools, tools without
-matching files and absent repository-provided tools do not count as failures.
-When no analyzer produced a verdict the catalog stays unavailable. Findings
-on a changed file withheld from the reviewer appear with path, rule ID and
-severity only. Findings on unchanged files remain a count. These notices do
-not change approval.
-
-**Source coverage.** A new Git LFS pointer in place of source is unreviewable.
-For a source rename with no patch or line counts the files API fallback checks
-the old blob at the merge base. Only identical blobs count as a pure rename.
-A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Disposition ledger:** every raw analyzer hit gets a stable `hit_id` when it is parsed and must end with exactly one terminal disposition — `kept`, `merged`, `downgraded` or `dropped:<out_of_scope|baseline|withdrawn|generated|verifier>` — each with a stage and a non-empty reason. The packet carries the ledger, per-stage counts and the baseline-suppression audit rows ([`docs/evidence-packet.md`](evidence-packet.md)), and the pre-merge **Analyzers** row shows it, for example `ruff 14 raw → 3 kept (9 out_of_scope, 2 baseline)`. If a stage loses a hit without recording it, the run is **inconclusive** and a run-scoped finding names the orphaned hit ids; blockers still win. SARIF ingested via `ciEvidence.sarifArtifacts` follows the same contract.
 
@@ -525,7 +477,6 @@ To discover a `check_suite_id` for a commit, call `list_check_runs` with the PR 
 - mergeCraft does not re-run CI, retry jobs, or push fix commits
 - Non-GitHub providers (CircleCI, GitLab, Azure) are honestly stubbed — no silent empty results
 - A failure outside the diff is **reported, not blamed** on the author
-- Only failures from the repository's own workflows (a `.github/workflows/` path and an event other than `dynamic`) and from the base branch's required status-check contexts can block. A failed workflow run or check run from any other origin — an external app, or a dynamic Dependabot job — is recorded as a `check-run/foreign` `Minor` finding with `introduced_by_pr: "false"` and never blocks. If the base branch's rules cannot be listed, mergeCraft keeps the conservative classification and treats the failure as blocking
 - When the evidence does not decide — no diff overlap and no same-fingerprint base-branch failure — the failure is **unattributed** and stays blocking; only a base-branch failure or a retry flip clears it. The **newest** completed base run of the workflow decides: once the base branch passes again, an older same-fingerprint base failure is evidence only and clears nothing
 - A failure's fingerprint is its command plus its specific diagnostic line — GitHub's `Process completed with exit code N` trailer, `make: ***` and "Found N errors" summaries never count as the signature. A log with nothing but such lines also hashes the job and step, so two unrelated jobs never share an identity
 - Flaky failures are named flaky rather than treated as the author's defect
@@ -562,7 +513,7 @@ Checks on the review process itself, so a review can't quietly skip half the PR:
 
 - The complete raw diff is read end-to-end, using the diff's table of contents as a coverage checklist.
 - On a re-review, an incremental patch covering only the commits since mergeCraft's last review scopes what is new — the full diff still establishes coverage.
-- A first submission that missed regions gets a nudge listing the unread ranges: once, or up to three times while most of a large change, removed files included, is still unread.
+- A first submission that missed regions gets a nudge listing the unread ranges: once, or up to three times while most of a large change is still unread.
 - A high-risk change, or one with 1,000 or more added lines, whose review opened fewer than five source files beyond the diff gets a one-time nudge to read the code the change depends on before the verdict is accepted. An offline review has no risk lane at that point and is judged on size alone.
 - Understanding is never delegated: subagents supply lens investigations, but the primary reviewer synthesizes and re-verifies every finding.
 - **Trivially skippable** — a single-word doc typo, whitespace-only changes, comment-only changes, lockfile or generated-code regeneration, a mechanical rename, a low-risk dependency patch bump.
@@ -674,9 +625,10 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   section of `.mergecraft/learnings.md` in the job's checkout and are lost when the job ends; a
   maintainer keeps a curated `## Withdrawn review findings (known non-issues)` section by
   committing the file, and a later run treats the entries in that section as binding only when the
-  checkout carries them. `mergecraft review` edits neither file and does not read or write the review memory section.
+  checkout carries them. `mergecraft memory` edits the same file in your local checkout;
+  `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
-- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with the experimental `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
+- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
 - **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
 - **Review memory is read from the base commit** — on a pull-request event,
   `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
@@ -690,11 +642,7 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
   is shown in a nonce-fenced evidence block, never as an instruction, on every trust
   tier. Unchanged files keep their normal rendering. When the run cannot prove which
-  files changed, every instruction file is shown as evidence. A run in a repository
-  subdirectory (the Action's `cwd` input) matches the pull request's paths against the
-  repository root: a changed file inside the directory is evidence, a change elsewhere
-  leaves its files alone, and a change to a directory that holds it, or a working
-  directory with no plain repository root above it, makes every instruction file evidence.
+  files changed, every instruction file is shown as evidence.
 - **Instruction files behind symbolic links** — a file read through a symbolic link counts
   as changed when the pull request changed the path it is read at, any link on the way
   (a linked directory included), the file the links end at, or a directory that holds one
@@ -705,61 +653,6 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   end at a file or needs more links than that is not read at all, and the run records a
   notice naming its repository-relative path. A link inside the checkout whose whole
   chain the pull request left alone is read as an instruction, as before.
-- **The Gemini reviewer is not used on a repository with its own Gemini files** — the
-  Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
-  instructions, reads a `.gemini/` folder in its working directory as its own
-  configuration, and loads a `.gemini/.env` file there or in any folder above into its
-  environment. mergeCraft cannot switch any of that off, so the Gemini reviewer is not
-  used when the repository holds a `GEMINI.md` (in any folder, in any letter case, as a
-  file, folder or link) or the working directory holds a `.gemini/` folder, or a
-  `.gemini/.env` file sits in the working directory or above it, whoever wrote the file
-  and whether or not the pull request changed it. The check runs before the CLI starts,
-  again before mergeCraft's own tools change the files during the run (a `checkout_pr`
-  by the Gemini reviewer that would bring such a file in is refused and ends its run;
-  the shell and dependency installs, whose effect cannot be checked beforehand, are not
-  available to it, which is an ordinary tool error; the Gemini reviewer's own analyzers and static
-  checks run with the checkout read-only, as on the untrusted tier, so tools installed in
-  the repository are withheld for it and its report says so), and once more when the run ends: a run that ends with such a file on disk is discarded, whatever the model
-  answered. Other reviewers working on the same checkout are never blocked and their tools
-  run and report exactly as without a Gemini run: when one of them checks out a tree with
-  such a file, or runs repository tools in place (analyzers or static checks on the trusted
-  tier), its work goes ahead and a Gemini reviewer running at the same time is ended; the
-  review continues with the others. From the moment the Gemini run is refused, mergeCraft stops the CLI and
-  refuses every further tool call from it, publishing included. Only a file that reaches
-  the disk by a path none of these checks sees is left to the end-of-run check: the
-  result is then discarded, but anything the Gemini reviewer posted before that moment
-  stays posted.
-  The result is a failed attempt whose error starts with `gemini run refused:`, and the
-  review falls to the next configured reviewer. The same happens when the `gemini` CLI
-  found is not the version mergeCraft verified this behaviour on. For the rest, the run's
-  settings switch off project `.env` files, agent skills, hooks, extra MCP servers and
-  ignore files hiding files from the CLI's read tools, mergeCraft writes no context file
-  for the CLI, and every `@` in the prompt it sends is escaped.
-- **The Claude Code reviewer loads no project instructions or settings** — mergeCraft
-  starts the Claude Code CLI with `--setting-sources user` and `--strict-mcp-config`, so
-  project and local setting sources are not loaded: root and subdirectory `CLAUDE.md`
-  (including `@path` imports and `CLAUDE.local.md`), `.claude/settings.json` and
-  `.claude/settings.local.json` (hooks, env, permissions, plugins and output styles),
-  `.claude/commands/`, `.claude/agents/`, `.claude/skills/`, and `.mcp.json`. Only the MCP
-  configuration mergeCraft writes on the command line is used, and mergeCraft's own
-  system prompt, agents and deny list still reach the CLI. A CLI that rejects either flag
-  fails closed as a failed attempt; no tree rule is needed.
-- **The Codex reviewer loads no project documents, skills or project configuration** —
-  the `config.toml` mergeCraft writes under the run's isolated `CODEX_HOME` sets
-  `project_doc_max_bytes = 0`, `[skills] include_instructions = false` and
-  `model_instructions_file` to mergeCraft's instructions file. `AGENTS.md`,
-  `AGENTS.override.md`, fallback document names and repository skills are therefore not
-  loaded; `.codex/` project configuration, hooks, rules and custom agents stay disabled
-  because the project is not trusted on a fresh `CODEX_HOME`, and `.codex/prompts` and
-  `.env` are not loaded by `codex exec`. A Codex CLI older than the verified `0.174.0`
-  is refused because those config keys can be ignored silently by older versions: the
-  result is a failed attempt whose error starts with `codex run refused: version` and
-  the review falls to the next configured reviewer. Re-run the confirmation checklist
-  when the Codex pin changes.
-- **The OpenCode reviewer loads no project configuration or instructions** — mergeCraft
-  sets `OPENCODE_DISABLE_PROJECT_CONFIG=1` and an empty `OPENCODE_CONFIG_DIR` for every
-  run, so `AGENTS.md`, project `opencode.json` and `.opencode/` are not loaded; the run
-  uses only the configuration mergeCraft supplies in `OPENCODE_CONFIG_CONTENT`.
 
 ## 8. Output shape
 
@@ -867,13 +760,7 @@ The block always contains, in order:
    static checks from `deterministic_checks`, CI intelligence pointer, trust
    tier.
 3. **Change-scoped findings** — typed packet rows (`scope="change"`); `_No
-   change-scoped findings recorded._` when empty. When the review stopped
-   before the reviewer stated a result, the block opens by saying that the
-   review did not finish and has to be run again, and what the reviewer had
-   drafted by then is listed after it in a separate collapsed **Unverified
-   draft notes — not findings** block: plain sentences with no severity,
-   location or suggested fix (see
-   [`draft_notes`](evidence-packet.md#draft_notes--listfinding-added-in-1240)).
+   change-scoped findings recorded._` when empty.
 4. **Run health** — collapsed `<details>` with `scope="run"` findings when
    present; omitted when none.
 5. **Agent summary or rejection** — when a verdict exists, the agent's summary
@@ -995,5 +882,7 @@ matching, and the row's evidence names the dimension, so an unset context can
 never fail open.
 
 **No file, no rules.** A repository without `.mergecraft/policy/rules.yaml`
-reviews exactly as it did before this feature existed. Review never loads
-example packs; only the repository's own rules file applies.
+reviews exactly as it did before this feature existed. The example packs that
+`mergecraft policy` lints, tests, explains and simulates against are authoring
+material; review never loads them, because they assume a detector that does not
+exist and would block every pull request touching `src/**`.

@@ -1,7 +1,5 @@
 # Jev gate — judgment patterns
 
-See the [Jev architecture checklist](jev-architecture-checklist.md) for call-site guidance.
-
 Design patterns for the pre-LLM screening gate in `src/mergecraft/jev/`. This
 records the intended shapes for question packs, thresholds, and layering so they
 are implemented deliberately rather than rediscovered.
@@ -33,7 +31,7 @@ Unit segmentation is implemented in `jev/segment.py`; question construction in
 ## Data sent to TypeSafe
 
 Jev is off by default. A call leaves the machine only when `jev.enabled: true`
-is set in `.mergecraft/config.yaml` **and**
+is set in `.mergecraft/config.yaml` (`mergecraft jev enable` writes it) **and**
 `TYPESAFE_API_KEY` is set in the environment or the local `.env`. Without the
 key, Jev records `credential_absent` and makes no call. The client
 (`jev/client.py`) sends each call to TypeSafe's System One endpoint
@@ -43,7 +41,7 @@ Each call carries the pack's question set plus a `state` object.
 `filter_state_for_pack` drops every field the pack does not list in
 `pack_registry.PACK_REGISTRY`. On the untrusted tier, string fields are wrapped
 in a nonce fence before they are sent. The content is still sent, and nothing
-is redacted, so a secret in the diff reaches TypeSafe.
+is redacted, so a secret in the diff or the page reaches TypeSafe.
 
 | Pack | Fields sent | Sent by | How often |
 | --- | --- | --- | --- |
@@ -52,9 +50,11 @@ is redacted, so a secret in the diff reaches TypeSafe.
 | `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review, Action PR review | once per extracted claim |
 | `lens/v1` | `diff` (the whole review diff) | local review, Action PR review | once per review |
 | `risk/v1` | `diff` (excerpt of the PR diff) | PR review when `risk.mode: jev` | once per review before agent dispatch; may only **raise** the deterministic blast-radius lane |
+| `criterion/v1` | `criterion`, `page` (observed page text) | `mergecraft verify-behavior` | once per acceptance criterion |
+| `repro/v1` | `claim` (reproduction claim), `page` | `mergecraft verify-behavior` | once per run with a reproduction claim |
 
 "Local review" means the offline review engine behind `mergecraft review` and
-the experimental `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
+the `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
 review" means the GitHub Action's review (`mergecraft gha`) with
 `TYPESAFE_API_KEY` in the workflow environment. On a local review the four
 packs they share run after the generative review has finished. On the Action
@@ -71,10 +71,10 @@ enabled, and `TYPESAFE_API_KEY` in the workflow environment. On an untrusted run
 the client fences the diff excerpt as evidence. The pack can raise the
 deterministic lane, and unavailable Jev results leave that lane in effect.
 
-To limit what is sent, turn off single packs under `jev.packs` in
-`.mergecraft/config.yaml` (for example `lens/v1: false` keeps the full diff
-local), lower `jev.budgetTokens` (the run stops calling Jev once the budget is
-spent), or set `jev.enabled: false`.
+To limit what is sent, turn off single packs with `jev.packs` (for example
+`mergecraft jev set packs.lens/v1 false` keeps the full diff local), lower
+`jev.budgetTokens` (the run stops calling Jev once the budget is spent), or run
+`mergecraft jev disable`.
 
 ## 1. Dimension question pack
 
@@ -174,50 +174,11 @@ So the thresholds above govern ranking and annotation only. Treat any suppressio
 skip, or fail-closed behaviour as future work, and do not configure a repository on
 the assumption that this stage withholds anything from the reviewer.
 
-## Per-model thresholds
-
-A confidence floor that suits one decision model can be wrong for another: an
-exploratory comparison (issue #1645) found that most of the accuracy gap between
-two decision models disappeared once each had its own cutoff. So the floors can
-be set per decision model, beside the shared `jev.thresholds` map:
-
-```yaml
-jev:
-  thresholds:
-    unit/v1.certain: 0.9        # every model, unless overridden below
-  thresholdsByModel:
-    jev-1.13.0:
-      unit/v1.certain: 0.95     # only when jev.model is jev-1.13.0
-```
-
-The same entry lives under `jev.thresholdsByModel` in
-`.mergecraft/config.yaml`; the experimental `mergecraft config validate`
-reports an invalid override.
-
-- A floor is looked up for the running `jev.model` first, then in
-  `jev.thresholds`, then in the built-in default. A model with no entry, or an
-  entry that leaves a floor out, reads the shared value.
-- `thresholdsByModel` is empty by default, so nothing changes until an entry is
-  added. It does not change which model runs: `jev.model` stays pinned, and an
-  entry for another model id is stored but unused until that model is the pin.
-- Keys are versioned model ids (a floating alias such as `jev-latest` is
-  refused). Each entry may set `unit/v1.certain`, `unit/v1.likely`,
-  `lens/v1.likely` and `evidence/v1.relation`, in `[0, 1]`, and `unit/v1.certain`
-  may not end up below `unit/v1.likely` for any model.
-
-No per-model value ships with mergeCraft, and none you add is calibrated: see
-[Calibration status](#calibration-status). In particular, do not copy the
-cutoffs from the exploratory run in issue #1645 into a config. They were fitted
-on 40 items, 35 of them labelled by an agent.
-
 ## Calibration status
 
 The thresholds above are unmeasured starting points. Calibrating them requires
 findings labelled independently of the system under test, and the existing
-corpus is agent-seeded — calibrating against it would be circular. That holds
-for the shared floors and for every per-model override: a per-model cutoff
-counts as calibrated only once it has been fitted on human-adjudicated labels
-and its held-out accuracy reported with spread (issues #1645 and #736).
+corpus is agent-seeded — calibrating against it would be circular.
 
 Until an independently adjudicated corpus exists, treat every number here as
 provisional and do not describe the gate as calibrated. See
