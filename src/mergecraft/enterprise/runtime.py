@@ -139,7 +139,7 @@ def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
         tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(_protected_bundle_parent()))
     )
     try:
-        os.chmod(bundle_dir, 0o755)
+        os.chmod(bundle_dir, 0o755)  # nosec B103 — agent must read the public CA bundle
         descriptor, name = tempfile.mkstemp(
             prefix="ca-",
             suffix=".pem",
