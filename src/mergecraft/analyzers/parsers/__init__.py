@@ -89,7 +89,15 @@ def get_parser(parser_id: str) -> ParserFn:
     if parser is None:
         msg = f"unknown analyzer parser: {parser_id!r}"
         raise KeyError(msg)
-    return parser
+
+    def checked(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
+        findings = parser(raw, manifest=manifest, repo_root=repo_root)
+        if any(not finding.path.strip() for finding in findings):
+            msg = "analyzer output contains an empty finding path"
+            raise ValueError(msg)
+        return findings
+
+    return checked
 
 
 def parse_output(

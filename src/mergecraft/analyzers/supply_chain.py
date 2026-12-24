@@ -298,7 +298,6 @@ def _run_osv_scan(
     allow_repo_binaries: bool = True,
 ) -> tuple[list[Finding], str | None, str | None]:
     """Return ``(findings, skip reason, nothing-to-scan reason)`` for one osv side."""
-    from mergecraft.analyzers.parsers.osv_json import parse_osv_json
     from mergecraft.analyzers.resolve import resolve_analyzer
 
     plan = resolve_analyzer(
@@ -352,7 +351,7 @@ def _run_osv_scan(
         return [], None, benign
     manifest_paths = _manifest_paths(repo_root, existing)
     package_names = _osv_package_names_by_file(raw)
-    findings = parse_osv_json(raw, manifest=manifest, repo_root=repo_root)
+    findings = parse_output(raw, manifest=manifest, repo_root=repo_root)
     enriched = _enrich_osv_findings(
         findings, manifest_paths=manifest_paths, package_names=package_names
     )
@@ -591,10 +590,10 @@ def _scan_side(
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
-            if err and not fs_findings:
-                return [], err, None
+            if err:
+                return fs_findings, err, None
             try:
-                config_findings, _ = _run_trivy_config(
+                config_findings, config_err = _run_trivy_config(
                     manifest=manifest,
                     repo_root=snapshot,
                     iac_files=_iac_files(files),
@@ -603,7 +602,7 @@ def _scan_side(
                 )
             except AnalyzerTimedOutError as exc:
                 raise AnalyzerTimedOutError(str(exc), fs_findings) from exc
-            return fs_findings + config_findings, None, None
+            return fs_findings + config_findings, config_err, None
         msg = f"unsupported differential tool: {tool_id}"
         raise ValueError(msg)
     finally:
@@ -659,15 +658,14 @@ def run_differential_scan(
         )
     except AnalyzerTimedOutError as exc:
         return _timed_out_scan(tool_id, exc, exc.findings)
+    except ValueError:
+        return AdapterRunResult(
+            findings=[], skipped=True, tool_error=True, skip_reason="invalid supply-chain report"
+        )
     if head_err:
-        if head_findings:
-            return AdapterRunResult(
-                findings=head_findings,
-                skipped=True,
-                skip_reason=head_err,
-            )
-        logger.info("{}", head_err)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=head_err)
+        return AdapterRunResult(
+            findings=head_findings, skipped=True, skip_reason=head_err, could_not_run=True
+        )
 
     try:
         base_findings, base_err, _ = _scan_side(
@@ -680,14 +678,23 @@ def run_differential_scan(
         )
     except AnalyzerTimedOutError as exc:
         return _timed_out_scan(tool_id, exc, head_findings)
-    if base_err and not base_findings and not head_findings:
+    except ValueError:
         return AdapterRunResult(
-            findings=base_findings,
+            findings=head_findings,
+            skipped=True,
+            tool_error=True,
+            skip_reason="invalid base supply-chain report",
+        )
+    if base_err and not head_findings:
+        # The base side is incomplete, so its findings are not the PR's delta.
+        return AdapterRunResult(
+            findings=[],
             skipped=True,
             skip_reason=base_err,
+            could_not_run=True,
         )
 
-    if base_err and not base_findings:
+    if base_err:
         # The base side could not be scanned, so nothing shows which advisories the
         # change introduced. Report them without claiming novelty.
         logger.info("{}: base side not scanned — {}", tool_id, base_err)
@@ -696,6 +703,7 @@ def run_differential_scan(
                 item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
             ],
             pass_reason=head_pass_reason,
+            could_not_run=True,
         )
 
     # A head side with nothing to scan keeps its reason on the passed row.

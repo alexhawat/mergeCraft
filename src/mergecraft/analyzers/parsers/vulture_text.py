@@ -28,7 +28,10 @@ def parse_vulture_text(raw: str, *, manifest: AnalyzerManifest, repo_root: Path)
     for line in raw.splitlines():
         match = _VULTURE_LINE.match(line.strip())
         if match is None:
-            continue
+            if not line.strip():
+                continue
+            msg = "expected a vulture diagnostic"
+            raise ValueError(msg)
         start_line = coerce_line(match.group("line"))
         findings.append(
             make_finding(

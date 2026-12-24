@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from tests.analyzers.support import FIXTURES_DIR
+
+if TYPE_CHECKING:
+    from mergecraft.analyzers.finding import Finding
+    from mergecraft.analyzers.manifest import AnalyzerManifest
 
 
 @pytest.mark.parametrize(
@@ -113,10 +118,56 @@ def _sarif_document(uri: str, *, uri_base_id: str | None = None) -> str:
     )
 
 
-def _actionlint_manifest() -> object:
+def _actionlint_manifest() -> AnalyzerManifest:
     import mergecraft.analyzers.manifest as manifest
 
     return manifest.load_manifest_file(_ACTIONLINT_MANIFEST)
+
+
+def test_result_without_locations_keeps_the_rest_of_the_report(tmp_path: Path) -> None:
+    """A locationless SARIF result is body-only, not a report-wide parse error."""
+    import mergecraft.analyzers.parsers as parsers
+    from mergecraft.analyzers.parsers._common import NO_LOCATION_PATH
+    from mergecraft.analyzers.registry import get_manifest
+
+    raw = json.dumps(
+        {
+            "version": "2.1.0",
+            "runs": [
+                {
+                    "tool": {"driver": {"name": "actionlint"}},
+                    "results": [
+                        {
+                            "ruleId": "locationless",
+                            "level": "warning",
+                            "message": {"text": "no location"},
+                        },
+                        {
+                            "ruleId": "located",
+                            "level": "error",
+                            "message": {"text": "located"},
+                            "locations": [
+                                {
+                                    "physicalLocation": {
+                                        "artifactLocation": {"uri": "src/app.py"},
+                                        "region": {"startLine": 3},
+                                    }
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+
+    findings = parsers.parse_output(raw, manifest=get_manifest("actionlint"), repo_root=tmp_path)
+
+    assert [finding.rule_id for finding in findings] == ["locationless", "located"]
+    assert findings[0].path == NO_LOCATION_PATH
+    assert findings[0].start_line is None
+    assert findings[0].end_line is None
+    assert findings[1].path == "src/app.py"
 
 
 def test_file_uri_outside_the_root_is_not_shortened_to_a_basename(tmp_path: Path) -> None:
@@ -190,7 +241,7 @@ def test_file_uri_inside_the_root_still_resolves_repo_relative(tmp_path: Path) -
     assert findings[0].path == "src/app.py"
 
 
-def _edge_case_findings() -> dict[str, object]:
+def _edge_case_findings() -> dict[str, Finding]:
     import mergecraft.analyzers.parsers.sarif as sarif
     import mergecraft.analyzers.registry as registry
 

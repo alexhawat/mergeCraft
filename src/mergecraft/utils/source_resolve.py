@@ -747,6 +747,9 @@ def materialize_resolved_diff(
 
     if text and not text.endswith("\n"):
         text = f"{text}\n"
+    from mergecraft.diff.hidden_text import pointer_limitations
+
+    coverage_limitations += pointer_limitations(text)
     path.write_text(text, encoding="utf-8")
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()

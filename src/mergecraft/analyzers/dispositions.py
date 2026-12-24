@@ -147,6 +147,31 @@ class DispositionLedger:
         self._entries: dict[str, DispositionEntry] = {}
         self._severity: dict[str, str] = {}
         self._audit: list[SuppressionAuditRow] = []
+        self.withheld: dict[str, dict[str, str]] = {}
+
+    def record_withheld(self, finding: Finding) -> None:
+        """Retain metadata only. The finding itself is outside reviewer scope."""
+        if hit_id_for(finding) not in self._raw:
+            return
+        self.withheld[hit_id_for(finding)] = {
+            "path": finding.path,
+            "ruleId": finding.rule_id,
+            "severity": finding.severity,
+        }
+        self.record_dropped(
+            finding,
+            "dropped:out_of_scope",
+            stage="withheld",
+            reason="changed file withheld from reviewer",
+        )
+
+    def withheld_summary(self) -> str:
+        """Quote untrusted fields as inline code, keeping every row on one line."""
+        rows = []
+        for item in self.withheld.values():
+            label = f"{item['path']} {item['ruleId']} {item['severity']}"
+            rows.append(" ".join(label.splitlines()).replace(chr(96), "%60").replace("|", "%7C"))
+        return ", ".join(f"`{label}`" for label in rows)
 
     # ------------------------------------------------------------------ registration
 
@@ -324,6 +349,7 @@ class DispositionLedger:
         for hit_id, entry in other._entries.items():
             self._entries[hit_id] = entry
         self._severity.update(other._severity)
+        self.withheld.update(other.withheld)
         seen = {(row.fingerprint, row.decision, row.reason) for row in self._audit}
         for row in other._audit:
             if (row.fingerprint, row.decision, row.reason) not in seen:
@@ -392,6 +418,8 @@ class DispositionLedger:
                 details.append(f"{merged} merged")
             suffix = f" ({', '.join(details)})" if details else ""
             parts.append(f"{tool} {len(ids)} raw → {kept} kept{suffix}")
+        if self.withheld:
+            parts.append(f"withheld findings: {self.withheld_summary()}")
         return "; ".join(parts)
 
 

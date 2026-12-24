@@ -57,6 +57,7 @@ class AdapterRunResult:
     version_note: str | None = None
     config_note: str | None = None
     tool_error: bool = False
+    could_not_run: bool = False
     pass_reason: str | None = None
 
 
@@ -526,7 +527,9 @@ def run_adapter(
     )
     if egress_reason:
         logger.info("{}", egress_reason)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=egress_reason)
+        return AdapterRunResult(
+            findings=[], skipped=True, skip_reason=egress_reason, could_not_run=True
+        )
 
     from mergecraft.analyzers.contracts import (
         DIFFERENTIAL_CONTRACT_TOOLS,
@@ -602,16 +605,20 @@ def run_adapter(
             provisioned = provision_managed_argv(plan, manifest=manifest, repo_root=repo_root)
         except ProvisionError as exc:
             reason = provisioning_failure_reason(tool_id, exc)
-            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            return AdapterRunResult(
+                findings=[], skipped=True, skip_reason=reason, could_not_run=True
+            )
         if provisioned is None:
             reason = f"skipped {tool_id}: managed binary provisioning failed"
-            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            return AdapterRunResult(
+                findings=[], skipped=True, skip_reason=reason, could_not_run=True
+            )
         plan = provisioned
 
     if plan.mode in {"ci-result", "container"} or not plan.argv:
         reason = f"skipped {tool_id}: mode {plan.mode} unavailable in this environment"
         logger.info("{}", reason)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
 
     scratch_dir = fresh_analyzer_scratch_dir(tool_id)
     if tool_id == "oxlint":
@@ -636,6 +643,7 @@ def run_adapter(
             findings=sandbox_skip_findings(sandbox_decision),
             skipped=True,
             skip_reason=sandbox_decision.skip_reason,
+            could_not_run=True,
         )
 
     sandbox_context: SandboxContext | None = sandbox_decision.context
@@ -696,7 +704,7 @@ def run_adapter(
     )
     if not outcome.ran:
         reason = outcome.output or f"skipped {tool_id}: analyzer did not run"
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
 
     if outcome.status == "timed_out":
         return timed_out_result(
@@ -709,9 +717,20 @@ def run_adapter(
             outcome = replace(outcome, output_path=str(report))
 
     if outcome.output_path is None:
-        # Empty stdout after a real run is a clean pass (tsc --noEmit, clippy
-        # with no diagnostics). Only a never-executed plan is unavailable.
+        # Only line reporters and tools documented to emit nothing on
+        # success can pass without an output file.
+        from mergecraft.analyzers.parsers import parse_output
+
         if outcome.exit_code == 0 or outcome.status == "passed":
+            try:
+                parse_output("", manifest=manifest, repo_root=repo_root)
+            except ValueError:
+                return AdapterRunResult(
+                    findings=[],
+                    skipped=True,
+                    could_not_run=True,
+                    skip_reason=f"skipped {tool_id}: no report",
+                )
             return AdapterRunResult(
                 findings=[],
                 version_note=plan.version_note,
@@ -726,7 +745,7 @@ def run_adapter(
                 config_note=config_note,
             )
         reason = outcome.output or f"skipped {tool_id}: analyzer did not run"
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
 
     output_file = Path(outcome.output_path)
     try:
@@ -737,7 +756,7 @@ def run_adapter(
         # parse ``try`` so the handler below never sees an unbound ``raw``.
         reason = f"skipped {tool_id}: could not read analyzer output"
         logger.info("{}: {}", reason, exc)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
 
     try:
         # Parse only the persisted raw output. ``outcome.output`` is the
@@ -775,7 +794,9 @@ def run_adapter(
                 "likely sandbox unavailable outside CI)"
             )
             logger.info("{}: {}", reason, exc)
-            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            return AdapterRunResult(
+                findings=[], skipped=True, skip_reason=reason, could_not_run=True
+            )
         reason = (
             f"skipped {tool_id}: failed to parse analyzer output; "
             "unparsable analyzer output omitted"
