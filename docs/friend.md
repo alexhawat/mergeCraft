@@ -56,6 +56,8 @@ unlisted ID. The base configuration only accepts registered models. Register
 those with `mergecraft model add` first. For my-ci slots, review the credential
 name when changing providers. Moving a slot keeps its own credential name.
 
+Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a

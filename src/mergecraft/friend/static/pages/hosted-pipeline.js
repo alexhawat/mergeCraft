@@ -528,6 +528,7 @@ function graphWorkspace(state, context, view) {
       details.appendChild(element("p", "muted", limit));
     } else {
       details.appendChild(addForm({
+        catalog: state.catalog,
         confirmLabel: "Insert reviewer",
         onConfirm: (slot) => insert({
           label: slot.label, chain: [slot], lens: null, required: true, timeoutSeconds: null,

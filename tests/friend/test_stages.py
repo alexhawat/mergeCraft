@@ -132,3 +132,25 @@ def test_summary_of_an_invalid_document_does_not_raise() -> None:
     )
     assert set(values) == set(STAGE_IDS)
     assert all(isinstance(value, str) for value in values.values())
+
+
+def test_analyzer_library_matches_packaged_defaults_and_resets_only_enabled() -> None:
+    from mergecraft.analyzers.registry import load_catalog
+    from mergecraft.friend.hosted.effective import apply_stage_set
+    from mergecraft.friend.stages import analyzers_summary, stage_schema
+
+    entries = stage_schema("analyzers")["schema"]["properties"]["analyzers"]["x-analyzers"]
+    assert {row["id"]: row["default"] for row in entries} == {
+        tool.id: tool.default_enabled for tool in load_catalog()
+    }
+    overrides = {row["id"]: {"enabled": False} for row in entries}
+    overrides["unknown"] = {"enabled": True}
+    document = {"analyzers": {"enabled": False, "overrides": overrides}}
+    path = "analyzers.overrides.antislop.enabled"
+    changed = apply_stage_set(document, {"path": path, "value": True})
+    assert analyzers_summary(changed) == f"1 of {len(entries)} on"
+    reset = apply_stage_set(changed, {"path": path, "unset": True})
+    assert analyzers_summary(reset) == f"0 of {len(entries)} on"
+    assert reset["analyzers"]["overrides"] == {
+        key: value for key, value in overrides.items() if key != "antislop"
+    }
