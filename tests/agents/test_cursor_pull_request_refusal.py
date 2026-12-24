@@ -448,4 +448,3 @@ async def test_cursor_reads_every_part_of_a_dispatch(
 
     assert calls == []
     _assert_refused(result)
-

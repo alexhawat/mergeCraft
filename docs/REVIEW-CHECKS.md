@@ -501,6 +501,22 @@ A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Lockfile:** `.mergecraft/analyzers.lock` records resolved tool id, version, source, and SHA256; the pre-merge **Analyzers** row echoes the digest.
 
+### Credentials in review output
+
+Analyzer output, findings, logs and published comments pass one redactor. In a
+command line it replaces the password and keeps the rest:
+
+| Form | Covered commands |
+|---|---|
+| `-p<value>` | every client whose name starts with `mysql` or `mariadb` |
+| `-p<value>`, `-p <value>` | every client whose name starts with `mongo`; `docker`, `podman`, `buildah`, `skopeo`, `nerdctl`, `oc`, `oras`, `helm registry`, `crane auth` and `az` logins; `sshpass` |
+| `-a <value>`, `--pass <value>` | `redis-cli` |
+| `--password <value>`, `--password=<value>` | every command |
+| `Authorization: Basic <value>`, `Authorization: Bearer <value>` | any header, JSON string or assignment, whatever the value looks like |
+
+A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
+`psql -p 5432`, `mkdir -p src`.
+
 ### CI pipeline intelligence (`analyze_ci_failures`)
 
 When CI failed on the PR head, mergeCraft calls `analyze_ci_failures`, which wraps `get_check_suite_logs` and normalizes failures behind `GitHubActionsProvider`.

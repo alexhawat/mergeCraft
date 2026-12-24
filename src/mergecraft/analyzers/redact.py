@@ -7,7 +7,7 @@ import json
 import math
 import re
 from re import Pattern
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
@@ -91,9 +91,12 @@ _KEPT_URL_USERINFO_RE: Pattern[str] = re.compile(
     + "|".join(re.escape(user) for user in sorted(_KEPT_URL_USERS))
     + r""")@"""
 )
-_AUTHORIZATION_BASIC_PATTERN: Pattern[str] = re.compile(
-    r"""(?i)(?P<prefix>["']?\b(?:proxy-)?authorization["']?[ \t]*:[ \t]*["']?basic[ \t]+["']?)"""
-    r"""(?P<value>[^\s'"<>]+)"""
+# ``Authorization: Basic …`` and ``Authorization: Bearer …`` in a header, a JSON
+# string or an assignment: the value is a credential whatever it looks like.
+_AUTHORIZATION_VALUE_PATTERN: Pattern[str] = re.compile(
+    r"""(?i)(?P<prefix>\b(?:proxy-)?authorization\\?["']?\]?[ \t]*(?::|=>?)[ \t]*"""
+    r"""\\?["']?(?:basic|bearer)[ \t]+\\?["']?)"""
+    r"""(?P<value>(?:[^\s'"<>\\]|\\(?!["']))+)"""
 )
 # A lone user value before ``@`` in a URL is redacted whatever its entropy,
 # except the two user names that git remotes use.
@@ -119,7 +122,7 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
     _CLI_USERINFO_PASSWORD_PATTERN,
     _CLI_PASSWORD_FLAG_PATTERN,
-    _AUTHORIZATION_BASIC_PATTERN,
+    _AUTHORIZATION_VALUE_PATTERN,
     _URL_USERINFO_PASSWORD_PATTERN,
     _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
     _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
@@ -913,7 +916,7 @@ def _redact_url_userinfo_password(match: re.Match[str]) -> str:
     return f"{match.group('scheme')}{match.group('user')}:{REDACTION_SENTINEL}@"
 
 
-def _redact_authorization_basic(match: re.Match[str]) -> str:
+def _redact_authorization_value(match: re.Match[str]) -> str:
     return f"{match.group('prefix')}{REDACTION_SENTINEL}"
 
 
@@ -935,7 +938,7 @@ def _redact_lone_url_userinfo(match: re.Match[str]) -> str:
 _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
     _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
     _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
-    _AUTHORIZATION_BASIC_PATTERN: _redact_authorization_basic,
+    _AUTHORIZATION_VALUE_PATTERN: _redact_authorization_value,
     _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
     _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
     _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
@@ -944,24 +947,68 @@ _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
 
 _ShellToken = tuple[str, str, int, int]
 _CONTROL_OPERATORS: frozenset[str] = frozenset({";", "&", "&&", "||", "|", "|&", "(", ")"})
-# command -> (required subcommand tokens, password flag, value may be separated)
-_COMMAND_RULES: dict[str, tuple[tuple[str, ...], str, bool]] = {
-    "docker": (("login",), "-p", True),
-    "podman": (("login",), "-p", True),
-    "helm": (("registry", "login"), "-p", True),
-    "az": (("login",), "-p", True),
-    "sshpass": ((), "-p", True),
-    "mongosh": ((), "-p", True),
-    "mysql": ((), "-p", False),
-    "mysqldump": ((), "-p", False),
-    "mariadb": ((), "-p", False),
-    "redis-cli": ((), "-a", True),
-    "smbclient": ((), "-U", True),
-}
-_COMMAND_NAMES: frozenset[str] = frozenset({"curl", *_COMMAND_RULES})
-_COMMAND_MENTION_RE: Pattern[str] = re.compile(
-    r"(?<![\w.-])(?:" + "|".join(sorted(_COMMAND_NAMES)) + r")\b"
+
+
+class _CommandRule(NamedTuple):
+    """Where one family of commands takes a password argument."""
+
+    # The start of the command name; a client of the family may add a suffix.
+    name: str
+    # Subcommand words that must be present, or empty.
+    subcommand: tuple[str, ...]
+    flags: tuple[str, ...]
+    # The value may be the next word (``-p value``), not only glued (``-pvalue``).
+    separate: bool
+
+
+# One row per family, not per tool: a new client of a family needs no new row.
+# ``--password`` is covered for every command by ``_CLI_PASSWORD_FLAG_PATTERN``.
+# The PostgreSQL clients have no row because their ``-p`` is the port.
+_COMMAND_RULES: tuple[_CommandRule, ...] = (
+    _CommandRule(r"mysql|mariadb", (), ("-p",), False),
+    _CommandRule(r"mongo", (), ("-p",), True),
+    _CommandRule(r"(?:redis|valkey)-cli", (), ("-a", "--pass"), True),
+    _CommandRule(
+        r"(?:docker|podman|buildah|skopeo|nerdctl|finch|oras|oc)(?![\w-])|podman-remote",
+        ("login",),
+        ("-p",),
+        True,
+    ),
+    _CommandRule(r"(?:helm|regctl)(?![\w-])", ("registry", "login"), ("-p",), True),
+    _CommandRule(r"crane(?![\w-])", ("auth", "login"), ("-p",), True),
+    _CommandRule(r"az(?![\w-])", ("login",), ("-p",), True),
+    _CommandRule(r"sshpass(?![\w-])", (), ("-p",), True),
+    _CommandRule(r"smbclient(?![\w-])", (), ("-U",), True),
 )
+# The rest of a client's name: ``mysqldump``, ``mariadb-dump``, ``mysql-8.4``, ``mysql.exe``.
+# A file name such as ``mongo.yml`` is not a client.
+_COMMAND_SUFFIX = r"(?:[\w-]|\.(?=\d))*(?:\.exe)?"
+_COMMAND_NAME_RES: tuple[Pattern[str], ...] = tuple(
+    re.compile(rf"(?:{rule.name}){_COMMAND_SUFFIX}") for rule in _COMMAND_RULES
+)
+_ANY_COMMAND_NAME = "|".join(["curl", *(rule.name for rule in _COMMAND_RULES)])
+_ANY_COMMAND_NAME_RE: Pattern[str] = re.compile(rf"(?:{_ANY_COMMAND_NAME}){_COMMAND_SUFFIX}")
+_COMMAND_MENTION_RE: Pattern[str] = re.compile(rf"(?<![\w.-])(?:{_ANY_COMMAND_NAME})")
+
+# Commands whose ``-p`` is a port or a directory switch. They matter when a family
+# name is their operand (``ssh mongo1 -p 2222``) or stands earlier on the line.
+_PORT_COMMAND_RE: Pattern[str] = re.compile(r"ssh|sftp|nc|ncat|psql|pg_\w+|(?:redis|valkey)-cli")
+_PORT_RE: Pattern[str] = re.compile(r"\d{1,5}")
+_PORT_MAPPING_RE: Pattern[str] = re.compile(
+    r"(?:\d{1,3}(?:\.\d{1,3}){3}:)?\d{1,5}(?:-\d{1,5})?:\d{1,5}(?:-\d{1,5})?(?:/(?:tcp|udp))?"
+)
+_CONTAINER_START_WORDS: frozenset[str] = frozenset({"run", "create"})
+_HOST_OPTIONS: frozenset[str] = frozenset({"-h", "--host", "--hostname"})
+
+# A quoted argument list: ``["docker", "login", "-p", "…"]``.
+_QUOTED_ARGUMENT = r"""(?:"[^"\n]*+"|'[^'\n]*+')"""
+_ARGUMENT_LIST_RE: Pattern[str] = re.compile(
+    rf"{_QUOTED_ARGUMENT}(?:\s*+,\s*+{_QUOTED_ARGUMENT})++"
+)
+_QUOTED_ARGUMENT_RE: Pattern[str] = re.compile(_QUOTED_ARGUMENT)
+# ``sh -c "…"`` inside a quoted string inside a quoted string.
+_MAX_NESTED_COMMANDS = 3
+_CODE_SPAN_END_RE: Pattern[str] = re.compile(r"$|[\s.,;:!?)\]}'\"|]")
 _ENV_ASSIGNMENT_RE: Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
@@ -970,9 +1017,15 @@ def _shell_tokens(line: str) -> list[_ShellToken]:
     tokens: list[_ShellToken] = []
     index = 0
     length = len(line)
+    in_code_span = False
     while index < length:
         char = line[index]
         if char.isspace():
+            index += 1
+            continue
+        if char == "`":
+            tokens.append(("op", char, index, index + 1))
+            in_code_span = not in_code_span
             index += 1
             continue
         if char in ";&|()<>":
@@ -986,6 +1039,10 @@ def _shell_tokens(line: str) -> list[_ShellToken]:
         while index < length:
             char = line[index]
             if char.isspace() or char in ";&|()<>":
+                break
+            # A backtick ends a code span only where a word can end, so one
+            # inside a value stays part of that value.
+            if char == "`" and in_code_span and _CODE_SPAN_END_RE.match(line, index + 1):
                 break
             if char == "\\":
                 index += 2 if index + 1 < length else 1
@@ -1048,32 +1105,121 @@ def _add_password_suffix(
         offset -= len(chars)
 
 
-def _command_candidates(words: list[_ShellToken], names: frozenset[str]) -> list[tuple[int, str]]:
-    return [
-        (index, name)
-        for index, word in enumerate(words)
-        if _ENV_ASSIGNMENT_RE.match(spelling := _shell_spelling(word[1])) is None
-        and (name := spelling.rsplit("/", 1)[-1]) in names
-    ]
+def _command_name(spelling: str) -> str:
+    """The base name a word would run as a command, or "" for an assignment."""
+    return "" if _ENV_ASSIGNMENT_RE.match(spelling) else spelling.rsplit("/", 1)[-1]
 
 
-def _add_flag_edits(
-    args: list[_ShellToken],
+class _CommandWords(NamedTuple):
+    """The words of one command segment, read once for every rule."""
+
+    words: list[_ShellToken]
+    spellings: list[str]
+    names: list[str]
+    # Indexes of words that name a command of any family.
+    commands: list[int]
+    # Indexes of words that follow a backtick, which end an option before them.
+    after_backtick: frozenset[int]
+    # The first ``run``/``create`` word and the first command whose ``-p`` is a port.
+    container_start: int
+    port_command: int
+
+
+def _command_words(tokens: list[_ShellToken]) -> _CommandWords:
+    words: list[_ShellToken] = []
+    after_backtick: set[int] = set()
+    for kind, text, start, end in tokens:
+        if kind == "word":
+            words.append((kind, text, start, end))
+        elif text == "`":
+            after_backtick.add(len(words))
+    spellings = [_shell_spelling(word[1]) for word in words]
+    names = [_command_name(spelling) for spelling in spellings]
+    indexes = range(len(names))
+    return _CommandWords(
+        words=words,
+        spellings=spellings,
+        names=names,
+        commands=[i for i in indexes if _ANY_COMMAND_NAME_RE.fullmatch(names[i])],
+        after_backtick=frozenset(after_backtick),
+        container_start=next(
+            (i for i in indexes if i and names[i] in _CONTAINER_START_WORDS), len(names)
+        ),
+        port_command=next((i for i in indexes if _PORT_COMMAND_RE.fullmatch(names[i])), len(names)),
+    )
+
+
+def _is_port_or_directory(line: _CommandWords, command: int, flag: int, value: str) -> bool:
+    """True when the ``-p`` at ``flag`` belongs to a port or directory command.
+
+    ``command`` is the family name before it, which is then only an operand
+    (``ssh mongo1 -p 2222``, ``docker run --name mongodb -p 27017:27017``).
+    """
+    names = line.names
+    if line.container_start < flag and _PORT_MAPPING_RE.fullmatch(value):
+        return True
+    owners = [names[command - 1]] if command else []
+    if flag - 1 > command and not names[flag - 2].startswith("-"):
+        owners.append(names[flag - 1])
+    if "mkdir" in owners and line.spellings[flag] == "-p":
+        return True
+    if _PORT_RE.fullmatch(value) is None:
+        return False
+    if command and names[command - 1] in _HOST_OPTIONS and line.port_command < command:
+        return True
+    return any(_PORT_COMMAND_RE.fullmatch(owner) for owner in owners)
+
+
+def _password_argument(
+    line: _CommandWords, index: int, rule: _CommandRule
+) -> tuple[str, _ShellToken, int] | None:
+    """The flag at ``index``, the word that holds its value and where the value starts."""
+    spelling = line.spellings[index]
+    flag = next((flag for flag in rule.flags if spelling.startswith(flag)), None)
+    if flag is None:
+        return None
+    if spelling != flag:
+        return flag, line.words[index], len(flag)
+    following = index + 1
+    if (
+        not rule.separate
+        or following >= len(line.words)
+        or following in line.after_backtick
+        or line.words[following][1].startswith("-")
+    ):
+        return None
+    return flag, line.words[following], 0
+
+
+def _add_rule_edits(
+    rule: _CommandRule,
+    name_re: Pattern[str],
+    line: _CommandWords,
     edits: list[tuple[int, int, str]],
-    *,
-    flag: str,
-    allow_separate: bool,
-) -> None:
-    for index, token in enumerate(args):
-        spelling = _shell_spelling(token[1])
-        if not spelling.startswith(flag):
+) -> bool:
+    """Redact one family's password arguments; True when one is read from stdin."""
+    starts = [index for index in line.commands if name_re.fullmatch(line.names[index])]
+    if not starts:
+        return False
+    if rule.subcommand:
+        # ``docker login -u docker -p …``: an option's value starts no command.
+        starts[1:] = [i for i in starts[1:] if not line.spellings[i - 1].startswith("-")]
+    reads_stdin = False
+    for start, stop in zip(starts, [*starts[1:], len(line.words)], strict=True):
+        arguments = line.spellings[start + 1 : stop]
+        if not _has_subcommand(arguments, rule.subcommand):
             continue
-        if len(spelling) > len(flag):
-            _add_password_suffix(token, len(flag), edits)
-        elif allow_separate and index + 1 < len(args):
-            following = args[index + 1]
-            if not following[1].startswith("-"):
-                _add_password_suffix(following, 0, edits)
+        reads_stdin |= bool(rule.subcommand) and "--password-stdin" in arguments
+        for index in range(start + 1, stop):
+            found = _password_argument(line, index, rule)
+            if found is None:
+                continue
+            flag, token, offset = found
+            value = _shell_spelling(token[1])[offset:]
+            if flag == "-p" and _is_port_or_directory(line, start, index, value):
+                continue
+            _add_password_suffix(token, offset, edits)
+    return reads_stdin
 
 
 def _add_curl_edits(
@@ -1133,24 +1279,72 @@ def _command_segment_edits(
     tokens: list[_ShellToken],
     edits: list[tuple[int, int, str]],
 ) -> bool:
-    words = [token for token in tokens if token[0] == "word"]
-    candidates = _command_candidates(words, _COMMAND_NAMES)
-    if not candidates:
+    """Collect one command's password edits; True when it reads one from stdin."""
+    line = _command_words(tokens)
+    if not line.commands:
         return False
-    command_index, base = candidates[-1]
-    args = words[command_index + 1 :]
-    texts = [_shell_spelling(token[1]) for token in args]
-    if base == "curl":
-        _add_curl_edits(args, edits)
-        return False
-    rule = _COMMAND_RULES.get(base)
-    if rule is None:
-        return False
-    required, flag, allow_separate = rule
-    if not _has_subcommand(texts, required):
-        return False
-    _add_flag_edits(args, edits, flag=flag, allow_separate=allow_separate)
-    return base in {"docker", "podman"} and "--password-stdin" in texts
+    if "curl" in line.names:
+        _add_curl_edits(line.words[line.names.index("curl") + 1 :], edits)
+    reads_stdin = False
+    for rule, name_re in zip(_COMMAND_RULES, _COMMAND_NAME_RES, strict=True):
+        reads_stdin |= _add_rule_edits(rule, name_re, line, edits)
+    return reads_stdin
+
+
+def _nested_commands(text: str) -> Iterable[tuple[int, int]]:
+    """Spans inside a shell word that can hold a command line of their own."""
+    for kind, start, end, chars in _shell_word_components(text):
+        if kind != "u":
+            yield start + 1, end - 1
+        elif end - start == 1 and chars[0][0] in "'\"":
+            # An apostrophe that opens no string (``don't run …``).
+            yield end, len(text)
+            return
+
+
+def _command_line_edits(line: str, depth: int = 0) -> list[tuple[int, int, str]]:
+    """Password edits for one shell line, in source order and without overlaps."""
+    segments = _split_segments(_shell_tokens(line))
+    edits: list[tuple[int, int, str]] = []
+    for index, (segment_tokens, before_op) in enumerate(segments):
+        if not _command_segment_edits(segment_tokens, edits):
+            continue
+        for token_index, token in enumerate(segment_tokens[:-1]):
+            if token[0] == "op" and token[1] == "<<<":
+                later = segment_tokens[token_index + 1]
+                if later[0] == "word":
+                    edits.append((later[2], later[3], _redact_option_token(later[1])))
+        if index > 0 and before_op in {"|", "|&"}:
+            prev_tokens, _prev_op = segments[index - 1]
+            prev_words = [token for token in prev_tokens if token[0] == "word"]
+            for prev_index in range(len(prev_words) - 1, -1, -1):
+                prev_base = _command_name(_shell_spelling(prev_words[prev_index][1]))
+                if prev_base in {"echo", "printf"}:
+                    _add_echo_or_printf_edits(prev_base, prev_index, prev_words, edits)
+                    break
+    if depth < _MAX_NESTED_COMMANDS:
+        edited = {start for start, _end, _text in edits}
+        for segment_tokens, _before_op in segments:
+            for _kind, text, start, end in segment_tokens:
+                if (
+                    not any(char.isspace() for char in text)
+                    or _COMMAND_MENTION_RE.search(text) is None
+                    or any(position in edited for position in range(start, end))
+                ):
+                    continue
+                for inner_start, inner_end in _nested_commands(text):
+                    edits.extend(
+                        (start + inner_start + left, start + inner_start + right, replacement)
+                        for left, right, replacement in _command_line_edits(
+                            text[inner_start:inner_end], depth + 1
+                        )
+                    )
+    edits.sort(key=lambda edit: edit[0])
+    kept: list[tuple[int, int, str]] = []
+    for edit in edits:
+        if not kept or edit[0] >= kept[-1][1]:
+            kept.append(edit)
+    return kept
 
 
 def _redact_command_line(line: str) -> str:
@@ -1162,36 +1356,9 @@ def _redact_command_line(line: str) -> str:
     if "\\\n" in line or "\\\r\n" in line:
         offsets = [m.start() for m in re.finditer(r"\\\r?\n|.", line) if len(m[0]) == 1]
         line = "".join(original[i] for i in offsets)
-    tokens = _shell_tokens(line)
-    if not tokens:
-        return original
-    segments = _split_segments(tokens)
-    edits: list[tuple[int, int, str]] = []
-    for index, (segment_tokens, before_op) in enumerate(segments):
-        password_stdin = _command_segment_edits(segment_tokens, edits)
-        if not password_stdin:
-            continue
-        for token_index, token in enumerate(segment_tokens[:-1]):
-            if token[0] == "op" and token[1] == "<<<":
-                later = segment_tokens[token_index + 1]
-                if later[0] == "word":
-                    edits.append((later[2], later[3], _redact_option_token(later[1])))
-        if index > 0 and before_op in {"|", "|&"}:
-            prev_tokens, _prev_op = segments[index - 1]
-            prev_words = [token for token in prev_tokens if token[0] == "word"]
-            for prev_index, prev_base in reversed(
-                _command_candidates(prev_words, frozenset({"echo", "printf"}))
-            ):
-                _add_echo_or_printf_edits(prev_base, prev_index, prev_words, edits)
-                break
-    if not edits:
-        return original
-    edits.sort(key=lambda edit: edit[0])
     parts: list[str] = []
     cursor = 0
-    for start, end, replacement in edits:
-        if start < cursor:
-            continue
+    for start, end, replacement in _command_line_edits(line):
         if offsets:
             left, right = offsets[start], offsets[end - 1] + 1
             parts.append(original[offsets[cursor - 1] + 1 if cursor else 0 : left])
@@ -1202,6 +1369,22 @@ def _redact_command_line(line: str) -> str:
         cursor = end
     parts.append(original[offsets[cursor - 1] + 1 :] if offsets and cursor else original[cursor:])
     return "".join(parts)
+
+
+def _redact_argument_list(match: re.Match[str]) -> str:
+    """Redact the password argument in a quoted argument list."""
+    text = match.group(0)
+    if _COMMAND_MENTION_RE.search(text) is None:
+        return text
+    arguments: list[_ShellToken] = [
+        ("word", item.group(0)[1:-1], item.start() + 1, item.end() - 1)
+        for item in _QUOTED_ARGUMENT_RE.finditer(text)
+    ]
+    edits: list[tuple[int, int, str]] = []
+    _command_segment_edits(arguments, edits)
+    for start, end, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    return text
 
 
 def _logical_lines(text: str) -> Iterable[str]:
@@ -1217,6 +1400,7 @@ def _logical_lines(text: str) -> Iterable[str]:
 
 def _redact_command_credentials(text: str) -> str:
     """Redact command-aware password options and piped stdin passwords linearly."""
+    text = _ARGUMENT_LIST_RE.sub(_redact_argument_list, text)
     parts: list[str] = []
     for line in _logical_lines(text):
         if _COMMAND_MENTION_RE.search(line) is None and not (
