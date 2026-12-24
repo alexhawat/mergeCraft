@@ -670,10 +670,15 @@ def _run_opencode_cli_streaming(
         )
     )
     saw_step_finish = False
+    step_open = False
 
     def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        nonlocal saw_step_finish
-        if event.get("type") == "step_finish":
+        nonlocal saw_step_finish, step_open
+        event_type = event.get("type")
+        if event_type == "step_start":
+            step_open = True
+        elif event_type == "step_finish":
+            step_open = False
             saw_step_finish = True
         base_handler(acc, event)
 
@@ -724,7 +729,7 @@ def _run_opencode_cli_streaming(
                 metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
-        if not saw_step_finish:
+        if not saw_step_finish or step_open:
             return AgentResult(
                 success=False,
                 output=accumulator.final_output or None,

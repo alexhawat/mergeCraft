@@ -1084,7 +1084,15 @@ def _run_codex_streaming(
     def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
         nonlocal saw_turn_completed
         event_type = event.get("type")
-        if event_type == "turn.completed" or not event_type:
+        # The pre-streaming Codex single-blob payload is one untyped JSON object
+        # carrying ``result`` plus ``usage`` or ``total_cost_usd``. Only that
+        # legacy payload completes a stream without ``turn.completed``.
+        legacy_result_blob = (
+            "type" not in event
+            and isinstance(event.get("result"), str)
+            and (isinstance(event.get("usage"), dict) or "total_cost_usd" in event)
+        )
+        if event_type == "turn.completed" or legacy_result_blob:
             saw_turn_completed = True
         if session is not None and event_type == "thread.started":
             thread_id = event.get("thread_id")
