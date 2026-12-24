@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -47,8 +47,6 @@ from mergecraft.modes import _custom_modes, compute_modes
 from mergecraft.review.roster_execution import (
     RosterExecutionSummary,
     primary_repo_state_dir,
-    record_budget_skipped_reviewers,
-    run_budget_exhaustion,
     run_file_group_reviewers,
 )
 from mergecraft.review_policy.ignore_paths import list_pull_request_paths
@@ -72,7 +70,7 @@ from mergecraft.utils.process_group import (
     register_process_group,
     unregister_process_group,
 )
-from mergecraft.utils.run_bounds import BudgetExhausted, StreamCharges, record_agent_usage
+from mergecraft.utils.run_bounds import StreamCharges
 from mergecraft.utils.skills import install_bundled_skills
 from mergecraft.utils.workspace import (
     resolve_allowed_working_directory,
@@ -96,69 +94,6 @@ from mergecraft.review.pipeline.prep import build_reviewer_context, configured_s
 _RunAttempt = Callable[
     [Agent, AgentRunContext, "RepoSettings", ToolState, str | None], Awaitable[AgentResult]
 ]
-
-
-def _recorded_budget_exhaustion(ctx: RunContext) -> BudgetExhausted | None:
-    """Return the exhaustion this run already recorded, wherever it was tripped.
-
-    A charge the Action made itself is kept on ``ctx.budget_exhaustion``; one
-    tripped by a streamed step or an MCP tool call stays on the budget tracker.
-    Either one means no further provider dispatch may open (#1584).
-    """
-    if ctx.budget_exhaustion is not None:
-        return ctx.budget_exhaustion
-    tracker = ctx.budget_tracker
-    if tracker is not None and tracker.last_exhausted is not None:
-        return tracker.last_exhausted
-    if ctx.tool_context is not None:
-        return run_budget_exhaustion(ctx.tool_context)
-    return None
-
-
-def _note_budget_exhaustion(ctx: RunContext, exc: BudgetExhausted) -> None:
-    """Keep the run's first exhaustion for finalization; a later one never replaces it."""
-    if ctx.budget_exhaustion is None:
-        ctx.budget_exhaustion = exc
-
-
-def _charge_primary_attempt(
-    ctx: RunContext,
-    result: AgentResult,
-    *,
-    model: str | None,
-    streamed: StreamCharges,
-) -> AgentResult:
-    """Price, list and charge one primary attempt's own usage (#1586).
-
-    Every attempt of the model chain spent provider tokens, including an
-    attempt that failed and the chain moved past. Each one is priced at the
-    model it actually ran, listed as its own usage row, and charged net of what
-    its own stream already charged, so no attempt disappears from the run's
-    total and none is paid twice. An overrun is kept for finalization.
-
-    Args:
-        ctx: The Action run state.
-        result: The attempt's result.
-        model: The model the attempt ran.
-        streamed: What this attempt's stream already charged.
-
-    Returns:
-        The result carrying its priced usage.
-    """
-    assert ctx.tool_state is not None
-    if result.usage is None:
-        return result
-    from mergecraft.agents.curated_model_catalog import apply_catalog_cost_to_usage
-
-    priced = apply_catalog_cost_to_usage(result.usage, model=model)
-    if priced is None:
-        return result
-    ctx.tool_state.usage_entries.append(priced)
-    try:
-        record_agent_usage(ctx.budget_tracker, priced, phase="reviewer_dispatch", streamed=streamed)
-    except BudgetExhausted as exc:
-        _note_budget_exhaustion(ctx, exc)
-    return replace(result, usage=priced)
 
 
 def _first_runnable_in_chain(chain: list[str]) -> str:
@@ -408,7 +343,6 @@ async def _build_run_tool_context(ctx: RunContext) -> None:
         ci_sarif_artifacts=list(settings.ci_evidence.sarif_artifacts),
         ci_coverage_artifacts=list(settings.ci_evidence.coverage_artifacts),
         ci_mutation_artifacts=list(settings.ci_evidence.mutation_artifacts),
-        ci_revert_proof_artifacts=list(settings.ci_evidence.revert_proof_artifacts),
         analyzers_mode=analyzers_mode,
         trust_tier=ctx.trust_tier,
         authority_trust=ctx.authority_trust,
@@ -526,13 +460,10 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     if settings.setup_script:
         if ctx.trust_tier == "trusted":
             logger.info("» running setup script")
-            from mergecraft.utils.secrets import env_without_bound_credential_names
-
             proc = await asyncio.create_subprocess_shell(
                 settings.setup_script,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=env_without_bound_credential_names(),
                 start_new_session=True,  # F6 — session leader so killpg reaches grandchildren
             )
             register_process_group(proc.pid)
@@ -573,79 +504,17 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     tool_state.phase_elapsed_s["setup"] = round(setup_elapsed_s, 3)
 
 
-async def _pin_operator_inputs(ctx: RunContext, settings: RepoSettings) -> RepoSettings:
-    """Resolve the operator-owned ``.mergecraft/`` inputs before anything seeds them.
-
-    On a pull-request event the base commit's learnings, cross-repo notes and review
-    memory are the run's inputs, on every tier; the pull request's own copies
-    never reach the prompt, the verifier brief or the analyzer pipeline. A resolver
-    failure leaves every input empty and still records the root, so downstream readers
-    have one place to read from.
-    """
-    from mergecraft.config.settings import parse_learnings_headings
-    from mergecraft.review_policy.base_inputs import (
-        OPERATOR_INPUT_FILES,
-        OperatorInputs,
-        resolve_operator_inputs,
-    )
-
-    assert ctx.tool_context is not None
-    assert ctx.tmpdir is not None
-    dest = Path(ctx.tmpdir) / "operator-inputs"
-    try:
-        inputs = await resolve_operator_inputs(
-            ctx.tool_context.scm,
-            ctx.tool_context.repo.owner,
-            ctx.tool_context.repo.name,
-            event=ctx.gh_event,
-            operator_owned=bool(ctx.settings_snapshot_operator_owned),
-            run_start_root=Path.cwd(),
-            dest=dest,
-        )
-    except Exception as exc:
-        logger.warning(
-            "» operator inputs could not be resolved: {} — continuing with empty inputs", exc
-        )
-        inputs = OperatorInputs(root=dest, source="unavailable", files={}, detail=str(exc))
-    if ctx.tool_state is not None:
-        ctx.tool_state.operator_inputs_root = inputs.root
-    texts = {name: inputs.text(name) for name in OPERATOR_INPUT_FILES}
-    learnings = texts["learnings.md"]
-    xrepo_learnings = texts["xrepo-learnings.md"]
-    return settings.model_copy(
-        update={
-            "learnings": learnings,
-            "learnings_headings": parse_learnings_headings(learnings) if learnings else [],
-            "xrepo_learnings": xrepo_learnings,
-            "xrepo_learnings_headings": (
-                parse_learnings_headings(xrepo_learnings) if xrepo_learnings else []
-            ),
-            "xrepo_brief": texts["xrepo-brief.md"],
-        }
-    )
-
-
 async def _run_start_instruction_scope(
     ctx: RunContext,
-) -> tuple[list[str], ReviewSettings | None, Collection[str] | str]:
-    """Resolve ranking paths, review config and the changed-instruction listing for the PR.
-
-    The third element is the listing of paths whose instruction content this pull
-    request added or changed. It is ``"*"`` when the run cannot prove which files
-    changed (a failed or truncated listing, a missing base/head/number, or an
-    event that names a pull request the run could not bind), so every
-    instruction file is evidence rather than instructions on that run. Only a
-    run that names no pull request at all lists nothing.
-    """
-    from mergecraft.config.trust_policy import bound_head_sha, unbound_target_pull_number
+) -> tuple[list[str], ReviewSettings | None]:
+    """Resolve ranking paths and config for the bound PR before any harness runs."""
+    from mergecraft.config.trust_policy import bound_head_sha
     from mergecraft.review_policy.ignore_paths import _base_review_settings, _event_base_sha
 
     event = ctx.gh_event or {}
     pull = event.get("pull_request")
     if not isinstance(pull, dict):
-        if unbound_target_pull_number(event) is not None:
-            return [], None, "*"
-        return [], None, ()
+        return [], None
     assert ctx.tool_context is not None
     scm, repo = ctx.tool_context.scm, ctx.tool_context.repo
     base_sha = _event_base_sha(event)
@@ -657,13 +526,11 @@ async def _run_start_instruction_scope(
     head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
     number = pull.get("number")
     if not base_sha or not head_sha or not isinstance(number, int):
-        return [], review, "*"
+        return [], review
     paths = await list_pull_request_paths(
         scm, repo.owner, repo.name, number, head_sha=head_sha, base_sha=base_sha
     )
-    if paths is None:
-        return [], review, "*"
-    return paths, review, paths
+    return paths or [], review
 
 
 async def _prepare_agent_dispatch(ctx: RunContext) -> None:
@@ -708,8 +575,6 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
     ctx.subagent_denied = subagent_denied
     verifier_denied = verifier_denied_tool_names(tool_context, ctx.output_schema)
     ctx.verifier_denied = verifier_denied
-
-    settings = ctx.settings = await _pin_operator_inputs(ctx, settings)
 
     try:
         learnings_path = await seed_learnings_file(tmpdir=tmpdir, current=settings.learnings)
@@ -760,16 +625,7 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
     )
     tool_state.review_mcp_names = tuple(server.name for server in consumer_mcp)
     tool_state.review_mcp_servers = tuple(consumer_mcp)
-    (
-        changed_paths,
-        review_instruction_settings,
-        untrusted_instruction_paths,
-    ) = await _run_start_instruction_scope(ctx)
-    tool_state.pr_untrusted_instruction_paths = (
-        untrusted_instruction_paths
-        if isinstance(untrusted_instruction_paths, str)
-        else frozenset(untrusted_instruction_paths)
-    )
+    changed_paths, review_instruction_settings = await _run_start_instruction_scope(ctx)
     ctx.feedback_report, approved_feedback = await collect_review_feedback(ctx)
     instructions = resolve_instructions(
         payload=payload,
@@ -790,7 +646,6 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
         changed_paths=changed_paths,
         review_instruction_settings=review_instruction_settings,
         approved_feedback=approved_feedback,
-        untrusted_paths=tool_state.pr_untrusted_instruction_paths,
     )
     ctx.run_start_instructions = {str(ctx.agent_id): instructions}
     for other_agent_id in _run_start_harnesses(ctx):
@@ -804,7 +659,6 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
             changed_paths=changed_paths,
             review_instruction_settings=review_instruction_settings,
             approved_feedback=approved_feedback,
-            untrusted_paths=tool_state.pr_untrusted_instruction_paths,
         )
     tool_state.review_skill_paths = tuple(
         str(item) for item in instructions.extra.get("review_skills") or []
@@ -835,7 +689,6 @@ def _render_agent_instructions(
     changed_paths: Sequence[str],
     review_instruction_settings: ReviewSettings | None,
     approved_feedback: Sequence[ApprovedFeedback],
-    untrusted_paths: Collection[str] | str = (),
 ) -> ResolvedInstructions:
     """Render one harness's instructions with this run's run-start inputs."""
     assert ctx.settings is not None
@@ -862,7 +715,6 @@ def _render_agent_instructions(
         changed_paths=changed_paths,
         review_instruction_settings=review_instruction_settings,
         approved_feedback=approved_feedback,
-        untrusted_paths=untrusted_paths,
     )
 
 
@@ -918,16 +770,12 @@ def _run_start_harnesses(ctx: RunContext) -> list[str]:
 def _promote_and_finalize_agent_result(
     ctx: RunContext, winning_slug: str | None, result: AgentResult
 ) -> AgentResult:
-    """Post-process the dispatched ``AgentResult``: model promotion, timing, schema check.
+    """Post-process the dispatched ``AgentResult``: model promotion, usage, schema check.
 
     Split out of ``_dispatch_agent_with_deadline`` (G4.2) purely to keep
     that function's complexity down — this is the tail of the same
     original contiguous block, called immediately after the agent task
     resolves (whether via the plain await or the deadline-wrapped one).
-
-    Usage is not charged here: :func:`_run_agent_task_with_deadline` charges
-    every attempt as it finishes (:func:`_charge_primary_attempt`), so the
-    winner's usage is already listed and an earlier attempt's is never lost.
     """
     assert ctx.tool_state is not None
     assert ctx.tool_context is not None
@@ -962,6 +810,25 @@ def _promote_and_finalize_agent_result(
             executed_model=executed if isinstance(executed, str) else winning_slug,
             fallback_index=fallback_index,
         )
+
+    if result.usage:
+        from mergecraft.agents.curated_model_catalog import apply_catalog_cost_to_usage
+
+        usage = apply_catalog_cost_to_usage(result.usage, model=tool_state.model)
+        if usage is not None:
+            result = replace(result, usage=usage)
+        tool_state.usage_entries.append(result.usage)
+        from mergecraft.utils.run_bounds import BudgetExhausted, record_agent_usage
+
+        try:
+            record_agent_usage(
+                ctx.budget_tracker,
+                result.usage,
+                phase="reviewer_dispatch",
+                streamed=ctx.stream_charges,
+            )
+        except BudgetExhausted as exc:
+            ctx.budget_exhaustion = exc
 
     from mergecraft.utils.llm_review_timing import snapshot_llm_review_timing
 
@@ -1015,18 +882,8 @@ async def _run_agent_task_with_deadline(
     # task is created so its first generation and every secondary share a tracker.
     bind_llm_review_timing_tracker()
 
-    # The most recent attempt that actually ran: the chain's answer when a spent
-    # budget refuses the next attempt.
-    last_attempt: list[tuple[str, AgentResult]] = []
-
     async def _run_agent_once(slug: str) -> AgentResult:
-        if (exhausted := _recorded_budget_exhaustion(ctx)) is not None:
-            # No further paid attempt opens once the run's budget is spent; the
-            # chain stops here and the attempt that ran last is its result.
-            _note_budget_exhaustion(ctx, exhausted)
-            raise exhausted
-        streamed = StreamCharges()
-        ctx.stream_charges = streamed
+        ctx.stream_charges = StreamCharges()
         attempt_model = resolve_model(slug=slug, respect_env_override=False)
         attempt_agent = resolve_runtime_agent(model=attempt_model, settings=settings)
         attempt_agent_id = attempt_agent.name
@@ -1076,52 +933,25 @@ async def _run_agent_task_with_deadline(
                 attempt_agent_id,
                 attempt_model or "(auto)",
             )
-        attempt_result = await dispatch_chained(
+        return await dispatch_chained(
             attempt_agent, attempt_ctx, settings, tool_state, attempt_model
         )
-        attempt_result = _charge_primary_attempt(
-            ctx, attempt_result, model=attempt_model, streamed=streamed
-        )
-        last_attempt[:] = [(slug, attempt_result)]
-        return attempt_result
-
-    def _primary_reviewer_is_bound() -> bool:
-        """Return whether the primary reviewer carries a slot-bound chain."""
-        from mergecraft.agents.registry import AgentRole, load_registry
-
-        registry = load_registry(settings=settings)
-        return bool(registry.resolve_roles(AgentRole.reviewer)[0].credential_env)
 
     async def _dispatch_selected_agent() -> tuple[str | None, AgentResult]:
         async def _single_attempt() -> tuple[str | None, AgentResult]:
             attempt_ctx = replace(run_ctx, stream_charges=ctx.stream_charges)
-            attempt_result = await dispatch_single(
+            return selected_slug, await dispatch_single(
                 agent, attempt_ctx, settings, tool_state, ctx.resolved_model
             )
-            return selected_slug, _charge_primary_attempt(
-                ctx, attempt_result, model=ctx.resolved_model, streamed=ctx.stream_charges
-            )
 
-        try:
-            dispatched = await dispatch_reviewer(
-                settings,
-                model_head=model_head,
-                model_pin=model_pin,
-                tool_state=tool_state,
-                run_once=_run_agent_once,
-                single_attempt=(
-                    None if use_model_chain or _primary_reviewer_is_bound() else _single_attempt
-                ),
-            )
-        except BudgetExhausted as exc:
-            _note_budget_exhaustion(ctx, exc)
-            if last_attempt:
-                return last_attempt[0]
-            return None, AgentResult(
-                success=False,
-                error=str(exc),
-                metadata={"retryable": False, "budget_exhausted": True},
-            )
+        dispatched = await dispatch_reviewer(
+            settings,
+            model_head=model_head,
+            model_pin=model_pin,
+            tool_state=tool_state,
+            run_once=_run_agent_once,
+            single_attempt=None if use_model_chain else _single_attempt,
+        )
         return dispatched.winning_slug, dispatched.agent_result
 
     from mergecraft.agents.token_budget import bind_run_budget
@@ -1180,15 +1010,6 @@ async def _run_server_roster_reviewers_if_needed(ctx: RunContext) -> RosterExecu
     The opt-in file-group fan-out (``review.fileGroupFanout``) runs first, after
     the primary reviewer. Its failures are run-health notes recorded on the tool
     state, so its summary is never folded into the roster result.
-
-    The run's budget is checked first: once the primary (or anything else) has
-    exhausted it, no file group or secondary reviewer opens a paid dispatch
-    (#1584). An exhaustion raised by the fan-out or the roster is the run's,
-    never an infrastructure fault: it is kept on ``ctx.budget_exhaustion`` so
-    finalization publishes the inconclusive budget outcome and its reason
-    (#1585). Either way, every secondary reviewer, at every dispatch level, that
-    never ran is recorded as not dispatched, and the summary returned names the
-    required ones (:func:`record_budget_skipped_reviewers`).
     """
     assert ctx.tool_context is not None
     assert ctx.tool_state is not None
@@ -1196,44 +1017,6 @@ async def _run_server_roster_reviewers_if_needed(ctx: RunContext) -> RosterExecu
     assert ctx.run_ctx is not None
     if ctx.tool_state.selected_mode not in {"Review", "IncrementalReview"}:
         return None
-    if (exhausted := _recorded_budget_exhaustion(ctx)) is not None:
-        logger.warning(
-            "» run budget exhausted ({}); no file-group or secondary reviewer is dispatched: {}",
-            exhausted.kind,
-            exhausted,
-        )
-        return _skip_secondary_reviewers(ctx, exhausted)
-    try:
-        return await _dispatch_server_side_reviewers(ctx)
-    except BudgetExhausted as exc:
-        logger.warning(
-            "» run budget exhausted ({}) during server-side reviewer dispatch: {}",
-            exc.kind,
-            exc,
-        )
-        return _skip_secondary_reviewers(ctx, exc)
-
-
-def _skip_secondary_reviewers(
-    ctx: RunContext, exhausted: BudgetExhausted
-) -> RosterExecutionSummary:
-    """Keep the exhaustion for finalization and record every undispatched secondary."""
-    assert ctx.tool_context is not None
-    assert ctx.tool_state is not None
-    _note_budget_exhaustion(ctx, exhausted)
-    return record_budget_skipped_reviewers(
-        ctx.tool_context,
-        exhausted=exhausted,
-        repo_root=Path(primary_repo_state_dir(ctx.tool_state)),
-    )
-
-
-async def _dispatch_server_side_reviewers(ctx: RunContext) -> RosterExecutionSummary | None:
-    """Run the file-group fan-out, then every pending secondary reviewer."""
-    assert ctx.tool_context is not None
-    assert ctx.tool_state is not None
-    assert ctx.settings is not None
-    assert ctx.run_ctx is not None
     from mergecraft.review.roster_execution import run_pending_roster_reviewers
 
     def _remaining_roster_timeout_s() -> float | None:
