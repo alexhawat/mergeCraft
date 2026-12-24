@@ -143,6 +143,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mergecraft review --dry-run` exits 2 when it is asked for an output that needs
+  findings: `--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or
+  `hunk`, `--output-format json` with `--output`, and `--agent` with `--output`.
+  No review runs in a dry run, so these files were empty or missing. The JSON
+  envelope and the agent stream on stdout stay; both say `"dry_run": true`.
 - `test` and `main` accept merge commits only: the committed ruleset expectation for
   `protect-test` and `protect-main` now allows `merge` alone, which is what
   `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
@@ -233,6 +238,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every command that loads an invalid `.mergecraft/config.yaml` or
+  `config.local.yaml` now exits 30 and prints one line per problem: the file, the
+  key and the reason. The rejected value is never printed.
+- A local review leaves out more new credential files and names them:
+  `service_account*.json`, `serviceAccountKey*.json`, `credentials` as YAML or
+  CSV, `secret` as JSON or YAML, `.claude/.credentials.json`, `.mylogin.cnf` and
+  `rclone.conf`. Example, sample, template and source files are still reviewed.
+- `mergecraft review` no longer stops at a changed file that is not UTF-8. It
+  reviews the file, shows the bytes it cannot decode as replacement characters and
+  names the file as a limitation.
 - Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
   authentication, rate-limit and server errors are classified from the error's
   HTTP status, Codex reports its final failure instead of an earlier reconnect
