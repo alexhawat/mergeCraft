@@ -1,8 +1,0 @@
-{
-  "message": "Unprocessable Entity",
-  "errors": [
-    "The commitOID is not part of the pull request"
-  ],
-  "documentation_url": "<redacted>",
-  "status": "422"
-}
