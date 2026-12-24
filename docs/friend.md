@@ -48,6 +48,12 @@ limits. Escape returns focus to the disclosure. Rejected settings stay visible
 beside their errors. Correct them before saving. For example, a timeout above
 the displayed maximum can be lowered without losing other draft edits.
 
+Filter models by provider or search the full ID. Filtering leaves the chain
+unchanged. Enter a supported `provider/model` under **Other model** for an
+unlisted ID. The base configuration only accepts registered models. Register
+those with `mergecraft model add` first. For my-ci slots, review the credential
+name when changing providers. Moving a slot keeps its own credential name.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a
