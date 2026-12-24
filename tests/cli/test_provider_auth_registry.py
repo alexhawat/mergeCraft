@@ -40,6 +40,7 @@ def test_cloud_chain_bedrock_keys_exclude_api_key_suffix() -> None:
     keys_fn = module.indexed_credential_keys
     entry = {"label": "bedrock", "envIndex": 3, "authKind": AUTH_KIND_CLOUD_CHAIN}
     keys = keys_fn(entry)
+    assert BEDROCK_INDEXED_KEYS
     for suffix in BEDROCK_INDEXED_KEYS:
         assert indexed_env_key(3, suffix) in keys
     assert indexed_env_key(3, "API_KEY") not in keys
@@ -50,6 +51,7 @@ def test_cloud_chain_vertex_keys_prefer_credentials_path() -> None:
     keys_fn = module.indexed_credential_keys
     entry = {"label": "vertex", "envIndex": 4, "authKind": AUTH_KIND_CLOUD_CHAIN}
     keys = keys_fn(entry)
+    assert VERTEX_INDEXED_KEYS
     for suffix in VERTEX_INDEXED_KEYS:
         assert indexed_env_key(4, suffix) in keys
     assert indexed_env_key(4, "API_KEY") not in keys

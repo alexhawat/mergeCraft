@@ -24,6 +24,7 @@ from mergecraft.agents.shared import (
     AgentRunContext,
     AgentUsage,
     agent,
+    classify_provider_error_kind,
     log_token_table,
     mcp_auth_headers,
     provider_error_metadata,
@@ -49,7 +50,7 @@ from mergecraft.tracing.tracer import (
     _open_provider_llm_pair,
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, format_mcp_tool_ref
-from mergecraft.utils.provider_failure import is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -606,9 +607,8 @@ def _run_gemini_streaming(
         # attempt at any exit code, and its message is what decides the retry.
         stream_error = accumulator.stream_error
         if stream_error:
-            retryable = is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error}\n{stderr_text}",
+            kind = classify_provider_error_kind(
+                f"{stream_error}\n{stderr_text}", returncode=returncode
             )
             return with_prompt(
                 AgentResult(
@@ -616,20 +616,20 @@ def _run_gemini_streaming(
                     output=output or None,
                     error=f"gemini reported an error: {stream_error}",
                     usage=usage,
-                    metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 ),
                 prompt,
             )
 
         if returncode != 0:
-            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
             return with_prompt(
                 AgentResult(
                     success=False,
                     output=output or None,
                     error=stderr_tail_for_error(stderr_text) or f"gemini exited {returncode}",
                     usage=usage,
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 ),
                 prompt,
             )

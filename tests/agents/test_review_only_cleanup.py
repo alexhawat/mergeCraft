@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -53,6 +53,7 @@ def test_rpc_surfaces_omit_abandoned_write_tools(tmp_path: Path, signed: bool, p
                 route, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
             ).json()
             assert not _REMOVED.intersection(t["name"] for t in listed["result"]["tools"])
+            assert _REMOVED
             for name in _REMOVED:
                 result = client.post(
                     route,
@@ -97,7 +98,7 @@ def test_missing_claude_binary_does_not_try_buffered_execution(
     def missing(*args: object, **kwargs: object) -> object:
         raise FileNotFoundError("missing test claude")
 
-    def buffered(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def buffered(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         calls.append(args)
         return subprocess.CompletedProcess(args, 0, stdout='{"result": "fake success"}', stderr="")
 

@@ -63,10 +63,11 @@ async def test_artifacts_are_redacted_before_write(tmp_path: Path) -> None:
     )
     written = list(artifacts_dir.rglob("*"))
     assert written
-    for path in written:
-        if path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace")
-            assert CANARY_TOKEN not in text
+    written_files = [path for path in written if path.is_file()]
+    assert written_files
+    for path in written_files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        assert CANARY_TOKEN not in text
     dumped = report.model_dump_json()
     assert CANARY_TOKEN not in dumped
     assert REDACTION_SENTINEL in dumped or all(
@@ -159,9 +160,9 @@ async def test_no_raw_browser_log_is_written_wholesale(tmp_path: Path) -> None:
         driver=fake,
         offline=True,
     )
-    for path in artifacts_dir.rglob("*"):
-        if not path.is_file():
-            continue
+    written_files = [path for path in artifacts_dir.rglob("*") if path.is_file()]
+    assert written_files
+    for path in written_files:
         data = path.read_bytes()
         assert CANARY_TOKEN.encode() not in data
         assert len(data) < len(raw.encode())

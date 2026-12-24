@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from tests.cli.support_agent_roster import MALFORMED_SLOTS, import_agent_roster
@@ -24,7 +26,7 @@ def test_assign_slot_at_existing_index_replaces_preserves_other_slots() -> None:
 def test_assign_slot_beyond_end_names_next_assignable_slot() -> None:
     mod = import_agent_roster()
     chain = ["anthropic/claude-sonnet", "openai/gpt-5.3-codex"]
-    with pytest.raises(Exception, match=r"p2|next assignable|slot"):
+    with pytest.raises(mod.AgentRosterError, match=r"p2|next assignable|slot"):
         mod.assign_slot(chain, 3, "nous/tencent/hy3")
 
 
@@ -47,7 +49,7 @@ def test_add_model_duplicate_is_noop_with_message() -> None:
 @pytest.mark.parametrize("token", list(MALFORMED_SLOTS))
 def test_parse_slot_rejects_malformed_tokens(token: str) -> None:
     mod = import_agent_roster()
-    with pytest.raises(Exception, match=r"p\d|slot|invalid|malformed"):
+    with pytest.raises(mod.AgentRosterError, match=r"p\d|slot|invalid|malformed"):
         mod.parse_slot(token)
 
 
@@ -67,13 +69,13 @@ def test_remove_slot_compacts_chain() -> None:
 
 def test_remove_slot_refuses_empty_chain() -> None:
     mod = import_agent_roster()
-    with pytest.raises(Exception, match=r"empty"):
+    with pytest.raises(mod.AgentRosterError, match=r"empty"):
         mod.remove_slot(["anthropic/claude-sonnet"], 0)
 
 
 def test_seed_reviewer_p0_if_empty_creates_models_list() -> None:
     mod = import_agent_roster()
-    raw: dict[str, object] = {"agents": {"reviewer": {"role": "reviewer"}}}
+    raw: dict[str, Any] = {"agents": {"reviewer": {"role": "reviewer"}}}
     slug = mod.seed_reviewer_p0_if_empty(raw, "anthropic")
     assert slug is not None
     assert raw["models"] == [slug]
@@ -84,7 +86,7 @@ def test_seed_reviewer_p0_if_empty_creates_models_list() -> None:
 
 def test_write_roster_omits_after_when_unset() -> None:
     mod = import_agent_roster()
-    raw: dict[str, object] = {
+    raw: dict[str, Any] = {
         "agents": {
             "reviewer": {
                 "role": "reviewer",

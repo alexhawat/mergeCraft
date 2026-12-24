@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import pytest
 
 _HOST_A = "pinned-host-a.example"
 _HOST_B = "pinned-host-b.example"
@@ -54,9 +55,8 @@ def _record_connect_host(
         transport = pinned_http_transport(host, [address])
         client = httpx.Client(transport=transport)
         try:
-            client.get(f"https://{host}:{port}/", timeout=1.0)
-        except (OSError, httpx.RequestError):
-            pass
+            with pytest.raises((OSError, httpx.RequestError)):
+                client.get(f"https://{host}:{port}/", timeout=1.0)
         finally:
             client.close()
     return recorded
@@ -101,9 +101,8 @@ def test_overlapping_pins_each_stay_pinned() -> None:
             client = httpx.Client(transport=transport)
             try:
                 barrier.wait(timeout=5)
-                client.get(f"https://{host}/", timeout=1.0)
-            except (OSError, httpx.RequestError):
-                pass
+                with pytest.raises((OSError, httpx.RequestError)):
+                    client.get(f"https://{host}/", timeout=1.0)
             finally:
                 client.close()
         except BaseException as exc:

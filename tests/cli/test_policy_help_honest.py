@@ -32,7 +32,9 @@ def test_policy_group_help_says_review_enforces_the_rules_file() -> None:
     assert ".mergecraft/policy" in text
     assert "rules.yaml" in text
     assert "scope" in text
-    for phrase in _NEGATIONS:
+    negations = list(_NEGATIONS)
+    assert negations
+    for phrase in negations:
         assert phrase not in text, f"the stale non-enforcement claim survived: {phrase!r}"
     # Surviving surface: the verbs the group really performs stay advertised.
     for verb in ("lint", "test", "explain", "simulate"):

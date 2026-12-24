@@ -19,6 +19,7 @@ import pytest
 from loguru import logger
 
 from mergecraft.analyzers.finding import make_finding
+from mergecraft.classify.blast_radius import ScopeSignal
 from mergecraft.config.settings import RiskSettings
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
 from mergecraft.evidence.run_packet import (
@@ -93,7 +94,7 @@ def _classify_run(diff_text: str) -> Any:
     #1056 part 3 makes ``scope`` a required keyword on ``classify_run_blast_radius``.
     """
     if "scope" in inspect.signature(classify_run_blast_radius).parameters:
-        undeclared = {"declared": False, "globs": [], "invalid": False}
+        undeclared: ScopeSignal = {"declared": False, "globs": [], "invalid": False}
         return classify_run_blast_radius(
             diff_text, scope=undeclared, **_fix_proof_kwargs(classify_run_blast_radius)
         )
@@ -661,12 +662,8 @@ def test_typed_findings_from_rows_skips_pydantic_validation_error() -> None:
     )
     extra_field = {**valid.model_dump(), "not_a_finding_field": True}
     missing = {"tool": "ruff"}
-    try:
+    with pytest.raises((ValidationError, ValueError)):
         Finding.model_validate(extra_field)
-    except (ValidationError, ValueError):
-        pass
-    else:
-        raise AssertionError("expected extra=forbid to reject unknown fields")
 
     typed = typed_findings_from_rows([valid.model_dump(), extra_field, missing, "nope"])
     assert len(typed) == 1
@@ -979,6 +976,7 @@ def test_malformed_diff_preserves_packet_but_cannot_approve(tmp_path: Path) -> N
     assert packet.decision is not None
     assert packet.decision.verdict != "success"
     assert packet.blast_radius is None
+    assert packet.run_health is not None
     assert any(row.rule_id == "unparseable-diff-paths" for row in packet.run_health.findings)
 
 

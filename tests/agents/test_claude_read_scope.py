@@ -139,6 +139,7 @@ def test_driver_passes_the_image_secret_paths_to_the_native_fs_deny_builder(
 
     _captured_argv(tmp_path, monkeypatch)
 
+    assert _STATIC_DENY_PATHS
     for path in _STATIC_DENY_PATHS:
         assert any(path in candidate for candidate in captured), (
             f"the driver never passed {path!r} to build_claude_native_fs_denies; "

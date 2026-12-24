@@ -26,18 +26,23 @@ from tests.release.test_prepare_version_bump import _prepare_tree, _run_bump, _s
 
 def _assert_consumers(root: Path, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
     assert documented_release(root) == expected
-    for path in pin_paths(root):
+    paths = pin_paths(root)
+    assert paths
+    for path in paths:
         text = path.read_text()
         assert set(INSTALL_PIN.findall(text)) == {expected}, path
         assert set(RELEASE_DOCS.findall(text)) == {expected}, path
     assert SUPPORTED_RELEASE.findall((root / SECURITY_DOC).read_text()) == [expected]
     lock = json.loads((root / "skills-lock.json").read_text())
-    for entry in lock["skills"].values():
-        if entry.get("source") == "alexhawat/mergeCraft":
-            assert (
-                entry["computedHash"]
-                == hashlib.sha256((root / entry["skillPath"]).read_bytes()).hexdigest()
-            )
+    entries = [
+        entry for entry in lock["skills"].values() if entry.get("source") == "alexhawat/mergeCraft"
+    ]
+    assert entries
+    for entry in entries:
+        assert (
+            entry["computedHash"]
+            == hashlib.sha256((root / entry["skillPath"]).read_bytes()).hexdigest()
+        )
 
     bundle = load_script_module("scripts/gen_llms_full.py")
     monkeypatch.setattr(bundle, "REPO_ROOT", root)
@@ -47,7 +52,9 @@ def _assert_consumers(root: Path, expected: str, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(skills, "SOURCE_SKILL", root / "skills/mergecraft/SKILL.md")
     monkeypatch.setattr(skills, "HARNESS_MANIFEST", root / "skills/harnesses.yaml")
     monkeypatch.delenv("MERGECRAFT_AGENT_PACKAGES_REF", raising=False)
-    for harness, generated in skills.render_all().items():
+    packages = list(skills.render_all().items())
+    assert packages
+    for harness, generated in packages:
         assert (root / "skills" / harness / "mergecraft/SKILL.md").read_text() == generated
 
 

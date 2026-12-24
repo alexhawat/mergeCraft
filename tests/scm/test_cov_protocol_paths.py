@@ -201,7 +201,9 @@ async def test_every_protocol_operation_is_an_inert_declaration() -> None:
     assert inert.capabilities is None
     assert await inert.aclose() is None
 
-    for name in sorted(protocol_operation_names()):
+    operation_names = sorted(protocol_operation_names())
+    assert operation_names
+    for name in operation_names:
         operation = getattr(inert, name)
         bound = inspect.signature(operation)
         args = [

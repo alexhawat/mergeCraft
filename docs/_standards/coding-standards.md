@@ -680,7 +680,9 @@ dev = ["pytest==9.0.3", "ruff==0.15.22", "mypy==1.20.2"]
 | `format` | `ruff format` + `ruff check --fix` |
 | `typecheck` | `mypy src/mergecraft` (strict) |
 | `pyright` | Supplemental Pyright pass |
-| `pyright-new-tests` | Pyright on test modules added since `MERGECRAFT_TEST_TYPE_BASE` (default `origin/main`), committed or not |
+| `pyright-new-tests` | Pyright on test modules added since `MERGECRAFT_TEST_TYPE_BASE` (default `origin/main`), committed or not; `MERGECRAFT_TEST_TYPE_SCOPE=touched` also covers modified modules |
+| `pyright-tests-ratchet` | Enforce `scripts/pyright_tests_baseline.json` against a fresh `pyright --outputjson tests` scan (`PYRIGHT_TESTS_RATCHET_ARGS=--prune` lowers entries only) |
+| `lint-test-honesty` / `test-honesty-prune` | Enforce the AST honesty rules and drop stale honesty/text-only baseline entries (never adds) |
 | `catalog-check` | `python -m mergecraft.analyzers.catalog_docs` |
 | `test` | `pytest -m "not integration"` + xdist + split support |
 | `security` | `bandit -ll` + `pip-audit` (3 retries) |

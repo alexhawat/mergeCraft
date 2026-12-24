@@ -21,6 +21,11 @@ recorded that. This module accounts for it, as structural evidence.
 * **Unknown ranges** are never coverable: a file GitHub sent line counts for but no
   ``patch``, and the files beyond the files-API page cap, are listed by path and stay
   uncovered, because no lines exist to read.
+* **Promotion credit** (``review.promotionCredit``, off by default): on a promotion, a
+  hunk nothing read is *credited* instead of uncovered when only pull requests that
+  already passed a trusted review touched its file. It needs at least one observed read,
+  so a reviewer that opened nothing is never carried by it, and it is counted apart from
+  the covered hunks. Unknown ranges are never credited.
 * **Policy exclusions** (generated, minified and vendored files) are listed as
   ``excluded_generated`` and do not count against completeness.
 
@@ -61,6 +66,7 @@ if TYPE_CHECKING:
     from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown, LineRange
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
+    from mergecraft.review.promotion_credit import PromotionCredit
 
 OnIncomplete = Literal["inconclusive", "warn"]
 
@@ -165,6 +171,7 @@ def account_coverage(
     covered_lines: Mapping[str, Sequence[tuple[int, int]]] | None = None,
     section_read_paths: Iterable[str] = (),
     added_lines: tuple[int, int] | None = None,
+    credit: PromotionCredit | None = None,
 ) -> CoverageSection:
     """Account for which changed hunks an observed read covered.
 
@@ -193,6 +200,8 @@ def account_coverage(
             it.
         added_lines: ``(read, total)`` added lines from the read-tracking layer,
             recorded beside the delivery counts. Ignored when no read was observed.
+        credit: What a promotion's own pull requests already had reviewed. Ignored
+            when no read was observed.
     """
     universe = coverage_universe(authoritative_diff)
     delivered = set(universe if delivered_diff is None else coverage_universe(delivered_diff))
@@ -204,6 +213,7 @@ def account_coverage(
 
     rows: list[UncoveredRange] = []
     covered_hunks = 0
+    credited_hunks = 0
     lines_total = 0
     lines_covered = 0
     for hunk in universe:
@@ -226,6 +236,9 @@ def account_coverage(
         if covered:
             covered_hunks += 1
             lines_covered += hunk.lines
+            continue
+        if credit is not None and reads_observed and credit.covers(hunk.path):
+            credited_hunks += 1
             continue
         cause: UncoveredCause
         if _excluded_by_policy(hunk, change):
@@ -273,6 +286,8 @@ def account_coverage(
         complete=all(row.cause == "excluded_generated" for row in rows),
         added_lines_read=added_lines[0] if added_lines and reads_observed else None,
         added_lines_total=added_lines[1] if added_lines and reads_observed else None,
+        hunks_credited=credited_hunks,
+        credited_pulls=list(credit.pulls) if credit is not None and credited_hunks else [],
     )
 
 
@@ -388,6 +403,7 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         reads_observed=observed,
         covered_lines=covered,
         section_read_paths=sections_read,
+        credit=record.promotion_credit,
     )
 
 
@@ -410,6 +426,11 @@ def coverage_summary_line(section: CoverageSection, *, on_incomplete: OnIncomple
     counted = [row for row in section.uncovered if row.cause != "excluded_generated"]
     excluded = len(section.uncovered) - len(counted)
     head = f"Coverage: {section.hunks_covered}/{section.hunks_total} hunks"
+    if section.hunks_credited:
+        head += (
+            f" read, {section.hunks_credited} credited from"
+            f" {len(section.credited_pulls)} reviewed pull request(s)"
+        )
     if not counted:
         line = f"{head}, {excluded} excluded generated" if excluded else head
         if (
@@ -419,8 +440,9 @@ def coverage_summary_line(section: CoverageSection, *, on_incomplete: OnIncomple
         ):
             # Every hunk was delivered, which is all "complete" claims: say how
             # much of it an observed read covered, so the line is not read as more.
+            delivered = "" if section.hunks_credited else " delivered"
             line += (
-                f" delivered; {section.added_lines_read}/{section.added_lines_total}"
+                f"{delivered}; {section.added_lines_read}/{section.added_lines_total}"
                 " added lines read"
             )
         return line

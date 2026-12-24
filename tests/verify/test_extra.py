@@ -98,9 +98,8 @@ def test_cli_artifacts_dir_without_browser_stack_is_not_a_pass(tmp_path: Path) -
     assert "pass" not in result.stdout.lower()
     assert "browser-use" in combined.lower() or "cdp" in combined.lower()
     report = artifacts / "report.json"
-    if report.exists():
-        payload = json.loads(report.read_text(encoding="utf-8"))
-        assert payload.get("status") != "pass"
+    payload = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {}
+    assert not report.exists() or payload.get("status") != "pass"
 
 
 def test_cli_fork_event_does_not_run_start_command(

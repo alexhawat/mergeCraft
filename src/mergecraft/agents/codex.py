@@ -54,7 +54,9 @@ from mergecraft.agents.shared import (
     AgentResult,
     AgentRunContext,
     agent,
+    classify_provider_error_kind,
     payload_shell_mode,
+    provider_error_metadata,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -70,10 +72,8 @@ from mergecraft.types import (
     MERGECRAFT_VERIFIER_MCP_NAME,
     format_mcp_tool_ref,
 )
-from mergecraft.utils.provider_failure import (
-    is_expired_subscription_credential,
-    is_retryable_cli_failure,
-)
+from mergecraft.utils.provider_failure import is_expired_subscription_credential
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -1084,16 +1084,18 @@ def _run_codex_streaming(
             output = None
             usage = None
 
-        if returncode != 0:
+        # D1: a provider error event fails the attempt whatever the exit code;
+        # the exit code is the second signal, used only when no event exists.
+        stream_error = accumulator.stream_error
+        if stream_error or returncode != 0:
             # The provider's own event is the authoritative reason; stderr is the
             # fallback, because it routinely carries benign CLI chatter (#445).
-            stream_error = accumulator.stream_error
             error = (
-                stream_error or stderr_tail_for_error(stderr_text) or f"codex exited {returncode}"
+                stream_error or stderr_tail_for_error(stderr_text) or (f"codex exited {returncode}")
             )
-            # bwrap fails on the very first exec, so this is the difference between
-            # "the environment cannot run Codex" and "the reviewer errored" (#70).
-            if is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
+            if returncode != 0 and is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
+                # bwrap fails on the very first exec, so this is the difference between
+                # "the environment cannot run Codex" and "the reviewer errored" (#70).
                 decision = _resolve_agent_sandbox_decision(ctx)
                 hint = user_namespace_failure_hint(
                     configured_tier=decision.configured_tier if decision else None,
@@ -1140,11 +1142,8 @@ def _run_codex_streaming(
                     ),
                     prompt,
                 )
-            # Classify against the provider's message too — a stdout-only failure
-            # is invisible to a stderr-only classifier (#445, #446).
-            retryable = is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error or ''}\n{stderr_text}",
+            kind = classify_provider_error_kind(
+                f"{stream_error or ''}\n{stderr_text}", returncode=returncode
             )
             return with_prompt(
                 AgentResult(
@@ -1152,7 +1151,7 @@ def _run_codex_streaming(
                     output=output or None,
                     error=error,
                     usage=usage,
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 ),
                 prompt,
             )

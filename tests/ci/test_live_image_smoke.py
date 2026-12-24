@@ -138,13 +138,15 @@ def test_live_container_gets_only_its_selected_credential(
         ["bash", "-c", live_step_script], env=environment, capture_output=True, text=True
     )
     if expected_key is None:
-        assert result.returncode != 0
-        assert not arguments.exists()
+        outcome_ok = result.returncode != 0 and not arguments.exists()
     else:
-        assert result.returncode == 0, result.stderr
-        passed = set(arguments.read_text().splitlines())
-        assert passed.intersection(keys) == {expected_key}
-        assert "nonsecret-fixture" not in passed
+        passed = set(arguments.read_text().splitlines()) if arguments.is_file() else set()
+        outcome_ok = (
+            result.returncode == 0
+            and passed.intersection(keys) == {expected_key}
+            and "nonsecret-fixture" not in passed
+        )
+    assert outcome_ok, f"{result.stdout}\n{result.stderr}"
 
 
 def test_unconfigured_live_slice_warns_as_unavailable(

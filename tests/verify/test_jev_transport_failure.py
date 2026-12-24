@@ -176,10 +176,8 @@ async def test_runner_reports_partial_when_the_jev_transport_fails(
     assert any(_TRANSPORT_ERROR_REASON in reason for reason in report.skipped_or_unverified), (
         report.skipped_or_unverified
     )
-    if mode == "verify":
-        assert [item.status for item in report.acceptance_criteria] == ["unverified"]
-    else:
-        assert report.acceptance_criteria == []
-        assert any(
-            reason.startswith("repro unverified:") for reason in report.skipped_or_unverified
-        ), report.skipped_or_unverified
+    expected_statuses = ["unverified"] if mode == "verify" else []
+    assert [item.status for item in report.acceptance_criteria] == expected_statuses
+    assert mode == "verify" or any(
+        reason.startswith("repro unverified:") for reason in report.skipped_or_unverified
+    ), report.skipped_or_unverified

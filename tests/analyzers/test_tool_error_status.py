@@ -452,11 +452,10 @@ def test_osv_scanner_no_package_sources_row_keeps_its_reason(
     )
 
     row = next(row for row in state.analyzers if row.id == "osv-scanner")
-    if nothing_to_scan:
-        assert row.status == "passed"
-        assert row.reason == "nothing to scan: no package sources found"
-        assert "passed with nothing to scan (osv-scanner" in (state.pre_merge_summary or "")
-    else:
-        # Not declared benign: the text is not an OSV report, so it never reads as a pass.
-        assert row.status != "passed"
-        assert "nothing to scan" not in (row.reason or "")
+    assert (row.status == "passed") is nothing_to_scan
+    assert not nothing_to_scan or row.reason == "nothing to scan: no package sources found"
+    assert not nothing_to_scan or "passed with nothing to scan (osv-scanner" in (
+        state.pre_merge_summary or ""
+    )
+    # Not declared benign: the text is not an OSV report, so it never reads as a pass.
+    assert nothing_to_scan or "nothing to scan" not in (row.reason or "")

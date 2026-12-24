@@ -80,7 +80,9 @@ def test_review_id_lands_on_every_span(
                 pass
 
     assert len(sink.events) == len(kinds)
-    for event in sink.events:
+    _events = sink.events
+    assert _events
+    for event in _events:
         assert event.attrs["review.id"] == as_sink_value("review-ob1-every-span"), (
             f"{event.kind} span closed without the bound review.id"
         )

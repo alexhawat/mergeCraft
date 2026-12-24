@@ -18,7 +18,7 @@ import os
 import shutil
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from loguru import logger
@@ -88,19 +88,19 @@ _ACTIVE_PROVIDER_KEY = {
 
 
 def _assert_no_credentials(env: dict[str, str], *, active_key: str | None) -> None:
-    for name in _ALWAYS_FORBIDDEN:
+    always_forbidden = list(_ALWAYS_FORBIDDEN)
+    assert always_forbidden
+    for name in always_forbidden:
         assert name not in env, f"agent env leaks {name}"
-    for name in _PLANTED_SECRETS:
-        if name == active_key:
-            continue
+    forbidden = [name for name in _PLANTED_SECRETS if name != active_key]
+    assert forbidden
+    for name in forbidden:
         assert name not in env, f"agent env leaks non-active provider key {name}"
     allowed_token_shaped = {CODEX_BROKER_BEARER_ENV}
     if active_key is not None:
         allowed_token_shaped.add(active_key)
-    for name in env:
-        assert "TOKEN" not in name or name in allowed_token_shaped, (
-            f"agent env carries unexpected token-shaped variable {name}"
-        )
+    unexpected = [name for name in env if "TOKEN" in name and name not in allowed_token_shaped]
+    assert not unexpected, f"agent env carries unexpected token-shaped variable {unexpected[0]}"
 
 
 @pytest.mark.parametrize("agent_id", ["claude", "codex", "gemini"])
@@ -263,7 +263,7 @@ async def test_tmpdir_removed_after_agent_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """W2.3 — cleanup happens even when the agent raises (no residue on error)."""
-    agent = FakeAgent(result=RuntimeError("agent exploded"))
+    agent = FakeAgent(result=cast("Any", RuntimeError("agent exploded")))
     rec = await run_main_for_test(
         monkeypatch=monkeypatch, tmp_path=tmp_path, agent=agent, cleanup_tmpdir=False
     )

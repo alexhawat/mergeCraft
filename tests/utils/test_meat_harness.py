@@ -536,8 +536,9 @@ def test_no_credential_value_is_logged_or_stored(
         "skip_reason",
     ):
         value = getattr(result, attr, None)
-        if isinstance(value, str):
-            assert _CANARY_VALUE not in value, f"credential value stored on result.{attr}"
+        assert not isinstance(value, str) or _CANARY_VALUE not in value, (
+            f"credential value stored on result.{attr}"
+        )
 
 
 @pytest.mark.parametrize(
@@ -681,14 +682,16 @@ def test_no_network_call_in_unit_tests() -> None:
         )
         if is_integration:
             continue
-        chunks.append(text[_line_to_offset(node.lineno) : _line_to_offset(node.end_lineno + 1)])
+        end_lineno = node.end_lineno if node.end_lineno is not None else node.lineno
+        chunks.append(text[_line_to_offset(node.lineno) : _line_to_offset(end_lineno + 1)])
     text_for_check = "\n".join(chunks)
 
-    forbidden_patterns = (
+    forbidden_patterns = [
         re.compile(r"\bhttpx\."),
         re.compile(r"\brequests\."),
         re.compile(r"\burllib\b"),
-    )
+    ]
+    assert forbidden_patterns
     for pattern in forbidden_patterns:
         matches = pattern.findall(text_for_check)
         assert not matches, f"unit test references network surface {pattern.pattern!r}: {matches}"

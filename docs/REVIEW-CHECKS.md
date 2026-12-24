@@ -169,6 +169,14 @@ second refusal falls back to a body-only review (`publicationIncomplete`), and
 a run whose published review is missing any recorded finding inline ends
 `inconclusive`. Each fresh run still posts its own review.
 
+**GitHub rate limits.** A review write refused with a rate limit waits for the reset
+GitHub names when it fits the run's budget (`min(900 s, time left before the run deadline
+minus 120 s)`, or 60 s when the run has no deadline); a primary limit's reset wait is
+padded by one second. A reset beyond the budget stops the write at once with a named
+rate-limit error reporting the reset time in UTC, instead of waiting and re-sending a
+refusal GitHub will repeat. Read retries follow the same rule within their 60 s cap; a
+`Retry-After` within the budget is still honoured as asked.
+
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
 changed hunk of the PR diff: a hunk is *covered* only when every added line in
@@ -196,6 +204,10 @@ it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
 native reads are not observed, so a reviewer that reads only that way ends
 `not_observed` and `inconclusive`.
+
+On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
+that only already-reviewed pull requests touched; see
+[Promotion credit](workflows.md#promotion-credit).
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`

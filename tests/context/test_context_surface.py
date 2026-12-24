@@ -30,6 +30,7 @@ def test_unwired_context_module_is_gone(module_name: str) -> None:
     """The module is not importable; the context CLI and surviving modules still work."""
     assert importlib.util.find_spec(f"mergecraft.context.{module_name}") is None
     # Surviving surface: the imported modules load and the CLI verb answers.
+    assert _SURVIVING_MODULES
     for surviving in _SURVIVING_MODULES:
         assert importlib.util.find_spec(f"mergecraft.context.{surviving}") is not None
     result = require_registered("context", "inspect", "--help", label="mergecraft context inspect")

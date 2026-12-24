@@ -135,6 +135,7 @@ def _manifest_paths(manifest: dict[str, Any]) -> list[str]:
     pages = manifest.get("pages")
     assert isinstance(pages, list), "docs/manifest.yaml must define a pages: list"
     paths: list[str] = []
+    assert pages
     for row in pages:
         assert isinstance(row, dict), "each manifest row must be a mapping"
         path = row.get("path")

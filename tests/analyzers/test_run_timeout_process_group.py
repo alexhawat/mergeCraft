@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from mergecraft.analyzers.resolve import AnalyzerPlan
+from tests.support.waiting import wait_until
 
 
 def _alive(pid: int) -> bool:
@@ -35,7 +36,7 @@ def _alive(pid: int) -> bool:
 def test_timeout_kills_grandchildren(tmp_path: Path) -> None:
     pidfile = tmp_path / "grandchild.pid"
     script = f"sleep 30 & echo $! > {pidfile}; sleep 30"
-    plan = AnalyzerPlan(manifest_id="probe", argv=("sh",), cwd=tmp_path, mode="native")
+    plan = AnalyzerPlan(manifest_id="probe", argv=("sh",), cwd=tmp_path, mode="repo-native")
 
     started = time.monotonic()
     outcome = _run_subprocess(
@@ -51,7 +52,6 @@ def test_timeout_kills_grandchildren(tmp_path: Path) -> None:
     assert time.monotonic() - started < 15
 
     grandchild = int(pidfile.read_text(encoding="utf-8").strip())
-    deadline = time.monotonic() + 3
-    while _alive(grandchild) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not _alive(grandchild), "grandchild survived the analyzer timeout"
+    assert wait_until(lambda: not _alive(grandchild), timeout_s=3, interval_s=0.05), (
+        "grandchild survived the analyzer timeout"
+    )

@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     tracing: enabled
     tracing-to: logfire
@@ -376,7 +376,10 @@ nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
 through a pull request from `main` into `test`, merged with a merge commit; it
-needs the same two checks as any other. A direct push to `test`, such as
+needs the same two checks as any other. Merge commits are the convention rather
+than a ruleset constant: the committed `.github/rulesets.expected.json` still
+allows `squash` merges on `test` and `rebase` or `squash` on `main`. A direct
+push to `test`, such as
 `git push origin origin/main:test`, is refused because `protect-test` has no
 bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
 until `test` contains the tip of `main`.
@@ -392,6 +395,52 @@ base.
 Dependabot security updates still open against `main`. Retarget those pull
 requests to `test` so they can pass the merge-source guard on promotion.
 Open dependency staging pull requests from `dep_test` into `test`.
+
+### Promotion credit
+
+The coverage gate asks the reviewer to read every changed hunk. A promotion is the sum
+of pull requests that were each reviewed on their way into `test`, and one run cannot
+read that sum again, so a large promotion ends `inconclusive`. `review.promotionCredit`
+lets the gate count the reviews that already happened. It is **off by default**, and
+only the target branch's configuration can turn it on:
+
+```yaml
+review:
+  promotionCredit:
+    enabled: true
+    headBranches: [test]
+    trustedCheckApps: [your-mergecraft-app]
+```
+
+Add this only after the Action image the workflow pins contains the feature. An older
+image does not know the key, rejects the configuration, and fails every review.
+
+It applies only when the pull request's head is a listed branch of the same
+repository. mergeCraft then walks the first-parent history from the target branch to
+the promotion head. A merge vouches for the files it changed when both hold:
+
+- git rebuilds exactly the merge commit's tree from its two parents, so nothing was
+  edited or resolved by hand in the merge;
+- the newest `mergecraft-approval` check on the merged head, from a listed GitHub App,
+  passed and is stamped for that branch. A merge of commits the target branch already
+  has needs no check.
+
+A file that any other commit touched (a direct push, a squash or rebase merge, a
+resolved conflict, a merge with no passing approval) must still be read. `checkout_pr`
+lists those files for the reviewer and asks it to spend the rest of the review on how
+the separate changes interact. The status line shows both counts, for example
+`Coverage: 12/984 hunks read, 972 credited from 14 reviewed pull request(s)`.
+
+**What it does not do:** the review still runs and must submit a verdict, and a Critical
+or Major finding still fails it. A run that read nothing gets no credit. When the history
+or the checks cannot be read, the clone is shallow, the promotion has more than 200
+merges, or content no review passed was later moved or deleted, nothing is credited and
+the normal gate applies.
+
+**What you accept by turning it on:** a file is trusted because an earlier review passed
+it. A problem that exists only in the combination of two pull requests is found only if
+the reviewer looks for it, not because the gate made it read both files. The
+`github-actions` App is never accepted, because any workflow can publish checks as it.
 
 ## The `dep_test` staging branch
 
@@ -533,7 +582,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.
@@ -615,6 +664,113 @@ under GitHub Actions. If the rule requires your dedicated App issuer, supply
 that App's token only from a workflow whose definition and credentials you
 control independently of queued changes. Protect changes to workflow files
 with independent review when relying on the shared GitHub Actions issuer.
+
+## Manual review of a promotion in this repository
+
+This repository's own `mergecraft.yml` can be started by hand on a branch with an
+open pull request. Set `read_full_diff` to ask the reviewer to read the whole diff:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f read_full_diff=true
+```
+
+The run uses the workflow and `.mergecraft/config.yaml` of the branch it is started
+on, not those of `main`. Start it only on a branch whose changes are protected by
+review, such as `test`: whoever can change the branch can change the gate. The
+`mergecraft review` job passes only when the run's own evidence packet approves the
+exact commit the run was started on. A custom `prompt` replaces the standard
+instructions and is held to the same rule.
+
+### Splitting a pull request no single review can finish
+
+A promotion with more than about a thousand changed hunks can exhaust every reviewer
+before it has been read once. Set `split_parts` (2 to 20) to review it in parts:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=12
+```
+
+The run cuts the reviewer's diff into at most that many consecutive line ranges and
+starts one review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
+reviewers for that run. `mergecraft review` passes only when all of these hold:
+
+- every part approved, with no Critical or Major finding;
+- every part reviewed the commit the run was started on, and the same diff;
+- every part read all the changed lines it was given;
+- no changed line is listed as unread by every part.
+
+The pull request gets one review. The parts post nothing: their token cannot write to
+pull requests. When every part is done, the run merges their findings, drops duplicates
+and publishes a single comment review, with an inline comment for each reviewer finding
+on a changed line and the rest in its body. If the parts raised blocking findings, that
+review says so and the check fails.
+
+A part that did not finish reading its lines fails the run, and nothing is published yet.
+`gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
+A push to the branch makes the result worthless, so start a new run.
+
+The parts are planned with the `review.ignorePaths` of the pull request's base, the same
+rule the Action uses, so a pull request cannot hide its own files from the review.
+
+Everything in such a run comes from the branch it was started on, including the workflow
+file. That gives nobody new power: starting it needs write access to the repository, and
+pull request events never start one.
+
+A diff longer than `runBounds.maxDiffLines` (50,000 lines by default) stops the run before
+any review starts: the Action leaves whole files out of such a diff, so no part could read
+them. Raise the limit or promote less at once.
+
+Add `-f split_only=3` to run part 3 alone as a trial before paying for all of them. Its
+job shows whether a part can finish; `mergecraft review` stays red, because the other
+parts are missing.
+
+Each reviewer sees one part of the diff. It can open any file, but no reviewer reads
+the whole change, so a problem that only shows when two distant parts are compared can
+be missed. Use it for promotions of changes that were each reviewed on the way in, not
+as a replacement for a normal review of a large new change.
+
+#### Counting a split review for the required check
+
+GitHub does not count the checks of a run started by hand for a pull request. The
+automatic review of the promotion also stays red, because it cannot finish the diff. Once
+the split review has passed, re-run the failed `mergecraft review` job of the automatic
+run. It passes when all of these hold:
+
+- the pull request merges this repository's `test` into `main`;
+- the automatic review ended without a verdict or with a neutral one. If it requested
+  changes, the split review does not overrule it;
+- the newest split review of exactly this head approved.
+
+Only `test` is believed: a manual run uses the workflow file of its own branch, and
+`test` takes changes only through reviewed pull requests. The rule is read from `main`.
+
+`promotion-verdict.yml` reports the same check for the one promotion that brings this
+rule to `main`. Delete that file on `test` right after that promotion: as long as it
+exists, every promotion needs a split review. GitHub requires all checks of one name to
+pass, so a red automatic review on the same commit still blocks the merge.
+
+#### Keeping earlier approvals
+
+By default every run reads the whole diff again, also after a small fix. To review only
+what is new, name an earlier split run of the same pull request:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=20 -f split_carry=<run-id>
+```
+
+The earlier run may have failed, but it must have ended. A file keeps its approval only
+when all of these hold:
+
+- its whole section of the diff is the same as in the earlier run;
+- every line of that section was in a part that finished and approved;
+- no part of the earlier run reported a Critical or Major finding against it.
+
+Every other file is reviewed again, in fewer parts of about the same size. The published
+review says how many files kept an approval, from which run and commit, and repeats the
+minor findings made there. A later run can name this run in turn.
+
+This is a trade: an approved file gets no second look, even when a change in another file
+affects it. Leave `split_carry` empty for a full review. Run records are kept for 14 days.
 
 ## Drafts and automatic review frequency
 

@@ -58,6 +58,7 @@ def _surfaces() -> list[tuple[str, dict[str, Any]]]:
         ("README example", _readme_action_block()),
     ]
     docs: list[tuple[str, dict[str, Any]]] = []
+    assert payloads
     for label, text in payloads:
         try:
             loaded = yaml.safe_load(text)

@@ -233,6 +233,5 @@ def test_empty_artifact_name_is_refused_before_download(
 
     assert download_calls == []
     cache_root = tmp_path / "cache"
-    if cache_root.exists():
-        for path in cache_root.rglob("*"):
-            assert path.name != "", path
+    cached_paths = list(cache_root.rglob("*")) if cache_root.exists() else []
+    assert all(path.name != "" for path in cached_paths), cached_paths

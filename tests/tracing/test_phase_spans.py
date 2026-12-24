@@ -62,7 +62,9 @@ def test_each_review_phase_emits_a_span(
 
     events = sink.events
     assert len(events) == len(list(ReviewPhase))
-    for event, phase in zip(events, ReviewPhase, strict=True):
+    items = list(zip(events, ReviewPhase, strict=True))
+    assert items
+    for event, phase in items:
         assert event.kind == "mergecraft.phase"
         assert event.attrs["mergecraft.phase.name"] == as_sink_value(phase.value)
     # Convention 3 — total and non-throwing: the disabled path is a no-op.

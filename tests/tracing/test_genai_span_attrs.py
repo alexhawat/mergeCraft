@@ -110,11 +110,11 @@ def test_cli_argv_redacted() -> None:
 
 def test_span_duration_nonzero(memory_sink: Any) -> None:
     """A bracketed ``with`` span records a non-zero duration."""
-    import time
+    import hashlib
 
     tracer = memory_sink["tracer"]
     with tracer.start_span("mergecraft.run") as span:
-        time.sleep(0.01)
+        _ = hashlib.sha256(b"span duration").digest()
         span.set_attribute("model.id", "anthropic/claude-sonnet")
 
     events = _events_by_kind(memory_sink["sink"]).get("mergecraft.run", [])

@@ -169,6 +169,12 @@ pages:
     generator: null
     purpose: Merge evidence packet schema emitted as the evidence_packet action output.
 
+  - path: docs/pr-artifacts.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: "Pull request review artifacts (prototype): opt-in HTML artifact in the PR Artifacts tab, contents and failure behaviour."
+
   - path: docs/findings-carryover.md
     audience: contributor
     template: contributor

@@ -7,6 +7,8 @@ SHA-pin assertions must stay green if a tag pin sneaks in.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 
 from tests.ci.workflow_support import (
@@ -81,7 +83,8 @@ def _condition(expression: str, context: dict[str, object]) -> bool:
     tokens: list[str] = []
     while text:
         match = token_re.match(text)
-        assert match is not None, f"unsupported release expression: {text!r}"
+        if match is None:
+            raise AssertionError(f"unsupported release expression: {text!r}")
         tokens.append(match[1])
         text = text[match.end() :]
     index = 0
@@ -122,7 +125,7 @@ def _condition(expression: str, context: dict[str, object]) -> bool:
             needle = atom()
             assert tokens[index] == ")"  # honesty: allow expression parser shape
             index += 1
-            return needle in haystack
+            return cast("Any", needle) in cast("Any", haystack)
         if token == "fromJSON":
             assert tokens[index] == "("  # honesty: allow expression parser shape
             index += 1

@@ -90,7 +90,9 @@ def test_unknown_disposition_kinds_are_rejected() -> None:
     from mergecraft.analyzers.dispositions import DispositionEntry
 
     with pytest.raises(ValidationError):
-        DispositionEntry(hit_id="h1", disposition="vanished", stage="x", reason="because")
+        DispositionEntry.model_validate(
+            {"hit_id": "h1", "disposition": "vanished", "stage": "x", "reason": "because"}
+        )
 
 
 def test_recording_without_a_reason_never_silently_defaults() -> None:
@@ -135,12 +137,12 @@ def test_generated_path_policy_records_dropped_generated() -> None:
     kept = filter_generated_scope([generated, source], diff_text=diff, ledger=ledger)
 
     dropped = ledger.entry_for(generated)
-    if source in kept and generated not in kept:
-        assert dropped is not None
-        assert (dropped.disposition, dropped.stage) == ("dropped:generated", "generated")
-        assert dropped.reason.strip()
-    else:  # the policy kept it: then no drop may be recorded for it
-        assert dropped is None
+    is_dropped = source in kept and generated not in kept
+    assert (dropped is not None) is is_dropped
+    assert dropped is None or (
+        (dropped.disposition, dropped.stage) == ("dropped:generated", "generated")
+        and bool(dropped.reason.strip())
+    )
 
 
 def test_withdrawn_memory_records_the_learnings_fingerprint() -> None:
@@ -226,13 +228,16 @@ def test_verifier_drop_records_its_reason_against_the_hit() -> None:
     ledger = _ledger_with(_hit(severity="Major"))
     hit = _hit(severity="Major")
     ledger.close([hit])
-    assert ledger.entry_for(hit).disposition == "kept"
+    kept_entry = ledger.entry_for(hit)
+    assert kept_entry is not None
+    assert kept_entry.disposition == "kept"
 
     ledger.record_verifier(
         hit.fingerprint, verdict="drop", reason="guarded by the caller", new_severity=None
     )
 
     entry = ledger.entry_for(hit)
+    assert entry is not None
     assert (entry.disposition, entry.stage) == ("dropped:verifier", "verifier")
     assert "guarded by the caller" in entry.reason
     assert ledger.orphans() == []
@@ -248,6 +253,7 @@ def test_verifier_downgrade_is_a_terminal_downgraded_with_old_and_new_severity()
     )
 
     entry = ledger.entry_for(hit)
+    assert entry is not None
     assert entry.disposition == "downgraded"
     assert "Major" in entry.reason
     assert "Minor" in entry.reason
@@ -260,7 +266,9 @@ def test_confirming_verdict_keeps_the_hit() -> None:
     ledger.record_verifier(
         hit.fingerprint, verdict="confirm", reason="reproduced", new_severity=None
     )
-    assert ledger.entry_for(hit).disposition == "kept"
+    entry = ledger.entry_for(hit)
+    assert entry is not None
+    assert entry.disposition == "kept"
 
 
 # --------------------------------------------------------------------------- closure

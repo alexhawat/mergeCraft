@@ -43,6 +43,7 @@ from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
 from mergecraft.offline_review import OfflineReviewResult
 from mergecraft.run_outcome import RunOutcome
+from mergecraft.types import AgentId
 from mergecraft.utils.github import GitHubClient
 
 runner = CliRunner()
@@ -71,7 +72,7 @@ WRITE_EVENT_NAMES: frozenset[str] = frozenset(
         "open_code_changing_pr",
     }
 )
-CODING_AGENT_IDS: tuple[str, ...] = ("codex", "gemini", "opencode", "cursor")
+CODING_AGENT_IDS: tuple[AgentId, ...] = ("codex", "gemini", "opencode", "cursor")
 REPO_MUTATION_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "commit_changes",
@@ -126,7 +127,7 @@ def _init_repo(root: Path) -> Path:
     return tracked
 
 
-def _ctx(tmp_path: Path, *, agent_id: str, selected_mode: str = "Review") -> ToolContext:
+def _ctx(tmp_path: Path, *, agent_id: AgentId, selected_mode: str = "Review") -> ToolContext:
     """Coding-agent shaped context — not the claude-only ``_ctx`` in 20c CA."""
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     state.selected_mode = selected_mode
@@ -234,6 +235,7 @@ def test_agent_protocol_stream_methods_are_read_only_events() -> None:
 
 def test_format_event_line_does_not_define_write_events() -> None:
     """Unit: serializing a documented event never stamps a write event name."""
+    assert DOCUMENT_EVENT_NAMES
     for event in DOCUMENT_EVENT_NAMES:
         payload = json.loads(format_event_line(event, extra="x"))
         assert payload["event"] == event
@@ -269,8 +271,8 @@ def test_review_agent_stream_only_emits_documented_events(
     _install_agent_review(monkeypatch)
     result = _invoke_agent(tmp_path)
     lines = [line for line in result.stdout.splitlines() if line.strip()]
-    assert lines, result.stdout
     kinds: list[str] = []
+    assert lines, result.stdout
     for line in lines:
         payload = json.loads(line)
         kind = str(payload["event"])
@@ -333,7 +335,7 @@ def test_reviewer_toolset_does_not_admit_commit_or_push(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("agent_id", CODING_AGENT_IDS)
 async def test_coding_agent_cannot_edit_tracked_file_via_shell(
-    tmp_path: Path, agent_id: str
+    tmp_path: Path, agent_id: AgentId
 ) -> None:
     """Error: shell edit of a tracked file still fails review-only (non-claude)."""
     tracked = _init_repo(tmp_path)
@@ -358,6 +360,7 @@ def test_agent_protocol_and_review_agent_path_do_not_invoke_git_writes() -> None
         REPO_ROOT / "src" / "mergecraft" / "cli" / "agent_protocol.py",
         REPO_ROOT / "src" / "mergecraft" / "cli" / "diff_review_cmd.py",
     )
+    assert paths
     for path in paths:
         source = path.read_text(encoding="utf-8")
         match = _GIT_WRITE_INVOKE.search(source)

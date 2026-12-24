@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -18,6 +18,8 @@ from tests.review_record.conftest import make_scoped_finding, require_symbol
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from mergecraft.scm.protocol import ScmProvider
 
 _PREAMBLE_MARKER = "<!-- mergecraft-deterministic-record:v1 -->"
 
@@ -167,7 +169,7 @@ def _context(tmp_path: Path, scm: _Scm) -> Any:
         payload=ResolvedPayload(
             event=PayloadEvent(trigger="pull_request", issue_number=546, is_pr=True)
         ),
-        scm=scm,
+        scm=cast("ScmProvider", scm),
         modes=compute_modes("claude"),
         tool_state=state,
         tmpdir=str(tmp_path),
@@ -202,8 +204,7 @@ async def test_deterministic_record_posts_on_every_resolved_pr(
     assert len(scm.reviews) == 1
     assert _PREAMBLE_MARKER in scm.reviews[1]
     assert not scm.comments
-    if verdict is None:
-        assert "No agent verdict recorded" in scm.reviews[1]
+    assert verdict is not None or "No agent verdict recorded" in scm.reviews[1]
 
 
 @pytest.mark.asyncio
@@ -643,6 +644,34 @@ def test_failed_publication_is_not_described_as_missing_submission() -> None:
     )
     assert "No agent verdict published" in block
     assert "No agent verdict recorded" not in block
+
+
+@pytest.mark.asyncio
+async def test_the_run_record_says_a_refused_verdict_was_not_published(tmp_path: Path) -> None:
+    import mergecraft.main as main_mod
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.config.settings import RepoSettings
+    from tests.support.publication import (
+        RecordingReviewGitHub,
+        publication_ctx,
+        run_ctx_for,
+        submit_verdict,
+    )
+
+    github = RecordingReviewGitHub(create_failures=1)
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted", pr_approve_enabled=True)
+    await submit_verdict(ctx, "approve")
+    run = main_mod.RunContext(
+        settings=RepoSettings(),
+        tool_context=ctx,
+        tool_state=ctx.tool_state,
+        run_ctx=run_ctx_for(ctx),
+        tmpdir=ctx.tmpdir,
+    )
+    await main_mod._finalize(run, AgentResult(success=True, output="ok"))
+    record = github.review_payloads[-1]["body"]
+    assert "**No agent verdict published — reason:** `terminal_publication_failed: " in record
+    assert "HTTPStatusError: 500" in record
 
 
 def test_agent_cannot_suppress_preamble_by_duplicating_markers() -> None:

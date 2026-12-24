@@ -18,7 +18,7 @@ import importlib
 import inspect
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from tests.scm.conftest import (
@@ -226,7 +226,9 @@ def test_every_github_operation_is_expressible_through_the_protocol() -> None:
 
     generic_tools = mcp_generic_tool_names()
     assert generic_tools == frozenset(_MCP_TOOL_REQUIRED_OPS)
-    for tool_name, required_ops in _MCP_TOOL_REQUIRED_OPS.items():
+    required_tools = list(_MCP_TOOL_REQUIRED_OPS.items())
+    assert required_tools
+    for tool_name, required_ops in required_tools:
         missing_ops = required_ops - declared
         assert not missing_ops, (
             f"MCP tool {tool_name!r} requires protocol ops {sorted(missing_ops)}"
@@ -268,10 +270,13 @@ async def test_github_tool_endpoint_behaviour_is_unchanged(
     assert result.is_error is False
     recorded = tuple((method, path) for method, path, _payload in github.calls)
     assert recorded == expected_calls
-    if expected_payload:
-        payload = json.loads(result.content[0]["text"])
-        for key, value in expected_payload.items():
-            assert payload.get(key) == value, key
+    payload = json.loads(result.content[0]["text"]) if expected_payload else {}
+    mismatches = {
+        key: (payload.get(key), value)
+        for key, value in expected_payload.items()
+        if payload.get(key) != value
+    }
+    assert not mismatches, f"payload mismatch for {expected_payload}: {mismatches}"
 
 
 def test_no_github_specific_type_leaks_into_core() -> None:
@@ -287,10 +292,12 @@ def test_no_github_specific_type_leaks_into_core() -> None:
 
     scm_field = next(field for field in dataclasses.fields(tool_context) if field.name == "scm")
     annotation = scm_field.type
-    if isinstance(annotation, str):
-        assert "ScmProvider" in annotation
-    else:
-        assert annotation is ScmProvider or getattr(annotation, "__name__", "") == "ScmProvider"
+    names_scm_provider = (
+        "ScmProvider" in annotation
+        if isinstance(annotation, str)
+        else annotation is ScmProvider or getattr(annotation, "__name__", "") == "ScmProvider"
+    )
+    assert names_scm_provider
 
     github_shim_modules: list[str] = []
     for module_name in _CORE_SCM_MODULES:
@@ -393,6 +400,8 @@ def test_checkout_and_diff_semantics_are_preserved() -> None:
     require_scm()
     from tests.scm.support import InMemoryScmProvider, checkout_pull_request
 
+    from mergecraft.scm.protocol import ScmProvider
+
     provider = InMemoryScmProvider(
         reviews=[
             {
@@ -415,7 +424,7 @@ def test_checkout_and_diff_semantics_are_preserved() -> None:
     assert prior == "deadbeef00000000000000000000000000000000"
 
     result = checkout_pull_request(
-        provider,
+        cast("ScmProvider", provider),
         owner="acme",
         repo="demo",
         pull_number=7,
