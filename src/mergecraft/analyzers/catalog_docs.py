@@ -495,6 +495,9 @@ def _verification_gate_lines() -> list[str]:
         "`mergecraft-verifier` subagent reads the cited code. That gate applies to "
         "analyzer, CI, and agent-authored findings.",
         "",
+        "An analyzer that did not finish is named in every summary of the review and "
+        "never blocks it; see [`REVIEW-CHECKS.md`](REVIEW-CHECKS.md).",
+        "",
         "Verification depth is **independent** of inline placement "
         "(`analyzers.inlineBudget`, default 8). The verifier dispatch cap is "
         "`review.verificationBudget` (default **24**), **scaled per round by "

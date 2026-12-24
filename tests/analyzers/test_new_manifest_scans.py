@@ -177,6 +177,33 @@ def test_every_advisory_in_an_added_manifest_is_new(
     assert (result.skipped, result.could_not_run) == (False, False)
 
 
+def test_the_pipeline_publishes_an_advisory_in_an_added_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finding survives diff scoping and the comparison with a full base run."""
+    from mergecraft.analyzers import pipeline, sandbox
+    from mergecraft.analyzers.registry import get_manifest
+
+    monkeypatch.setattr(sandbox, "analyzer_egress_skip_reason", lambda **_k: None)
+    source = "".join(f"line {number}\n" for number in range(200))
+    repo = _repo(tmp_path, {}, {"svc/requirements.txt": _BAD, "notes.txt": source})
+    _stub(monkeypatch, tmp_path, "osv-scanner")
+    monkeypatch.setattr(pipeline, "detect_enabled", lambda **_k: [get_manifest("osv-scanner")])
+
+    state = pipeline.run_analyzer_pipeline(
+        repo_root=repo,
+        changed_files=["svc/requirements.txt", "notes.txt"],
+        tier="trusted",
+        base_ref="main",
+        diff_text=_git(repo, "diff", "main...change"),
+    )
+
+    assert [(row["path"], row["introduced_by_pr"]) for row in state.findings] == [
+        ("svc/requirements.txt", "true")
+    ]
+    assert [(row.status, row.could_not_run) for row in state.analyzers] == [("failed", False)]
+
+
 @pytest.mark.parametrize("name", ["Dockerfile", "infra/main.tf"])
 def test_an_added_infrastructure_file_is_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str

@@ -1030,7 +1030,7 @@ The pull request gets one review. The parts and the integration run post nothing
 their token cannot write to pull requests. When every part and the required
 integration evidence are complete, the run merges findings, drops duplicates while
 keeping every blocker, and publishes a single comment review. The review lists each
-part's coverage, what was carried over, every required edge with its answer, the
+part's coverage, the analyzers that did not finish, what was carried over, every required edge with its answer, the
 unresolved checks, the run count against the ceiling and the recorded cost when
 known; reviewer findings on a changed line get inline comments and the rest appear
 in its body. If a part or the integration run objected, that review says so and the

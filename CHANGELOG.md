@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every summary of a review names the analyzers that did not finish and why: the review
+  body, the step summary, the check runs, the combined review of a split run (names only),
+  and the text and JSON output of `mergecraft review`. The JSON envelope gains
+  `unfinished_analyzers` and is at `schema_version` `1.2.0`. The notice changes no verdict,
+  conclusion or exit code.
 - A detection campaign can continue after a failed review or an interruption. It
   repeats only the reviews without a kept result (`make -C evals detection-run …
   RESUME=1`) instead of all of them.
@@ -233,6 +238,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `osv-scanner` and `trivy` scan the dependency manifests, lockfiles, Dockerfiles and
+  Terraform files that a pull request adds, and report every finding in them as new.
+  `oasdiff` and `buf` no longer skip a whole run because one file was added. The earlier
+  version of a file is read from the base revision only.
+- A differential analyzer whose base cannot be resolved, or that scanned none of its
+  matching files, is reported as incomplete instead of passed.
+- An analyzer that reports findings and then exits with an error code keeps the findings and
+  is also reported as incomplete.
 - Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
   authentication, rate-limit and server errors are classified from the error's
   HTTP status, Codex reports its final failure instead of an earlier reconnect

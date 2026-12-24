@@ -486,6 +486,23 @@ on a changed file withheld from the reviewer appear with path, rule ID and
 severity only. Findings on unchanged files remain a count. These notices do
 not change approval.
 
+**Analyzers that did not finish.** Every summary of a review names them: the
+review body and the step summary in their Analyzers row, both check runs, the
+combined review of a split run (per part), the text of `mergecraft review` and
+its JSON output (`unfinished_analyzers`). `status_checks` only decides whether
+the check runs are posted; the other places name them either way. An analyzer
+did not finish when it could not start, timed out, returned an invalid report,
+or exited with an error code after it reported findings. Those findings are
+kept. This is information: it changes no verdict, conclusion or exit code.
+
+**Added files and the base.** `osv-scanner`, `trivy`, `oasdiff` and `buf`
+compare the change with the base revision. A file the change adds has no earlier
+version, so every finding in it is new (`oasdiff` compares it with an empty
+document, `buf` lints it). The earlier version is read from the base revision,
+never from the reviewed tree. If the base cannot be resolved, or a file cannot be
+read on one side, that file is left out and the analyzer did not finish, with the
+reason. A moved file counts as added. A deleted file needs no scan.
+
 **Source coverage.** A new Git LFS pointer in place of source is unreviewable.
 For a source rename with no patch or line counts the files API fallback checks
 the old blob at the merge base. Only identical blobs count as a pure rename.

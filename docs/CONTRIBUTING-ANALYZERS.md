@@ -31,6 +31,7 @@ Add a new catalog tool with **one manifest YAML**, **one parser fixture**, and *
 | `exclusive_group` | One winner per group unless repo overrides both. |
 | `declared_unavailable` | Honest skip reason when the tool cannot run yet (C6.4). |
 | `benign_exits` | Documented non-zero exits that mean "nothing to scan" (`code`, optional output `marker`, `reason`). They report `passed` with the reason. Any other non-zero exit with no diagnostics is `tool-error`. Only declare an exit code the tool's docs or `--help` confirm. |
+| `findings_exits` | Non-zero exits that mean "finished, with findings" (a list, or `any` when the code is a count). Default `[1]`. A run that reports findings and exits with another code keeps them and is shown as unfinished. |
 
 ## Choosing a parser
 
