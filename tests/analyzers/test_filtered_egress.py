@@ -218,10 +218,16 @@ def test_probe_does_not_fake_availability_on_this_host() -> None:
     probe = probe_filtered_egress()
     reason = probe.reason or ""
     assert probe.available or (reason and "unavailable" in reason)
-    assert not probe.available or (probe.network_namespace and probe.iptables)
+    if not probe.available:
+        pytest.skip(reason)
+    assert probe.network_namespace
+    assert probe.iptables
     kernel_backend = probe.available and probe.backend == "kernel"
-    assert not kernel_backend or (probe.veth and probe.ip_netns)
-    assert not probe.available or probe.backend in {"kernel", "userspace"}
+    assert probe.backend in {"kernel", "userspace"}
+    if not kernel_backend:
+        pytest.skip("userspace backend has no kernel network namespace pair")
+    assert probe.veth
+    assert probe.ip_netns
 
 
 def test_session_start_fails_closed_when_unavailable() -> None:

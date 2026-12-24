@@ -394,7 +394,7 @@ def test_allow_list_only_shrinks() -> None:
     assert all(reason.strip() for reason in ALLOW_LIST.values())
 
 
-@pytest.mark.xfail(reason="green after wave W5", strict=True)
+@pytest.mark.xfail(reason="awaiting live provider captures", strict=True)
 def test_every_allow_list_reason_is_labelled_defensive_or_structural() -> None:
     """D13: no entry still waits on a capture; each remaining one is justified."""
     entries = [

@@ -9,7 +9,7 @@ import typer
 from typer.core import TyperGroup
 
 from mergecraft.cli.global_surface import bootstrap_cli_surface_from_argv
-from mergecraft.config.yaml_unique import ConfigParseError
+from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError
 
 if TYPE_CHECKING:
     from typer import _click
@@ -81,7 +81,7 @@ class MergecraftTyperGroup(TyperGroup):
                 raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
         try:
             return super().invoke(ctx)
-        except ConfigParseError as exc:
+        except (ConfigParseError, YamlLimitError) as exc:
             # A config that cannot be parsed is a configuration error (exit 30),
             # whichever command loaded it, never a traceback with exit 1. The
             # message names the file and error type only, never YAML values.

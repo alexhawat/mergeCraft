@@ -9,10 +9,12 @@ from loguru import logger
 
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.analyzers.parsers._common import (
+    NO_LOCATION_PATH,
     OUTSIDE_REPO_ROOT_LABEL,
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_path_and_origin,
     taxonomy_category,
@@ -196,7 +198,16 @@ def _parse_run(
         location = locations[0] if locations else {}
         if not isinstance(location, dict):
             location = {}
-        path, start_line, end_line, outside_root = _parse_location(location, repo_root=repo_root)
+        parsed_path, parsed_start, parsed_end, outside_root = _parse_location(
+            location, repo_root=repo_root
+        )
+        path = parsed_path
+        start_line: int | None = parsed_start
+        end_line: int | None = parsed_end
+        if not path.strip():
+            path = NO_LOCATION_PATH
+            start_line = None
+            end_line = None
         evidence: list[str] = []
         if outside_root:
             evidence.append(f"path={OUTSIDE_REPO_ROOT_LABEL}")
@@ -226,6 +237,7 @@ def _parse_run(
 def parse_sarif(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     """Parse SARIF 2.1.0 text into normalized findings."""
     document = require_json_object(raw, what="SARIF document")
+    require_fields(document, runs=list)
     if document.get("version") != "2.1.0":
         runs = document.get("runs")
         if not isinstance(runs, list) or not runs:
@@ -234,8 +246,10 @@ def parse_sarif(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> lis
 
     findings: list[Finding] = []
     for run in document.get("runs") or []:
-        if isinstance(run, dict):
-            findings.extend(_parse_run(run, manifest=manifest, repo_root=repo_root))
+        require_fields(run, tool=dict)
+        if "results" in run:
+            require_fields(run, results=list)
+        findings.extend(_parse_run(run, manifest=manifest, repo_root=repo_root))
     return findings
 
 

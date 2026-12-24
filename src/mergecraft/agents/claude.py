@@ -271,9 +271,14 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     return str(config_path)
 
 
-def _claude_isolation_flags() -> list[str]:
+def claude_isolation_flags() -> list[str]:
     """Flags that keep Claude Code from loading project settings and extra MCP config."""
     return ["--setting-sources", "user", "--strict-mcp-config"]
+
+
+def _claude_isolation_flags() -> list[str]:
+    """Internal alias kept for the threat-model reference and existing callers."""
+    return claude_isolation_flags()
 
 
 def _write_claude_system_prompt(ctx: AgentRunContext, system: str) -> str:

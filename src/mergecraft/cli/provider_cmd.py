@@ -46,6 +46,7 @@ from mergecraft.config.provider_registry import (
 )
 from mergecraft.config.runtime_provider_registry import SEED_PROVIDER_URLS
 from mergecraft.config.settings import _DEFAULT_CONFIG_REL
+from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.models import PROVIDERS
 
 if TYPE_CHECKING:
@@ -190,7 +191,7 @@ def _load_config_dict(path: Path) -> dict[str, Any]:
     """
     try:
         return _load_config_dict_raw(path)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
         raise config_parse_error(path, exc) from exc
     except ValueError as exc:
         cli_bail(str(exc))

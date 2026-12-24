@@ -150,3 +150,20 @@ test("the free-tier warning reads a shape 1 draft too", async () => {
   const draft = { pipeline: [[{ ...SLOT, model: "opencode/big-pickle" }]] };
   assert.equal(freeTierWarning(draft, CATALOG), true);
 });
+
+test("fallbacks come only from the matching effective chain and verifier is unique", async () => {
+  const { previewRows } = await import(PREVIEW);
+  const plan = structuredClone(PLAN);
+  plan.levels[1].push(plan.verifier);
+  const view = {
+    agents: [
+      { name: "reviewer", origin: "my-ci", modelChain: [{ slug: "openai/gpt-5" }, { slug: "example/backup" }] },
+      { name: "reviewer-2", origin: "my-ci", modelChain: [{ slug: "other/primary" }, { slug: "other/stale" }] },
+    ],
+  };
+  const result = previewRows(plan, null, view);
+  assert.match(result.rows[0].text, /Fallbacks: example\/backup/);
+  assert.doesNotMatch(result.rows[1].text, /stale/);
+  assert.ok(result.rows.every((row) => row.agent !== "verifier"));
+  assert.match(result.verifier, /^verifier ·/);
+});

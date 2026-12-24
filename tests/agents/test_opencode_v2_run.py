@@ -335,7 +335,8 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     accepted = submission_state == "accepted"
     assert result.terminal_submission_received is accepted
     assert result.terminal_submission_id == ("sub-before-exit" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
+    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
+    assert result.diagnostics.get("attempt_id") == expected_attempt
     expected_reason = (
         None
         if accepted
@@ -396,10 +397,14 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     handle.close.assert_called_once_with()
     assert result.success is False
     tampered = submission_state == "tampered"
-    assert not tampered or "checkout integrity failure" in (result.error or "")
-    assert not tampered or result.terminal_submission_received is False
-    assert not tampered or result.terminal_submission_id is None
-    assert not tampered or _classify_skip_reason(result, chain_index=1) is not None
+    assert ("checkout integrity failure" in (result.error or "")) is tampered
+    assert result.terminal_submission_received is (submission_state == "accepted")
+    assert result.terminal_submission_id == (
+        "sub-before-timeout" if submission_state == "accepted" else None
+    )
+    assert (_classify_skip_reason(result, chain_index=1) is None) is (
+        submission_state == "accepted"
+    )
     if tampered:
         return
     assert result.error == (
@@ -408,9 +413,8 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     )
     assert result.metadata["retryable"] is True
     accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
+    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
+    assert result.diagnostics.get("attempt_id") == expected_attempt
     expected_reason = (
         None
         if accepted

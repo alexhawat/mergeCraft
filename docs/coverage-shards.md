@@ -101,7 +101,7 @@ Verification: run the focused gate above. A new regression should fail for the s
 - [ ] `CI_STEPS` and `ci-resume` remain serial; optional internal sharding is one atomic gate result.
 - [ ] Focused and final gates pass; results and any environment limitation recorded.
 - [ ] `git diff --check` exits 0 and `git diff --name-only` stays in scope.
-- [ ] Update this status and docs/audit-remediation-index.md; use a Conventional Commit subject ≤72 characters. Do not use --no-verify.
+- [ ] Update this status; use a Conventional Commit subject ≤72 characters. Do not use --no-verify.
 
 ## Stop conditions and maintenance
 

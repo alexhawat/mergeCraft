@@ -207,9 +207,9 @@ alongside OpenCode reads and observable shell commands. A request alone earns
 no credit: Claude Code is credited with the numbered lines a result returned,
 Gemini CLI with a file it returned in full or with the line range it reports.
 A read whose result shortened a long line, a search, a failed read and a read
-made by a Claude Code subagent earn nothing. Cursor Cloud needs a reachable MCP
-server and observable reads. If the cloud run supplies no read evidence,
-coverage remains `not_observed`.
+made by a Claude Code subagent earn nothing. Cursor Cloud does not review pull
+requests; a permitted cloud run needs a reachable MCP server and observable reads. If the
+cloud run supplies no read evidence, coverage remains `not_observed`.
 
 On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
 that only already-reviewed pull requests touched; see
@@ -477,6 +477,19 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 **Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
 
 **Verification:** Critical/Major analyzer hits are **hypotheses** until the read-only `mergecraft-verifier` subagent confirms, downgrades, or drops them. Drops write a reason under `## Withdrawn review findings (known non-issues)` **and** are recorded against the hit in the disposition ledger (`dropped:verifier`, or `downgraded` with the old and new severity).
+
+**Incomplete scans.** The check summary names selected analyzers that timed out,
+could not start, or returned an invalid report. Disabled tools, tools without
+matching files and absent repository-provided tools do not count as failures.
+When no analyzer produced a verdict the catalog stays unavailable. Findings
+on a changed file withheld from the reviewer appear with path, rule ID and
+severity only. Findings on unchanged files remain a count. These notices do
+not change approval.
+
+**Source coverage.** A new Git LFS pointer in place of source is unreviewable.
+For a source rename with no patch or line counts the files API fallback checks
+the old blob at the merge base. Only identical blobs count as a pure rename.
+A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Disposition ledger:** every raw analyzer hit gets a stable `hit_id` when it is parsed and must end with exactly one terminal disposition — `kept`, `merged`, `downgraded` or `dropped:<out_of_scope|baseline|withdrawn|generated|verifier>` — each with a stage and a non-empty reason. The packet carries the ledger, per-stage counts and the baseline-suppression audit rows ([`docs/evidence-packet.md`](evidence-packet.md)), and the pre-merge **Analyzers** row shows it, for example `ruff 14 raw → 3 kept (9 out_of_scope, 2 baseline)`. If a stage loses a hit without recording it, the run is **inconclusive** and a run-scoped finding names the orphaned hit ids; blockers still win. SARIF ingested via `ciEvidence.sarifArtifacts` follows the same contract.
 

@@ -199,7 +199,7 @@ def test_numeric_knobs_do_not_turn_an_empty_value_into_a_default(
         value = getattr(model.from_env({knob: ""}), field_name)
 
     assert raises_on_empty or value is None, f"{knob}= is absent today, not a resolved value"
-    assert not raises_on_empty or knob in raise_message
+    assert (knob in raise_message) is raises_on_empty
     assert model_name != "RunBoundsEnv" or resolve_run_bounds(env={knob: ""}) == resolve_run_bounds(
         env={}
     ), f"{knob}= must resolve exactly like unset"

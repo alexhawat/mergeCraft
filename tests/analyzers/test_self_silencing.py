@@ -374,7 +374,7 @@ def test_review_round_cap_loosening_is_reported(
     )
     findings = [f for f in _scan(repo, diff) if "review.maxReviewRounds" in f.message]
     assert len(findings) == int(loosens)
-    assert not loosens or findings[0].severity == "Major"
+    assert [finding.severity for finding in findings] == (["Major"] if loosens else [])
 
 
 def test_ruff_ignore_and_excluded_paths_are_reported_with_the_specific_change(

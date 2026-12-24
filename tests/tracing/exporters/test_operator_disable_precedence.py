@@ -125,7 +125,7 @@ def test_env_false_writes_no_trace_file(tmp_path: Path, monkeypatch: pytest.Monk
         reset_process_tracer_cache()
 
     assert isinstance(tracer, NullTracer)
-    assert not trace_dir.exists() or not any(trace_dir.iterdir())
+    assert not trace_dir.exists()
 
 
 def test_config_tracing_view_matches_live_resolver(tmp_path: Path) -> None:

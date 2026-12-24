@@ -57,6 +57,32 @@ def test_malformed_config_exits_with_configuration_code(
     assert "config.yaml" in output
 
 
+def test_expanding_config_exits_with_configuration_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An alias-bomb config is a configuration error, not a traceback or 500."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".mergecraft").mkdir()
+    (tmp_path / ".mergecraft" / "config.yaml").write_text(
+        'a: &a ["anchorword","anchorword","anchorword","anchorword","anchorword"]\n'
+        + "\n".join(
+            f"{name}: &{name} [{','.join([f'*{previous}'] * 3)}]"
+            for name, previous in zip("bcdefghijk", "abcdefghij", strict=True)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MERGECRAFT_CONFIG", raising=False)
+
+    result = CliRunner().invoke(app, ["agent", "list"], env={"NO_COLOR": "1", "TERM": "dumb"})
+
+    output = result.stdout + result.stderr
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, (result.exception, output)
+    assert "Traceback" not in output
+    assert "config parse error" in output
+
+
 @pytest.mark.parametrize(
     "argv", [["agents", "list"], ["models", "show"]], ids=["agents-list", "models-show"]
 )

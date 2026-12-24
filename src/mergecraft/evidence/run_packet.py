@@ -393,7 +393,11 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     """
     run_state = state.analyzer_run
     rows = list(run_state.analyzers) if run_state is not None else []
-    from mergecraft.analyzers.pipeline import CatalogScanStatus, catalog_scan_status
+    from mergecraft.analyzers.pipeline import (
+        CatalogScanStatus,
+        catalog_scan_status,
+        incomplete_analyzers,
+    )
     from mergecraft.analyzers.registry import get_manifest
 
     checks: list[DeterministicCheck] = []
@@ -402,6 +406,13 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     elif not rows:
         return []
 
+    missing = incomplete_analyzers(rows)
+    if missing:
+        checks.append(
+            DeterministicCheck(
+                name="analyzers", status="incomplete", command=f"catalog ({', '.join(missing)})"
+            )
+        )
     for row in rows:
         try:
             command = " ".join(get_manifest(row.id).command)

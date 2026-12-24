@@ -132,6 +132,25 @@ def _opencode_config_home(ctx: AgentRunContext) -> Path:
     return Path(ctx.tmpdir) / "opencode-xdg-config"
 
 
+def opencode_isolation_env(
+    *,
+    config_path: Path,
+    config_dir: Path,
+    data_home: Path,
+    config_json: str,
+) -> dict[str, str]:
+    """Environment that keeps OpenCode off the reviewed tree and global config."""
+    return {
+        "OPENCODE_CONFIG_CONTENT": config_json,
+        "OPENCODE_CONFIG": str(config_path),
+        "OPENCODE_CONFIG_DIR": str(config_dir),
+        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
+        # plugins (code that runs in the harness) and MCP servers; never load them.
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "XDG_DATA_HOME": str(data_home),
+    }
+
+
 def _with_flat_opencode_auth(env: dict[str, str], *, model: str | None) -> dict[str, str]:
     from mergecraft.config.runtime_provider_registry import harness_env_for_active_provider
 
@@ -323,15 +342,12 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             error="review integrity baseline could not be captured; refusing read-only review",
         )
 
-    extras: dict[str, str] = {
-        "OPENCODE_CONFIG_CONTENT": config_json,
-        "OPENCODE_CONFIG": str(config_path),
-        "OPENCODE_CONFIG_DIR": str(config_home),
-        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
-        # plugins (code that runs in the harness) and MCP servers; never load them.
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-        "XDG_DATA_HOME": str(data_home),
-    }
+    extras: dict[str, str] = opencode_isolation_env(
+        config_path=config_path,
+        config_dir=config_home,
+        data_home=data_home,
+        config_json=config_json,
+    )
     model_s = (model or "").strip()
     bedrock_id = os.environ.get("BEDROCK_MODEL_ID", "").strip()
     vertex_id = os.environ.get("VERTEX_MODEL_ID", "").strip()

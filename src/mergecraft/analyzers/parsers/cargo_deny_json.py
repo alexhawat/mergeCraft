@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     load_jsonl_objects,
     map_confidence,
     map_native_severity,
+    require_fields,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -74,6 +75,7 @@ def parse_cargo_deny_json(
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in load_jsonl_objects(raw):
+        require_fields(item, type=str, fields=dict)
         if str(item.get("type") or "") != "diagnostic":
             continue
         fields = item.get("fields")

@@ -329,9 +329,14 @@ def test_self_gate_policy_skip_requires_bound_packet_and_check(
     checks = [] if case == "missing_check" else [check]
     completed, summary = _gate_self(tmp_path, recorded, checks)
     assert (completed.returncode == 0) is passes, completed.stdout + completed.stderr
-    assert not passes or (
-        recorded["approval_reason"] == "review_policy" and "No approval was granted." in summary
-    )
+    assert ("No approval was granted." in summary) is passes
+    bound_packet = case not in {
+        "missing_packet",
+        "unknown_recognizer",
+        "wrong_tier",
+        "stale_packet_head",
+    }
+    assert recorded["approval_reason"] == ("review_policy" if bound_packet else "")
 
 
 @pytest.mark.parametrize(
@@ -564,7 +569,7 @@ def test_hardened_policy_skip_requires_current_packet_and_neutral_check(
         str(step["run"]), tmp_path, env, path_prefix=_gh_mock(tmp_path, list(checks))
     )
     assert (completed.returncode == 0) is passes
-    assert not passes or "not reviewed" in summary.read_text(encoding="utf-8")
+    assert ("not reviewed" in summary.read_text(encoding="utf-8")) is passes
 
 
 @pytest.mark.parametrize(

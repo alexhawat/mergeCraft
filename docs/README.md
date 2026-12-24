@@ -27,16 +27,14 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [assets README](assets/README.md) | satellite | Demo capture path and rules — omit broken GIF/MP4 until a real asset exists. |
 | [brand README](assets/brand/README.md) | satellite | Brand SVG inventory and regeneration commands for logo assets. |
 | [diagrams README](assets/diagrams/README.md) | satellite | Architecture diagram SVG inventory and Terrastruct diagram regeneration commands. |
-| [audit-2026-11-05-testing](audit-2026-11-05-testing.md) | contributor | Testing, CI and release audit from 2026-11-05. |
-| [audit-remediation-index](audit-remediation-index.md) | contributor | Historical audit and remediation index. |
 | [authentication](authentication.md) | consumer | Provider auth, custom OpenAI-compatible gateways, and model fallback chains. |
 | [blast-radius](blast-radius.md) | contributor | Blast-radius lane semantics in the merge evidence packet. |
-| [changelog-archive](changelog-archive.md) | contributor | Historical changelog archive kept readable for the tracked-markdown allowlist. |
 | [ci-tiers](ci-tiers.md) | contributor | CI tier inventory — PR, merge-queue, and release gates for this repository. |
 | [cli-examples](cli-examples.md) | consumer | Runnable mergecraft review CLI example trees under examples/cli/. |
 | [cli](cli.md) | consumer | Core mergecraft CLI commands; experimental commands listed separately. |
 | [compatibility-matrix](compatibility-matrix.md) | contributor | Harness and provider compatibility notes for maintainers. |
 | [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
+| [config-reference](config-reference.md) | consumer | Repository configuration keys, types, defaults and descriptions. |
 | [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |
 | [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
 | [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue #824. |
@@ -71,21 +69,6 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
 | [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |
-| [04-observability-eval](test-plans/04-observability-eval.md) | contributor | Historical test plan: 04-observability-eval. |
-| [30-verification-evals-receipts](test-plans/30-verification-evals-receipts.md) | contributor | Historical test plan: 30-verification-evals-receipts. |
-| [crap-mutation-evidence](test-plans/crap-mutation-evidence.md) | contributor | Historical test plan: crap-mutation-evidence. |
-| [cross-file-deps](test-plans/cross-file-deps.md) | contributor | Historical test plan: cross-file-deps. |
-| [crossing-manifest](test-plans/crossing-manifest.md) | contributor | Test plan: file-preserving split cuts and crossing manifest. |
-| [eval-benchmark-b1-metrics](test-plans/eval-benchmark-b1-metrics.md) | contributor | Historical test plan: eval-benchmark-b1-metrics. |
-| [eval-benchmark-b2-gate](test-plans/eval-benchmark-b2-gate.md) | contributor | Historical test plan: eval-benchmark-b2-gate. |
-| [eval-benchmark-b3-live](test-plans/eval-benchmark-b3-live.md) | contributor | Historical test plan: eval-benchmark-b3-live. |
-| [integration-verdict](test-plans/integration-verdict.md) | contributor | Test plan: one integration verdict for split review. |
-| [open-issues-sweep-2026-08-19](test-plans/open-issues-sweep-2026-08-19.md) | contributor | Historical test plan: open-issues-sweep-2026-08-19. |
-| [production-readiness](test-plans/production-readiness.md) | contributor | Historical test plan: production-readiness. |
-| [red-green-receipts](test-plans/red-green-receipts.md) | contributor | Historical test plan: red-green-receipts. |
-| [split-review-rollout](test-plans/split-review-rollout.md) | contributor | Test plan: split review paired boundary rollout evaluation. |
-| [tracing](test-plans/tracing.md) | contributor | Historical test plan: tracing. |
-| [trust-boundaries](test-plans/trust-boundaries.md) | contributor | Historical test plan: trust-boundaries. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |
 | [trust-policy](trust-policy.md) | consumer | Two-axis trust policy — execution vs authority, selfReview levels, approval and the merge gate, base snapshot rule. |
 | [ultramarine-second-reviewer](ultramarine-second-reviewer.md) | consumer | Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring. |

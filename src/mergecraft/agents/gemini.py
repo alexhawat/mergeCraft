@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     log_token_table,
     mcp_auth_headers,
     provider_error_metadata,
+    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -479,23 +480,6 @@ def _version_refusal(cli: str) -> str | None:
     )
 
 
-def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
-    """A failed result that carries no verdict.
-
-    Not retryable on Gemini (the tree will not change by retrying), but the
-    review may move to the next configured reviewer.
-    """
-    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
-
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        usage=usage,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
-
-
 def _run_gemini_once(
     *,
     cli: str,
@@ -508,7 +492,7 @@ def _run_gemini_once(
     del mcp_config  # MCP lives in $HOME/.gemini/settings.json from write_mcp_config()
     refusal = _checkout_refusal(ctx)
     if refusal is not None:
-        return with_prompt(_refused_result(refusal), prompt)
+        return with_prompt(refused_result(refusal), prompt)
     model = None
     if ctx.resolved_model:
         model = _strip_provider_prefix(ctx.resolved_model)
@@ -549,7 +533,7 @@ def _run_gemini_once(
     after = _checkout_refusal(ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return with_prompt(_refused_result(after, usage=result.usage), prompt)
+        return with_prompt(refused_result(after, usage=result.usage), prompt)
     return result
 
 
@@ -958,7 +942,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     await _await_dependency_installation(ctx)
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return _refused_result(refusal)
+        return refused_result(refusal)
 
     # From here until the run ends, mergeCraft's own tools check any tree they
     # are about to produce against the same rule (``mcp.gemini_tree_guard``).
@@ -976,7 +960,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             _checkout_refusal, ctx
         )
         if refusal is not None:
-            return _refused_result(refusal)
+            return refused_result(refusal)
         render_result = render_for_run(ctx, "gemini")
         subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
         write_mcp_config(ctx)
@@ -1011,7 +995,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     after = await asyncio.to_thread(_checkout_refusal, ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return merge_manifest_metadata(_refused_result(after, usage=result.usage), render_result)
+        return merge_manifest_metadata(refused_result(after, usage=result.usage), render_result)
     finalized = await finalize_agent_result(ctx, result)
     return merge_manifest_metadata(finalized, render_result)
 

@@ -27,11 +27,10 @@ from tests.cli.support_provider_registry import (
     LEGACY_AUTH_SUBCOMMANDS,
     VERTEX_INDEXED_KEYS,
     indexed_env_key,
-    read_env_file,
     scaffold_mergecraft_home,
     write_provider_entry,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -48,7 +47,7 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str) -> object:
+def _invoke(*argv: str) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
@@ -284,9 +283,7 @@ def test_provider_auth_logfire_is_rejected(
     output = _plain(result.stdout + result.stderr).lower()
     assert result.exit_code != CLI_SUCCESS_EXIT_CODE, output
     assert "logfire" in output
-    assert not (tmp_path / ".env").exists() or "MERGECRAFT_LOGFIRE_TOKEN" not in read_env_file(
-        tmp_path
-    )
+    assert not (tmp_path / ".env").exists()
 
 
 def test_provider_auth_picker_excludes_logfire(
@@ -414,9 +411,7 @@ def test_provider_auth_vertex_refuses_multiline_json_for_local_scope(
         or "base64" in output
         or "github" in output
     )
-    assert not (tmp_path / ".env").exists() or indexed_env_key(
-        4, "VERTEX_SERVICE_ACCOUNT_JSON"
-    ) not in read_env_file(tmp_path)
+    assert not (tmp_path / ".env").exists()
 
 
 # ---------------------------------------------------------------------------

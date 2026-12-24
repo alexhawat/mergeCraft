@@ -19,8 +19,13 @@ from tests.evals.fixtures.synthetic_campaign import build
 
 
 def _document(tmp_path: Path) -> dict[str, Any]:
+    from mergecraft.evals.campaign import BenchmarkCampaignManifest
+
     campaign = build(tmp_path)
-    return json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    manifest = BenchmarkCampaignManifest.model_validate_json(campaign.manifest_path.read_bytes())
+    document = json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    assert _included_ids(document) == {case.case_id for case in manifest.cases}
+    return document
 
 
 def _entry(document: dict[str, Any], case_id: str) -> dict[str, Any]:

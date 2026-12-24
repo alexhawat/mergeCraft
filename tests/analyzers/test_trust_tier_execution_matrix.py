@@ -254,14 +254,12 @@ def test_analyzer_binary_source_and_isolation_follow_the_resolved_tier(
     analyzer = spawns[-1]
     untrusted = row.tier == "untrusted"
     joined = " ".join(analyzer.argv)
-    assert not untrusted or len(spawns) == 1, (
-        "the untrusted tier must spawn only the analyzer itself"
-    )
-    assert not untrusted or str(planted) not in joined
-    assert not untrusted or str(managed) in joined
-    assert not untrusted or analyzer.argv[0] == "unshare"
-    assert not untrusted or "--net" in analyzer.argv
-    assert not untrusted or isinstance(analyzer.preexec_fn, run_mod._SandboxLimits)
+    assert len(spawns) == (1 if untrusted else 2)
+    assert (str(planted) in joined) is not untrusted
+    assert (str(managed) in joined) is untrusted
+    assert analyzer.argv[0] == ("unshare" if untrusted else str(planted))
+    assert ("--net" in analyzer.argv) is untrusted
+    assert isinstance(analyzer.preexec_fn, run_mod._SandboxLimits) is untrusted
     probe, run = spawns[0], spawns[-1]
     assert untrusted or probe.argv == [str(planted), "--version"]
     assert untrusted or (probe.cwd is not None and repo not in probe.cwd.parents)
@@ -322,10 +320,12 @@ def test_filtered_egress_and_limits_follow_the_egress_decision(
         else ("unshare" if row.tier == "untrusted" else "/managed/osv-scanner")
     )
     assert argv[0] == expected_argv0, argv
-    assert not filtered or "unshare" in argv
-    assert not filtered or isinstance(spawns[0].preexec_fn, run_mod._SandboxLimits)
+    assert ("unshare" in argv) is (filtered or row.tier == "untrusted")
+    assert isinstance(spawns[0].preexec_fn, run_mod._SandboxLimits) is (
+        filtered or row.tier == "untrusted"
+    )
     # The scrubbed payload environment travels by descriptor, not in env.
-    assert not filtered or "MERGECRAFT_PAYLOAD_ENV_FD" in spawns[0].env
+    assert ("MERGECRAFT_PAYLOAD_ENV_FD" in spawns[0].env) is (filtered or row.tier == "untrusted")
 
 
 def test_trusted_self_review_run_fails_closed_when_egress_cannot_be_filtered(

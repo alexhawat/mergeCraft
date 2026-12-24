@@ -20,9 +20,13 @@ from mergecraft.enterprise.runtime import (
 from mergecraft.tracing.sinks import JSONLFileSink, NullSink, sink_factory
 
 
+def _enterprise(**values: object) -> EnterpriseSettings:
+    return EnterpriseSettings.model_validate(values)
+
+
 def test_telemetry_off_skips_remote_sinks() -> None:
     """Opt-out/off telemetry must not construct Logfire/OTLP exporters."""
-    bind_enterprise_from_settings(EnterpriseSettings(telemetry="off"))
+    bind_enterprise_from_settings(_enterprise(telemetry="off"))
     settings = RepoSettings.model_validate(
         {
             "tracing": {
@@ -43,7 +47,7 @@ def test_reset_process_tracer_cache_clears_leaked_enterprise_opt_out() -> None:
     from mergecraft.enterprise.runtime import remote_export_allowed
     from mergecraft.tracing.tracer import reset_process_tracer_cache
 
-    bind_enterprise_from_settings(EnterpriseSettings(telemetry="off"))
+    bind_enterprise_from_settings(_enterprise(telemetry="off"))
     assert not remote_export_allowed()
     reset_process_tracer_cache()
     assert remote_export_allowed()
@@ -53,11 +57,11 @@ def test_residency_policy_blocks_routed_us_model() -> None:
     """A bound EU-only allow-list refuses a catalog model routed out of region."""
     from mergecraft.enterprise.runtime import enforce_routed_model_residency
 
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     with pytest.raises(PermissionError, match="residency"):
         enforce_routed_model_residency("anthropic/claude-opus")
     # Surviving surface: the same routed model passes on an allow-list that covers it.
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     enforce_routed_model_residency("anthropic/claude-opus")
 
 
@@ -80,21 +84,31 @@ def test_apply_enterprise_proxy_sets_http_and_clears_stale_no_proxy(
 def test_bind_custom_ca_exports_ssl_cert_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A configured CA PEM is validated and exported as SSL_CERT_FILE."""
+    """A configured CA PEM is exported through a generated trust bundle."""
     from tests.enterprise.test_certificates import _write_self_signed_ca
 
-    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+    for name in (
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "GIT_SSL_CAINFO",
+    ):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name, raising=False)
     pem = tmp_path / "ca.pem"
     _write_self_signed_ca(pem)
-    bind_enterprise_from_settings(EnterpriseSettings(ca_file=str(pem)))
-    assert os.environ.get("SSL_CERT_FILE") == str(pem)
+    bind_enterprise_from_settings(_enterprise(ca_file=str(pem)))
+    exported = os.environ.get("SSL_CERT_FILE")
+    assert exported, "SSL_CERT_FILE must be exported"
+    assert exported != str(pem)
+    assert os.environ.get("REQUESTS_CA_BUNDLE") == exported
+    assert os.environ.get("GIT_SSL_CAINFO") == exported
+    assert os.environ.get("NODE_EXTRA_CA_CERTS") == str(pem)
 
 
 def test_enterprise_retention_overrides_jsonl_sink(tmp_path: Path) -> None:
     """Bound retention days land on the JSONL sink used by tracing export."""
-    bind_enterprise_from_settings(EnterpriseSettings(retention_days=7))
+    bind_enterprise_from_settings(_enterprise(retention_days=7))
     settings = RepoSettings.model_validate(
         {
             "tracing": {
@@ -172,7 +186,7 @@ def test_residency_blocks_effective_model_chain_and_resolve() -> None:
     """Reviews resolve models via effective_model_chain / resolve_model, not route_model."""
     from mergecraft.utils.agent_resolve import effective_model_chain, resolve_model
 
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     settings = RepoSettings.model_validate({"models": ["anthropic/claude-opus"]})
     with pytest.raises(PermissionError, match=r"allowedRegions|residency"):
         effective_model_chain(settings)
@@ -188,7 +202,7 @@ def test_disallowed_model_is_never_selected_to_start(monkeypatch: pytest.MonkeyP
         pick_runnable_slug_from_chain,
     )
 
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     monkeypatch.setattr(credentials, "has_credentials_for_slug", lambda _slug: True)
     monkeypatch.setattr(runtime, "agent_binary_available", lambda _slug: True)
     settings = RepoSettings.model_validate({"models": ["anthropic/claude-opus"]})
@@ -201,7 +215,7 @@ def test_in_region_vertex_model_passes_residency(monkeypatch: pytest.MonkeyPatch
     from mergecraft.utils.agent_resolve import effective_model_chain
 
     monkeypatch.delenv("VERTEX_LOCATION", raising=False)
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     settings = RepoSettings.model_validate({"models": ["vertex/byok"]})
     assert effective_model_chain(settings) == ["vertex/byok"]
     from mergecraft.enterprise.runtime import enforce_routed_model_residency
@@ -217,7 +231,7 @@ def test_resolve_model_vertex_byok_uses_catalog_slug_for_residency(
 
     monkeypatch.setenv("VERTEX_MODEL_ID", "gemini-2.5-pro-001")
     monkeypatch.setenv("VERTEX_LOCATION", "eu-west-1")
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     assert resolve_model(slug="vertex/byok", respect_env_override=False) == "gemini-2.5-pro-001"
 
 
@@ -230,7 +244,7 @@ def test_resolve_model_bedrock_byok_uses_catalog_slug_for_residency(
     monkeypatch.setenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     assert (
         resolve_model(slug="bedrock/byok", respect_env_override=False)
         == "anthropic.claude-sonnet-4"
@@ -244,7 +258,7 @@ def test_byok_runtime_region_matching_passes(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     monkeypatch.setenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4")
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     assert effective_model_chain(RepoSettings.model_validate({"models": ["bedrock/byok"]})) == [
         "bedrock/byok"
     ]
@@ -255,7 +269,7 @@ def test_byok_runtime_region_matching_passes(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setenv("VERTEX_LOCATION", "eu-west-1")
     monkeypatch.setenv("VERTEX_MODEL_ID", "gemini-2.5-pro-001")
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     assert effective_model_chain(RepoSettings.model_validate({"models": ["vertex/byok"]})) == [
         "vertex/byok"
     ]
@@ -269,7 +283,7 @@ def test_byok_runtime_region_mismatch_fails_closed(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("AWS_REGION", "eu-west-1")
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     monkeypatch.setenv("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4")
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     with pytest.raises(PermissionError, match=r"allowedRegions|residency"):
         effective_model_chain(RepoSettings.model_validate({"models": ["bedrock/byok"]}))
     with pytest.raises(PermissionError, match="residency"):
@@ -277,7 +291,7 @@ def test_byok_runtime_region_mismatch_fails_closed(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setenv("VERTEX_LOCATION", "us-central1")
     monkeypatch.setenv("VERTEX_MODEL_ID", "gemini-2.5-pro-001")
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("eu-west-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("eu-west-1",)))
     with pytest.raises(PermissionError, match=r"allowedRegions|residency"):
         effective_model_chain(RepoSettings.model_validate({"models": ["vertex/byok"]}))
     with pytest.raises(PermissionError, match="residency"):
@@ -291,7 +305,7 @@ def test_providers_catalog_us_model_passes_us_residency() -> None:
 
     assert lookup_model_data_residency("openai/gpt") == "us-east-1"
     assert lookup_model_data_residency("openrouter/openai/gpt-5.6-sol") == "us-east-1"
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     settings = RepoSettings.model_validate({"models": ["openai/gpt"]})
     assert effective_model_chain(settings) == ["openai/gpt"]
 
@@ -304,7 +318,7 @@ def test_undeclared_gateway_residency_fails_closed() -> None:
     assert lookup_model_data_residency("tokenhub/hy3") is None
     assert lookup_model_data_residency("minimax/MiniMax-M3") is None
     assert lookup_model_data_residency("deepseek/deepseek-pro") == "cn-north-1"
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=("us-east-1",)))
+    bind_enterprise_from_settings(_enterprise(allowed_regions=("us-east-1",)))
     with pytest.raises(PermissionError, match=r"allowedRegions|residency"):
         effective_model_chain(RepoSettings.model_validate({"models": ["tokenhub/hy3"]}))
     with pytest.raises(PermissionError, match=r"allowedRegions|residency"):
@@ -335,7 +349,7 @@ def test_enterprise_retention_purges_expired_jsonl_on_open(
     """enterprise.retentionDays deletes expired daily trace files when a sink opens."""
     from mergecraft.tracing.sinks import sink_factory
 
-    bind_enterprise_from_settings(EnterpriseSettings(retention_days=1))
+    bind_enterprise_from_settings(_enterprise(retention_days=1))
     expired = tmp_path / "2020-01-01.jsonl"
     expired.write_text("{}\n", encoding="utf-8")
     expired.touch()
@@ -366,5 +380,5 @@ def test_custom_ca_reaches_node_agent_environment(
     monkeypatch.delenv("NODE_EXTRA_CA_CERTS", raising=False)
     pem = tmp_path / "ca.pem"
     _write_self_signed_ca(pem)
-    bind_enterprise_from_settings(EnterpriseSettings(ca_file=str(pem)))
+    bind_enterprise_from_settings(_enterprise(ca_file=str(pem)))
     assert agent_network_env()["NODE_EXTRA_CA_CERTS"] == str(pem)

@@ -49,12 +49,19 @@ cannot safely describe a different working tree. Commit or stash that work
 (`git stash push --include-untracked` also saves untracked files), or review in a
 separate clean `git worktree` at the requested revision. Ignored files and
 mergeCraft's untracked runtime artifacts do not trigger this refusal. Use the
-default working-tree review when you intend to review local edits.
+default working-tree review when you intend to review local edits. The default
+local base prefers the remote's announced default branch (`origin/HEAD`) when
+it resolves, then the current branch's upstream, then `origin/main`,
+`origin/master`, `develop`, `trunk` and `HEAD^`. With `--head` and no `--base`,
+the current branch's own upstream is not used for the comparison; the remote
+default branch or the repository default detection picks the base instead.
 
-Flag pairs that select two different review inputs are refused with exit code `2`
-and a message naming both flags:
-`--range` with `--staged`, `--unstaged`, `--base` or `--head`; and `--diff` with
-`--range`, `--staged`, `--unstaged`, `--base`, `--head` or `--repo`. The
+Flag pairs that select two different or ignored review inputs are refused with
+exit code `2` and a message naming both flags:
+`--range` with `--staged`, `--unstaged`, `--base` or `--head`; `--diff` with
+`--range`, `--staged`, `--unstaged`, `--base`, `--head`, `--repo` or `--token`;
+`--base` or `--head` with `--staged` or `--unstaged`; `--cwd` with a local
+`--repo`; and a remote `--repo` with `--staged` or `--unstaged`. The
 combination `--staged --unstaged` stays allowed and reviews every uncommitted
 change.
 
@@ -87,23 +94,45 @@ that the base already tracks (a test fixture `server.pem`, a checked-in
 Credential files are recognised by name, at any depth and in any letter case,
 with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 
-- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too);
+- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too), and names
+  ending in `.env` (`prod.env`, `app.env`);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`;
+  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `.htpasswd`, `credentials`,
+  `credentials.json`, `application_default_credentials.json`, `auth.json`,
+  `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
 - names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
   (`id_rsa_deploy` too), except those ending in `.pub`;
-- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx`;
-- `.docker/config.json`, `.aws/credentials`, `.kube/config`, and every file
-  under an `.ssh` directory except `*.pub` and `known_hosts`;
-- `service-account*.json`, and names starting with `secrets.` and ending in
-  `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
-  `secrets.prod.yaml`);
+- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.kdbx`,
+  `.p8`, `.ppk`, `.pkcs12` or `.ovpn`;
+- `.docker/config.json`, `.aws/credentials`, `.kube/config`,
+  `.cargo/credentials.toml`, `.m2/settings.xml`, `.azure/accessTokens.json`,
+  `.config/gh/hosts.yml`, and every file under an `.ssh` directory except
+  `*.pub` and `known_hosts`;
+- kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
+  `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
+  `kubeconfig.yml`, `kubeconfig.dev`, `prod.kubeconfig`, `kubeconfig-prod`);
+  source and document names whose name tokens include a code or documentation
+  extension (`.go`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+  `.md`, `.mdx`, `.rst`, `.txt`, `.adoc`, `.rs`, `.rb`, `.java`, `.kt`, `.kts`,
+  `.scala`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.cs`,
+  `.php`, `.pl`, `.pm`, `.lua`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.bat`,
+  `.cmd`, `.sql`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`,
+  `.svelte`, `.xml`) stay review input, for example `kubeconfig.go`,
+  `test_kubeconfig.py`, `kubeconfig_loader.ts` and `docs/kubeconfig.md`;
+- `service-account*.json`, `client_secret*.json`, and names starting with
+  `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
+  `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
+  `secrets.ini`);
 - `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names;
 - Terraform and Packer variable and state files: exact names `terraform.tfvars`,
   `terraform.tfvars.json`, `terraform.tfstate` and `terraform.tfstate.backup`,
   and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`,
   `.auto.tfvars.json`, `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`
   (`*.tfvars.example` and `*.tfvars.sample` are not withheld).
+
+The new name rules do not withhold names ending in `.pub`, `.example`,
+`.sample` or `.template` (the existing `.env*` and `.ssh` rules keep their
+documented behavior, so `.env.example` remains withheld).
 
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
@@ -267,7 +296,10 @@ Every CLI `--json` payload carries a top-level `schema_version` field, currently
 and of the agent JSONL protocol: bumping it announces a change to the shape of
 CLI JSON output only, and does **not** by itself mean the review snapshot or the
 agent wire format changed. The converse also holds — a change to either of those
-contracts does not move the CLI stamp.
+contracts does not move the CLI stamp. The `review --dry-run` JSON preview
+envelope is the one payload at `"1.1.0"`: the minor bump covers its additive
+`dry_run: true` and nullable `outcome: null` fields, while other commands keep
+the default `"1.0.0"`.
 
 ## Version startup
 

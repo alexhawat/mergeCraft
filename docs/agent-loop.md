@@ -19,9 +19,10 @@ The machine surface is `mergecraft review --agent`.
    mergecraft review --agent
    ```
    JSONL events on stdout: `run_started` · `phase` · `finding` · `verdict` ·
-   `run_finished`. Each event stamps `protocol_version` (`1`). CLI JSON
-   envelopes keep `schema_version` (`1.0.0`); both fields survive and alias
-   each other.
+   `run_finished`. Each event stamps `protocol_version` (`1` for reviews; `2`
+   for dry-run previews). CLI JSON envelopes keep `schema_version` (`1.0.0`),
+   except the `review --dry-run` JSON preview envelope, which is `1.1.0` for
+   its additive `dry_run` and `outcome` fields.
 3. **Consume findings** — parse each `finding` line as it arrives (before
    `verdict`). Human text, if any, is on stderr; do not redirect stdout away
    from the JSONL stream.
