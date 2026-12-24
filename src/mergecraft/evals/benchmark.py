@@ -67,7 +67,7 @@ _CORPUS_ID_PREFIX: Final[tuple[tuple[str, str], ...]] = (
 
 # `decide_approval()`'s closed verdict vocabulary, split by direction. A
 # decision outside `_BLOCK_LIKE_DECISIONS` is treated as wave-through — see
-# `docs/dev/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
+# `docs/test-plans/eval-benchmark-b2-gate.md`'s "inconclusive" section for
 # why this can't be derived from the decision string alone for "neutral".
 _BLOCK_LIKE_DECISIONS: Final[frozenset[str]] = frozenset(
     {

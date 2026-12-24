@@ -17,7 +17,7 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "scripts" / "check_tracked_markdown.py"
-_ALLOWLIST = "docs/dev/changelog-archive.md"
+_ALLOWLIST = "docs/changelog-archive.md"
 
 
 def _load_checker() -> Any:
