@@ -43,9 +43,14 @@ _temp_cleanup_callbacks: list[Callable[[], None]] = []
 
 
 def register_temp_cleanup(callback: Callable[[], None]) -> None:
-    """Run *callback* once when the run temporary directory is cleaned up."""
+    """Run *callback* once when the run temporary directory is cleaned up.
+
+    The exit cleanup is registered here too, so the callback runs at exit even
+    in a process that never creates a run temporary directory.
+    """
     if callback not in _temp_cleanup_callbacks:
         _temp_cleanup_callbacks.append(callback)
+    _register_atexit_cleanup()
 
 
 def _is_under_forbidden_temp(path: Path) -> bool:
