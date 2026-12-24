@@ -11,9 +11,7 @@
  * `stagePanels` entries: `{stage, load(context)}`.
  */
 
-import { credentialsInspectorSection, credentialsSaveSection } from "./credentials.js";
 import { stagePanelEntries } from "./stages.js";
-import { openApplyTemplate } from "./pages/library.js";
 
 export const toolbar = [
   {
@@ -31,13 +29,6 @@ export const toolbar = [
     },
   },
   {
-    id: "apply-template",
-    label: "Apply template",
-    onClick: (context) => {
-      void openApplyTemplate(context);
-    },
-  },
-  {
     id: "undo",
     label: "Undo",
     disabled: (context) =>
@@ -45,6 +36,11 @@ export const toolbar = [
     onClick: (context) => {
       context.undo();
     },
+  },
+  {
+    id: "review-and-save",
+    label: "Review and save",
+    href: (context) => `#/save/${context.workspaceId}`,
   },
   {
     id: "redo",
@@ -57,20 +53,10 @@ export const toolbar = [
       context.redo();
     },
   },
-  {
-    id: "dry-run",
-    label: "Dry-run",
-    href: (context) => `#/dryrun/${context.workspaceId}`,
-  },
-  {
-    id: "review-and-save",
-    label: "Review and save",
-    href: (context) => `#/save/${context.workspaceId}`,
-  },
 ];
 
-export const inspectorSections = [credentialsInspectorSection];
+export const inspectorSections = [];
 
 export const stagePanels = [...stagePanelEntries];
 
-export const saveSections = [credentialsSaveSection];
+export const saveSections = [];

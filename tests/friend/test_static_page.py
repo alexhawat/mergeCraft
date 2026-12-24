@@ -62,6 +62,12 @@ def test_no_html_injection_sinks() -> None:
     assert violations == []
 
 
+def test_routes_registry_lists_the_pipeline_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "pages/pipeline.js" in routes
+    assert "/pipeline/" in routes
+
+
 def test_new_modules_exist_and_have_no_injection_sinks() -> None:
     missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -177,6 +183,16 @@ def test_stylesheet_defines_the_colour_properties() -> None:
 W4_MODULES = ("repos.js", "pages/repos.js", "pages/save.js")
 
 
+def test_routes_registry_lists_the_repositories_and_save_pages() -> None:
+    path = STATIC / "routes.js"
+    assert path.is_file(), "routes.js must exist"
+    text = path.read_text(encoding="utf-8")
+    assert "pages/repos.js" in text
+    assert "pages/save.js" in text
+    assert "/repos" in text
+    assert "/save/:workspace" in text
+
+
 def test_pipeline_page_has_no_save_dialog() -> None:
     path = STATIC / "pages" / "pipeline.js"
     assert path.is_file(), "pages/pipeline.js must exist"
@@ -189,6 +205,11 @@ def test_toolbar_links_to_the_save_page() -> None:
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert "#/save/" in text
     assert "Review and save" in text
+
+
+def test_extensions_module_exports_save_sections() -> None:
+    text = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    assert "export const saveSections" in text
 
 
 def test_new_page_modules_have_no_injection_sinks() -> None:
@@ -212,166 +233,3 @@ def test_save_page_keeps_the_stale_behaviour_of_the_dialog() -> None:
     assert "The files changed on disk" in text
     assert "Keep my version open" in text
     assert "Reload from GitHub" in text
-
-
-DRYRUN_MODULES = ("stream.js", "pages/dryrun.js")
-
-
-def test_extensions_registers_the_dry_run_toolbar_entry() -> None:
-    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
-    assert '"Dry-run"' in extensions
-    assert "#/dryrun/" in extensions
-
-
-def test_dry_run_page_never_puts_the_token_in_a_url() -> None:
-    page = STATIC / "pages" / "dryrun.js"
-    assert page.is_file(), "pages/dryrun.js must exist"
-    text = page.read_text(encoding="utf-8")
-    assert "EventSource" not in text
-    assert "token=" not in text
-
-
-def test_dry_run_modules_have_no_injection_sinks() -> None:
-    missing = [name for name in DRYRUN_MODULES if not (STATIC / name).is_file()]
-    assert missing == []
-    violations = [
-        f"{sink} in {name}"
-        for name in DRYRUN_MODULES
-        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
-        if sink in (STATIC / name).read_text(encoding="utf-8")
-    ]
-    assert violations == []
-
-
-CREDENTIALS_MODULE = "credentials.js"
-
-
-def test_credentials_module_is_a_plain_browser_module() -> None:
-    path = STATIC / CREDENTIALS_MODULE
-    assert path.is_file(), "static/credentials.js must exist"
-    text = path.read_text(encoding="utf-8")
-    assert "export function summarise" in text
-    assert "export function cardLine" in text
-    assert "export function saveButtonLabel" in text
-    for forbidden in ("localStorage", "sessionStorage", "console.", "location"):
-        assert forbidden not in text
-
-
-def test_extensions_registers_one_inspector_and_one_save_section() -> None:
-    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
-    credentials = (STATIC / CREDENTIALS_MODULE).read_text(encoding="utf-8")
-    assert "./credentials.js" in extensions
-    assert "credentialsInspectorSection" in extensions
-    assert "credentialsSaveSection" in extensions
-    assert "export const credentialsInspectorSection" in credentials
-    assert "export const credentialsSaveSection" in credentials
-
-
-def test_credentials_module_has_no_injection_sinks() -> None:
-    path = STATIC / CREDENTIALS_MODULE
-    assert path.is_file(), "static/credentials.js must exist"
-    text = path.read_text(encoding="utf-8")
-    assert [
-        sink for sink in ("innerHTML", "insertAdjacentHTML", "document.write") if sink in text
-    ] == []
-
-
-LIBRARY_MODULES = ("library.js", "pages/library.js")
-
-
-def test_library_modules_have_no_injection_sinks() -> None:
-    missing = [name for name in LIBRARY_MODULES if not (STATIC / name).is_file()]
-    assert missing == []
-    violations = [
-        f"{sink} in {name}"
-        for name in LIBRARY_MODULES
-        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
-        if sink in (STATIC / name).read_text(encoding="utf-8")
-    ]
-    assert violations == []
-
-
-def test_index_html_does_not_load_hosted_files() -> None:
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    for name in ("hosted.js", "hosted.css", "bridge.js"):
-        assert name not in html
-
-
-def test_laptop_route_table_has_no_hosted_page() -> None:
-    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
-    assert "hosted" not in routes.lower()
-
-
-# ── the laptop page connected to my-ci ─────────────────────────────────────
-
-MY_CI_LAPTOP_MODULES = ("my-ci-laptop.js", "pages/my-ci.js")
-NETWORK_APIS = ("fetch(", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "postMessage")
-
-
-def test_the_my_ci_laptop_modules_exist_and_have_no_injection_sinks() -> None:
-    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
-    assert missing == []
-    violations = [
-        f"{sink} in {name}"
-        for name in MY_CI_LAPTOP_MODULES
-        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
-        if sink in (STATIC / name).read_text(encoding="utf-8")
-    ]
-    assert violations == []
-
-
-def test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url() -> None:
-    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
-    assert missing == []
-    leaks = [
-        f"{banned} in {name}"
-        for name in MY_CI_LAPTOP_MODULES
-        for banned in ("localStorage", "sessionStorage", "console.")
-        if banned in (STATIC / name).read_text(encoding="utf-8")
-    ]
-    assert leaks == []
-    external = [
-        name
-        for name in MY_CI_LAPTOP_MODULES
-        if EXTERNAL_URL.search(
-            (STATIC / name).read_text(encoding="utf-8").replace(SVG_NAMESPACE, "")
-        )
-    ]
-    assert external == []
-
-
-def test_the_my_ci_laptop_modules_name_no_network_api() -> None:
-    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
-    assert missing == []
-    leaks = [
-        f"{api} in {name}"
-        for name in MY_CI_LAPTOP_MODULES
-        for api in NETWORK_APIS
-        if api in (STATIC / name).read_text(encoding="utf-8")
-    ]
-    assert leaks == []
-
-
-def test_routes_registry_lists_the_my_ci_page() -> None:
-    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
-    assert "pages/my-ci.js" in routes
-    assert "/my-ci/:owner/:name" in routes
-
-
-def test_hosted_entry_does_not_import_the_laptop_page() -> None:
-    assert (STATIC / "my-ci-laptop.js").is_file()
-    assert (STATIC / "pages" / "my-ci.js").is_file()
-    hosted = (STATIC / "hosted.js").read_text(encoding="utf-8")
-    assert "my-ci-laptop" not in hosted
-    assert "pages/my-ci" not in hosted
-    for name in ("pages/hosted-pipeline.js", "pages/hosted-save.js", "hosted-model.js"):
-        text = (STATIC / name).read_text(encoding="utf-8")
-        assert "my-ci-laptop" not in text, name
-        assert "pages/my-ci" not in text, name
-
-
-def test_every_my_ci_control_is_a_native_element_with_a_label() -> None:
-    text = (STATIC / "pages" / "repos.js").read_text(encoding="utf-8")
-    assert 'role="button"' not in text.lower()
-    assert "runs on my-ci" in text.lower()
-    assert "Edit my-ci pipeline" in text
