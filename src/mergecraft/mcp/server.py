@@ -135,7 +135,13 @@ def build_common_tools(ctx: ToolContext, output_schema: JsonSchema | None = None
         get_issue_tool(ctx),
         get_issue_comments_tool(ctx),
         get_issue_events_tool(ctx),
-        create_pull_request_review_tool(ctx),
+        # The legacy publication adapter also records a verdict. Advisory PR
+        # agents must use submit_review_verdict alone and let the run publish.
+        *(
+            []
+            if ctx.comment_only_review and ctx.payload.event.is_pr
+            else [create_pull_request_review_tool(ctx)]
+        ),
         get_pull_request_tool(ctx),
         get_commit_info_tool(ctx),
         checkout_pr_tool(ctx),

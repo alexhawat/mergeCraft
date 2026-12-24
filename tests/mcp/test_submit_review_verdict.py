@@ -97,6 +97,41 @@ def _error_text(result: ToolResult) -> str:
 
 
 @pytest.mark.asyncio
+async def test_advisory_pr_can_correct_preflight_but_conflicts_still_fail(tmp_path: Path) -> None:
+    from mergecraft.evidence.trajectory import record_tool_call
+    from mergecraft.mcp.server import build_reviewer_tools
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    ctx = _ctx(tmp_path)
+    ctx.comment_only_review = True
+    ctx.payload.event.is_pr = True
+    repo = primary_repo_state(ctx.tool_state)
+    repo.issue_number = 7
+    diff = tmp_path / "pr-7.diff"
+    diff.write_text(
+        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n old\n+new\n",
+        encoding="utf-8",
+    )
+    repo.diff_path = str(diff)
+    tool = next(spec for spec in build_reviewer_tools(ctx) if spec.name == _TOOL_NAME)
+    record_tool_call(
+        ctx.tool_state, tool="shell", arguments={"command": f"head -n 2 {diff}"}, ok=True
+    )
+    refused = await tool.execute(_valid_payload())
+    assert refused.is_error
+    assert "x:2-2" in _error_text(refused)
+    assert ctx.tool_state.terminal_submission is None
+
+    record_tool_call(ctx.tool_state, tool="shell", arguments={"command": f"cat {diff}"}, ok=True)
+    accepted = await tool.execute(_valid_payload())
+    assert not accepted.is_error
+    assert ctx.tool_state.terminal_submission is not None
+    conflict = await tool.execute({**_valid_payload(), "summary": "Changed summary"})
+    assert conflict.is_error
+    assert ctx.tool_state.terminal_submission_conflict
+
+
+@pytest.mark.asyncio
 async def test_valid_submission_is_recorded(tmp_path: Path) -> None:
     """A well-formed submission lands a ``TerminalSubmission`` on ``ToolState`` with an id."""
     from mergecraft.mcp.tool_state import TerminalSubmission
