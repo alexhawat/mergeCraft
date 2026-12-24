@@ -158,7 +158,6 @@ def test_the_runbook_step_pins_the_frozen_receipt_hash_in_the_manifest(
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_dry_run_draws_each_class_from_its_population(dry_run: _DryRun) -> None:
     campaign = dry_run.out / "evals" / "campaigns" / _CAMPAIGN_ID
     samples = json.loads((campaign / "manifest.json").read_text(encoding="utf-8"))["samples"]
@@ -166,7 +165,6 @@ def test_the_dry_run_draws_each_class_from_its_population(dry_run: _DryRun) -> N
     assert [line.rsplit("SIZE=", 1)[-1] for line in draws] == [str(row["size"]) for row in samples]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("field", ["seed", "size", "population"])
 def test_a_draw_that_differs_from_the_recorded_sample_fails_the_dry_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
@@ -188,7 +186,6 @@ def test_a_draw_that_differs_from_the_recorded_sample_fails_the_dry_run(
         campaign_dry_run.run_dry_run(tmp_path / "out")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_runbook_without_the_draw_command_fails_the_dry_run(tmp_path: Path) -> None:
     from evals import campaign_dry_run
 
