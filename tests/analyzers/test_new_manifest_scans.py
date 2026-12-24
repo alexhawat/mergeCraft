@@ -162,7 +162,6 @@ def _why(result: AdapterRunResult) -> str:
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
 @pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside-a-modified-file"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_advisory_in_an_added_manifest_is_new(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, beside: bool
 ) -> None:
@@ -179,7 +178,6 @@ def test_every_advisory_in_an_added_manifest_is_new(
 
 
 @pytest.mark.parametrize("name", ["Dockerfile", "infra/main.tf"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_added_infrastructure_file_is_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
@@ -192,7 +190,6 @@ def test_an_added_infrastructure_file_is_scanned(
 
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_clean_added_manifest_is_a_finished_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
 ) -> None:
@@ -219,7 +216,6 @@ def test_an_advisory_the_base_already_has_stays_silent(
 
 @pytest.mark.parametrize("base_ref", ["main", None], ids=["given", "detected"])
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_base_side_is_read_from_the_base_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, base_ref: str | None
 ) -> None:
@@ -237,7 +233,6 @@ def test_the_base_side_is_read_from_the_base_revision(
 
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_deleted_manifest_needs_no_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
 ) -> None:
@@ -261,7 +256,6 @@ _UNRESOLVABLE = [(tool, None) for tool in sorted(_CHANGED)] + [
 
 
 @pytest.mark.parametrize(("tool_id", "base_ref"), _UNRESOLVABLE)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_unresolvable_base_makes_the_scan_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, base_ref: str | None
 ) -> None:
@@ -282,7 +276,6 @@ def _drop_base_object(repo: Path, name: str) -> None:
 
 
 @pytest.mark.parametrize("tool_id", ["osv-scanner", "trivy", "oasdiff", "buf"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_base_file_that_exists_but_cannot_be_read_is_not_an_added_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
 ) -> None:
@@ -299,7 +292,6 @@ def test_a_base_file_that_exists_but_cannot_be_read_is_not_an_added_file(
 
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_one_unreadable_base_file_does_not_stop_the_others(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
 ) -> None:
@@ -317,7 +309,6 @@ def test_one_unreadable_base_file_does_not_stop_the_others(
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
 @pytest.mark.parametrize("shape", ["missing", "outside-link"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_matching_files_that_were_not_scanned_are_never_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, shape: str
 ) -> None:
@@ -335,7 +326,6 @@ def test_matching_files_that_were_not_scanned_are_never_clean(
 
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_untrusted_tree_cannot_supply_its_own_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
 ) -> None:
@@ -357,7 +347,6 @@ _REMOVED = '[{"id": "api-removed", "text": "api removed", "level": 3, "source": 
 
 
 @pytest.mark.parametrize("order", [1, -1], ids=["added-first", "added-last"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_added_spec_does_not_stop_the_comparison_of_a_changed_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: int
 ) -> None:
@@ -376,7 +365,6 @@ def test_an_added_spec_does_not_stop_the_comparison_of_a_changed_one(
     assert len(runs) == 2, "the added spec is compared with an empty one"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_added_proto_file_is_still_linted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -396,20 +384,22 @@ def test_an_added_proto_file_is_still_linted(
 
 
 @pytest.mark.parametrize("tool_id", _SUPPLY_CHAIN)
-@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize("known", [False, True], ids=["new-advisory", "advisory-on-the-base"])
 def test_a_scanner_that_fails_after_reporting_is_incomplete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, known: bool
 ) -> None:
-    repo = _repo(tmp_path, {}, {"requirements.txt": _BAD})
-    _stub(
-        monkeypatch,
-        tmp_path,
-        tool_id,
-        lambda plan: (_report(tool_id, Path(str(plan.cwd)), plan.argv), 127),
-    )
+    """Its findings are kept, and one the base already has stays silent."""
+    base = _BAD if known else _GOOD
+    repo = _repo(tmp_path, {"requirements.txt": base}, {"requirements.txt": _BAD + _GOOD})
+
+    def report(plan: AnalyzerPlan) -> tuple[str, int]:
+        root = Path(str(plan.cwd))
+        return _report(tool_id, root, plan.argv), 0 if (root / ".mergecraft").exists() else 127
+
+    _stub(monkeypatch, tmp_path, tool_id, report)
 
     result = _scan(tool_id, repo, ["requirements.txt"])
 
-    assert [item.path for item in result.findings] == ["requirements.txt"]
+    assert [item.path for item in result.findings] == ([] if known else ["requirements.txt"])
     assert result.could_not_run is True
     assert "exited 127" in _why(result)

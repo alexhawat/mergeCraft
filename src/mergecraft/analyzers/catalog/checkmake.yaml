@@ -25,3 +25,5 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: null
+# Exits with the number of violations.
+findings_exits: any

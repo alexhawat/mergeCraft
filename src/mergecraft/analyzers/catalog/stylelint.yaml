@@ -27,3 +27,4 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: null
+findings_exits: [2]

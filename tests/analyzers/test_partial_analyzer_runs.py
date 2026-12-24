@@ -82,7 +82,6 @@ def _run(
     ("tool_id", "exit_code"),
     [("ruff", 2), ("oxlint", 2), ("stylelint", 1), ("vulture", 1), ("ruff", -9), ("ruff", 139)],
 )
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_failed_run_keeps_its_findings_and_is_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, exit_code: int
 ) -> None:
