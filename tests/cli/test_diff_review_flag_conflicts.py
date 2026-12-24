@@ -205,7 +205,7 @@ def test_head_alone_ignores_own_upstream_when_no_origin_head(tmp_path: Path) -> 
     )
     output = compact_cli_text(result.stdout + result.stderr)
     assert result.exit_code == 0, output
-    assert "base=main" in output, output
+    assert "Base ref: `main`" in output, output
     assert "a.py" in output, output
     assert "no changes to review" not in output, output
 
@@ -225,7 +225,7 @@ def test_plain_review_uses_remote_default_branch_over_upstream(tmp_path: Path) -
     result = runner.invoke(app, ["review", "--dry-run", "--cwd", str(repo)], env=_ENV)
     output = compact_cli_text(result.stdout + result.stderr)
     assert result.exit_code == 0, output
-    assert "base=origin/main" in output, output
+    assert "Base ref: `origin/main`" in output, output
     assert "a.py" in output, output
 
 
