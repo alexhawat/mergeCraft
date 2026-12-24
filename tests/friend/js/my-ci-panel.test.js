@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+import { chainAt, createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -26,6 +26,20 @@ const SKIP_SENTENCE =
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
 
 const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
+
+const CATALOG = {
+  roles: ["reviewer", "verifier"],
+  lenses: [{ id: "security", title: "Security" }, { id: "tests", title: "Tests" }],
+  providers: [],
+  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
+  models: [
+    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
+    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
+    { slug: "security/reviewer", provider: "security", freeTier: false },
+  ],
+  templates: [],
+  notes: [],
+};
 
 const SETTINGS = {
   review: true,
@@ -189,7 +203,7 @@ const STAGE_SCHEMAS = {
 function answersFor({ pipeline = [[SLOT]], readOnly = false, state, view = VIEW } = {}) {
   const status = state || { refuseParse: null };
   return {
-    ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
+    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly },
     load: {
       settings: SETTINGS,
       pipeline,
@@ -223,6 +237,9 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, view = VIEW 
       }
       if (name === "stage-render") {
         return { text: "" };
+      }
+      if (name === "catalog") {
+        return CATALOG;
       }
       return {};
     },
@@ -475,7 +492,7 @@ test("a slot is logged only when label, model and credential are all filled", as
     await flush();
     const effective = running.page.sent("effective").at(-1);
     assert.equal(effective.payload.pipeline.length, 2);
-    assert.deepEqual(effective.payload.pipeline[1], [
+    assert.deepEqual(chainAt(effective.payload.pipeline, 1), [
       { label: "Security", model: "security/reviewer", credential: "SECURITY_API_KEY" },
     ]);
   } finally {
@@ -570,6 +587,203 @@ async function pageModule() {
 function nodeLines(root) {
   return root.querySelectorAll(".node-line").map(textOf);
 }
+
+test("a my-ci reviewer named security is edited by name in a reordered pipeline", async () => {
+  const securityPipeline = [
+    {
+      name: "security",
+      label: "Security",
+      after: null,
+      lens: "security",
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ label: "Primary", model: "anthropic/claude-sonnet", credential: "ANTHROPIC_API_KEY" }],
+    },
+    {
+      name: "reviewer",
+      label: "Primary",
+      after: null,
+      lens: null,
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ ...SLOT }],
+    },
+  ];
+  const securityView = {
+    ...VIEW,
+    agents: [
+      {
+        name: "security",
+        role: "reviewer",
+        lens: "security",
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "stored" },
+        ],
+      },
+      {
+        name: "reviewer",
+        role: "reviewer",
+        lens: null,
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+        ],
+      },
+      VIEW.agents.find((agent) => agent.name === "verifier"),
+    ],
+    issues: [],
+    layout: boxes(["security", "reviewer", "verifier"]),
+  };
+  const running = await start({ pipeline: securityPipeline, view: securityView });
+  try {
+    running.dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    const inspector = running.dom.app.querySelector(".inspector-pane");
+    const model = allElements(inspector).find(
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "anthropic/claude-sonnet",
+    );
+    assert.ok(model, textOf(inspector));
+    model.value = "anthropic/claude-haiku";
+    model.fire("change");
+    await flush();
+
+    const effective = running.page.sent("effective").at(-1);
+    assert.equal(effective.payload.pipeline[0].name, "security");
+    assert.equal(effective.payload.pipeline[0].chain[0].model, "anthropic/claude-haiku");
+    assert.equal(effective.payload.pipeline[1].chain[0].model, "openai/gpt-5");
+
+    const inspectorAfter = running.dom.app.querySelector(".inspector-pane");
+    const required = control(inspectorAfter, "Required");
+    assert.ok(required, "the security reviewer draws its own controls");
+    required.checked = false;
+    required.fire("change");
+    await flush();
+    const edited = running.page.sent("effective").at(-1);
+    assert.equal(edited.payload.pipeline[0].required, false);
+    assert.equal(edited.payload.pipeline[1].required, true);
+  } finally {
+    running.done();
+  }
+});
+
+test("a contract 1 chain reviewer draws its models and adds a backup after them", async () => {
+  installDom();
+  const { renderReviewerForm } = await import(
+    "../../../src/mergecraft/friend/static/my-ci.js"
+  );
+  const calls = [];
+  const handlers = {
+    schema: () => Promise.resolve({ schema: { properties: {} } }),
+    setSetting: () => {},
+    setSkipPaths: () => {},
+    setKey: () => {},
+    setSlot: (name, index, slot) => calls.push(["setSlot", name, index, slot]),
+    moveSlot: () => {},
+    removeSlot: () => {},
+    addBackup: (name) => calls.push(["addBackup", name]),
+    addBackupSlot: (name, index, slot) => calls.push(["addBackupSlot", name, index, slot]),
+    moveReviewer: () => {},
+    removeReviewer: () => {},
+    setReviewer: (index, key, value) => calls.push(["setReviewer", index, key, value]),
+  };
+  const agent = {
+    name: "reviewer",
+    modelChain: [
+      { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+    ],
+  };
+  const state = {
+    draft: { pipeline: [[SLOT]], settings: {}, baseText: "" },
+    effective: EFFECTIVE,
+    catalog: null,
+    secretNames: [],
+    readOnly: false,
+    addingBackup: null,
+  };
+  const section = renderReviewerForm(agent, state, handlers);
+  const rows = allElements(section).filter((element) =>
+    String(element.className).includes("slot-row"),
+  );
+  assert.equal(rows.length, 1, "the chain's one model is drawn");
+  const model = allElements(section).find(
+    (element) =>
+      (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+      element.value === "openai/gpt-5",
+  );
+  assert.ok(model, "the chain's model is editable");
+  assert.equal(control(section, "Runs after"), null, "no contract 2 controls");
+
+  buttonByText(section, "Add backup").fire("click");
+  assert.deepEqual(calls.find((call) => call[0] === "addBackup"), ["addBackup", "reviewer"]);
+
+  state.addingBackup = "reviewer";
+  const withForm = renderReviewerForm(agent, state, handlers);
+  const backup = allElements(withForm).find((element) =>
+    String(element.className).includes("add-slot"),
+  );
+  assert.ok(backup, "the backup form is drawn");
+  inputByAria(backup, "Label").value = "Backup";
+  inputByAria(backup, "Model").value = "anthropic/claude-sonnet";
+  inputByAria(backup, "Credential").value = "TEAM_B_API_KEY";
+  buttonByText(backup, "Add backup model").fire("click");
+  const added = calls.find((call) => call[0] === "addBackupSlot");
+  assert.ok(added, "the backup slot was requested");
+  assert.equal(added[2], 1, "it is appended after the chain, not over the primary");
+  assert.equal(added[3].model, "anthropic/claude-sonnet");
+});
+
+test("a reviewer the view names but the draft does not is drawn as a notice, not as another reviewer's form", async () => {
+  const staleView = {
+    ...VIEW,
+    agents: [
+      {
+        name: "reviewer-2",
+        role: "reviewer",
+        lens: null,
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+        ],
+      },
+      VIEW.agents.find((agent) => agent.name === "verifier"),
+    ],
+    issues: [],
+    layout: boxes(["reviewer-2", "verifier"]),
+  };
+  const running = await start({ pipeline: [[SLOT]], view: staleView });
+  try {
+    // The view names reviewer-2 (my-ci's stored pipeline); the draft only has reviewer.
+    running.dom.app.querySelector('[data-node="reviewer-2"]').fire("click");
+    await flush();
+    const inspector = running.dom.app.querySelector(".inspector-pane");
+    const text = textOf(inspector);
+    assert.ok(text.includes("not in the draft pipeline"), text);
+    const model = allElements(inspector).find(
+      (element) => element.tagName === "INPUT" || element.tagName === "SELECT",
+    );
+    assert.equal(model, undefined, "no control edits another reviewer's chain");
+  } finally {
+    running.done();
+  }
+});
 
 test("the graph names the key a my-ci chain entry is missing from the draft slot", async () => {
   const view = recordedBody("view-two-my-ci-reviewers.answer");

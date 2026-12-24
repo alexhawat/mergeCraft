@@ -1,9 +1,16 @@
 """Batch HJ RED — repo-native analyzer binaries #427.
 
 Pins D8: after ``make setup``, ``find_repo_binary`` resolves ``vulture``,
-``typos``, ``markdownlint``, and ``jscpd`` pinned to catalog versions.
+``typos``, ``markdownlint``, and ``jscpd`` at their pinned versions.
 ``knip`` and ``tsc`` remain intentionally skipped (vendor JS / no first-party
 ``tsconfig``). Implementation lands in W20.
+
+The Python tools' pin lives in ``uv.lock``, so the installed ``vulture`` and
+``typos`` are checked against the lock, not against the catalog's generated
+``version:`` copy: a Dependabot bump moves the lock and the installed binary
+together and must pass unedited. The copy is kept in step by
+``make catalog-pins`` (``scripts/sync_catalog_pins.py``), checked on ``main``
+on a schedule. The npm tools have no generated copy and still match the catalog.
 """
 
 from __future__ import annotations
@@ -13,8 +20,13 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from scripts.sync_catalog_pins import SYNCED_PINS, UV_LOCK, lock_versions
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from mergecraft.analyzers.detect import RepoToolResolution, find_repo_binary, resolve_repo_tool
 from mergecraft.analyzers.manifest import AnalyzerManifest
@@ -25,6 +37,8 @@ _LOCAL_ANALYZERS_DOC = _REPO_ROOT / "docs" / "dev" / "local-analyzers.md"
 _INSTALLED_TOOL_IDS = ("vulture", "typos", "markdownlint", "jscpd")
 _DOCUMENTED_SKIP_IDS = ("knip", "tsc")
 _ALL_HJ_TOOL_IDS = _INSTALLED_TOOL_IDS + _DOCUMENTED_SKIP_IDS
+# Catalog id -> uv.lock package for the tools whose catalog version is generated.
+_LOCKED_PACKAGES = {pin.manifest_id: pin.package for pin in SYNCED_PINS}
 
 
 def _manifest(tool_id: str) -> AnalyzerManifest:
@@ -64,6 +78,37 @@ def _catalog_version_matches(reported: str | None, catalog_version: str) -> bool
         return False
     normalized = catalog_version.strip().strip('"').strip("'")
     return normalized in reported or reported.startswith(normalized)
+
+
+def _reports_exact_version(reported: str | None, version: str) -> bool:
+    """True when one whitespace token of ``--version`` output is exactly *version*.
+
+    Exact, not a prefix: ``vulture 2.17`` must not satisfy a ``2.1`` pin, and
+    ``typos-cli 1.53.0`` must not satisfy ``1.53``.
+    """
+    if reported is None:
+        return False
+    tokens = {token.strip("(),").removeprefix("v") for token in reported.split()}
+    return version in tokens
+
+
+def _locked_version(tool_id: str) -> str:
+    package = _LOCKED_PACKAGES[tool_id]
+    lock_text = (_REPO_ROOT / UV_LOCK).read_text(encoding="utf-8")
+    return lock_versions(lock_text, (package,))[package]
+
+
+def _pin_source(
+    tool_id: str, manifest: AnalyzerManifest
+) -> tuple[str, str, Callable[[str | None, str], bool]]:
+    """Where *tool_id*'s pin lives, its value, and how an installed version must match it.
+
+    The Python tools answer to ``uv.lock`` exactly; the npm tools to their
+    hand-kept catalog ``version:`` with the historical prefix match.
+    """
+    if tool_id in _LOCKED_PACKAGES:
+        return "uv.lock", _locked_version(tool_id), _reports_exact_version
+    return "catalog", manifest.version, _catalog_version_matches
 
 
 def _engine_version_for_binary(repo_root: Path, binary: str) -> str | None:
@@ -144,8 +189,9 @@ def test_find_repo_binary_resolves_after_make_setup(tool_id: str) -> None:
         f"{binary} must resolve from .venv-dev/bin, .venv/bin, or */node_modules/.bin, not arbitrary PATH"
     )
     reported = _resolved_version(_REPO_ROOT, binary, manifest)
-    assert _catalog_version_matches(reported, manifest.version), (
-        f"{binary} version {reported!r} must match catalog {manifest.version!r}"
+    source, pinned, matches = _pin_source(tool_id, manifest)
+    assert matches(reported, pinned), (
+        f"{binary} version {reported!r} must match {source} {pinned!r}"
     )
 
 
@@ -283,15 +329,48 @@ def test_a_toolchain_binary_still_resolves_from_path(
 
 
 def test_catalog_versions_are_pinned_for_installed_tools() -> None:
-    """W20 pins must match these catalog ``version:`` fields."""
+    """W20 pins for the npm tools, whose catalog ``version:`` is hand-kept."""
     expected = {
-        "vulture": "2.16",
-        "typos": "1.52.2",
         "markdownlint": "0.42.1",
         "jscpd": "4.1.0",
     }
     for tool_id, version in expected.items():
         assert _manifest(tool_id).version == version
+
+
+@pytest.mark.parametrize("tool_id", ["vulture", "typos"])
+def test_python_tools_catalog_version_is_a_generated_copy(tool_id: str) -> None:
+    """vulture and typos have a ``uv.lock`` source, so their catalog copy is generated.
+
+    Their version is checked against the lock above, not as a literal here;
+    the generator must own their ``version:`` line so the copy cannot be
+    forgotten when the lock moves.
+    """
+    assert tool_id in _LOCKED_PACKAGES, (
+        f"{tool_id} must be listed in scripts/sync_catalog_pins.py SYNCED_PINS"
+    )
+    assert re.fullmatch(r"\d+(\.\d+)+", _manifest(tool_id).version), (
+        f"{tool_id} catalog version {_manifest(tool_id).version!r} is not an exact version"
+    )
+
+
+@pytest.mark.parametrize(
+    ("reported", "version", "matches"),
+    [
+        ("typos-cli 1.53.0", "1.53.0", True),
+        ("vulture 2.16", "2.16", True),
+        ("vulture 2.17", "2.16", False),
+        ("vulture 2.16.1", "2.16", False),
+        ("typos-cli 1.53.0", "1.53", False),
+        ("typos-cli 1.52.2", "1.53.0", False),
+        (None, "1.53.0", False),
+    ],
+)
+def test_installed_version_must_equal_the_lock_exactly(
+    reported: str | None, version: str, matches: bool
+) -> None:
+    """The lock comparison is token-exact, unlike the catalog prefix match it replaced."""
+    assert _reports_exact_version(reported, version) is matches
 
 
 def test_knip_and_tsc_catalog_versions_document_skip_targets() -> None:

@@ -49,6 +49,10 @@ severities (`Critical`, `Major`, `Minor`, `Trivial`). CI calls `severity_map_com
 ## Trust and provenance
 
 - Managed binaries: pin `version`, `provenance[platform].url`, and `sha256`.
+- Repo-native tools that this repository also installs from `uv.lock` (`typos`, `vulture`,
+  `bandit`): `version` is a generated copy of the locked version. Do not edit it by hand; run
+  `make catalog-pins`. To add another, list it in `SYNCED_PINS` in
+  `scripts/sync_catalog_pins.py`.
 - Untrusted fork PRs: no secret verification, no network unless allowlisted.
 - Container-only heavy tools: `runtime: container`, `default_enabled: false`.
 

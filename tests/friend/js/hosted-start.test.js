@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+import { createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
-const READY = { contract: 1, theme: "light", repo: "o/r", readOnly: false };
+const READY = { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly: false };
 
 function stopAfterReady() {
   return { refuse: { load: { code: "cancelled", message: "stop here" } } };
@@ -48,7 +48,7 @@ test("outside a frame the page draws the notice and posts nothing", async () => 
   }
 });
 
-test("the first message is ready with contract 1", async () => {
+test("the first message is ready with the contract the page speaks", async () => {
   const running = await start({ answers: { ready: READY, ...stopAfterReady() } });
   try {
     const first = running.page.messages()[0];
@@ -56,7 +56,7 @@ test("the first message is ready with contract 1", async () => {
       friend: 1,
       id: 1,
       type: "ready",
-      payload: { contract: 1 },
+      payload: { contract: PAGE_CONTRACT },
     });
     assert.equal(running.page.messages()[1].type, "load");
   } finally {
@@ -66,12 +66,12 @@ test("the first message is ready with contract 1", async () => {
 
 test("a reply with another contract number draws a notice naming both numbers", async () => {
   const running = await start({
-    answers: { ready: { ...READY, contract: 2 } },
+    answers: { ready: { ...READY, contract: PAGE_CONTRACT + 1 } },
   });
   try {
     const text = textOf(running.dom.app);
-    assert.ok(text.includes("1"), text);
-    assert.ok(text.includes("2"), text);
+    assert.ok(text.includes(String(PAGE_CONTRACT)), text);
+    assert.ok(text.includes(String(PAGE_CONTRACT + 1)), text);
     assert.equal(running.page.sent("load").length, 0);
   } finally {
     running.done();

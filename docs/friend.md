@@ -54,18 +54,24 @@ write. It is not a second way to run the laptop editor.
 | `--frame-ancestor ORIGIN` | Exactly one `https://host[:port]` or `http://host[:port]` origin allowed to frame the page. A value with a path, a wildcard or more than one origin is refused. |
 | `--print-contract` | With `--hosted` and nothing else, print the editor contract number and exit `0`. |
 
-This release speaks editor contract `1`. A host that speaks another number must
+This release speaks editor contract `2`. A host that speaks another number must
 not use the process, and `mergecraft friend --hosted --print-contract` prints
-`1` so a build can check it.
+`2` so a build can check it. Contract 2 adds the reviewer shape described under
+[What the page shows](#the-page-inside-the-frame), the `preview` and `try`
+messages, and the `catalog` and `plan` compute routes. A host still pinned to
+contract 1 shows the mismatch notice instead of a half-working editor.
 
 The hosted routes are stateless: `GET /api/hosted/meta` and the `POST` routes
-`check`, `edit`, `view`, `route`, `stages/schema`, `stages/render` and
-`stages/parse`. `check` and `edit` parse and write the configuration text with
-the same functions the CLI uses; `view` draws the pipeline my-ci computed and
-labels each agent and key with where it came from; `route` splits a list of
-edits by owner. Every call is bounded (1 MiB of request, 512 KiB of config text,
-5 seconds of work) and works in a temporary directory the process creates for
-that request.
+`check`, `edit`, `view`, `route`, `catalog`, `plan`, `stages/schema`,
+`stages/render` and `stages/parse`. `check` and `edit` parse and write the
+configuration text with the same functions the CLI uses; `view` draws the
+pipeline my-ci computed and labels each agent and key with where it came from;
+`route` splits a list of edits by owner; `catalog` answers the laptop catalog
+plus the model list with its free-tier fact and the starter templates as my-ci
+pipelines; `plan` answers the dispatch levels and the first model per agent,
+read from the effective config alone. Every call is bounded (1 MiB of request,
+512 KiB of config text, 5 seconds of work) and works in a temporary directory
+the process creates for that request.
 
 What the hosted process never does:
 
@@ -81,9 +87,13 @@ The recorded compute answers both repositories test against live in
 `tests/friend/hosted/contract/`: `contract.json` names the number, `compute/`
 holds one request/answer pair per case, and `my-ci/` holds my-ci's own recorded
 documents, copied byte for byte from the `my-ci` repository
-(`tests/fixtures/editor-contract/my-ci/`, commit `5efdde2`). Regenerate the
-compute answers with `make hosted-contract`; the test fails when the files and
-the running API disagree byte for byte.
+(`tests/fixtures/editor-contract/my-ci/`, commit `5efdde2`). The contract 2
+documents under `my-ci/` (`load-v2.json`, `pipeline-v2.json`,
+`effective-v2.json` and `preview.json`) are written from the two
+specifications' contract tables, and `my-ci/SOURCE.md` says so: my-ci's own
+contract 2 answers replace them, byte for byte, once its contract 2 has
+shipped. Regenerate the compute answers with `make hosted-contract`; the test
+fails when the files and the running API disagree byte for byte.
 
 ### The page inside the frame
 
@@ -91,13 +101,13 @@ the running API disagree byte for byte.
 `index.html`. It runs only inside the host's frame: it posts a fixed message set
 to its parent window, at the one origin `--frame-ancestor` names, and it never
 makes a network request of its own. The full set is in the design spec §5.2;
-this page uses `ready`, `load`, `compute` (for `check`, `edit`, `view`, `route`
-and the stage routes), `effective`, `save-my-ci`, `save-base`, `set-key` and
-`dirty`, and listens for `theme`, `reload` and `closing`. Every reply is checked
-by shape before use and drawn as text; anything from another window, another
-origin or the wrong shape changes nothing. A request with no reply in 20
-seconds fails; the two saves and `set-key` wait on a person in the host and do
-not time out.
+this page uses `ready`, `load`, `compute` (for `check`, `edit`, `view`, `route`,
+`catalog`, `plan` and the stage routes), `effective`, `preview`, `try`,
+`save-my-ci`, `save-base`, `set-key`, `open` and `dirty`, and listens for
+`theme`, `reload` and `closing`. Every reply is checked by shape before use and
+drawn as text; anything from another window, another origin or the wrong shape
+changes nothing. A request with no reply in 20 seconds fails; the two saves,
+`set-key` and `try` wait on a person in the host and do not time out.
 
 What the page shows:
 
@@ -105,11 +115,36 @@ What the page shows:
   stage and agent labelled **base config**, **my-ci** or **fixed by my-ci**, the
   key a slot uses (`key stored`, `key missing: NAME`), and a slot my-ci cannot
   run with an API key marked as such;
-- the my-ci panel: the reviewer chains my-ci stores (label, model and
-  credential name), my-ci's review settings drawn from the stage schema and
-  validated by `stage-parse`, the skip globs with the sentence that a
-  skipped-only change counts as a pass for "CI waits for a passing review", and
-  the settings my-ci fixes with the reason each one is locked;
+- the my-ci panel: my-ci's reviewers, each with the models in its chain
+  (label, model and credential name) and, for every reviewer, what it runs
+  after, its lens, its timeout of 60–900 seconds (empty for the default) and
+  whether it is required. Two reviewers that run after the same one, or after
+  nothing, run in parallel; "required" has an effect because my-ci marks
+  reviewers when any is not required. my-ci's review settings are drawn from
+  the stage schema and validated by `stage-parse`, the skip globs come with the
+  sentence that a skipped-only change counts as a pass for "CI waits for a
+  passing review", and the settings my-ci fixes are listed with the reason each
+  one is locked;
+- a catalog of models, lenses and starter templates, once the host answers
+  `compute catalog`: a model is picked from the list (a free-text model stays
+  possible), a lens agent can be added, and a template becomes a my-ci pipeline.
+  Applying a template asks for a credential name for each slot, offers the
+  names my-ci already stores, and enables **Apply** only when every slot has a
+  name; a name that is not stored comes with a **Set key** button. Applying
+  replaces the my-ci pipeline and nothing else;
+- a preview of a chosen open pull request: my-ci's own skip reason above the
+  reviewers it would run, level by level, with the first model of each and the
+  state of its key — without a model call. my-ci stores no list of changed
+  paths, so the panel says that the plan is not narrowed by path. **Run the
+  saved pipeline on this pull request** asks the host to start the review and
+  links the run it names; it is disabled with "save first: my-ci runs the saved
+  pipeline" while the draft has unsaved changes. The page never starts a review
+  itself;
+- the free-tier warning on the review-and-save page when a first-level
+  reviewer's first slot is a model the catalog marks free tier: the diff, the
+  source the reviewer reads and CI excerpts go to that provider's free endpoint
+  first, for private repositories too. The fact comes from the catalog and
+  nothing else, so a model the catalog does not list shows no warning;
 - every other stage's form, with a field my-ci fixes disabled and showing its
   reason; an edit reaches its owner without a choice: my-ci's own items change
   the draft and are checked by `effective`, base-config items go through
@@ -126,9 +161,13 @@ What the page shows:
   transports a key value.
 
 What it hides: the Repositories and Library pages, the dry-run page's "run a
-real review" control, the commit and library save targets, terminal sign-in
-text, and templates (contract 2). A repository my-ci does not run is drawn
-read-only: no save button and no **Set key** anywhere, with the reason shown.
+real review" control, the commit and library save targets, and terminal sign-in
+text. A repository my-ci does not run is drawn read-only: no save button, no
+**Set key** and no **Run the saved pipeline** anywhere, with the reason shown;
+editing and the preview stay. A host that answers `preview` or `try` with
+`unknown-type` hides that control for the rest of the session, and a host
+without `compute catalog` keeps the free-text model field, with no lens-agent
+or template entry and no free-tier warning.
 
 The theme class comes from the `ready` reply and `theme` events; `hosted.css`
 re-declares the `app.css` tokens under `theme-light` and `theme-dark`, so a
@@ -414,6 +453,54 @@ A real review asks first: it runs with the keys on the machine, calls the model
 provider and may cost money. The confirmation says so, and cancelling starts
 nothing.
 
+## Connecting to my-ci
+
+`mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
+installation with an agent token. The address must be `https://`, or `http://`
+on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
+fragment or path. The token comes from `MERGECRAFT_MY_CI_TOKEN`, or from a
+prompt without echo when the variable is unset and the terminal is interactive.
+It is held in memory only and removed from the process environment after it is
+read, so a review child or `gh` cannot inherit it. It is never printed, logged,
+written to a file, sent to another host or placed in the address line. Without
+`--my-ci` the variable is not read and the editor is exactly the local one.
+
+Repositories my-ci reviews are marked **runs on my-ci** in the repository list,
+with my-ci's first blocker and the action **Edit my-ci pipeline**. Opening one
+shows the pipeline my-ci will run: the repository's base config changed by
+my-ci's stored reviewers, with my-ci's forced settings locked and their reasons.
+The graph is computed from my-ci's own `effective` answer, so the page never
+re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
+driven over the loopback routes instead of the frame.
+
+Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
+API with one request and a revision check; a stale revision keeps the draft and
+offers a reload. Changes to the base config (a lens, the verifier, a gate, an
+analyzer, policy) go to the laptop's existing Review-and-save page: the page
+opens the repository as a laptop workspace, checks the draft's document there
+and hands it over, and the laptop's pull-request, commit or clone targets apply.
+The two groups are independent, and the save page says when each takes effect.
+
+Keys are shown as stored or missing, from the secret names my-ci returns; no
+value is ever in an answer. A missing key links to my-ci's own tab, where the
+value is entered and stored. A token without `write-config` is discovered only
+at the first refused save: that save keeps the draft, the my-ci group becomes
+read-only for the rest of the process, and the page shows the reason. The editor
+never sends a write to find out a token's scope.
+
+The laptop accepts my-ci's agent contract `1` and contract `2`. Against a my-ci
+that speaks contract `1` it draws and saves contract `1` pipelines only:
+reviewers run in sequence, without a lens, a timeout or a "required" flag, and a
+draft that carries one is refused with the reason rather than written to a my-ci
+that cannot store it. Hosted mode is not widened: it accepts exactly the
+contract number it answers.
+
+If my-ci speaks another contract, cannot be reached, answers `404` because the
+mergeCraft add-on or agent access is off, or refuses the token, the editor works
+as it does without a connection, marks nothing, and the Repositories page shows
+one notice with the reason and what to do. The connection is remembered for the
+life of the process only; the address and the token are not stored between runs.
+
 ## Security model
 
 The server binds the literal `127.0.0.1` and refuses any request whose `Host`
@@ -429,6 +516,13 @@ file, an environment variable, a log line or the process arguments. The page
 takes no filesystem path from the browser: workspaces are named by an id the
 server issued and resolved itself, and repository text is drawn with
 `textContent`, never as HTML.
+
+With `--my-ci`, a second secret, the my-ci agent token, is read once, held as a
+`SecretStr` on the connection and leaves only as the `Authorization` header of a
+request to the one origin given at start. It is removed from the process
+environment before serving and is in no file, log line, response body, printed
+line or child environment; every answer is validated against the contract models
+and drawn as text.
 
 ## What it never does
 

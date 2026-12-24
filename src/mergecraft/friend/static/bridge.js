@@ -12,7 +12,7 @@ const FRIEND = 1;
 //: How long a compute request waits for its answer, in milliseconds.
 const TIMEOUT_MS = 20000;
 //: The requests that wait on a person in the host and so never time out.
-const NO_TIMEOUT = new Set(["save-my-ci", "save-base", "set-key"]);
+const NO_TIMEOUT = new Set(["save-my-ci", "save-base", "set-key", "try"]);
 //: The host events the page listens for.
 const HOST_EVENTS = new Set(["theme", "reload", "closing"]);
 //: The stage paths the page may ask the compute API for.

@@ -50,10 +50,13 @@ def create_friend_app(state: FriendState) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.friend = state
-    app.state.features = [name for name, _router in ROUTERS]
+    routers = [
+        (name, router) for name, router in ROUTERS if name != "my-ci" or state.my_ci is not None
+    ]
+    app.state.features = [name for name, _router in routers]
     app.add_exception_handler(UnsafePath, unsafe_path_response)
 
-    for _name, router in ROUTERS:
+    for _name, router in routers:
         app.include_router(router, prefix="/api")
     app.mount("/", StaticFiles(directory=str(static_directory()), html=True), name="static")
     app.add_middleware(FriendGuard, token=state.token, port=state.port)

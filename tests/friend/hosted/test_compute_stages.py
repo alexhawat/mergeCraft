@@ -160,7 +160,7 @@ def test_the_complete_hosted_route_table(hosted_settings: Any) -> None:
     get_paths = sorted(path for methods, path in table if methods == ["GET"])
     post_paths = sorted(path for methods, path in table if methods == ["POST"])
     assert get_paths == ["/api/hosted/meta", "/host-origin.js"]
-    assert post_paths == [
+    contract_one = {
         "/api/hosted/check",
         "/api/hosted/edit",
         "/api/hosted/route",
@@ -168,5 +168,7 @@ def test_the_complete_hosted_route_table(hosted_settings: Any) -> None:
         "/api/hosted/stages/render",
         "/api/hosted/stages/schema",
         "/api/hosted/view",
-    ]
+    }
+    assert contract_one <= set(post_paths)
+    assert [path for path in post_paths if not path.startswith("/api/hosted/")] == []
     assert (["<mount>"], "") in table

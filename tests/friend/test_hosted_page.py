@@ -244,3 +244,35 @@ def test_pipeline_limits_match_plan_0001_models() -> None:
     assert len(MyCiPipeline.model_validate([[slot] * slots]).root[0]) == slots
     with pytest.raises(ValidationError):
         MyCiPipeline.model_validate([[slot] * (slots + 1)])
+
+
+def _closure_from(root: Path, entry: str) -> dict[Path, str]:
+    """Return the static import closure of *entry* under *root*."""
+    pending = [root / entry]
+    seen: dict[Path, str] = {}
+    while pending:
+        path = pending.pop()
+        if path in seen or not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        seen[path] = source
+        for specifier in _imports(source):
+            if not specifier.startswith("."):
+                continue
+            target = (path.parent / specifier).resolve()
+            if target.is_file():
+                pending.append(target)
+    return seen
+
+
+def test_the_preview_module_is_pure_and_only_the_hosted_page_reaches_it() -> None:
+    preview = STATIC / "preview.js"
+    assert preview.is_file(), "preview.js must exist"
+    assert "preview.js" in {path.relative_to(STATIC).as_posix() for path in _closure(STATIC)}, (
+        "the hosted page imports the preview logic"
+    )
+    laptop = _closure_from(STATIC, "app.js")
+    assert "preview.js" not in {path.name for path in laptop}
+    source = _strip_comments(preview.read_text(encoding="utf-8"))
+    offenders = [name for name in (*NETWORK_NAMES, "document.", "innerHTML") if name in source]
+    assert offenders == []
