@@ -320,15 +320,20 @@ prints no key and no raw log.
 ```bash
 uv run python scripts/isolation_canary.py --cli claude
 uv run python scripts/isolation_canary.py --cli codex
-uv run python scripts/isolation_canary.py --cli opencode
+uv run python scripts/isolation_canary.py --cli opencode --model <provider/model>
 ```
+
+Name an OpenCode model your key covers. Without `--model`, OpenCode picks its
+own default.
 
 Exit `0` means the run finished, its answer held the control word from the
 prompt, and no planted marker appeared in the answer, output or any planted
 marker file. Exit `1` means a marker appeared: stop, do not mark the pull
 request ready, and report the channel back as open. Exit `2` means the result is
 inconclusive — the CLI was missing, crashed, timed out, did not finish or did
-not return the control word; fix the setup and run it again.
+not return the control word, or the check itself failed; fix the setup and run it
+again. A scratch folder that cannot be removed is named on stderr and does not
+change the exit status.
 
 Keep the marker, planted files, marker files and raw logs private. Put only the
 command, exit status, CLI version and run date in the operator notes or pull
