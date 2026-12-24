@@ -113,17 +113,38 @@ def _remove_ca_bundle() -> None:
     _cleanup_bundle(bundle, bundle_dir)
 
 
+_PROTECTED_PARENT = Path("/tmp")
+
+
+def _is_privileged() -> bool:
+    """True when this process is root, so the agent runs under a dropped UID."""
+    return os.name == "posix" and os.geteuid() == 0
+
+
 def _protected_bundle_parent() -> Path:
-    """Return a root-owned or sticky parent the dropped-UID agent cannot rename in."""
+    """Return a parent the dropped-UID agent cannot rename in, or refuse.
+
+    A privileged run hands its temp directory to the agent, so the bundle may
+    only go into a root-owned sticky directory; without one the CA is not bound
+    at all. An unprivileged run drops no UID and keeps the temp fallback.
+    """
+    privileged = _is_privileged()
     if os.name == "posix":
-        candidate = Path("/tmp")
         try:
-            info = candidate.stat()
+            info = _PROTECTED_PARENT.stat()
         except OSError:
-            pass
-        else:
-            if stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX:
-                return candidate
+            info = None
+        sticky = (
+            info is not None and stat.S_ISDIR(info.st_mode) and bool(info.st_mode & stat.S_ISVTX)
+        )
+        if sticky and (not privileged or (info is not None and info.st_uid == 0)):
+            return _PROTECTED_PARENT
+    if privileged:
+        msg = (
+            f"no protected directory for the CA bundle: {_PROTECTED_PARENT} "
+            "must be a root-owned sticky directory"
+        )
+        raise CustomCAError(msg)
     return Path(tempfile.gettempdir())
 
 
@@ -153,7 +174,16 @@ def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
         raise CustomCAError(msg) from exc
     parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
     payload = b"\n".join(parts) + b"\n"
-    bundle_dir = _create_bundle_dir(_protected_bundle_parent())
+    try:
+        return _store_ca_bundle(payload, _protected_bundle_parent())
+    except OSError as exc:
+        msg = "the CA bundle could not be written"
+        raise CustomCAError(msg) from exc
+
+
+def _store_ca_bundle(payload: bytes, parent: Path) -> tuple[Path, Path]:
+    """Write *payload* into a new directory below *parent*; leave nothing on failure."""
+    bundle_dir = _create_bundle_dir(parent)
     try:
         descriptor, name = tempfile.mkstemp(
             prefix="ca-",

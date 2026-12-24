@@ -235,8 +235,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through a generated bundle in a protected root-owned directory outside the
   agent-writable run directory (the default CAs plus the configured
   certificate), while `NODE_EXTRA_CA_CERTS` keeps the configured file alone.
-  The bundle is removed with the run, and an unreadable CA file is a
-  configuration error.
+  The bundle is removed with the run, also in a process that creates no run
+  directory. An unreadable CA file, a bundle that cannot be written, or a
+  privileged run without a protected directory for it ends the run as a
+  configuration error; the CA is then not bound.
 - The evaluation methodology page and `mergecraft eval detection run --live` help now say live detection is not available in this build, matching the command's refusal.
 - Review coverage flags source files replaced by Git LFS pointers and patchless
   source renames whose content changed or could not be compared. Analyzer
