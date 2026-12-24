@@ -95,6 +95,66 @@
       "scenario": "server_error_5xx",
       "status": "not_captured",
       "reason": "expected a 5xx status, got 200"
+    },
+    {
+      "source": "codex",
+      "scenario": "ok",
+      "status": "captured"
+    },
+    {
+      "source": "codex",
+      "scenario": "auth_error",
+      "status": "captured"
+    },
+    {
+      "source": "codex",
+      "scenario": "rate_limit",
+      "status": "not_captured",
+      "reason": "documented limit: no rate-limited key; never provoked"
+    },
+    {
+      "source": "codex",
+      "scenario": "error_exit0",
+      "status": "not_captured",
+      "reason": "codex exits 1 on --model mergecraft-capture-nonexistent-model; no exit-0 failure observed"
+    },
+    {
+      "source": "codex",
+      "scenario": "truncated",
+      "status": "captured"
+    },
+    {
+      "source": "opencode",
+      "scenario": "ok",
+      "status": "captured"
+    },
+    {
+      "source": "opencode",
+      "scenario": "auth_error",
+      "status": "captured"
+    },
+    {
+      "source": "opencode",
+      "scenario": "rate_limit",
+      "status": "not_captured",
+      "reason": "documented limit: no rate-limited key; never provoked"
+    },
+    {
+      "source": "opencode",
+      "scenario": "error_exit0",
+      "status": "not_captured",
+      "reason": "opencode exits 1 on --model mergecraft-capture-nonexistent-model; no exit-0 failure observed"
+    },
+    {
+      "source": "opencode",
+      "scenario": "truncated",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_422_object_form",
+      "status": "not_captured",
+      "reason": "not selected for this run"
     }
   ]
 }
