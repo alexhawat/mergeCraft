@@ -53,7 +53,7 @@ def _authorization_header(headers: dict[str, Any] | None) -> str | None:
 
 
 def test_gemini_write_mcp_config_includes_bearer_when_token_set(tmp_path: Path) -> None:
-    """Gemini ``settings.json`` must forward ``Authorization: Bearer`` when token is set."""
+    """Gemini ``settings.json`` names the bearer's env var when a token is set."""
     gemini_module = _load_module("mergecraft.agents.gemini")
     ctx = _ctx(
         tmp_path,
@@ -65,7 +65,8 @@ def test_gemini_write_mcp_config_includes_bearer_when_token_set(tmp_path: Path) 
     config_path = gemini_module.write_mcp_config(ctx)
     settings = json.loads(Path(config_path).read_text(encoding="utf-8"))
     headers = settings["mcpServers"][MERGECRAFT_MCP_NAME].get("headers")
-    assert _authorization_header(headers) == f"Bearer {_PER_RUN_TOKEN}"
+    assert _authorization_header(headers) == "Bearer ${MERGECRAFT_MCP_TOKEN}"
+    assert gemini_module._build_env(ctx)["MERGECRAFT_MCP_TOKEN"] == _PER_RUN_TOKEN
 
 
 def test_gemini_write_mcp_config_omits_bearer_when_token_empty(tmp_path: Path) -> None:

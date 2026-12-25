@@ -5,12 +5,15 @@ agent token on the reviewer route for the primary reviewer, a per-session token
 for a roster secondary or a verifier) and adds the Gemini caller header beside
 the token. These tests start the real server (``start_mcp_http_server``), write
 the CLI's settings with the driver's own ``write_mcp_config``, and call the
-server with exactly the headers the CLI is given.
+server with exactly the headers the CLI is given: the settings name the token's
+environment variable, and the driver's own child environment supplies the value,
+as the CLI resolves it.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -43,6 +46,10 @@ def server(tmp_path: Path) -> Iterator[Any]:
         stop()
 
 
+# The CLI resolves ``${NAME}`` in a settings string from its environment.
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
 def _cli_headers(tool_ctx: Any, url: str, token: str, tmp_path: Path) -> tuple[str, dict[str, str]]:
     """The URL and headers the driver writes for the CLI in this role."""
     home = tmp_path / f"home-{abs(hash((url, token)))}"
@@ -55,7 +62,12 @@ def _cli_headers(tool_ctx: Any, url: str, token: str, tmp_path: Path) -> tuple[s
     )
     settings = json.loads(Path(gemini_mod.write_mcp_config(run_ctx)).read_text(encoding="utf-8"))
     entry = settings["mcpServers"]["mergecraft"]
-    return entry["httpUrl"], dict(entry["headers"])
+    child_env = gemini_mod._build_env(run_ctx)
+    headers = {
+        name: _ENV_REFERENCE.sub(lambda match: child_env[match.group(1)], value)
+        for name, value in entry["headers"].items()
+    }
+    return entry["httpUrl"], headers
 
 
 def _post(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:

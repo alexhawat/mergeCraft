@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-from mergecraft.agents import claude, codex
+from mergecraft.agents import claude, codex, gemini
 from mergecraft.agents import opencode as oc
 from mergecraft.security.opencode_auth import build_opencode_zen_auth_json
 
@@ -86,5 +86,16 @@ def test_claude_mcp_config_is_owner_only_at_creation(
     ctx.mcp_auth_token = "per-run-placeholder"
 
     path = Path(claude.write_mcp_config(ctx))
+
+    _assert_created_private(path, creations)
+
+
+def test_gemini_settings_are_owner_only_at_creation(
+    tmp_path: Path, creations: list[tuple[Path, int]]
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    ctx.mcp_auth_token = "per-run-placeholder"
+
+    path = Path(gemini.write_mcp_config(ctx))
 
     _assert_created_private(path, creations)

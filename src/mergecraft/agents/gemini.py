@@ -26,14 +26,15 @@ from mergecraft.agents.shared import (
     agent,
     classify_provider_error_kind,
     log_token_table,
-    mcp_auth_headers,
     provider_error_metadata,
     refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME, VERIFIER_SYSTEM_PROMPT
+from mergecraft.config.env import McpEnv
 from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
+from mergecraft.security.private_files import write_private_file
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
     enrich_tool_request,
@@ -64,6 +65,12 @@ if TYPE_CHECKING:
 
 GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
 GOOGLE_GENERATIVE_AI_API_KEY_ENV = "GOOGLE_GENERATIVE_AI_API_KEY"
+
+# The settings name the per-run bearer's env var; the Gemini CLI resolves
+# ``${NAME}`` in settings strings at load, and the value rides the child env
+# only (``_build_env``). The name comes from the model that owns it
+# (``McpEnv``), the same variable the Claude, Codex and OpenCode drivers use.
+_GEMINI_MCP_TOKEN_ENV: str = str(McpEnv.model_fields["mcp_token"].validation_alias)
 
 # S7 / AR-D16 — the Gemini sibling of the Claude deny list. Every production
 # mode is non-committing, so the reviewer never needs Gemini's *built-in*
@@ -104,6 +111,17 @@ def _strip_provider_prefix(specifier: str) -> str:
 
 def _gemini_home(ctx: AgentRunContext) -> Path:
     return Path(ctx.tmpdir) / ".gemini"
+
+
+def _gemini_mcp_headers(ctx: AgentRunContext) -> dict[str, str]:
+    """``Authorization`` header naming the per-run bearer's env var, not its value.
+
+    Empty when no per-run token was issued (dev and test runs that start the
+    server without ``start_mcp_http_server``).
+    """
+    if not ctx.mcp_auth_token:
+        return {}
+    return {"Authorization": f"Bearer ${{{_GEMINI_MCP_TOKEN_ENV}}}"}
 
 
 def _context_file_name() -> str:
@@ -183,7 +201,7 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     from mergecraft.tracing.signals import current_agent_id
 
     agent_id = current_agent_id()
-    headers: dict[str, str] = {**mcp_auth_headers(ctx)}
+    headers: dict[str, str] = _gemini_mcp_headers(ctx)
     if agent_id:
         headers["X-MergeCraft-Agent-Id"] = agent_id
     # Marks every call from this CLI as a Gemini call on whichever route the
@@ -252,7 +270,8 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
         },
     }
     config_path = gemini_home / "settings.json"
-    config_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    # Owner-only from creation, like the drivers' other run config files.
+    write_private_file(config_path, json.dumps(settings, indent=2))
     # write_mcp_config runs in the root orchestrator, before the privilege
     # drop wraps the actual gemini subprocess in setpriv — a plain mkdir()
     # here creates gemini_home owned by root regardless of its parent's
@@ -290,7 +309,12 @@ def _normalize_gemini_api_key(env: dict[str, str]) -> None:
 
 
 def _build_env(ctx: AgentRunContext) -> dict[str, str]:
-    env = build_agent_env("gemini", {"HOME": str(Path(ctx.tmpdir))}, model=ctx.resolved_model)
+    extra: dict[str, str] = {"HOME": str(Path(ctx.tmpdir))}
+    # The settings reference the bearer by name; only set it when a token was
+    # issued, so the reference is absent from both the file and the env otherwise.
+    if ctx.mcp_auth_token:
+        extra[_GEMINI_MCP_TOKEN_ENV] = ctx.mcp_auth_token
+    env = build_agent_env("gemini", extra, model=ctx.resolved_model)
     _normalize_gemini_api_key(env)
     return env
 
