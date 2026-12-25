@@ -444,6 +444,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- `make lint` finds more tests that can pass without checking anything: an `or` that may skip
+  its check, a `return` before a later assert, an assert after a `raise` or in a helper that
+  is never used, a check of every item of a possibly empty collection, and a guarded
+  `pytest.fail()` as the only check. 106 such places now check their result in every case.
+  The remaining ones are listed in `scripts/test_honesty_baseline.json`, which can only
+  shrink. See [Test honesty lint](docs/test-honesty.md).
 - Reviews of this repository may use 24M tokens per run instead of 8M (`runBounds.tokenBudget` in
   `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
   without a verdict. The default for other repositories is unchanged.
