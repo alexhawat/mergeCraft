@@ -152,11 +152,17 @@ past a failed check. The committed `.github/rulesets.policy.json` requires
 `protect-test` and `protect-main` to allow merge only and have no bypass actor;
 `scripts/check_ruleset_drift.py --check` compares the expectation's allowed
 merge methods against that policy and, when the API returns `bypass_actors`,
-the live payload too (otherwise it prints "bypass not verifiable with this
-token"). Until the operator applies the ruleset changes, the scheduled drift
-job reports the policy gap; it is not a required check. Read the live bypass
-actors with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns
-them to a caller with write access).
+the live payload too.
+
+The scheduled `ruleset-drift.yml` job compares each live ruleset's enforcement,
+target, refs and rules (required checks included) with the committed file, and
+fails on a difference. It **cannot see bypass actors**: the API returns them only
+to a caller with write access, and the job has a read-only token. It then adds a
+warning annotation and a summary line saying the bypass list was not checked, and
+stays green. It is not a required check. An operator checks the bypass lists with
+`scripts/check_ruleset_drift.py --check --require-bypass`, which exits 2 when the
+token cannot read them, or reads one ruleset with
+`gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 ## Job inventory: `ci.yml`
 
@@ -220,7 +226,7 @@ in the workflow so that changes can be checked against this inventory.
 | `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
 | `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
-| `ruleset-drift.yml` | `drift` | 3 | Verify protections on the main branch |
+| `ruleset-drift.yml` | `drift` | 3 | Compare the live rulesets with the committed expectation; bypass actors are not visible to it |
 | `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
 | `test-durations.yml` | `durations` | 3 | Measure the full suite, validate the 95% rule, and save the shard cache on `main` |
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |

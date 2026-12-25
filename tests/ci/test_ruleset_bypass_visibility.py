@@ -15,8 +15,6 @@ _REPOSITORY: Final = "alexhawat/mergeCraft"
 _NOT_CHECKED: Final = "bypass list not readable with this token; not checked"
 _ADMIN: Final = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 
-_RED = pytest.mark.xfail(reason="green after W3", strict=True)
-
 
 def _main(
     tmp_path: Path,
@@ -72,7 +70,6 @@ def step_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-@_RED
 def test_an_unreadable_bypass_list_warns_on_the_run_and_in_the_summary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -109,7 +106,6 @@ def test_a_readable_bypass_actor_still_fails(
     assert step_summary.read_text(encoding="utf-8") == ""
 
 
-@_RED
 def test_an_operator_run_prints_the_notice_without_a_workflow_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -121,7 +117,6 @@ def test_an_operator_run_prints_the_notice_without_a_workflow_command(
     assert _NOT_CHECKED in captured.err
 
 
-@_RED
 @pytest.mark.parametrize(
     ("extra", "code"),
     [({}, 2), ({"bypass_actors": []}, 0), ({"bypass_actors": _ADMIN}, 1)],

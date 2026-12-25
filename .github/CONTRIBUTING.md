@@ -278,10 +278,19 @@ Read them with ``gh api repos/<owner>/<repo>/rulesets/<id>``.
 `protect-main` must allow `merge` only and have no bypass actor.
 `scripts/check_ruleset_drift.py --check` checks the expectation's allowed merge
 methods against the policy and, when the API returns `bypass_actors`, the live
-payload too. When the API returns no `bypass_actors` field for a ruleset it
-prints "bypass not verifiable with this token" and does not fail that part.
-Until the operator applies the changes below, the scheduled drift job reports
-the policy gap; it is not a required check, so nothing wedges.
+payload too. The API returns that field only to a caller with write access. For
+any other token, the script reports "bypass list not readable with this token;
+not checked" and does not fail that part.
+
+The scheduled job runs with a read-only token, so it **cannot see bypass
+actors**. It adds a warning annotation and a line in the run summary, and it
+stays green even when a live ruleset has a bypass actor the policy forbids. To
+check the bypass lists, an operator runs the script with their own token.
+`--require-bypass` turns an unreadable list into exit code 2:
+
+```bash
+GH_TOKEN="$(gh auth token)" uv run python scripts/check_ruleset_drift.py --check --require-bypass
+```
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -321,8 +330,8 @@ agent never edits a live ruleset):
    repository's Dependabot settings.
 
 `protect-dep-test` is the operator's choice and is not in the policy. The
-scheduled `ruleset-drift.yml` job reports the gap until the changes are live;
-it is not a required PR check.
+scheduled `ruleset-drift.yml` job does not report a missing item 1, because it
+cannot read bypass actors; confirm it with `--require-bypass` as shown above.
 
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.
