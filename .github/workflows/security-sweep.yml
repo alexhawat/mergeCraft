@@ -180,7 +180,17 @@ jobs:
           persist-credentials: false
 
       - name: Download the sweep reports
+        id: sweep_reports
         continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: security-sweep-*
+          path: sweep-in
+      - name: Download the sweep reports (retry)
+        if: steps.sweep_reports.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: security-sweep-*

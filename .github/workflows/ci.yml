@@ -47,6 +47,9 @@ jobs:
       scan_slim: ${{ steps.promotion.outputs.scan_slim }}
       scan_analyzers: ${{ steps.promotion.outputs.scan_analyzers }}
       mutation: ${{ steps.promotion.outputs.mutation }}
+      # A matrix check is reused only when both of its interpreter legs passed.
+      static: ${{ steps.promotion.outputs.static_311 == 'true' && steps.promotion.outputs.static_314 == 'true' }}
+      integration: ${{ steps.promotion.outputs.integration_311 == 'true' && steps.promotion.outputs.integration_314 == 'true' }}
     name: Verify (rules py3.14)
     # Tier 1 (#1493): fail fast on rule violations before the expensive jobs
     # start. No job-level `if`: a skipped job would skip everything that needs
@@ -275,13 +278,18 @@ jobs:
         run: echo "::notice title=Verify reused::The promotion run for this tree already passed the coverage gate; reusing its coverage artifact."
       - name: Reuse the promotion coverage artifact
         if: steps.tree_reuse.outputs.reuse == 'true'
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ steps.tree_reuse.outputs.source_run_id }}
         run: |
           set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/reused-coverage"
-          gh run download "${SOURCE_RUN_ID}" -n mergecraft-coverage-json -D "${RUNNER_TEMP}/reused-coverage"
+          fetch() {
+            rm -rf "${RUNNER_TEMP}/reused-coverage"
+            timeout 120s gh run download "${SOURCE_RUN_ID}" -n mergecraft-coverage-json -D "${RUNNER_TEMP}/reused-coverage"
+          }
+          # One retry; both attempts fit in the step's time limit.
+          fetch || fetch
           cp "${RUNNER_TEMP}/reused-coverage/coverage.json" coverage.json
       - name: Fetch base branch for merge-base ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && github.event_name == 'pull_request'
@@ -356,7 +364,7 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             rc=0
             MERGECRAFT_COVERAGE_ATTEMPT="${attempt}" MERGECRAFT_COVERAGE_EMPTY_GRACE_ATTEMPTS=2 \
-              bash scripts/ci_fetch_coverage_artifact.sh "${BASE_SHA}" "${base}" || rc=$?
+              timeout 60 bash scripts/ci_fetch_coverage_artifact.sh "${BASE_SHA}" "${base}" || rc=$?
             if [ "${rc}" -eq 0 ]; then found=true; break; fi
             if [ "${rc}" -eq 3 ]; then break; fi
             sleep 5
@@ -372,7 +380,8 @@ jobs:
     # The one keyless integration run per PR: integration.yml no longer repeats
     # `make test-integration`. Docs-only PRs skip it. Tier 3 (#1493): it also
     # runs on `merge_group`, and stays on PRs until a merge queue requires it.
-    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    # A push to `main` reuses the promotion's result for the same tree.
+    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && needs.verify-rules.outputs.integration != 'true'
     name: Required integration (py${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -468,11 +477,17 @@ jobs:
       - name: Recover promotion image for downstream jobs
         id: recover
         if: needs.verify-rules.outputs.slim == 'true'
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.verify-rules.outputs.source_run_id }}
         run: |
-          if gh run download "$SOURCE" -n mergecraft-slim-image -D "$RUNNER_TEMP/promotion" &&
+          fetch() {
+            rm -rf "$RUNNER_TEMP/promotion"
+            timeout 420s gh run download "$SOURCE" -n mergecraft-slim-image -D "$RUNNER_TEMP/promotion"
+          }
+          # One retry; both attempts fit in the step's time limit.
+          if { fetch || fetch; } &&
              tar -tf "$RUNNER_TEMP/promotion/mergecraft-slim.tar" >/dev/null; then
             mv "$RUNNER_TEMP/promotion/mergecraft-slim.tar" "$RUNNER_TEMP/"
             echo "found=true" >> "$GITHUB_OUTPUT"
@@ -539,6 +554,9 @@ jobs:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
     needs: [changes, verify-rules]
+    # A push to `main` reuses the promotion's result for the same tree; the final
+    # gate below accepts that skip and no other.
+    if: needs.verify-rules.outputs.static != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -714,7 +732,12 @@ jobs:
           docs_only = os.environ.get("EVENT_NAME") == "pull_request" and outputs.get("code") != "true"
           image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e"}
           docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e"}
+          # On a push, a job skipped because the promotion passed it for this tree.
+          reused = jobs.get("verify-rules", {}).get("outputs", {}) if os.environ.get("EVENT_NAME") == "push" else {}
+          reuse_output = {"static-checks": "static", "deterministic-integration": "integration"}
           def may_skip(name):
+              if name in reuse_output and reused.get(reuse_output[name]) == "true":
+                  return True
               return (image_only and name in image_skipped) or (docs_only and name in docs_skipped)
           failed = {
               name: job.get("result") for name, job in jobs.items()
@@ -884,6 +907,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Download shared slim image
+        id: slim_download
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-slim-image
+          path: ${{ runner.temp }}/slim-image
+      - name: Download shared slim image (retry)
+        if: steps.slim_download.outcome == 'failure'
+        timeout-minutes: 15
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-slim-image
@@ -927,6 +960,9 @@ jobs:
       - name: Skipped (no approval-gate surface touched)
         if: github.event_name == 'pull_request' && steps.gate.outputs.run != 'true'
         run: echo "::notice title=Mutation gate skipped::No approval-gate module or mapped test package changed."
+      - name: Reused (the promotion's verdict covers this tree)
+        if: needs.verify-rules.outputs.mutation == 'true'
+        run: echo "::notice title=Mutation gate reused::The promotion run for this tree already passed the approval-gate mutation run, or found that no approval-gate surface changed."
       - uses: ./.github/actions/bootstrap
         if: needs.verify-rules.outputs.mutation != 'true' && (github.event_name != 'pull_request' || steps.gate.outputs.run == 'true')
         with:
