@@ -536,6 +536,8 @@ def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None
     cannot be mapped onto a line of one file: several files or ranges, an option
     that adds or drops lines, or a command that prints a subset.
     """
+    if call.tool == "read_diff":
+        return (1, None)
     if call.tool == "git":
         return (1, None) if len(call.paths) == 1 and _git_whole_file_read(call) else None
     if call.tool != "shell":
@@ -866,6 +868,12 @@ def depth_nudge(
     )
 
 
+_READ_WITHOUT_FILE_TOOL = (
+    "Without a file-read tool, use the `read_diff` MCP tool; the output of `git diff`, "
+    "`git grep` and `git blame` does not count as reading. "
+)
+
+
 def coverage_nudge(
     breakdown: DiffCoverageBreakdown,
     *,
@@ -930,7 +938,7 @@ def coverage_nudge(
             f"({breakdown.unread_lines} of {breakdown.total_lines} added lines unread{removed}). "
             f"Read the ranges below from `{diff_path}` (or the source files), follow the "
             "changed functions into the code they call, and report what you find before "
-            "submitting again. You are not obligated to read generated artifacts (lockfiles, "
+            f"submitting again. {_READ_WITHOUT_FILE_TOOL}You are not obligated to read generated artifacts (lockfiles, "
             "codegen output, snapshots, migration metadata). This pre-flight fires again "
             "while a large share of the change is unread.\n\n"
             f"unread ranges:\n{body}"
@@ -938,7 +946,7 @@ def coverage_nudge(
     return (
         "diff coverage pre-flight: some changed lines were not read before the verdict. "
         "This is a one-time nudge — read the ranges below from "
-        f"`{diff_path}` (or the source files), then submit again. "
+        f"`{diff_path}` (or the source files), then submit again. {_READ_WITHOUT_FILE_TOOL}"
         "You are not obligated to read generated artifacts (lockfiles, codegen output, "
         "snapshots, migration metadata); if every unread range is generated, submit again "
         "immediately. This pre-flight will not fire again in this review session.\n\n"

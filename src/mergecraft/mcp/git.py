@@ -46,6 +46,7 @@ from mergecraft.mcp.git_guards import (
     validate_tag_name,
 )
 from mergecraft.mcp.git_options import NormalizedArgs, normalize_git_args
+from mergecraft.mcp.read_diff import RANGE_PROPERTIES, line_window, positive_count
 from mergecraft.mcp.shared import (
     ToolClass,
     ToolRefusedError,
@@ -396,7 +397,9 @@ def _git_show_output_path(export_dir: Path, identity: str) -> str:
     return str(export_dir / f"git-show-{digest}.txt")
 
 
-def _bounded_preview(text: str, *, max_lines: int, saved_to: str) -> tuple[str, int, bool]:
+def _bounded_preview(
+    text: str, *, max_lines: int, saved_to: str, ranged: bool = False
+) -> tuple[str, int, bool]:
     """Head of ``text`` within the line and character bounds, and whether it was cut.
 
     Only the returned preview is bounded; the file at ``saved_to`` always holds
@@ -417,11 +420,17 @@ def _bounded_preview(text: str, *, max_lines: int, saved_to: str) -> tuple[str, 
     truncated = clipped or len(shown) < len(lines)
     preview = "\n".join(shown)
     if truncated:
+        read_on = (
+            f"; without one, repeat this call with offset={_shown_whole_lines(text, len(shown)) + 1}"
+            if ranged
+            else ""
+        )
         cut = f", long lines cut at {_GIT_SHOW_PREVIEW_CHARS} characters" if clipped else ""
         preview = (
             f"{preview}\n... [truncated: lines 1-{len(shown)} of {len(lines)} shown{cut}; "
             f"the full body is saved to {saved_to} — read it with your file-read "
-            "tool (offset/limit) instead of re-running git] ..."
+            "tool (offset/limit) instead of re-running git"
+            f"{read_on}] ..."
         )
     return preview, len(lines), truncated
 
@@ -441,7 +450,7 @@ def _git_show_result(output_path: str) -> dict[str, Any]:
     # Keep carriage returns: Git counts lines by "\n" alone.
     text = Path(output_path).read_bytes().decode("utf-8")
     preview, total, truncated = _bounded_preview(
-        text, max_lines=_GIT_SHOW_PREVIEW_LINES, saved_to=output_path
+        text, max_lines=_GIT_SHOW_PREVIEW_LINES, saved_to=output_path, ranged=True
     )
     result: dict[str, Any] = {
         "output": preview,
@@ -453,6 +462,39 @@ def _git_show_result(output_path: str) -> dict[str, Any]:
         # The preview's last line names the cut; every line before it is content.
         shown = preview.rsplit("\n... [truncated: ", maxsplit=1)[0]
         result["shownLines"] = [1, _shown_whole_lines(text, shown.count("\n") + 1)]
+    return result
+
+
+def _show_range(
+    ctx: ToolContext, params: dict[str, Any], *, cwd: str, target: tuple[str, str] | None
+) -> dict[str, Any] | None:
+    """Return the requested lines of ``<rev>:<path>``, or ``None`` when no range was named.
+
+    Only lines of the version under review count as read: the same line numbers of
+    another version are other lines.
+
+    Raises:
+        ToolRefusedError: When the call names no single file, or lines it lacks.
+    """
+    offset, limit = positive_count(params, "offset"), positive_count(params, "limit")
+    if offset is None and limit is None:
+        return None
+    identity = None
+    if target is not None:
+        spec = ":".join(target)
+        identity = _git_show_cache_identity(cwd=cwd, global_opts=[], args=[spec])
+    if target is None or identity is None:
+        msg = "Blocked: `offset` and `limit` work only with `show <rev>:<path>` of one file."
+        raise ToolRefusedError(msg)
+    text = _run_git(["cat-file", "blob", identity[1]], cwd=cwd)
+    result = line_window(text, offset=offset, limit=limit)
+    head = primary_repo_state(ctx.tool_state).checkout_sha or "HEAD"
+    try:
+        reviewed = _git_show_cache_identity(cwd=cwd, global_opts=[], args=[f"{head}:{target[1]}"])
+    except RuntimeError:
+        reviewed = None
+    if reviewed is None or reviewed[1] != identity[1]:
+        result["reviewedVersion"] = False
     return result
 
 
@@ -1024,6 +1066,15 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         )
         args = list(normalized.argv)
         show_target = _parse_show_rev_path(args) if command == "show" else None
+        ranged = await run_blocking(
+            _show_range,
+            ctx,
+            params,
+            cwd=cwd,
+            target=show_target if len(args) == 1 and not global_opts else None,
+        )
+        if ranged is not None:
+            return ranged
         cache_key: str | None = None
         run_args = args
         if show_target is not None:
@@ -1110,7 +1161,8 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         tool_class=ToolClass.REPOSITORY_READ,
         description=(
             "Run a git subcommand. `command` is the subcommand ONLY. "
-            "Use git_fetch to read remote refs; repository writes are not available."
+            "Use git_fetch to read remote refs; repository writes are not available. "
+            "`offset` and `limit` return a line range of `show <rev>:<path>`."
         ),
         input_schema={
             "type": "object",
@@ -1124,6 +1176,7 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                         "Defaults to the primary repo."
                     ),
                 },
+                **RANGE_PROPERTIES,
             },
             "required": ["command"],
             "additionalProperties": False,
@@ -1132,23 +1185,6 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         timeout_ms=120_000,
     )
     return bind_local_review_git_mode(spec, enabled=ctx.local_review)
-
-
-def _fetch_count(params: dict[str, Any], key: str) -> int | None:
-    """Return ``params[key]`` as a positive integer, or ``None`` when unset.
-
-    Raises:
-        ToolRefusedError: When the value is not a whole number of at least 1.
-    """
-    value = params.get(key)
-    if value is None:
-        return None
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        msg = f"Blocked: `{key}` must be a whole number of at least 1, got {value!r}."
-        raise ToolRefusedError(msg)
-    return value
 
 
 def _is_shallow_repository(cwd: str) -> bool:
@@ -1162,8 +1198,8 @@ def git_fetch_tool(ctx: ToolContext) -> ToolSpec:
         cwd = primary_repo_state(ctx.tool_state).dir
         refspec = params.get("refspec")
         args = ["fetch", "--no-tags"]
-        depth = _fetch_count(params, "depth")
-        deepen = _fetch_count(params, "deepen")
+        depth = positive_count(params, "depth")
+        deepen = positive_count(params, "deepen")
         if depth is not None:
             if not _is_shallow_repository(cwd):
                 msg = (

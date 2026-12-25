@@ -60,6 +60,7 @@ from mergecraft.mcp.ports import (
     wait_for_bound_port,
 )
 from mergecraft.mcp.pr_info import get_pull_request_tool
+from mergecraft.mcp.read_diff import read_diff_tool
 from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.review_comments import (
     get_review_comments_tool,
@@ -155,6 +156,7 @@ def build_common_tools(ctx: ToolContext, output_schema: JsonSchema | None = None
         remove_labels_tool(ctx),
         git_tool(ctx),
         git_fetch_tool(ctx),
+        read_diff_tool(ctx),
         upload_file_tool(ctx),
         # C6 — agent-authored findings reach the verifier through these two.
         # Registered unconditionally: the reviewer writes findings on every
