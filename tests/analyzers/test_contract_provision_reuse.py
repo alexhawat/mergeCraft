@@ -64,5 +64,6 @@ def test_contract_files_reuse_one_provisioned_plan(
     assert not result.skipped
     assert len(runs) == expected_runs
     assert sandbox_calls == ["trusted"] * expected_runs
+    assert runs
     assert all(argv[0] == f"/managed/{tool}" for argv in runs)
     assert provisions == [tool]

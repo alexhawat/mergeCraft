@@ -257,6 +257,7 @@ async def test_a_foreign_check_that_is_a_required_context_still_blocks(tmp_path:
     await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=["README.md"])
 
     recorded = ci_evidence_findings(ctx.tool_state)
+    assert recorded
     assert all(item.rule_id != "check-run/foreign" for item in recorded)
     assert blocking_findings(recorded), "a required context keeps today's classification"
     assert github.log_downloads == [70]
@@ -279,6 +280,7 @@ async def test_a_check_run_listing_failure_keeps_a_foreign_run_blocking(
     await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=["README.md"])
 
     recorded = ci_evidence_findings(ctx.tool_state)
+    assert recorded
     assert all(item.rule_id != "check-run/foreign" for item in recorded)
     assert blocking_findings(recorded), "an unreadable check-run listing must fail closed"
     assert github.log_downloads == [70]
@@ -295,6 +297,7 @@ async def test_a_rules_api_failure_keeps_todays_classification(tmp_path: Path) -
     await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=["README.md"])
 
     recorded = ci_evidence_findings(ctx.tool_state)
+    assert recorded
     assert all(item.rule_id != "check-run/foreign" for item in recorded)
     assert blocking_findings(recorded), "a rules listing failure fails closed"
     assert github.log_downloads == [70]
@@ -331,8 +334,7 @@ async def test_a_check_run_without_app_metadata_is_not_downgraded(tmp_path: Path
 
     await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=[])
 
-    recorded = ci_evidence_findings(ctx.tool_state)
-    assert all(item.rule_id != "check-run/foreign" for item in recorded)
+    assert ci_evidence_findings(ctx.tool_state) == []
 
 
 def test_a_successful_foreign_run_is_kept_for_later_ingest() -> None:

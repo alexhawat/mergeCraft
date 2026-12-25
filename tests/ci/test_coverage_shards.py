@@ -492,6 +492,7 @@ def test_combine_uses_only_manifested_raw_files(
     module.combine_and_gate(REPO_ROOT, tmp_path, splits=2)
 
     combine = commands[0]
+    assert raw_paths
     assert all(path in combine for path in raw_paths)
     assert str(extra) not in combine
 

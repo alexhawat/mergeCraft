@@ -204,7 +204,7 @@ async def test_deterministic_record_posts_on_every_resolved_pr(
     assert len(scm.reviews) == 1
     assert _PREAMBLE_MARKER in scm.reviews[1]
     assert not scm.comments
-    assert verdict is not None or "No agent verdict recorded" in scm.reviews[1]
+    assert ("No agent verdict recorded" in scm.reviews[1]) is (verdict is None)
 
 
 @pytest.mark.asyncio

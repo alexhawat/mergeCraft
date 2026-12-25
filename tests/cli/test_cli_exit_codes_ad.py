@@ -279,7 +279,7 @@ def test_run_outcome_exit_code_contract_pins(
 ) -> None:
     """D11 table — ``RunOutcome`` helpers map to the documented process exit codes."""
     assert resolver() == expected_code, label
-    assert label != "blocking_findings" or expected_code == CLI_BLOCKED_EXIT_CODE
+    assert (expected_code == CLI_BLOCKED_EXIT_CODE) is (label == "blocking_findings")
 
 
 def test_cli_usage_exit_code_constant_is_two() -> None:

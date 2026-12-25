@@ -263,4 +263,5 @@ def test_command_scan_stays_linear() -> None:
     started = time.monotonic()
     sizes = [len(redact_secrets(line)) for line in lines]
     assert time.monotonic() - started < 10
+    assert sizes
     assert all(size > 0 for size in sizes)

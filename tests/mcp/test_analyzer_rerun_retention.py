@@ -237,7 +237,7 @@ def test_overlapping_scopes_preserve_strongest_occurrence_in_every_order(tmp_pat
                 ],
             )
         )
-    reference = None
+    outputs = []
     orderings = list(permutations(states))
     assert orderings
     for ordering in orderings:
@@ -259,6 +259,6 @@ def test_overlapping_scopes_preserve_strongest_occurrence_in_every_order(tmp_pat
             )
             == "failure"
         )
-        output = (result.findings, result.inline, result.deferred_findings)
-        assert reference is None or output == reference
-        reference = output
+        outputs.append((result.findings, result.inline, result.deferred_findings))
+    assert outputs
+    assert all(output == outputs[0] for output in outputs)

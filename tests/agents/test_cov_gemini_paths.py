@@ -998,6 +998,7 @@ def test_assistant_message_is_not_captured_without_a_capture_policy() -> None:
     close_all()
 
     attrs = _spans(sink, "llm.call")[0].attrs
+    assert attrs
     assert not any(key.startswith("gen_ai.output.messages") for key in attrs)
     assert acc.final_output == _recorded("ok", "message", role="assistant")["content"]
 

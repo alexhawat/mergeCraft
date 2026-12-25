@@ -445,6 +445,7 @@ def test_the_invariant_table_has_both_eligible_and_non_eligible_rows() -> None:
     lanes = {result.auto_merge_lane for result in results}
 
     assert {"eligible", "assisted", "forbidden"} <= lanes
+    assert results
     assert all(_gates(result)["fix_proof"] is not None for result in results)
 
 
@@ -862,6 +863,7 @@ def test_the_fix_proof_adds_no_packet_section(tmp_path: Path) -> None:
     fix_keys = set(fix_packet.model_dump(mode="json"))
     assert fix_keys == set(feature_packet.model_dump(mode="json"))
     assert "fix.receipt.mismatch" in _packet_codes(fix_packet)
+    assert fix_keys
     assert not any("red_green" in key or "fix_proof" in key for key in fix_keys)
 
 

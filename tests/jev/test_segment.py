@@ -27,6 +27,7 @@ def test_segment_hunks_extracts_one_unit_with_bounded_context() -> None:
 def test_function_units_are_out_of_scope() -> None:
     segment = _segment()
     units = segment.segment_hunks(load_diff("privilege_drop_home.diff"))
+    assert units
     assert all(unit.kind == "hunk" for unit in units)
     assert not any(getattr(unit, "kind", None) == "function" for unit in units)
 

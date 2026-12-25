@@ -55,6 +55,7 @@ def test_durations_workflow_saves_cache() -> None:  # honesty: allow text-only w
     )
     assert "gh pr create" not in text
     assert "git push" not in text
+    assert steps
     assert not any("create-pull-request" in str(step.get("uses", "")) for step in steps)
 
 

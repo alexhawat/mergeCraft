@@ -201,7 +201,7 @@ def test_untrusted_tight_cap_dropped_skill_is_not_recorded_as_injected(
     dropped = list(getattr(record, "dropped", ()))
     assert _SKILL_REL not in injected
     assert _REF_REL not in refs
-    assert not any(_SKILL_REL in item for item in ledger)
+    assert ledger == []
     assert _SKILL_REL in dropped
 
     block = render_deterministic_review_block(

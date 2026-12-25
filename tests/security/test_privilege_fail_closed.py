@@ -200,6 +200,7 @@ def test_failure_is_logged_at_error_not_debug(
     try:
         with pytest.raises(_ConfigurationError):
             privilege.wrap_agent_command(["claude", "--help"])
+        logger.debug("capture is live")
     finally:
         logger.remove(sink_id)
 
@@ -209,6 +210,7 @@ def test_failure_is_logged_at_error_not_debug(
         f"{lvl}:{msg!r}" for lvl, msg in records
     )
     debug_records = [msg for level, msg in records if level == "DEBUG"]
+    assert "capture is live" in debug_records
     assert not any("setpriv" in m.lower() for m in debug_records), (
         "the old debug line for setpriv absence must be gone: " + ", ".join(debug_records)
     )
@@ -301,10 +303,11 @@ def test_prepare_workspace_missing_user_fails_closed(
     # Case 2 — ImportError on the pwd import: non-POSIX host, action image
     # cannot be running here; the legacy silent-return behaviour is preserved.
     import builtins
+    from typing import Any
 
     real_import = builtins.__import__
 
-    def _import_blocking_pwd(name: str, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def _import_blocking_pwd(name: str, *args: Any, **kwargs: Any) -> Any:
         if name == "pwd":
             raise ImportError("pwd unavailable on this platform")
         return real_import(name, *args, **kwargs)

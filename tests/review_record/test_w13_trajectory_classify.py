@@ -73,6 +73,7 @@ def test_guard_refusal_produces_at_most_trivial_run_scoped_observation() -> None
         f for f in findings if "git" in f.message.lower() or f.rule_id == "ignored-tool-error"
     ]
     assert len(matched) <= 1
+    assert matched
     assert all(
         finding.severity == "Trivial" and getattr(finding, "scope", "change") == "run"
         for finding in matched

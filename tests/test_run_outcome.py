@@ -270,9 +270,7 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         assert conclusion in valid_conclusions, (
             f"outcome {name} mapped to invalid conclusion {conclusion!r}"
         )
-        assert name == "passed" or conclusion != "success", (
-            f"non-passed outcome {name} reported success"
-        )
+        assert (conclusion == "success") is (name == "passed"), f"{name} reported {conclusion}"
 
 
 class TestConfigurationErrorClassification:

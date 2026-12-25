@@ -458,7 +458,7 @@ def test_osv_scanner_no_package_sources_row_keeps_its_reason(
         "passed with nothing to scan (osv-scanner" in (state.pre_merge_summary or "")
     ) is nothing_to_scan
     # Not declared benign: the text is not an OSV report, so it never reads as a pass.
-    assert nothing_to_scan or "nothing to scan" not in (row.reason or "")
+    assert ("nothing to scan" in (row.reason or "")) is nothing_to_scan
 
 
 @pytest.mark.parametrize(("code", "incomplete"), [(0, False), (1, True), (3, True)])

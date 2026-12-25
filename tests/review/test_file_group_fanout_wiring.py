@@ -1712,16 +1712,11 @@ async def test_fanout_fractional_share_caps_all_groups(
     assert agent.in_flight == 0
     assert _failed_group_ids(summary) == set(groups)
     errors = env.tool_state.reviewer_dispatch_errors
-    active_ids = list(groups)[:concurrency]
-    queued_ids = list(groups)[concurrency:]
-    assert active_ids
-    assert all(
-        "timed out after 0.5s" in errors[_group_agent_id(group_id)] for group_id in active_ids
-    )
-    assert all(
-        "budget exhausted before dispatch" in errors[_group_agent_id(group_id)]
-        for group_id in queued_ids
-    )
+    expected = ["timed out after 0.5s"] * concurrency
+    expected += ["budget exhausted before dispatch"] * (len(groups) - concurrency)
+    reasons = list(zip(groups, expected, strict=True))
+    assert len(reasons) == 6
+    assert all(reason in errors[_group_agent_id(group_id)] for group_id, reason in reasons)
     assert len(env.tool_state.agent_findings) == 6
     assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
 
@@ -1888,6 +1883,7 @@ async def test_incremental_review_plans_and_prompts_from_the_incremental_diff(
     for prompt in prompts:
         assert str(incremental) in prompt
         assert str(env.diff_path) not in prompt
+        assert full_paths
         assert not any(path in prompt for path in full_paths)
     seen = {agent.group_for(prompt) for prompt in prompts}
     assert seen == set(incremental_groups)
@@ -1907,7 +1903,7 @@ async def test_an_empty_incremental_diff_means_no_fanout(
         agent=agent,
     )
     # checkout_pr leaves the path unset for both empty and unavailable ranges.
-    assert materialized or primary_repo_state(env.tool_state).incremental_diff_path is None
+    assert primary_repo_state(env.tool_state).incremental_diff_path is None
     if materialized:
         _set_incremental_diff(env, "")
     env.tool_state.selected_mode = "IncrementalReview"

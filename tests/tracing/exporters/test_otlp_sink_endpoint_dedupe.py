@@ -83,6 +83,7 @@ def test_otlp_sink_list_does_not_grow_across_writes(
             f"got {len(otlp_sink_children(sink))}"
         )
 
+    assert per_write_span_counts
     assert all(count == 1 for count in per_write_span_counts), (
         "each write must export exactly one span after dedupe, "
         f"got per-write counts {per_write_span_counts}"

@@ -1,5 +1,5 @@
 {
-  "total": 464,
+  "total": 453,
   "files": {
     "tests/action/test_risk_and_same_head_gates.py": 2,
     "tests/agents/test_agent_roster_registry.py": 7,
@@ -47,11 +47,9 @@
     "tests/analyzers/test_sandbox_platform.py": 1,
     "tests/analyzers/test_sandbox_skip_visibility.py": 1,
     "tests/analyzers/test_scope.py": 16,
-    "tests/analyzers/test_threaded_resource_limits.py": 2,
     "tests/ci/test_evidence_seams.py": 2,
     "tests/ci/test_integration_job_ran.py": 3,
     "tests/ci/test_pipeline.py": 1,
-    "tests/ci/test_red_green_receipt.py": 4,
     "tests/ci/test_red_green_run_start.py": 1,
     "tests/ci/test_red_green_settings.py": 4,
     "tests/ci/test_review_integration.py": 1,
@@ -133,7 +131,6 @@
     "tests/scripts/test_scanner_waivers.py": 2,
     "tests/security/conftest.py": 3,
     "tests/security/test_analyzer_uid_drop.py": 2,
-    "tests/security/test_privilege_fail_closed.py": 4,
     "tests/security/test_untrusted_config_execution.py": 3,
     "tests/support/provider_harness/diagnostics.py": 1,
     "tests/support/publication.py": 1,
@@ -144,7 +141,6 @@
     "tests/tracing/test_sinks.py": 2,
     "tests/utils/test_credential_status_for_slug.py": 3,
     "tests/utils/test_explicit_model_chain.py": 4,
-    "tests/utils/test_process_scope.py": 1,
     "tests/utils/test_review_result_cache.py": 6,
     "tests/utils/test_run_bounds_env_parity.py": 1,
     "tests/utils/test_workspace.py": 2

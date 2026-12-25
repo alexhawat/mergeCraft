@@ -52,6 +52,7 @@ def test_no_new_job_name_collides_with_a_required_check(job_id: str) -> None:
     name = str(job(load_workflow(_MATRIX), job_id)["name"])
     rendered = re.sub(r"\$\{\{[^}]*\}\}", "X", name)
     assert not rendered.startswith("Verify"), "the Verify prefix is reserved for required checks"
+    assert _REQUIRED
     assert all(rendered != re.sub(r"\$\{\{[^}]*\}\}", "X", req) for req in _REQUIRED)
 
 

@@ -138,6 +138,9 @@ def test_no_token_is_read_or_logged(monkeypatch: pytest.MonkeyPatch) -> None:
             lambda argv, **kwargs: _completed("HTTP/2.0 200 OK\r\n\r\n{}"),
         )
         _client().api("GET", "repos/alex/sample")
+        logger.debug("capture is live")
     finally:
         logger.remove(sink)
+    assert lines
+    assert "capture is live" in lines[-1]
     assert all("Authorization" not in line for line in lines)

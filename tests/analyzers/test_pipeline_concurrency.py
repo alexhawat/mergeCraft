@@ -114,6 +114,7 @@ def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
                 offline=True,
             )
         assert time.monotonic() - started < 2, "shutdown must not wait for analyzer timeouts"
+        assert processes
         assert all(process.poll() is not None for process in processes)
         assert unrelated.poll() is None, "another review's subprocess must remain alive"
     finally:

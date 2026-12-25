@@ -86,7 +86,11 @@ def test_concurrent_logger_and_stream_writes_do_not_interleave() -> None:
         lines = (
             json.dumps({"type": "item.completed", "item": {"id": f"s{i}"}}) for i in range(2000)
         )
-        consume_stream(raw_stream=lines, accumulator=acc, handler=lambda *_a, **_k: None)
+        consume_stream(
+            raw_stream=lines,
+            accumulator=acc,
+            handler=lambda _acc, event: logger.info("{}", json.dumps(event)),
+        )
         stop.set()
 
     try:
@@ -105,7 +109,8 @@ def test_concurrent_logger_and_stream_writes_do_not_interleave() -> None:
         assert len(log_lines) == 2000
         assert all(line.endswith("-END") for line in log_lines)
         parsed_events = [json.loads(line) for line in output if line.startswith("{")]
-        assert all(isinstance(parsed, dict) for parsed in parsed_events)
+        assert [event["item"]["id"] for event in parsed_events] == [f"s{i}" for i in range(2000)]
+        assert len(output) == len(log_lines) + len(parsed_events)
     finally:
         logger.complete()
         logger.remove(sink_id)
