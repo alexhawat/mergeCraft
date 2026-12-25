@@ -77,9 +77,6 @@ UNPARSEABLE_DIFF_RULE_ID = "unparseable-diff-paths"
 PACKET_FILENAME = "merge-evidence-packet.json"
 """Stable basename for the emitted packet, under whichever directory wins."""
 
-_PACKET_DIR_ENV = "MERGECRAFT_EVIDENCE_DIR"
-"""Operator override for the packet's parent directory."""
-
 
 def resolve_evidence_dir(*, tmpdir: str) -> Path:
     """Return the directory this run's evidence artefacts live in.

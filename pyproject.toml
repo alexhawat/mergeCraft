@@ -32,7 +32,8 @@ dependencies = [
     "httpcore>=1.0.9,<1.1",
     "rich>=15.0.0,<16.0",
     "typer>=0.29.0,<0.30",
-    "pyyaml>=6.0,<7.0",
+    # 6.0.3 and older expand merge keys without a bound; 6.0.4 changed their precedence.
+    "pyyaml>=6.0.5,<7.0",
     "pydantic>=2.14.0,<3.0",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
     "pydantic-settings>=2.16.0,<3.0",
@@ -179,7 +180,6 @@ exclude = [
     "src/mergecraft/utils/agent_resolve.py",
     "src/mergecraft/utils/git_ref.py",
     "src/mergecraft/utils/path_globs.py",
-    "src/mergecraft/utils/risk_bands.py",
 ]
 artifacts = [
     "src/mergecraft/skills/**/*.md",

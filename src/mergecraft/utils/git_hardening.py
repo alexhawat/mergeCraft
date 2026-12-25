@@ -534,6 +534,7 @@ def _hardened_run_text(
     cwd: Path,
     timeout_s: float | None = None,
     config_pairs: Sequence[tuple[str, str]] = (),
+    errors: str = "strict",
 ) -> subprocess.CompletedProcess[str]:
     argv, env = hardened_git_command(args, config_pairs=config_pairs)
     result = subprocess.run(
@@ -542,7 +543,8 @@ def _hardened_run_text(
         env=env,
         check=False,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors=errors,
         timeout=_git_timeout(timeout_s),
     )
     if result.returncode != 0:
@@ -801,13 +803,19 @@ def run_offline_git(
     *,
     cwd: Path,
     timeout_s: float | None = None,
+    errors: str = "strict",
 ) -> subprocess.CompletedProcess[str]:
-    """Run one offline-path git command on the hardened tier with filters inert."""
+    """Run one offline-path git command on the hardened tier with filters inert.
+
+    *errors* says how output that is not UTF-8 is decoded. Only a caller that
+    reads file content may relax it: a ref or a path must decode exactly.
+    """
     return _hardened_run_text(
         args,
         cwd=cwd,
         timeout_s=timeout_s,
         config_pairs=_config_pairs_for(args, cwd=cwd),
+        errors=errors,
     )
 
 

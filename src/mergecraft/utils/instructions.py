@@ -290,6 +290,27 @@ def _shell_instructions(shell: str, t: Any) -> str:
     return "### Shell commands\n\nUse your native shell tool for shell command execution."
 
 
+def _reads_without_file_tool(t: Any, *, local_review: bool) -> str:
+    """Say how to read the change without a native file-read tool.
+
+    A local review records no reviewed commit, and ``HEAD`` may lack its uncommitted
+    changes, so there only the diff shows the reviewed lines.
+    """
+    if local_review:
+        return (
+            f"If you have none, or a read is refused, read the changes with `{t('read_diff')}`. "
+            "They may be uncommitted, so a file at a commit can be an older version: the output "
+            "of `git show`, `git diff`, `git grep` and `git blame` does not count as reading a "
+            "changed line."
+        )
+    return (
+        f"If you have none, or a read is refused, read the pull request diff with "
+        f"`{t('read_diff')}` and a file with `{t('git')}` `show HEAD:<path>` plus `offset` and "
+        "`limit`. The output of `git diff`, `git grep` and `git blame` does not count as reading "
+        "a changed line."
+    )
+
+
 def _standalone_mode_instructions(
     trigger: str,
     t: Any,
@@ -708,6 +729,7 @@ Use MCP tools from {MERGECRAFT_MCP_NAME} for all GitHub operations. Never use th
 ### File operations
 
 Use your native file read tools to inspect repository files. Do not modify them.
+{_reads_without_file_tool(t, local_review=local_review_cwd is not None)}
 
 {_standalone_mode_instructions(trigger, t, output_schema)}
 

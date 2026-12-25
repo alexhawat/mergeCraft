@@ -38,8 +38,10 @@ a finding, but a false path in ``files_modified`` *manufactures* one (Q-D3), as
 ``origin/main..HEAD`` and a bare regex once did (#796). Revision ranges
 (``a..b``, ``a...b``) are rejected as paths outright by
 :func:`_is_git_revision_range`; a ``rev:path`` object spec
-(``HEAD:src/app.py``) is *not* rejected — it names a real file whose base was
-read, so :func:`_normalize_git_object_spec` keeps its path as read evidence.
+(``HEAD:src/app.py``) is *not* rejected — it names a real file, so
+:func:`_normalize_git_object_spec` keeps its path as read evidence. Which lines of
+the change it showed is a separate question: only a read at the reviewed head
+answers it (:func:`_git_show_covers_lines`).
 
 Note on ``tool_state.usage_entries``: the wave plan described it as the
 trajectory substrate and as "write-only". Neither is right today. It holds
@@ -69,12 +71,15 @@ import os
 import posixpath
 import re
 import shlex
-from typing import TYPE_CHECKING, Any, Final, Literal, Self
+import subprocess
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Self
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mergecraft.analyzers.redact import redact_known_secret_patterns, redact_secrets
+from mergecraft.utils.git_hardening import run_hardened_git
+from mergecraft.utils.workspace import registered_safe_directories
 
 if TYPE_CHECKING:
     from mergecraft.mcp.tool_state import ToolState
@@ -158,6 +163,8 @@ _TRANSIENT_FAILURE_MARKERS: Final[tuple[str, ...]] = (
 
 # The row name of a read a driver made with its own file tool (:func:`record_driver_read`).
 DRIVER_READ_TOOL: Final[str] = "read"
+# The MCP tool that reads the diff files checkout saved; its result names the lines shown.
+READ_DIFF_TOOL: Final[str] = "read_diff"
 # An explicit span whose lines are not known: observed, but it credits no line.
 UNKNOWN_READ_SPAN: Final[tuple[int, int]] = (0, -1)
 
@@ -184,6 +191,7 @@ _TOOL_INTENTS: Final[dict[str, Intent]] = {
     "get_check_suite_logs": "read",
     "analyzer_findings": "read",
     "git_fetch": "read",
+    READ_DIFF_TOOL: "read",
     # verify
     "run_analyzers": "verify",
     "run_static_checks": "verify",
@@ -223,9 +231,6 @@ _TOOL_INTENTS: Final[dict[str, Intent]] = {
     "await_dependency_installation": "report",
     "kill_background": "report",
 }
-
-# Commands that print the whole file, so a read of them covers every added line.
-_FULL_FILE_READ_COMMANDS: Final[frozenset[str]] = frozenset({"bat", "cat", "less", "more", "nl"})
 
 # Leading argv tokens that mean "this command looked at something".
 _READ_COMMANDS: Final[frozenset[str]] = frozenset(
@@ -518,7 +523,8 @@ class ToolCallRecord(BaseModel):
     # Recorded from the raw command before redaction, because a run-temp path
     # can look like a secret to the redactor. A driver-native read has no command
     # to parse a span from, so on a row with ``paths`` and no ``diff_read_path``
-    # this is the span of that source file instead.
+    # this is the span of that source file instead. A git read of another revision
+    # than the reviewed head has an unknown span: it covers none of the added lines.
     diff_read_path: str | None = Field(default=None, exclude_if=lambda value: value is None)
     diff_read: tuple[int, int] | None = Field(default=None, exclude_if=lambda value: value is None)
     duration_ms: int | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -896,12 +902,22 @@ def _git_invocation(arguments: dict[str, Any]) -> tuple[str, list[str], list[str
     return subcommand, args, global_options
 
 
-def _git_paths(
-    root: str,
-    arguments: dict[str, Any],
-    *,
-    working_directory: object = None,
-) -> list[str] | None:
+class _GitOperands(NamedTuple):
+    """One git call, split into what it names."""
+
+    subcommand: str
+    cwd: str
+    positional: list[str]
+    """Every operand, on both sides of ``--``."""
+    objects: list[str]
+    """The operands before ``--``: revisions and ``rev:path`` objects."""
+    pathspecs: list[str]
+    """The operands after ``--``."""
+
+
+def _git_operands(
+    root: str, arguments: dict[str, Any], *, working_directory: object = None
+) -> _GitOperands | None:
     invocation = _git_invocation(arguments)
     if invocation is None:
         return None
@@ -941,6 +957,19 @@ def _git_paths(
         if before_separator is None:
             return None
         object_positionals, _ = before_separator
+    return _GitOperands(subcommand, cwd, positional, object_positionals, after_separator)
+
+
+def _git_paths(
+    root: str,
+    arguments: dict[str, Any],
+    *,
+    working_directory: object = None,
+) -> list[str] | None:
+    operands = _git_operands(root, arguments, working_directory=working_directory)
+    if operands is None:
+        return None
+    subcommand, cwd, positional, object_positionals, after_separator = operands
     paths: list[str] = []
     if subcommand in {"show", "cat-file", "diff"}:
         for token in object_positionals:
@@ -964,6 +993,55 @@ def _git_paths(
     # ``ls-files`` prints names, never contents: its operands are not files the run
     # read. Recording them put directories, and whole argument strings, in ``files_read``.
     return _dedupe(paths)[:_MAX_PATHS_PER_CALL]
+
+
+def _commit_of(cwd: str, revision: str) -> str | None:
+    """Return the commit *revision* names in *cwd*, or ``None`` when git names none."""
+    args = ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}"]
+    try:
+        done = run_hardened_git(
+            args, cwd=cwd, safe_directories=(cwd, *registered_safe_directories()), timeout=10
+        )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        logger.debug("trajectory: cannot resolve revision {!r}: {}", revision, exc)
+        return None
+    return done.stdout.strip().lower() or None if done.returncode == 0 else None
+
+
+def _names_reviewed_head(state: ToolState, cwd: str, revisions: set[str]) -> bool:
+    """Return whether every revision resolves, in *cwd*, to the reviewed head commit.
+
+    The reviewed head is the commit the checkout recorded. A local review records none,
+    and its diff may hold uncommitted changes, so no commit is known to be that version.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    head = (primary_repo_state(state).checkout_sha or "").strip().lower()
+    return bool(head) and all(_commit_of(cwd, revision) == head for revision in revisions)
+
+
+def _git_show_covers_lines(
+    state: ToolState, arguments: dict[str, Any] | None, *, output_cut: bool
+) -> bool:
+    """Return whether a ``git show REV:path`` printed lines of the reviewed files.
+
+    Another revision holds another version of the file, so its lines say nothing about
+    the added ones; the call stays a read of that path. When the output was cut, the
+    lines that came back can be named only if the call printed a single object. Every
+    other subcommand is left to :mod:`mergecraft.evidence.diff_coverage`.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    root = posixpath.normpath(primary_repo_state(state).dir)
+    operands = _git_operands(root, arguments or {})
+    if operands is None:
+        return False
+    if operands.subcommand != "show":
+        return True
+    if output_cut and len(operands.objects) != 1:
+        return False
+    revisions = {token.partition(":")[0] for token in operands.objects if ":" in token}
+    return _names_reviewed_head(state, operands.cwd, revisions)
 
 
 def _read_paths_for_call(
@@ -1139,6 +1217,12 @@ def _diff_read_marker(
 
     if tool == DRIVER_READ_TOOL:
         return _driver_read_marker(state, arguments)
+    if tool == READ_DIFF_TOOL:
+        repo = primary_repo_state(state)
+        incremental = bool((arguments or {}).get("incremental"))
+        raw = repo.incremental_diff_path if incremental else repo.diff_path
+        # The lines come from the result; until then the read credits none.
+        return str(raw or ""), UNKNOWN_READ_SPAN
     if tool not in {"shell", "git"}:
         return "", None
     command = str((arguments or {}).get("command") or "")
@@ -1150,18 +1234,16 @@ def _diff_read_marker(
     for raw in sorted(candidates, key=len, reverse=True):
         if raw not in command:
             continue
-        from mergecraft.evidence.diff_coverage import command_line_span
+        from mergecraft.evidence.diff_coverage import parse_file_read
 
-        span = command_line_span(command)
-        if span is not None:
-            start, end = span
-            return raw, (0, -1) if start <= 0 else (start, end)
-        # No explicit span: only commands that print the whole file earn
-        # whole-file coverage. ``grep``/``awk``/``tail``/``diff`` over the diff
-        # show a subset, so recording them as (0, 0) would suppress the nudge.
-        argv = _argv(command)
-        tool = argv[0].rsplit("/", maxsplit=1)[-1] if argv else ""
-        return raw, (0, 0) if tool in _FULL_FILE_READ_COMMANDS else (0, -1)
+        # Only a command that prints the diff, or a named range of it, covers lines.
+        # ``grep``/``awk``/``tail``/``diff`` show a subset, and a command can mention
+        # the path without reading the file: recording either as a read of the whole
+        # diff would suppress the nudge.
+        read = parse_file_read(command)
+        if read is None or raw not in read.operands:
+            return raw, UNKNOWN_READ_SPAN
+        return raw, read.span or (0, 0)
     return "", None
 
 
@@ -1248,7 +1330,8 @@ def record_tool_call(
     Called from ``mcp/server.py``'s ``tools/call`` handler — the one door
     every agent tool call goes through — so the record is populated on every
     run without configuration. Mutates ``state`` and returns the row it
-    appended; no I/O, so it cannot fail a tool call.
+    appended. Its only I/O resolves the revision of a ``git show REV:path``, and a
+    revision that cannot be resolved covers no line instead of failing the call.
 
     Command text and error text are redacted through
     :func:`mergecraft.analyzers.redact.redact_secrets` and truncated before
@@ -1299,7 +1382,13 @@ def record_tool_call(
             publication_incomplete=sorted(publication_incomplete or []),
         )
     )
-    if shown_lines is not None and row.intent == "read":
+    if (
+        tool == "git"
+        and row.paths
+        and not _git_show_covers_lines(state, arguments, output_cut=shown_lines is not None)
+    ):
+        row = row.model_copy(update={"diff_read": UNKNOWN_READ_SPAN})
+    elif shown_lines is not None and row.intent == "read":
         span = _shown_read_span(row, command_raw or "", shown_lines)
         row = row.model_copy(update={"diff_read": span})
     state.tool_calls.append(row)
@@ -1685,6 +1774,7 @@ def build_trajectory_record(
 
 __all__ = [
     "DRIVER_READ_TOOL",
+    "READ_DIFF_TOOL",
     "SOURCE_EXTERNAL_TRACE",
     "SOURCE_MCP",
     "SOURCE_RUN_DIFF",

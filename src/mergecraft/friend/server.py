@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from mergecraft.config.yaml_unique import YAML_LIMIT_MESSAGE, YamlLimitError
+from mergecraft.config.yaml_unique import YAML_INVALID_MESSAGE, YamlLimitError, YamlLoadError
 from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
 from mergecraft.friend.safe_files import UnsafePath
@@ -30,12 +30,12 @@ def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"error": {"code": "unsafe-path", "message": str(exc)}}, status_code=409)
 
 
-def yaml_limit_response(_request: Request, _exc: Exception) -> JSONResponse:
-    """Answer an over-limit or self-referencing YAML document with the fixed 422."""
-    return JSONResponse(
-        {"error": {"code": "yaml-limit", "message": YAML_LIMIT_MESSAGE}},
-        status_code=422,
-    )
+def yaml_load_response(_request: Request, exc: Exception) -> JSONResponse:
+    """Answer a pipeline file that is not loadable YAML, or not UTF-8, with a fixed 422."""
+    code, message = "yaml-parse", YAML_INVALID_MESSAGE
+    if isinstance(exc, YamlLimitError):
+        code, message = "yaml-limit", exc.message
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=422)
 
 
 async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
@@ -73,7 +73,8 @@ def create_friend_app(state: FriendState) -> FastAPI:
     ]
     app.state.features = [name for name, _router in routers]
     app.add_exception_handler(UnsafePath, unsafe_path_response)
-    app.add_exception_handler(YamlLimitError, yaml_limit_response)
+    app.add_exception_handler(YamlLoadError, yaml_load_response)
+    app.add_exception_handler(UnicodeDecodeError, yaml_load_response)
     app.add_exception_handler(RequestValidationError, validation_error)
 
     for _name, router in routers:

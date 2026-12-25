@@ -25,6 +25,8 @@ from mergecraft.cli.review_output import (
     HunkFileFindings,
     OutputFormat,
     dispatch_review_output,
+    print_unfinished_analyzers,
+    review_text,
 )
 from mergecraft.config.settings import parse_cli_trust_override
 from mergecraft.errors import ConfigurationError
@@ -44,7 +46,7 @@ from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
 from mergecraft.utils.offline_diff import (
     display_diff_path,
-    refuse_non_diff_text,
+    read_diff_file,
     refuse_option_like_revision,
 )
 from mergecraft.utils.source_resolve import (
@@ -456,7 +458,11 @@ def run(
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
-        help="Materialize the diff and print the Review prompt without invoking an agent.",
+        help=(
+            "Materialize the diff and print the Review prompt without invoking an agent. "
+            "Refuses an output that needs findings: --json, --evidence-packet, "
+            "--output-format json|jsonl|sarif to a file, hunk, or --agent with --output."
+        ),
         rich_help_panel=_PANEL_AGENT,
     ),
     tracing: bool | None = typer.Option(
@@ -611,6 +617,12 @@ def run(
         validate_review_flag_conflicts(
             explicit_cwd=getattr(ctx.get_parameter_source("cwd"), "name", "") == "COMMANDLINE",
             token=token,
+            dry_run=dry_run,
+            output_format=_resolve_review_output_format(ctx, output_format=output_format),
+            output=output,
+            json_output=json_output,
+            evidence_packet=evidence_packet,
+            agent_mode=agent_mode,
             diff=diff,
             repo=repo,
             base=base,
@@ -630,7 +642,7 @@ def run(
 
     if diff is not None:
         try:
-            refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
+            read_diff_file(diff)
         except (OSError, ValueError) as exc:
             _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     try:
@@ -703,12 +715,9 @@ def run(
                 cli_exit_code_for_review(RunOutcome.configuration_error),
             )
 
-    try:
-        from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
+    from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
 
-        validate_repo_config_or_raise(cwd=root)
-    except ValueError as exc:
-        _exit_with_message(str(exc), cli_exit_code_for_review(RunOutcome.configuration_error))
+    validate_repo_config_or_raise(cwd=root)
 
     if (
         effective_output_format == "json"
@@ -896,6 +905,8 @@ def run(
         if result.jev_shadow_path:
             logger.info("» jev shadow: {}", result.jev_shadow_path)
 
+        if agent_mode:
+            print_unfinished_analyzers(result)
         outcome = _resolve_outcome(result)
         findings = parse_offline_review_findings(result)
         exit_code = 0 if outcome is None else cli_exit_code_for_review(outcome, findings)
@@ -915,12 +926,7 @@ def run(
             )
 
         if not result.success:
-            from mergecraft.cli.review_output import _append_timing_to_text
-
-            failed_text = _append_timing_to_text(
-                result.output or "",
-                result.llm_review_timing,
-            )
+            failed_text = review_text(result)
             if failed_text and not agent_mode:
                 console.print(failed_text)
             if agent_mode and stream is not None:

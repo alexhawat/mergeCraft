@@ -6,11 +6,17 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers.adapters import AdapterRunResult, tool_error_result
+from mergecraft.analyzers.adapters import (
+    AdapterRunResult,
+    failed_after_findings_reason,
+    mark_incomplete,
+    tool_error_result,
+)
 from mergecraft.analyzers.execution import (
     ArgvRun,
     provision_resolved_plan,
@@ -105,12 +111,85 @@ def _resolve_base_file(repo_root: Path, head_path: str, base_ref: str) -> Path |
     if result.returncode != 0:
         return None
     scratch_rel = f".mergecraft/analyzer-scratch/base/{base_ref}/{head_path}"
-    dest = safe_repo_relative_path(repo_root, scratch_rel)
-    if dest is None:
+    return _write_contract_input(repo_root, scratch_rel, result.stdout)
+
+
+def _write_contract_input(repo_root: Path, rel: str, content: str) -> Path | None:
+    """Reject redirected scratch paths and replace files without writing through links."""
+    root = repo_root.resolve()
+    target = root / rel
+    try:
+        if safe_repo_relative_path(root, rel) != target:
+            return None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent) as temp:
+            scratch = Path(temp) / "input"
+            scratch.write_text(content, encoding="utf-8")
+            scratch.replace(target)
+    except (OSError, RuntimeError):
         return None
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(result.stdout, encoding="utf-8")
-    return dest
+    return target
+
+
+def base_lacks_file(repo_root: Path, head_path: str, base_ref: str) -> bool:
+    """Whether the base revision is readable and has no file at ``head_path``.
+
+    Call it when :func:`_resolve_base_file` returned nothing: ``True`` means the
+    change adds the file, ``False`` that the base version exists or that nothing
+    shows whether it does.
+    """
+    if safe_repo_relative_path(repo_root, head_path) is None:
+        return False
+    if base_ref == _FIXTURE_BASE_REF:
+        return not (repo_root / _fixture_base_rel(head_path)).is_file()
+    if not _git_ref_available(repo_root, base_ref):
+        return False
+    try:
+        listed = subprocess.run(
+            git_argv(["-C", str(repo_root), "ls-tree", "--full-tree", base_ref, "--", head_path]),
+            capture_output=True,
+            check=False,
+            timeout=_GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return listed.returncode == 0 and not listed.stdout.strip()
+
+
+def unreadable_base_reason(tool_id: str, files: list[str], base_ref: str | None) -> str:
+    """Name the files whose earlier version could not be read, bounded for a summary row."""
+    shown = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+    return f"{tool_id}: base version of {shown} could not be read at {base_ref!r}"
+
+
+_EMPTY_SPEC = '{"openapi": "3.0.3", "info": {"title": "empty", "version": "0"}, "paths": {}}\n'
+
+
+def _empty_spec(repo_root: Path) -> Path | None:
+    """Write the OpenAPI document with no operations that an added spec is compared with."""
+    return _write_contract_input(
+        repo_root, ".mergecraft/analyzer-scratch/empty/openapi.json", _EMPTY_SPEC
+    )
+
+
+def _compared_result(
+    result: AdapterRunResult,
+    *,
+    tool_id: str,
+    scoped: list[str],
+    unreadable: list[str],
+    failures: list[str],
+    base_ref: str,
+) -> AdapterRunResult:
+    """Finish a per-file comparison: name what it left out, or skip it when it read nothing."""
+    if not unreadable and not failures:
+        return result
+    reasons = [unreadable_base_reason(tool_id, unreadable, base_ref)] if unreadable else []
+    if len(unreadable) == len(scoped):
+        return AdapterRunResult(
+            findings=[], skipped=True, skip_reason=reasons[0], could_not_run=True
+        )
+    return mark_incomplete(result, "; ".join([*reasons, *dict.fromkeys(failures)]))
 
 
 def _provision_plan(
@@ -212,7 +291,11 @@ def _run_oasdiff(
     tier: TrustTier,
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    scoped = _scope_changed_files(manifest, changed_files)
+    scoped = [
+        path
+        for path in _scope_changed_files(manifest, changed_files)
+        if (repo_root / path).is_file()
+    ]
     if not scoped:
         return AdapterRunResult(
             findings=[],
@@ -223,16 +306,15 @@ def _run_oasdiff(
     findings: list[Finding] = []
     pass_reason: str | None = None
     provisioned: AnalyzerPlan | None = None
+    unreadable: list[str] = []
+    failures: list[str] = []
     for head_rel in scoped:
         base_path = _resolve_base_file(repo_root, head_rel, base_ref)
+        if base_path is None and base_lacks_file(repo_root, head_rel, base_ref):
+            base_path = _empty_spec(repo_root)
         if base_path is None:
-            reason = _missing_base_skip_reason(manifest.id, base_ref)
-            if base_ref == _FIXTURE_BASE_REF:
-                reason = (
-                    f"skipped {manifest.id}: base file {_fixture_base_rel(head_rel)!r} "
-                    f"unavailable for ref {base_ref!r} (D6)"
-                )
-            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+            unreadable.append(head_rel)
+            continue
 
         head_path = repo_root / head_rel
         if provisioned is None:
@@ -289,7 +371,16 @@ def _run_oasdiff(
             return tool_error_result(manifest.id, run.exit_code, findings=findings)
         for finding in parsed:
             findings.append(finding.model_copy(update={"path": head_rel}))
-    return AdapterRunResult(findings=findings, pass_reason=None if findings else pass_reason)
+        if failure := failed_after_findings_reason(manifest, run.exit_code):
+            failures.append(failure)
+    return _compared_result(
+        AdapterRunResult(findings=findings, pass_reason=None if findings else pass_reason),
+        tool_id=manifest.id,
+        scoped=scoped,
+        unreadable=unreadable,
+        failures=failures,
+        base_ref=base_ref,
+    )
 
 
 def _run_squawk(
@@ -368,7 +459,9 @@ def _run_squawk(
         except ValueError:
             rel = finding.path
         normalized.append(finding.model_copy(update={"path": rel}))
-    return AdapterRunResult(findings=_collapse_squawk_findings(normalized))
+    result = AdapterRunResult(findings=_collapse_squawk_findings(normalized))
+    failure = failed_after_findings_reason(manifest, run.exit_code)
+    return mark_incomplete(result, failure) if failure else result
 
 
 def _run_buf(
@@ -380,7 +473,11 @@ def _run_buf(
     tier: TrustTier,
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    scoped = _scope_changed_files(manifest, changed_files)
+    scoped = [
+        path
+        for path in _scope_changed_files(manifest, changed_files)
+        if (repo_root / path).is_file()
+    ]
     if not scoped:
         return AdapterRunResult(
             findings=[],
@@ -391,16 +488,14 @@ def _run_buf(
     findings: list[Finding] = []
     pass_reason: str | None = None
     provisioned: AnalyzerPlan | None = None
+    unreadable: list[str] = []
+    failures: list[str] = []
     for head_rel in scoped:
         base_path = _resolve_base_file(repo_root, head_rel, base_ref)
-        if base_path is None:
-            reason = _missing_base_skip_reason(manifest.id, base_ref)
-            if base_ref == _FIXTURE_BASE_REF:
-                reason = (
-                    f"skipped {manifest.id}: base file {_fixture_base_rel(head_rel)!r} "
-                    f"unavailable for ref {base_ref!r} (D6)"
-                )
-            return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        added = base_path is None and base_lacks_file(repo_root, head_rel, base_ref)
+        if base_path is None and not added:
+            unreadable.append(head_rel)
+            continue
 
         head_path = repo_root / head_rel
         if provisioned is None:
@@ -424,47 +519,50 @@ def _run_buf(
                     findings=[], skipped=True, skip_reason=reason, could_not_run=True
                 )
         binary = provisioned.argv[0] if provisioned.argv else "buf"
-        breaking_argv = (
-            binary,
-            "breaking",
-            str(head_path),
-            "--against",
-            str(base_path),
-            "--error-format",
-            "json",
-        )
-        breaking = _run_argv(
-            manifest=manifest,
-            repo_root=repo_root,
-            argv=breaking_argv,
-            provisioned_plan=provisioned,
-            changed_files=[head_rel],
-            tier=tier,
-            scratch_suffix=f"-breaking-{Path(head_rel).stem}",
-        )
-        if breaking.raw is None:
-            reason = breaking.reason or f"skipped {manifest.id}: analyzer did not run"
-            logger.info("{}", reason)
-            return AdapterRunResult(
-                findings=[*findings, *breaking.findings],
-                skipped=True,
-                skip_reason=reason,
-                tool_error=breaking.tool_error,
-                could_not_run=not breaking.tool_error,
+        if base_path is not None:  # an added file has nothing to break
+            breaking_argv = (
+                binary,
+                "breaking",
+                str(head_path),
+                "--against",
+                str(base_path),
+                "--error-format",
+                "json",
             )
-        # buf exits non-zero both for reported annotations and for a failed
-        # build; only JSON annotation rows mean the comparison actually ran.
-        if breaking.exit_code and not _reported_json_rows(breaking.raw):
-            return tool_error_result(manifest.id, breaking.exit_code, findings=findings)
-        pass_reason = pass_reason or breaking.pass_reason
-        findings.extend(
-            parse_buf_breaking_json(
-                breaking.raw,
+            breaking = _run_argv(
                 manifest=manifest,
                 repo_root=repo_root,
-                head_path=head_rel,
+                argv=breaking_argv,
+                provisioned_plan=provisioned,
+                changed_files=[head_rel],
+                tier=tier,
+                scratch_suffix=f"-breaking-{Path(head_rel).stem}",
             )
-        )
+            if breaking.raw is None:
+                reason = breaking.reason or f"skipped {manifest.id}: analyzer did not run"
+                logger.info("{}", reason)
+                return AdapterRunResult(
+                    findings=[*findings, *breaking.findings],
+                    skipped=True,
+                    skip_reason=reason,
+                    tool_error=breaking.tool_error,
+                    could_not_run=not breaking.tool_error,
+                )
+            # buf exits non-zero both for reported annotations and for a failed
+            # build; only JSON annotation rows mean the comparison actually ran.
+            if breaking.exit_code and not _reported_json_rows(breaking.raw):
+                return tool_error_result(manifest.id, breaking.exit_code, findings=findings)
+            pass_reason = pass_reason or breaking.pass_reason
+            findings.extend(
+                parse_buf_breaking_json(
+                    breaking.raw,
+                    manifest=manifest,
+                    repo_root=repo_root,
+                    head_path=head_rel,
+                )
+            )
+            if failure := failed_after_findings_reason(manifest, breaking.exit_code):
+                failures.append(failure)
 
         lint_argv = (binary, "lint", str(head_path), "--error-format", "json")
         lint = _run_argv(
@@ -488,8 +586,17 @@ def _run_buf(
         if lint.exit_code and not _reported_json_rows(lint.raw):
             return tool_error_result(manifest.id, lint.exit_code, findings=findings)
         findings.extend(parse_buf_lint_json(lint.raw, manifest=manifest, repo_root=repo_root))
+        if failure := failed_after_findings_reason(manifest, lint.exit_code):
+            failures.append(failure)
 
-    return AdapterRunResult(findings=findings, pass_reason=None if findings else pass_reason)
+    return _compared_result(
+        AdapterRunResult(findings=findings, pass_reason=None if findings else pass_reason),
+        tool_id=manifest.id,
+        scoped=scoped,
+        unreadable=unreadable,
+        failures=failures,
+        base_ref=base_ref,
+    )
 
 
 def run_differential_adapter(
@@ -512,6 +619,7 @@ def run_differential_adapter(
             findings=[],
             skipped=True,
             skip_reason=_missing_base_skip_reason(tool_id, base_ref),
+            could_not_run=True,
         )
 
     if tier == "untrusted" and base_ref == _FIXTURE_BASE_REF and tool_id != "squawk":
@@ -524,6 +632,7 @@ def run_differential_adapter(
                 f"skipped {tool_id}: base revision unavailable; companion base files in "
                 "the reviewed tree are not used on the untrusted tier (D6)"
             ),
+            could_not_run=True,
         )
 
     manifest = get_manifest(tool_id)
@@ -566,23 +675,24 @@ def resolve_analyzer_base_ref(
 ) -> str | None:
     """Resolve the base revision for differential contract adapters (D6).
 
-    Prefers an explicit ``base_ref``, then fixture ``*.base.*`` companions used
-    by ``tests/analyzers/fixtures/repo``, then a git-detectable merge base for
-    offline review and PR checkouts.
+    Prefers an explicit ``base_ref``, then a git-detectable merge base for
+    offline review and PR checkouts. The ``*.base.*`` companions used by
+    ``tests/analyzers/fixtures/repo`` come from the reviewed tree, so they
+    count only where git names no base.
     """
     if base_ref:
         return base_ref
-    for head_rel in changed_files or []:
-        if (repo_root / _fixture_base_rel(head_rel)).is_file():
-            return _FIXTURE_BASE_REF
     try:
         from mergecraft.utils.offline_diff import detect_default_base
 
         detected = detect_default_base(repo_root)
+        if _git_ref_available(repo_root, detected):
+            return detected
     except RuntimeError:
-        return None
-    if _git_ref_available(repo_root, detected):
-        return detected
+        logger.debug("analyzers: no base revision detected in {}", repo_root)
+    for head_rel in changed_files or []:
+        if (repo_root / _fixture_base_rel(head_rel)).is_file():
+            return _FIXTURE_BASE_REF
     return None
 
 

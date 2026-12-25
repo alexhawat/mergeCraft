@@ -23,7 +23,7 @@ from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
-from mergecraft.diff.hidden_text import is_source_path, source_pointers
+from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -1030,8 +1030,8 @@ async def _diff_from_pull_files(
     * ``truncated`` — the page cap was reached, so later files were never seen.
 
     A file with no ``patch`` **and** no line changes is a binary (or empty)
-    header, written as today and not flagged, unless it names a source file whose
-    content changed: then the lines exist and were not sent.
+    header. It is flagged when its content changed, unless its type is one that holds
+    no text to review: nothing shows that the unsent change had no lines.
     """
     listing = await list_pull_files(
         ctx.scm,
@@ -1063,9 +1063,9 @@ async def _diff_from_pull_files(
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
-        elif f.get("status") == "renamed" and is_source_path(filename):
+        elif f.get("status") == "renamed" and not is_opaque_path(filename):
             renames.append(f)
-        elif _hides_source_change(f):
+        elif _hides_change(f):
             unreviewable.append(filename)
     if truncated:
         logger.warning(
@@ -1076,18 +1076,18 @@ async def _diff_from_pull_files(
         )
     failed = await _compare_renames(ctx, renames, base_sha, head_sha, unreviewable)
     text = "".join(parts)
-    unreviewable.extend(source_pointers(text))
+    unreviewable.extend(head_pointers(text))
     return _FilesApiDiff(
         text, unreviewable_paths=unreviewable, truncated=truncated, comparison_failed=failed
     )
 
 
-def _hides_source_change(file: Mapping[str, Any]) -> bool:
-    """Return whether an entry with no ``patch`` and no counts still changed source."""
+def _hides_change(file: Mapping[str, Any]) -> bool:
+    """Return whether an entry with no ``patch`` and no counts still changed something to review."""
     return (
         str(file.get("status") or "") in {"added", "modified", "changed"}
         and str(file.get("sha") or _EMPTY_BLOB_SHA) != _EMPTY_BLOB_SHA
-        and is_source_path(str(file.get("filename") or ""))
+        and not is_opaque_path(str(file.get("filename") or ""))
     )
 
 
@@ -1646,8 +1646,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             )
             if fetch_files_diff.comparison_failed:
                 fetch_degraded += "; rename comparison failed"
-            if source_pointers(fetch_diff):
-                fetch_degraded += "; source replaced by a large-file pointer"
+            if head_pointers(fetch_diff):
+                fetch_degraded += "; content replaced by a large-file pointer"
             warning(fetch_degraded)
             Path(diff_path).write_text(fetch_diff, encoding="utf-8")
             _record_delivered_diff(
@@ -1845,7 +1845,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
-        pointers = source_pointers(diff)
+        pointers = head_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
@@ -1901,7 +1901,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         if pointers:
             degraded_reason = (
                 f"{degraded_reason}; " if degraded_reason else ""
-            ) + "source replaced by a large-file pointer"
+            ) + "content replaced by a large-file pointer"
         if degraded_reason is not None:
             result["degraded"] = degraded_reason
         if unreviewable:

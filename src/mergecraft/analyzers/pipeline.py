@@ -48,6 +48,7 @@ from mergecraft.analyzers.trust import (
     resolve_effective_analyzers_mode,
     resolve_selection_tier,
 )
+from mergecraft.analyzers.unfinished import unfinished_analyzers
 from mergecraft.config import load_repo_settings
 from mergecraft.findings.dedup import dedupe_findings
 from mergecraft.mcp.review_body import format_analyzer_inline_body
@@ -234,6 +235,10 @@ def _build_pre_merge_summary(
         if row.status == "passed" and (row.reason or "").startswith("nothing to scan")
     ]
     parts = [f"{len(ran)} ran"]
+    partial = [row for row in ran if row.could_not_run]
+    if partial:
+        reasons = ", ".join(f"{row.id}: {row.reason or 'did not finish'}" for row in partial)
+        parts.append(f"{len(partial)} ran in part ({reasons})")
     if idle:
         # A "nothing to scan" pass judged no input; never let it read as a clean scan.
         reasons = ", ".join(f"{row.id}: {row.reason}" for row in idle)
@@ -248,9 +253,6 @@ def _build_pre_merge_summary(
         dispositions = ledger.row_summary()
         if dispositions:
             parts.append(dispositions)
-    missing = incomplete_analyzers(rows)
-    if missing:
-        parts.append(f"incomplete ({', '.join(missing)})")
     parts.extend(base_comparison_notes)
     parts.append(f"lock {lockfile_digest_value}")
     return "; ".join(parts)
@@ -258,7 +260,7 @@ def _build_pre_merge_summary(
 
 def incomplete_analyzers(rows: Sequence[AnalyzerStatusRow]) -> list[str]:
     """List selected analyzers that supplied no verdict, including timeouts."""
-    return [row.id for row in rows if row.could_not_run or row.status == "tool-error"]
+    return [item.id for item in unfinished_analyzers(rows)]
 
 
 def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
@@ -621,7 +623,7 @@ def run_analyzer_pipeline(
                             AnalyzerStatusRow(
                                 id=manifest.id,
                                 status="failed" if result.findings else "passed",
-                                reason=result.pass_reason,
+                                reason=result.incomplete_reason or result.pass_reason,
                                 could_not_run=result.could_not_run,
                                 finding_count=findings_count,
                             )

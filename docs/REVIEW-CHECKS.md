@@ -177,12 +177,18 @@ reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned. When the output was cut, only the lines that came back count: the
+the lines it returned. `git show REV:<path>` counts only when `REV` is the reviewed
+commit; a read of the base version covers no added line. A local review records no
+reviewed commit, because its diff may hold uncommitted changes, so there `git show
+REV:<path>` covers nothing and the prompt points to `read_diff` instead. A command that names two line
+counts, or carries an option that prints something else (`--help`, `--version`), covers
+nothing. When the output was cut, only the lines that came back count: the
 end of a long `shell` output, the start of a `git show` preview, and none where the
 harness does not say which lines it kept. A read that failed or ran in the background
 covers nothing. A changed file Git prints as binary is shown as text when it is
-readable, whatever `.gitattributes` says; source that still has no readable text is
-listed as unreviewable.
+readable, whatever `.gitattributes` says; a file that still has no readable text is
+listed as unreviewable, unless its type is a listed opaque type (see **Source
+coverage** below).
 Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
@@ -472,6 +478,23 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
+**Analyzers that did not finish.** Every summary of a review names them: the
+review body and the step summary in their Analyzers row, both check runs, the
+combined review of a split run (per part), the text of `mergecraft review` and
+its JSON output (`unfinished_analyzers`). `status_checks` only decides whether
+the check runs are posted; the other places name them either way. An analyzer
+did not finish when it could not start, timed out, returned an invalid report,
+or exited with an error code after it reported findings. Those findings are
+kept. This is information: it changes no verdict, conclusion or exit code.
+
+**Added files and the base.** `osv-scanner`, `trivy`, `oasdiff` and `buf`
+compare the change with the base revision. A file the change adds has no earlier
+version, so every finding in it is new (`oasdiff` compares it with an empty
+document, `buf` lints it). The earlier version is read from the base revision,
+never from the reviewed tree. If the base cannot be resolved, or a file cannot be
+read on one side, that file is left out and the analyzer did not finish, with the
+reason. A moved file counts as added. A deleted file needs no scan.
+
 **Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
 
 **Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
@@ -486,8 +509,29 @@ on a changed file withheld from the reviewer appear with path, rule ID and
 severity only. Findings on unchanged files remain a count. These notices do
 not change approval.
 
-**Source coverage.** A new Git LFS pointer in place of source is unreviewable.
-For a source rename with no patch or line counts the files API fallback checks
+**Source coverage.** A changed file that shows no readable line is unreviewable
+whatever it is called, so the run is not complete. The Action lists it in
+`unreviewablePaths`; `mergecraft review` names it as a coverage limitation for every
+diff source. Only these opaque types are left out, because they hold no text to review:
+
+| Kind | Types |
+|---|---|
+| Images | `.avif` `.bmp` `.gif` `.heic` `.icns` `.ico` `.jpeg` `.jpg` `.png` `.psd` `.tif` `.tiff` `.webp` |
+| Fonts | `.eot` `.otf` `.ttf` `.woff` `.woff2` |
+| Audio and video | `.aac` `.flac` `.m4a` `.mp3` `.ogg` `.wav` · `.avi` `.mkv` `.mov` `.mp4` `.webm` |
+| Archives | `.7z` `.a` `.bz2` `.dmg` `.gz` `.iso` `.jar` `.lib` `.lz4` `.rar` `.tar` `.tgz` `.whl` `.xz` `.zip` `.zst` |
+| Compiled code | `.class` `.dll` `.dylib` `.exe` `.o` `.obj` `.onnx` `.pyc` `.pyd` `.so` (also `.so.1.2`) `.tflite` `.wasm` |
+| Lock databases | `.lockb` |
+
+A pickle, a database, a PDF or a compiled program without a suffix is not on the list
+and is reported. The name alone is not trusted either: readable text under an opaque
+name is shown, and a script or a mostly readable file under one is reported.
+
+A large-file pointer (Git LFS) that takes the place of a file's content is unreviewable
+too, for every file name including images. A pointer that replaces a pointer is
+reviewed as text.
+
+For a rename with no patch or line counts the files API fallback checks
 the old blob at the merge base. Only identical blobs count as a pure rename.
 A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
@@ -500,6 +544,22 @@ A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 **Noise budget:** inline analyzer slots cap at **8**. Analyzer overflow lands in `### 🔧 Mechanical findings` (compact tool table). Agent overflow lands in `### 🗂 Deferred findings` with full finding text (non-blocking, server-appended). Agent findings win ties; Trivial/Low value never inline.
 
 **Lockfile:** `.mergecraft/analyzers.lock` records resolved tool id, version, source, and SHA256; the pre-merge **Analyzers** row echoes the digest.
+
+### Credentials in review output
+
+Analyzer output, findings, logs and published comments pass one redactor. In a
+command line it replaces the password and keeps the rest:
+
+| Form | Covered commands |
+|---|---|
+| `-p<value>` | every client whose name starts with `mysql` or `mariadb` |
+| `-p<value>`, `-p <value>` | every client whose name starts with `mongo`; `docker`, `podman`, `buildah`, `skopeo`, `nerdctl`, `oc`, `oras`, `helm registry`, `crane auth` and `az` logins; `sshpass` |
+| `-a <value>`, `--pass <value>` | `redis-cli` |
+| `--password <value>`, `--password=<value>` | every command |
+| `Authorization: Basic <value>`, `Authorization: Bearer <value>` | any header, JSON string or assignment, whatever the value looks like |
+
+A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
+`psql -p 5432`, `mkdir -p src`.
 
 ### CI pipeline intelligence (`analyze_ci_failures`)
 

@@ -49,6 +49,9 @@ class AdapterRunResult:
     was stopped at its time limit. It
     is always ``skipped`` too, so every caller that only knows "skipped" keeps
     treating it as "no evidence"; the pipeline reports it as ``tool-error``.
+
+    ``could_not_run`` without ``skipped`` marks a run that produced a result for
+    only a part of its input; ``incomplete_reason`` then says what is missing.
     """
 
     findings: list[Finding]
@@ -59,6 +62,26 @@ class AdapterRunResult:
     tool_error: bool = False
     could_not_run: bool = False
     pass_reason: str | None = None
+    incomplete_reason: str | None = None
+
+
+def mark_incomplete(result: AdapterRunResult, reason: str) -> AdapterRunResult:
+    """Return ``result`` marked as covering only a part of its input."""
+    if result.skipped:
+        return result
+    logger.info("{}", reason)
+    return replace(result, could_not_run=True, incomplete_reason=reason)
+
+
+def failed_after_findings_reason(manifest: AnalyzerManifest, exit_code: int | None) -> str | None:
+    """Say that a run which reported findings also failed, or ``None`` when it did not.
+
+    An exit code the manifest does not list in ``findings_exits`` means the tool
+    stopped on an error, so the findings it printed may not be all of them.
+    """
+    if manifest.is_findings_exit(exit_code):
+        return None
+    return f"{manifest.id}: analyzer exited {exit_code} after reporting findings; more may exist"
 
 
 def nonzero_exit_result(
@@ -845,16 +868,20 @@ def run_adapter(
 
         findings = scope_pattern_findings(findings, changed_files=scoped_files)
 
-    return AdapterRunResult(
+    result = AdapterRunResult(
         findings=_normalize_paths(findings, repo_root=repo_root),
         version_note=plan.version_note,
         config_note=config_note,
     )
+    failure = failed_after_findings_reason(manifest, outcome.exit_code)
+    return mark_incomplete(result, failure) if failure else result
 
 
 __all__ = [
     "AdapterRunResult",
     "AnalyzerTimedOutError",
+    "failed_after_findings_reason",
+    "mark_incomplete",
     "nonzero_exit_result",
     "run_adapter",
     "timed_out_reason",

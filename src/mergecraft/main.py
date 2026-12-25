@@ -868,11 +868,14 @@ async def main() -> MainResult:
         finally:
             if ctx.stop_mcp is not None:
                 _run_cleanup_step("stop_mcp", ctx.stop_mcp)
-            _run_cleanup_step("cleanup_temp_directory", cleanup_temp_directory)
-            if ctx.token_ref is not None:
-                await _run_cleanup_step_async("token_ref.aclose", ctx.token_ref.aclose)
-            if ctx.scm is not None:
-                await _run_cleanup_step_async("scm.aclose", ctx.scm.aclose)
+            try:
+                # Revoking the token needs the CA bundle that the temp cleanup removes.
+                if ctx.token_ref is not None:
+                    await _run_cleanup_step_async("token_ref.aclose", ctx.token_ref.aclose)
+                if ctx.scm is not None:
+                    await _run_cleanup_step_async("scm.aclose", ctx.scm.aclose)
+            finally:
+                _run_cleanup_step("cleanup_temp_directory", cleanup_temp_directory)
             from mergecraft.config.settings_snapshot import reset_gateway_settings_cache
 
             reset_gateway_settings_cache()

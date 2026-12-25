@@ -7,6 +7,7 @@ from typing import Literal, NoReturn
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.review_taxonomy import FINDING_SEVERITIES
 
 EnforcementModeLiteral = Literal["advisory", "warning", "required", "blocking"]
@@ -108,7 +109,7 @@ def _validate_rule_data(data: object) -> PolicyRule:
 def parse_rule(text: str) -> PolicyRule:
     """Parse one YAML rule document into a :class:`PolicyRule`."""
     try:
-        loaded = yaml.safe_load(text)
+        loaded = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"invalid YAML in policy rule: {exc}"
         raise PolicyConfigError(msg) from exc
@@ -121,7 +122,7 @@ def parse_rule(text: str) -> PolicyRule:
 def parse_rules_document(text: str) -> list[PolicyRule]:
     """Parse a policy bundle (``rules:`` list) or a single rule document."""
     try:
-        loaded = yaml.safe_load(text)
+        loaded = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"invalid YAML in policy document: {exc}"
         raise PolicyConfigError(msg) from exc

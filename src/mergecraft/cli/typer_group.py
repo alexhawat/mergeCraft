@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 class MergecraftTyperGroup(TyperGroup):
     """Apply #342 colour policy before Rich help, and open a TTY session.
 
-    It also maps an unparseable repo config (:class:`ConfigParseError`) raised
-    by any subcommand to the configuration exit code with one error line.
+    It also maps a repo config that cannot be parsed or is not valid, raised by
+    any subcommand, to the configuration exit code. It prints the file, the key
+    and the reason, and never a value from the config.
 
     A group invoked with no subcommand (``mergecraft provider``,
     ``mergecraft config``) prints help for scripts and CI. On a TTY it
@@ -81,15 +82,30 @@ class MergecraftTyperGroup(TyperGroup):
                 raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
         try:
             return super().invoke(ctx)
-        except (ConfigParseError, YamlLimitError) as exc:
-            # A config that cannot be parsed is a configuration error (exit 30),
+        except ValueError as exc:
+            # A config that cannot be used is a configuration error (exit 30),
             # whichever command loaded it, never a traceback with exit 1. The
-            # message names the file and error type only, never YAML values.
+            # message never holds a value: a mistyped key can hold a credential.
+            message = _config_error_message(exc)
+            if message is None:
+                raise
             from mergecraft.cli.consoles import err_console
             from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 
-            err_console.print(str(exc), style="red", markup=False, highlight=False, soft_wrap=True)
-            raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE) from exc
+            err_console.print(message, style="red", markup=False, highlight=False, soft_wrap=True)
+            raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE) from None
+
+
+def _config_error_message(exc: ValueError) -> str | None:
+    """Return what to print for a config error, or ``None`` for any other error."""
+    if isinstance(exc, (ConfigParseError, YamlLimitError)):
+        return str(exc)
+    # Imported here: help and completion must not load pydantic.
+    from pydantic import ValidationError
+
+    from mergecraft.config.validation_errors import config_error_text
+
+    return config_error_text(exc) if isinstance(exc, ValidationError) else None
 
 
 def _is_empty_group_invocation(group: TyperGroup, ctx: _click.Context) -> bool:

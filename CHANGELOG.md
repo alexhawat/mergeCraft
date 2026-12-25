@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every summary of a review names the analyzers that did not finish and why: the review
+  body, the step summary, the check runs, the combined review of a split run (names only),
+  and the text and JSON output of `mergecraft review`. The JSON envelope gains
+  `unfinished_analyzers` and is at `schema_version` `1.2.0`. The notice changes no verdict,
+  conclusion or exit code.
 - A detection campaign can continue after a failed review or an interruption. It
   repeats only the reviews without a kept result (`make -C evals detection-run …
   RESUME=1`) instead of all of them.
+- Reviewers without a file-read tool, such as Codex in the Action image, can now read
+  every changed line: `read_diff` returns lines of the pull request diff, and `git show
+  <rev>:<path>` takes `offset` and `limit`. Before, a change past line 120 of a file
+  could leave an approval inconclusive.
 - Pull requests to test check documentation and audit changed lockfiles. Main
   builds can reuse successful promotion jobs for the identical Git tree.
 - A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.
@@ -40,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts. The verdict publishes one review and reuses the existing approval gate
   route without adding a check-run permission; manual `split_parts` dispatches
   and `off`, `manual` and `shadow` modes keep their existing routes and this
-  repository remains in `manual`.
+  repository runs in `shadow`.
 
 - Split review adds one read-only integration run after its parts. The run receives the
   trusted crossing manifest, every part's findings, required edges, unchanged consumers
@@ -143,10 +152,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A detection campaign's resolution names people exactly. Rater and resolver names are
+  compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON
+  list with one name per entry: both raters, or the third person who resolved. A sentence,
+  an unknown name or a repeated name is refused. A resolution addendum follows the same
+  rules with its own `resolved_by`.
+- `make -C evals campaign-dry-run` also runs `detection-draw` on each recorded population
+  and fails when the printed sample differs from the manifest.
+- The [workflow guide](docs/workflows.md#split-review-experimental) now says what split
+  review is, that it is experimental and off by default, and where it can be turned on.
 - `test` and `main` accept merge commits only: the committed ruleset expectation for
   `protect-test` and `protect-main` now allows `merge` alone, which is what
   `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
   on the merge methods. `protect-dep-test` still allows squash merges.
+- `mergecraft review --dry-run` exits 2 when it is asked for an output that needs
+  findings: `--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or
+  `hunk`, `--output-format json` with `--output`, and `--agent` with `--output`.
+  No review runs in a dry run, so these files were empty or missing. The JSON
+  envelope and the agent stream on stdout stay; both say `"dry_run": true`.
 - Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
 
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
@@ -233,6 +256,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Configuration, workflow, policy, saved-pipeline and other YAML files are read
+  with fixed limits: at most 64 levels of nesting and a bounded size once aliases
+  and merge keys are expanded. A value YAML cannot represent, such as an invalid
+  date or an oversized integer, is a configuration error (exit `30`) that names the
+  file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- The local editor answers an unreadable YAML document with a `422` and a fixed
+  message, lists every saved pipeline and marks the ones it cannot read, never
+  overwrites a configuration it cannot parse, and applies the same timeout, lens
+  and required-flag rules to a save as to an edit.
+- With `enterprise.caFile`, a run revokes its GitHub App tokens before it removes
+  the CA bundle, and then restores the trust variables it had changed. A revocation
+  that fails is named in the step summary.
 - Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
   authentication, rate-limit and server errors are classified from the error's
   HTTP status, Codex reports its final failure instead of an earlier reconnect
@@ -240,10 +275,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without inflating input totals, and a stream that ends with an unfinished step
   or before `turn.completed` fails instead of passing at exit 0 (an already
   accepted verdict still stands).
+- Changed-line coverage counts a read only for the lines it showed of the reviewed
+  version. `git show REV:path` counts when `REV` is the reviewed commit; a read of
+  the base version, a command with two line counts or an option such as `--version`,
+  and a read that returned an error cover nothing. In a local review, whose diff may
+  hold uncommitted changes, no `git show REV:path` counts and the reviewer is told to
+  use `read_diff`.
+- Every changed file that shows no readable text is reported as not reviewed, in the
+  Action and in `mergecraft review`, unless its type is on a short
+  [list of media, archive and compiled types](docs/REVIEW-CHECKS.md). Pickles,
+  databases, PDF files and compiled programs without a suffix are reported now. So is
+  every large-file (Git LFS) pointer that replaces a file's content, images included,
+  and a run with such a file is not complete.
 - Review rejects ignored input flags, uses the default branch for head comparisons,
   and excludes more new credential files. Dry runs report no verdict outcome and the
   CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid
   settings and broken workflows without printing rejected values.
+- Every command that loads an invalid `.mergecraft/config.yaml` or
+  `config.local.yaml` now exits 30 and prints one line per problem: the file, the
+  key and the reason. The rejected value is never printed.
+- A local review leaves out more new credential files and names them:
+  `service_account*.json`, `serviceAccountKey*.json`, `credentials` as YAML or
+  CSV, `secret` as JSON or YAML, `.claude/.credentials.json`, `.mylogin.cnf` and
+  `rclone.conf`. Example, sample, template and source files are still reviewed.
+- `mergecraft review` no longer stops at a changed file that is not UTF-8. It
+  reviews the file, shows the bytes it cannot decode as replacement characters and
+  names the file as a limitation.
 - A late hosted preview can no longer replace the selected pull request’s
   plan. The preview distinguishes unknown paths from blocked reviews and the
   save page can reset each destination independently.
@@ -253,6 +310,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route and leaving the file unchanged. Validation errors on the editor's routes
   return the field location and message without repeating submitted input, and a
   launch from a subdirectory opens the git root.
+- `osv-scanner` and `trivy` scan the dependency manifests, lockfiles, Dockerfiles and
+  Terraform files that a pull request adds, and report every finding in them as new.
+  `oasdiff` and `buf` no longer skip a whole run because one file was added. The earlier
+  version of a file is read from the base revision only.
+- A differential analyzer whose base cannot be resolved, or that scanned none of its
+  matching files, is reported as incomplete instead of passed.
+- An analyzer that reports findings and then exits with an error code keeps the findings and
+  is also reported as incomplete.
 - A configured enterprise `caFile` now reaches git and the trusted client stack
   through a generated bundle in a protected root-owned directory outside the
   agent-writable run directory (the default CAs plus the configured
@@ -364,6 +429,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cursor Cloud runs on pull requests are refused before a cloud client is created, on every trust
   tier, and when the pull request binding or trust tier cannot be determined; runs without a pull
   request continue to start.
+- Cursor Cloud is also refused when the prompt or a workflow-dispatch input names a pull
+  request by number, as `PR 7`, as `pull/7` or by its URL on any host. A dispatch about a
+  branch or a file still runs.
+- Password arguments are redacted for every client of the MySQL, MariaDB, MongoDB and Redis
+  families and for every registry login, including inside quoted scripts, code spans and
+  quoted argument lists. `Authorization: Bearer` and `Basic` values are redacted whatever
+  their length. Port and directory options such as `docker run -p 80:80` stay readable.
 - Credential redaction now covers command-aware password options (bundled `curl` short flags,
   `mysql`/`mysqldump`/`mariadb -p<value>`, `docker`/`podman`/`helm registry`/`az login -p`,
   `sshpass -p`, `redis-cli -a`, `mongosh -p`, `smbclient -U`, piped `--password-stdin` and

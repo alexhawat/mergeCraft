@@ -7,13 +7,13 @@ import re
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
-import yaml
 from loguru import logger
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     NonNegativeInt,
+    ValidationError,
     field_validator,
     model_serializer,
     model_validator,
@@ -21,6 +21,7 @@ from pydantic import (
 
 from mergecraft.classify import RuleSet
 from mergecraft.config.compat import CONFIG_SCHEMA_VERSION, migrate_config
+from mergecraft.config.validation_errors import note_config_files
 from mergecraft.enterprise.controls import EnterpriseSettings
 from mergecraft.types import PushPermission, ShellPermission  # noqa: TC001
 
@@ -119,12 +120,14 @@ def validate_credential_env(
             f"got {len(credential_env)} credentialEnv names and "
             f"{len(model_chain)} modelChain models"
         )
-    for raw in credential_env:
+    # A name that does not match the pattern can be a pasted credential: say where
+    # it is, not what it is.
+    for position, raw in enumerate(credential_env, start=1):
         if not isinstance(raw, str):
-            raise CredentialEnvError(f"credentialEnv name {raw!r} must be a string")
+            raise CredentialEnvError(f"credentialEnv entry {position} must be a string")
         if not _CREDENTIAL_ENV_NAME_RE.match(raw):
             raise CredentialEnvError(
-                f"credentialEnv name {raw!r} must match pattern ^[A-Z][A-Z0-9_]{{0,100}}$"
+                f"credentialEnv entry {position} must match pattern ^[A-Z][A-Z0-9_]{{0,100}}$"
             )
         reason = _refused_credential_env_reason(raw)
         if reason is not None:
@@ -224,7 +227,7 @@ class RedGreenReceiptSettings(_OptionalFeatureModel):
     def _repo_relative(cls, value: str) -> str:
         path = value.strip().removeprefix("./")
         if not path or path.startswith("/") or ".." in path.split("/"):
-            msg = f"workflow must be a repo-relative workflow file path, got {value!r}"
+            msg = "workflow must be a repo-relative workflow file path"
             raise ValueError(msg)
         return path
 
@@ -1291,7 +1294,7 @@ class ArtifactProof(BaseModel):
     def _repo_relative(cls, value: str) -> str:
         path = value.strip().removeprefix("./")
         if not path or path.startswith("/") or ".." in path.split("/"):
-            msg = f"workflow must be a repo-relative workflow file path, got {value!r}"
+            msg = "workflow must be a repo-relative workflow file path"
             raise ValueError(msg)
         return path
 
@@ -1487,7 +1490,7 @@ class TracingSettings(BaseModel):
         if shorthand == "local_files":
             data["sinks"] = [{"type": "jsonl_file", "path": _SHORTHAND_LOCAL_FILES_DEFAULT_PATH}]
             return data
-        msg = f"unknown tracing shorthand: {shorthand!r}"
+        msg = "unknown tracing shorthand: expected local_files"
         raise ValueError(msg)
 
 
@@ -1543,10 +1546,7 @@ class TrustSettings(BaseModel):
             normalized = value.strip().lower()
             if normalized in _AGENT_SANDBOX_TIERS:
                 return normalized
-        msg = (
-            "trust.agentSandbox must be one of 'never', 'merged-only', "
-            f"'dispatch', 'same-repo' (got {value!r})"
-        )
+        msg = "trust.agentSandbox must be one of 'never', 'merged-only', 'dispatch', 'same-repo'"
         raise ValueError(msg)
 
     @field_validator("sandbox_trusted_authors", mode="before")
@@ -1560,7 +1560,7 @@ class TrustSettings(BaseModel):
         normalized: list[str] = []
         for entry in value:
             if not isinstance(entry, str):
-                msg = f"trust.sandboxTrustedAuthors entries must be strings, got {entry!r}"
+                msg = "trust.sandboxTrustedAuthors entries must be strings"
                 raise ValueError(msg)
             stripped = entry.strip().lower()
             if stripped:
@@ -1855,9 +1855,12 @@ class RepoSettings(BaseModel):
     """Per-repo runtime settings — local equivalent of upstream ``RepoSettings``.
 
     D4/W6.2 — ``extra="forbid"``: unknown top-level keys are configuration errors.
+    A mistyped key can hold a credential, so an error never prints its input.
     """
 
-    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+    model_config = ConfigDict(
+        extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True, hide_input_in_errors=True
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -2398,8 +2401,8 @@ def _known_analyzer_ids_from_catalog() -> frozenset[str]:
 
 def _warn_unknown_analyzer_overrides(analyzers: dict[str, Any]) -> None:
     """Log override keys that do not match a bundled catalog id."""
-    overrides = analyzers.get("overrides") or {}
-    if not overrides:
+    overrides = analyzers.get("overrides")
+    if not isinstance(overrides, dict):
         return
     known = _known_analyzer_ids_from_catalog()
     for analyzer_id in overrides:
@@ -2445,7 +2448,7 @@ def _merge_settings(raw: dict[str, Any] | None) -> RepoSettings:
     base = default_settings()
     if not raw:
         return base
-    if analyzers := raw.get("analyzers"):
+    if isinstance(analyzers := raw.get("analyzers"), dict):
         _warn_unknown_analyzer_overrides(analyzers)
     _warn_reserved_settings(raw)
     overlay = RepoSettings.model_validate(raw)
@@ -2494,11 +2497,11 @@ def load_repo_settings(
             # An explicitly named config that is missing must not fall back to defaults.
             raise ConfigParseError(f"config file not found: {candidate}")
         from mergecraft.config.layered import config_parse_error
-        from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
+        from mergecraft.config.yaml_unique import YamlLoadError, safe_load_unique
 
         try:
             loaded = safe_load_unique(candidate.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
+        except (OSError, UnicodeDecodeError, YamlLoadError) as exc:
             # Fail closed: a config that cannot be parsed must not widen to defaults.
             raise config_parse_error(candidate, exc) from exc
         if loaded is None:
@@ -2515,7 +2518,16 @@ def load_repo_settings(
         layered = load_layered_config_dict(root=base)
         raw = layered if layered else None
 
-    settings = _merge_settings(raw)
+    try:
+        settings = _merge_settings(raw)
+    except ValidationError as exc:
+        from mergecraft.config.layered import resolve_config_sources
+
+        files = (
+            resolve_config_sources(_workspace_root(root)).files if path is None else [Path(path)]
+        )
+        note_config_files(exc, files)
+        raise
 
     if not load_learnings_files:
         return settings

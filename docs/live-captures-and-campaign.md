@@ -466,9 +466,12 @@ reviewer output. `adjudication-compare` prints the agreement before discussion
 (raw case-class agreement and Cohen's κ) and lists every disagreement. The two
 raters discuss each disagreement and record the discussion, the final label,
 both raters in `agreed_by` and the date; a decision by one rater alone is
-refused. `resolved_by` names the resolver: when it is a rater (or names both),
-both raters must be in `agreed_by` and `adjudication-freeze` records
-`label_status: jointly_adjudicated`; any other resolver is a third person and
+refused. `agreed_by` is a JSON list with one name per entry, such as
+`["rater-a", "rater-b"]`, never a sentence. Names are compared without regard to
+letter case or surrounding spaces. `resolved_by` names the resolver: when it is
+a rater (or names both), both raters must be in `agreed_by` and
+`adjudication-freeze` records `label_status: jointly_adjudicated`; any other
+resolver is a third person, is listed in `agreed_by` (or both raters are) and
 records `independently_adjudicated`. When the two label sets agree on every
 case, no resolution of disagreements is needed (`resolved_by` and `resolved_at`
 may stay empty) and `adjudication-freeze` records `label_status: unanimous`.
@@ -482,8 +485,8 @@ excluded with a written reason), each case's `selected_by` as
 `sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
 seed is not chosen. Fix `campaign_id` and the population, then write the
 entry with
-`make -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
-which derives the seed from the population hash and the campaign id; the gate
+`make --no-print-directory -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
+which prints it and derives the seed from the population hash and the campaign id; the gate
 refuses any other seed. `max_attempts_per_case` may be at most 3. The
 runner refuses a case list that is not that draw. Draw each class from one
 population of at least 60 candidates, and draw at most half of it. Exclude
@@ -521,7 +524,10 @@ make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="wrong model
 A disagreement settled after the seals were written goes in one addendum file
 below the manifest, sealed with
 `make -C evals detection-seal-addendum PROTOCOL=… RESULTS=… ADDENDUM=<path>`;
-it may only settle cases where the two sealed label sets differ.
+it may only settle cases where the two sealed label sets differ. The addendum
+names its own `resolved_by`, and the same rules for `agreed_by` apply. When the
+receipt records `independently_adjudicated`, a third person must settle the
+addendum too.
 
 ### What it writes
 

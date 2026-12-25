@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.workflow.yaml_edit import (
     DEFAULT_WORKFLOW_RELATIVE_PATH,
     LogfireWorkflowError,
@@ -78,7 +79,7 @@ def _assert_model_wired(text: str, *, step_identifiers: list[str], model_slug: s
     if not step_identifiers:
         return
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise WorkflowYamlError(f"mutation produced invalid YAML: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -126,7 +127,7 @@ def _assert_provider_env_wired(
     expected_label = label.strip().lower()
     expected_api = f"${{{{ secrets.{secret_name} }}}}"
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise WorkflowYamlError(f"mutation produced invalid YAML: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -176,7 +177,7 @@ def _assert_harness_provider_env_wired(
     if not step_identifiers:
         return
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise WorkflowYamlError(f"mutation produced invalid YAML: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -406,7 +407,7 @@ def apply_model_wiring(
 
 def _find_prioritize_step_ids(text: str, model_slug: str, before_slug: str) -> tuple[str, str]:
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise WorkflowYamlError(f"could not parse workflow: {exc}") from exc
     if not isinstance(parsed, dict):

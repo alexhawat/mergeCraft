@@ -695,6 +695,40 @@ review, such as `test`: whoever can change the branch can change the gate. The
 exact commit the run was started on. A custom `prompt` replaces the standard
 instructions and is held to the same rule.
 
+### Split review (experimental)
+
+A split review cuts a pull request that no single run can finish into parts,
+reviews each part in its own run, checks the connections between the parts in one
+more run, and publishes one review. It is off by default (`off`) and experimental:
+its [review quality](split-review-rollout.md) has not been measured yet.
+
+The published Action, the CLI and the example workflows do not split a review.
+The jobs that do are in this repository's own
+[workflow](../.github/workflows/mergecraft.yml) and run `scripts/split_review.py`
+from its source tree. In a repository without those jobs, every mode below is
+accepted and changes nothing: a large pull request gets the ordinary review.
+
+Where the jobs are present, set the mode on the branch that pull requests target.
+The setting on the pull request's own branch is not read.
+
+```yaml
+review:
+  splitReview:
+    mode: manual
+```
+
+| Mode | What it does |
+|------|--------------|
+| `off` | Refuses split runs. |
+| `manual` | Lets someone with write access start a split run with the `split_parts` input. Nothing splits on its own. |
+| `shadow` | As `manual`, and records how a large pull request would be cut. The plan makes no model call and posts nothing. |
+| `auto` | As `manual`, and splits large pull requests on its own once a reservation service and its key are configured. Without them the ordinary review runs. |
+
+Each part and the final check is a paid review run. The sections below give the
+[settings](#preparing-split-review-settings), the
+[runs](#splitting-a-pull-request-no-single-review-can-finish) and the
+[automatic route](#automatic-split-route-and-reservations).
+
 ### Preparing split review settings
 
 The configuration loader accepts the following settings under `review`.
@@ -1030,7 +1064,7 @@ The pull request gets one review. The parts and the integration run post nothing
 their token cannot write to pull requests. When every part and the required
 integration evidence are complete, the run merges findings, drops duplicates while
 keeping every blocker, and publishes a single comment review. The review lists each
-part's coverage, what was carried over, every required edge with its answer, the
+part's coverage, the analyzers that did not finish, what was carried over, every required edge with its answer, the
 unresolved checks, the run count against the ceiling and the recorded cost when
 known; reviewer findings on a changed line get inline comments and the rest appear
 in its body. If a part or the integration run objected, that review says so and the

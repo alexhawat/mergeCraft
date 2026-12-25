@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -29,6 +29,10 @@ from mergecraft.integrations.cursor_cloud.client import (
 )
 from mergecraft.mcp.tool_state import primary_repo_state
 from mergecraft.types import MERGECRAFT_MCP_NAME
+from mergecraft.utils.payload import read_github_event
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _TERMINAL_STATUSES = frozenset(
     {
@@ -52,30 +56,75 @@ _TERMINAL_STATUSES = frozenset(
 _POLL_INTERVAL_S = 5.0
 _DEFAULT_CLOUD_MODEL = "composer-2"
 _TRUST_TIERS = frozenset({"trusted", "untrusted"})
-_PULL_REQUEST_MENTION_RE = re.compile(r"pull request\s*#\s*\d+", re.IGNORECASE)
+# The words between a pull request noun and its number: "PR no. 7", "pr_number=7",
+# "pull request **#7**".
+_NUMBER = r"""(?:[\s:=_*`"'-]*(?:numbers?|num|no\.?|ids?))?[\s:=_*`"'\[-]*[#!]?\d+"""
+# Each way to name one pull request. A form that is missing here lets a dispatch
+# start a cloud agent that cannot see the change.
+_PULL_REQUEST_MENTIONS: tuple[str, ...] = (
+    # pull request 7, pull-request #7, pull_request=7, merge request !7
+    rf"(?:pull|merge)[\s_-]*req(?:uest)?s?{_NUMBER}",
+    # PR 7, PR #7, PR-7, prNumber=7, target_pr=7
+    rf"prs?{_NUMBER}",
+    # pull_number=7, the name GitHub's API uses
+    r"pull[\s_-]*(?:number|num|id)[\s:=_\"'-]*#?\d+",
+    # pull/7, pulls/7, and a pull request URL on any host
+    r"(?:pull|merge)[_-]?(?:s|req(?:uest)?s?)?(?:/|%2f)\d+",
+    # gh pr checkout 7
+    r"gh\s+pr\s+[a-z]+\s+#?\d+",
+    # review #7
+    r"review(?:s|ing)?\s+#\d+",
+)
+_PULL_REQUEST_MENTION_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(_PULL_REQUEST_MENTIONS) + ")", re.IGNORECASE
+)
 
 
-def _known_non_pr_action_event(ctx: AgentRunContext) -> bool:
-    """True for native Action events that carry no pull-request binding."""
+def _payload_field(payload: object, name: str) -> object:
+    return payload.get(name) if isinstance(payload, dict) else getattr(payload, name, None)
+
+
+def _named_values(value: object, name: str = "") -> Iterator[str]:
+    """Yield every scalar in ``value`` as ``name=scalar``, so an input's name counts."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _named_values(item, str(key))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _named_values(item, name)
+    elif value is not None:
+        yield f"{name}={value}"
+
+
+def _names_a_pull_request(ctx: AgentRunContext) -> bool:
+    """True when the prompt or an input of this run names a pull request."""
     payload = ctx.payload
-    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    event = _payload_field(payload, "event")
+    sources: list[object] = [
+        _payload_field(payload, "prompt"),
+        _payload_field(payload, "eventInstructions"),
+    ]
+    if isinstance(event, dict):
+        # A comment event carries the text of the issue it belongs to, which may
+        # mention any pull request; only a dispatch is read in full.
+        sources.append(event if _is_known_non_pr_event(event) else event.get("inputs"))
+    # The native dispatch event keeps its inputs out of the payload.
+    sources.append((read_github_event() or {}).get("inputs"))
+    return any(
+        _PULL_REQUEST_MENTION_RE.search(text)
+        for source in sources
+        for text in _named_values(source)
+    )
+
+
+def _is_known_non_pr_event(event: object) -> bool:
+    """True for native Action events that carry no pull-request binding."""
     if not isinstance(event, dict):
         return False
     trigger = event.get("trigger")
-    known_non_pr = trigger == "workflow_dispatch" or (
+    return trigger == "workflow_dispatch" or (
         trigger == "unknown" and event.get("authorPermission") == "write"
     )
-    if not known_non_pr:
-        return False
-    texts: list[str] = []
-    if isinstance(payload, dict):
-        prompt = payload.get("prompt")
-        if isinstance(prompt, str):
-            texts.append(prompt)
-    inputs = event.get("inputs")
-    if isinstance(inputs, dict):
-        texts.extend(item for item in inputs.values() if isinstance(item, str))
-    return all(_PULL_REQUEST_MENTION_RE.search(text) is None for text in texts)
 
 
 def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
@@ -83,8 +132,9 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
 
     The cloud agent starts from the base repository's branch and cannot read
     the local diff or mergeCraft's MCP tools, so it cannot review the change.
-    Runs without a pull request are unchanged; an unknown trust tier or
-    unknown pull-request binding fails closed.
+    A prompt or a dispatch input that names a pull request counts as one. Runs
+    without a pull request are unchanged; an unknown trust tier or unknown
+    pull-request binding fails closed.
     """
     tier = ctx.tool_state.trust_tier
     if tier not in _TRUST_TIERS:
@@ -94,7 +144,12 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     is_pr = payload_event_is_pr(ctx)
     if is_pr is True:
         return "cursor run refused: Cursor Cloud does not review pull requests"
-    if is_pr is None and not _known_non_pr_action_event(ctx):
+    if _names_a_pull_request(ctx):
+        return (
+            "cursor run refused: the request names a pull request, and Cursor Cloud does not "
+            "review pull requests"
+        )
+    if is_pr is None and not _is_known_non_pr_event(_payload_field(ctx.payload, "event")):
         return (
             "cursor run refused: whether this run is bound to a pull request could not be "
             "determined"
