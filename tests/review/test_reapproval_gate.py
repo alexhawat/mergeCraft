@@ -330,7 +330,9 @@ async def test_a_blocker_is_never_softened_by_a_carried_over_pass(
     ctx.authority_trust = "trusted"
     ctx.tool_state.reapproval = _record()
     ctx.tool_state.triage = TriageDecision(tier="skip", recognizer="reapproval", reason="x")
-    ctx.tool_state.analyzer_run.findings[0]["severity"] = "Critical"
+    analyzer_run = ctx.tool_state.analyzer_run
+    assert analyzer_run is not None
+    analyzer_run.findings[0]["severity"] = "Critical"
 
     packet = build_run_packet(ctx, run_succeeded=True)
 

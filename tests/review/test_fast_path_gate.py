@@ -145,7 +145,7 @@ async def test_the_inputs_are_the_diff_the_head_text_and_the_passed_checks() -> 
     )
 
     inputs = await load_triage_inputs(
-        scm,
+        cast("ScmProvider", scm),
         "acme",
         "demo",
         7,
