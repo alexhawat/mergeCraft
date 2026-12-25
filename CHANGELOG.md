@@ -233,6 +233,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
+  authentication, rate-limit and server errors are classified from the error's
+  HTTP status, Codex reports its final failure instead of an earlier reconnect
+  notice and surfaces `agent_message` output, cached input tokens are recorded
+  without inflating input totals, and a stream that ends with an unfinished step
+  or before `turn.completed` fails instead of passing at exit 0 (an already
+  accepted verdict still stands).
 - Changed-line coverage counts a read only for the lines it showed of the reviewed
   version. `git show REV:path` counts when `REV` is the reviewed commit; a read of
   the base version, a command with two line counts or an option such as `--version`,
@@ -243,13 +250,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   databases, PDF files and compiled programs without a suffix are reported now. So is
   every large-file (Git LFS) pointer that replaces a file's content, images included,
   and a run with such a file is not complete.
-- Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
-  authentication, rate-limit and server errors are classified from the error's
-  HTTP status, Codex reports its final failure instead of an earlier reconnect
-  notice and surfaces `agent_message` output, cached input tokens are recorded
-  without inflating input totals, and a stream that ends with an unfinished step
-  or before `turn.completed` fails instead of passing at exit 0 (an already
-  accepted verdict still stands).
 - Review rejects ignored input flags, uses the default branch for head comparisons,
   and excludes more new credential files. Dry runs report no verdict outcome and the
   CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid

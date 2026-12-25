@@ -147,7 +147,7 @@ def _result_shown_lines(result: Any) -> tuple[int, int] | None:
     """Return the output lines a cut result still shows; ``None`` when it is whole.
 
     A command started in the background returns a handle and none of its output, and
-    a command that failed may have printed only its error, as an error result does.
+    a command that failed may have printed only its error.
     """
     if isinstance(result, ToolResult) and result.is_error:
         return (1, 0)

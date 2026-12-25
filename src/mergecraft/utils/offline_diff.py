@@ -662,10 +662,6 @@ def materialize_diff(
     if diff_file is not None:
         text = diff_file.read_text(encoding="utf-8")
         refuse_non_diff_text(text, source=f"--diff file {diff_file}")
-        # Nothing says which repository the file came from, so no section of it can be
-        # rendered again: a file it shows without lines is only named.
-        _, unreadable = reveal_hidden_text(text, lambda _specs: "")
-        coverage_limitations = textless_limitations(unreadable)
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
@@ -683,6 +679,11 @@ def materialize_diff(
     # Normalize trailing newline for stable line counts.
     if text and not text.endswith("\n"):
         text = f"{text}\n"
+    if diff_file is not None:
+        # Nothing says which repository the file came from, so no section of it can be
+        # rendered again: a file it shows without lines is only named.
+        _, unreadable = reveal_hidden_text(text, lambda _specs: "")
+        coverage_limitations += textless_limitations(unreadable)
     coverage_limitations += pointer_limitations(text)
     path.write_text(text, encoding="utf-8")
     line_count = 0 if not text.strip() else text.count("\n")
