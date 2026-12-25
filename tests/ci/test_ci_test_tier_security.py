@@ -6,6 +6,7 @@ context: ``Verify (test tier)`` stays the only one and depends on each of them.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -14,7 +15,7 @@ from typing import Any, Final
 
 import pytest
 
-from tests.ci.workflow_support import REPO_ROOT, as_list, job, load_workflow
+from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, as_list, job, load_workflow
 
 _TIER: Final = "ci-test.yml"
 _CLASSIFIER: Final = "scripts/ci_touches_mutation_gate.py"
@@ -146,10 +147,18 @@ def test_the_required_context_waits_for_the_mutation_job() -> None:
     assert "mutation-gate" in as_list(job(load_workflow(_TIER), "verify")["needs"])
 
 
-def test_no_new_required_context_is_expected() -> None:
-    names = {spec.get("name") for spec in (load_workflow(_TIER).get("jobs") or {}).values()}
-    expected = json.loads((REPO_ROOT / ".github" / "rulesets.expected.json").read_text("utf-8"))
-    checks = expected["rulesets"]["protect-test"]["rules"]["required_status_checks"]
-    required = {check["context"] for check in checks["required_status_checks"]}
-    assert required == {"Verify (test tier)", "mergecraft review"}
-    assert names & required == {"Verify (test tier)"}
+def test_the_tier_produces_one_required_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    drift = importlib.import_module("check_ruleset_drift")
+    (tmp_path / _TIER).write_bytes((WORKFLOWS / _TIER).read_bytes())
+    produced, patterns = drift.produced_check_names(tmp_path)
+    expected = json.loads(drift.DEFAULT_EXPECTED.read_bytes())
+    missing = drift.unproduced_contexts(expected, tmp_path)
+    assert patterns == []
+    assert "Verify (test tier)" in produced
+    # Of the contexts ``protect-test`` requires, only the review comes from elsewhere.
+    assert [line for line in missing if line.startswith("protect-test:")] == [
+        "protect-test: required check 'mergecraft review' is produced by no workflow job"
+    ]
