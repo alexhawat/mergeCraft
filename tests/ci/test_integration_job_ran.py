@@ -17,10 +17,12 @@ import pytest
 
 from tests.ci.workflow_support import (
     REPO_ROOT,
+    as_list,
     job,
     load_workflow,
     makefile_target_body,
     read_text,
+    workflow_on,
 )
 
 
@@ -34,10 +36,13 @@ def test_integration_job_runs_supported_python_matrix() -> None:
     matrix = integration["strategy"]["matrix"]
     assert {"3.11", "3.14"} <= set(matrix["python"])
     assert not matrix.get("exclude"), "supported integration runtimes must not be excluded"
-    doc = load_workflow("integration.yml")
-    triggers = doc.get("on", doc.get(True))
-    assert {"main", "pre-0.0.1", "release/**"} <= set(triggers["push"]["branches"])
-    assert {"main", "pre-0.0.1"} <= set(triggers["pull_request"]["branches"])
+    integration_doc = load_workflow("integration.yml")
+    triggers = workflow_on(integration_doc)
+    assert isinstance(triggers, dict)
+    push = triggers.get("push") or {}
+    pull_request = triggers.get("pull_request") or {}
+    assert {"main", "pre-0.0.1", "release/**"} <= set(as_list(push.get("branches")))
+    assert {"main", "pre-0.0.1"} <= set(as_list(pull_request.get("branches")))
     steps = integration["steps"]
     bootstrap = next(step for step in steps if step.get("uses") == "./.github/actions/bootstrap")
     assert bootstrap["with"]["python-version"] == "${{ matrix.python }}"
