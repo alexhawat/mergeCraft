@@ -21,7 +21,7 @@ def test_ci_has_pr_classifier_and_sharded_coverage_gate() -> None:
     assert job(doc, "changes")["uses"] == "./.github/workflows/classify-pr.yml"
     assert "ci_pr_touches_code.py" in read_text(".github/workflows/classify-pr.yml")
     assert 'MERGECRAFT_TEST_SPLITS: "3"' in text
-    assert "coverage-gate-shard" in doc.get("jobs") or {}
+    assert "coverage-gate-shard" in (doc.get("jobs") or {})
     assert "coverage-combine-gate" in text
     assert "mergecraft-coverage-json" in text
 
