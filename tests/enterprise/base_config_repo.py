@@ -56,6 +56,14 @@ def make_pr_checkout(root: Path, *, base_config: str | None, head_config: str) -
     return base_sha
 
 
+def commit_config(root: Path, config: str) -> str:
+    """Commit ``config`` as ``.mergecraft/config.yaml`` in ``root`` and return the new sha."""
+    (root / ".mergecraft" / "config.yaml").write_text(config, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "--allow-empty", "-m", "config")
+    return _git(root, "rev-parse", "HEAD")
+
+
 def pull_request_event(base_sha: str, *, base_ref: str = "main") -> dict[str, Any]:
     """A minimal ``pull_request`` event payload naming ``base_sha``."""
     return {

@@ -461,7 +461,16 @@ async def _bind_action_trust(ctx: RunContext) -> RepoSettings:
     ctx.settings = settings
     from mergecraft.review.pipeline.prep import bind_filtered_execution_settings
 
-    skip_reason = bind_filtered_execution_settings(settings, trust_tier, drops)
+    # The enterprise controls of a non-trusted run come from the operator side
+    # of the event bound above (its pull-request base), not from the raw payload.
+    skip_reason = bind_filtered_execution_settings(
+        settings,
+        trust_tier,
+        drops,
+        event=gh_event,
+        event_name=event_name,
+        repo_root=repo_root,
+    )
     if skip_reason:
         ctx.setup_script_skip_reason = skip_reason
         ctx.tool_state.setup_script_skip_reason = skip_reason

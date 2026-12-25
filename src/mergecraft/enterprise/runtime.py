@@ -318,6 +318,7 @@ def _untrusted_block(
     event: dict[str, Any] | None = None,
     event_name: str | None = None,
     repo_root: Path | None = None,
+    workflow_sha: str | None = None,
 ) -> EnterpriseSettings:
     """The enterprise block an untrusted run binds: operator-side config, never the checkout."""
     from mergecraft.config.settings import RepoSettings
@@ -333,6 +334,7 @@ def _untrusted_block(
         event=event,
         event_name=event_name,
         repo_root=repo_root,
+        workflow_sha=workflow_sha,
     )
     return trusted_enterprise_block(base)
 
@@ -344,27 +346,36 @@ def bind_enterprise_after_trust(
     event: dict[str, Any] | None = None,
     event_name: str | None = None,
     repo_root: Path | None = None,
+    workflow_sha: str | None = None,
 ) -> None:
     """Bind enterprise controls after trust resolution.
 
     A trusted run binds ``settings.enterprise`` and applies proxy / CA. Any other
     tier binds telemetry, residency allow-list and retention from the operator-side
     config (:func:`mergecraft.enterprise.trusted_base.read_trusted_base`: the PR
-    base, or built-in defaults when there is none) and never mutates
-    ``HTTPS_PROXY`` / CA env vars.
+    base of the bound event or, for Action events without one, the commit the
+    workflow ran from) and never mutates ``HTTPS_PROXY`` / CA env vars. When no
+    operator-side config can be established, remote telemetry is off.
 
     Args:
         settings: The run-start settings (already trust-scrubbed).
         tier: The run's execution trust tier.
         event: The bound event payload; ``None`` reads it from the review context.
         event_name: The event name; ``None`` reads it from the review context.
-        repo_root: Checkout holding the PR base commit (default: the cwd).
+        repo_root: Checkout holding the operator-side commit (default: the cwd).
+        workflow_sha: The full id of the commit the workflow ran from; ``None``
+            reads it from the Action environment under an Action review context.
     """
     if tier == "trusted":
         bind_enterprise_from_settings(settings, apply_network=True)
         return
     block = _untrusted_block(
-        settings, tier, event=event, event_name=event_name, repo_root=repo_root
+        settings,
+        tier,
+        event=event,
+        event_name=event_name,
+        repo_root=repo_root,
+        workflow_sha=workflow_sha,
     )
     bind_enterprise_from_settings(block, apply_network=False)
 

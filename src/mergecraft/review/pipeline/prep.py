@@ -12,6 +12,8 @@ from mergecraft.review_checks import StaticCheckConfig
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
+    from typing import Any
 
     from mergecraft.config.settings import RepoSettings
     from mergecraft.mcp.context import ToolContext
@@ -21,6 +23,10 @@ def bind_filtered_execution_settings(
     settings: RepoSettings,
     trust_tier: str,
     drops: dict[str, str],
+    *,
+    event: dict[str, Any] | None = None,
+    event_name: str | None = None,
+    repo_root: Path | None = None,
 ) -> str:
     """Bind enterprise controls after filtering executable settings.
 
@@ -28,6 +34,11 @@ def bind_filtered_execution_settings(
         settings: Run-start repository settings filtered by execution trust.
         trust_tier: Execution trust derived by the entry point.
         drops: Diagnostic reasons from the execution trust filter.
+        event: The event the entry point bound (an Action run passes the event
+            after its target pull request was bound); ``None`` reads the event
+            from the review context.
+        event_name: The event name that goes with ``event``.
+        repo_root: Checkout holding the operator-side commit (default: the cwd).
 
     Returns:
         The skip reason to include in agent instructions.
@@ -35,7 +46,9 @@ def bind_filtered_execution_settings(
     from mergecraft.config.settings import build_executable_config_skip_reason
     from mergecraft.enterprise.runtime import bind_enterprise_after_trust
 
-    bind_enterprise_after_trust(settings, trust_tier)
+    bind_enterprise_after_trust(
+        settings, trust_tier, event=event, event_name=event_name, repo_root=repo_root
+    )
     for reason in drops.values():
         logger.warning("» {}", reason)
     return build_executable_config_skip_reason(drops) if drops else ""

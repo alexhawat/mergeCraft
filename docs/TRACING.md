@@ -220,11 +220,26 @@ apply to trace export:
   allow-list. Model routing keeps its own residency check; analyzer and SCM
   traffic are not covered by this control.
 - On an untrusted run these three values come from the operator side, never
-  from the checkout under review: the PR base's `.mergecraft/config.yaml`
-  (`git show <base>:.mergecraft/config.yaml`), the run-start tree on a
-  `pull_request_target` run, or built-in defaults when there is no PR base. If
-  the PR base exists but its config cannot be read, remote telemetry is off
-  for the run. Proxy and CA settings are never applied on an untrusted run.
+  from the checkout under review. The source is the first of:
+  1. the run-start tree on a `pull_request_target` run;
+  2. the pull-request base of the event the run is bound to
+     (`git show <base>:.mergecraft/config.yaml`), which for a comment or
+     dispatch that names a pull request is that pull request's base;
+  3. for the Action events `issue_comment`, `issues`, `schedule`,
+     `workflow_dispatch`, `push`, `repository_dispatch`, `workflow_run` and
+     `check_suite` — when the event has no pull-request base, or that base is
+     not in the checkout — the commit the workflow ran from
+     (`git show <GITHUB_SHA>:.mergecraft/config.yaml`). Only a full commit id
+     is used, and the commit is read rather than the working tree.
+     Pull-request events never use this source.
+
+  When none of these can be established — the config cannot be read, the
+  commit is not in the checkout (for example a shallow checkout of another
+  ref), or there is no operator-side source at all, as in a local review of an
+  untrusted clone or the experimental `mergecraft mcp serve` on an untrusted
+  workspace — remote telemetry is off for the run: no `logfire` / `otel` sink
+  is built, and local JSONL tracing is unaffected. Proxy and CA settings are
+  never applied on an untrusted run.
 
 ## Limits
 
@@ -280,12 +295,15 @@ the credential or, on an untrusted run, the destination — see below.
   not resolved: the sink logs a warning naming the reference and becomes a
   no-op (it does not fall back to `MERGECRAFT_LOGFIRE_TOKEN`).
 - **Untrusted runs.** On any tier other than `trusted` (fork PRs,
-  `pull_request_target`, offline review of a clone), `endpoint` and
-  `tokenRef` from `.mergecraft/config.yaml` are ignored, as is an `otel`
-  sink's `region`. Destinations the operator supplies outside repository
-  config are kept: `MERGECRAFT_OTEL_ENDPOINT`, `--otel-endpoint`, and the
-  `otel-endpoint` Action input. A Logfire sink then exports to its region's
-  ingest host with the operator's `MERGECRAFT_LOGFIRE_TOKEN`.
+  `pull_request_target`), `endpoint` and `tokenRef` from
+  `.mergecraft/config.yaml` are ignored, as is an `otel` sink's `region`.
+  Destinations the operator supplies outside repository config are kept:
+  `MERGECRAFT_OTEL_ENDPOINT`, `--otel-endpoint`, and the `otel-endpoint`
+  Action input. A Logfire sink then exports to its region's ingest host with
+  the operator's `MERGECRAFT_LOGFIRE_TOKEN`. A remote sink is built at all
+  only when an operator-side source for the enterprise controls exists (see
+  *Enterprise controls on trace export*); a local review of an untrusted
+  clone has none, so it does not export remotely.
 - **Trusted runs on a PR head.** When the run-start tree is the PR head (a
   same-repository `pull_request` run), a sink's `endpoint` / `tokenRef` is
   kept only when the PR base's `.mergecraft/config.yaml` declares a sink of
