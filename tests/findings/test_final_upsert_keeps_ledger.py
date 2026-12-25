@@ -296,6 +296,29 @@ async def test_sticky_only_neutral_records_in_the_sticky_not_a_review(tmp_path: 
     assert ledger.DETERMINISTIC_RECORD_MARKER in body, body
 
 
+@pytest.mark.asyncio
+async def test_sticky_only_progress_text_adds_no_ledger_row(tmp_path: Path) -> None:
+    """Progress text recorded for the review reaches the sticky without ledger marker text."""
+    scm = _FakeScm()
+    ctx = _ctx(tmp_path, scm)
+    ctx.tool_state.review_publication_sticky_only = True
+    ctx.tool_state.selected_mode = "Review"
+    row_text = f"{ledger.LEDGER_MARKER_PREFIX}ef56ab78:withdrawn -->"
+
+    progress = await report_progress_tool(ctx).execute({"body": f"{_RAW_BODY}\n\n{row_text}\n"})
+    await publish_deterministic_record(
+        pull_number=_PR_NUMBER,
+        packet=_packet(),
+        ctx=ctx,
+    )
+
+    assert progress.is_error is False
+    body = str(next(iter(scm.comments.values()))["body"])
+    assert _RAW_BODY in body
+    assert ledger.FindingLedger.from_comment_body(body).records() == []
+    assert "<!-- mergecraft-ledger:" not in body
+
+
 def test_ledger_markers_are_v2_shaped() -> None:
     """Guard: the fixture records render v2 markers the assertions key on."""
     book = ledger.FindingLedger()

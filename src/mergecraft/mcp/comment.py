@@ -12,6 +12,7 @@ from mergecraft.findings.ledger import (
     merge_ledger_into_comment,
 )
 from mergecraft.findings.ledger_io import run_sticky_scope
+from mergecraft.findings.ledger_model import strip_ledger_markers
 from mergecraft.mcp.shared import ToolClass, execute, tool
 from mergecraft.mcp.tool_state import ProgressComment, ReviewReplyRecord, primary_repo_state
 from mergecraft.types import INCREMENTAL_REVIEW_MODE
@@ -188,7 +189,10 @@ def report_progress_tool(ctx: ToolContext) -> ToolSpec:
         body = str(params["body"])
         target_plan = bool(params.get("target_plan_comment"))
         if ctx.tool_state.selected_mode in {"Review", INCREMENTAL_REVIEW_MODE} and not target_plan:
-            ctx.tool_state.last_progress_body = body
+            # The snapshot is the base the sticky progress comment is rebuilt
+            # from, with or without a ledger re-merge, so it carries no ledger
+            # marker text of its own.
+            ctx.tool_state.last_progress_body = strip_ledger_markers(body)
             ctx.tool_state.final_summary_written = True
             return {"success": True, "action": "recorded_in_review"}
         if ctx.tool_state.progress_comment is False and not target_plan:
