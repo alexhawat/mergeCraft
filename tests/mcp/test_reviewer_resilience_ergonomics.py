@@ -24,10 +24,18 @@ class _RunGitRecorder:
         return self.output
 
 
-@pytest.mark.parametrize("subcommand", ["show-ref", "for-each-ref", "ls-remote"])
+@pytest.mark.parametrize(
+    ("subcommand", "expected"),
+    [
+        ("show-ref", [["show-ref"]]),
+        ("for-each-ref", [["for-each-ref"]]),
+        # ls-remote looks up the origin remote, then names it explicitly.
+        ("ls-remote", [["config", "--get", "remote.origin.url"], ["ls-remote", "origin"]]),
+    ],
+)
 @pytest.mark.asyncio
 async def test_readonly_discovery_verbs_allowed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str, expected: list[list[str]]
 ) -> None:
     init_git_repo(tmp_path)
     recorder = _RunGitRecorder()
@@ -35,7 +43,7 @@ async def test_readonly_discovery_verbs_allowed(
 
     result = await git_tool(git_ctx(tmp_path)).execute({"command": subcommand})
     assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [[subcommand]]
+    assert recorder.calls == expected
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -73,6 +74,98 @@ def _same_file(left: Path, right: Path) -> bool:
         return False
 
 
+# Files of a git directory that hold, or include, stored credentials.
+_GIT_DIR_CREDENTIAL_FILES = frozenset({"config", "config.worktree", "credentials"})
+# Subtrees of a git directory that hold further git directories (submodules,
+# linked worktrees), nested at any depth.
+_GIT_DIR_NESTING_SUBTREES = frozenset({"modules", "worktrees"})
+# Credential store files, denied by name wherever they sit.
+_CREDENTIAL_STORE_NAME_RE = re.compile(r"\.git-credentials|git-credentials-.*\.config")
+_POINTER_FILE_MAX_BYTES = 4096
+
+
+def _read_pointer(pointer: Path, *, prefix: str = "") -> Path | None:
+    """Return the directory a small pointer file names, resolved, or ``None``.
+
+    Reads ``.git`` files (``gitdir: <path>``) and a git directory's
+    ``commondir`` file (a bare path). A relative target is relative to the
+    directory holding the pointer file. Nothing is spawned.
+    """
+    try:
+        if not pointer.is_file():
+            return None
+        with pointer.open("rb") as handle:
+            raw = handle.read(_POINTER_FILE_MAX_BYTES)
+        text = raw.decode("utf-8", "surrogateescape").strip()
+        if not text.startswith(prefix):
+            return None
+        target = text[len(prefix) :].strip()
+        if not target or "\x00" in target:
+            return None
+        return (pointer.parent / target).resolve()
+    except (OSError, RuntimeError, ValueError):  # fmt: skip
+        return None
+
+
+def _checkout_git_directories(roots: Iterable[str]) -> list[Path]:
+    """Return the git directories of the checkouts at *roots*, resolved.
+
+    A root's git directory is its ``.git`` directory or, when ``.git`` is a
+    file, the directory that file points at (a separate git dir or a linked
+    worktree). A linked worktree's common directory is included too.
+    """
+    found: list[Path] = []
+    for root in roots:
+        if not root:
+            continue
+        entry = Path(root) / ".git"
+        try:
+            git_dir = entry.resolve() if entry.is_dir() else _read_pointer(entry, prefix="gitdir:")
+        except (OSError, RuntimeError):  # fmt: skip
+            continue
+        if git_dir is None:
+            continue
+        found.append(git_dir)
+        common = _read_pointer(git_dir / "commondir")
+        if common is not None:
+            found.append(common)
+    return found
+
+
+def _is_git_dir_credential_file(relative: Sequence[str]) -> bool:
+    """Whether *relative* (casefolded parts under a git directory) is credential material.
+
+    True for ``config``, ``config.worktree`` and ``credentials`` directly in
+    the git directory and anywhere under its ``modules/`` or ``worktrees/``
+    subtree, where nested git directories live.
+    """
+    if not relative or relative[-1] not in _GIT_DIR_CREDENTIAL_FILES:
+        return False
+    return len(relative) == 1 or relative[0] in _GIT_DIR_NESTING_SUBTREES
+
+
+def _names_git_credential_file(resolved: Path, git_dirs: Sequence[Path]) -> bool:
+    parts = _casefold_parts(resolved)
+    if not parts:
+        return False
+    if _CREDENTIAL_STORE_NAME_RE.fullmatch(parts[-1]) is not None:
+        return True
+    if parts[-1] not in _GIT_DIR_CREDENTIAL_FILES:
+        return False
+    if any(
+        part == ".git" and _is_git_dir_credential_file(parts[index + 1 :])
+        for index, part in enumerate(parts)
+    ):
+        return True
+    for git_dir in git_dirs:
+        git_dir_parts = _casefold_parts(git_dir)
+        if parts[: len(git_dir_parts)] == git_dir_parts and _is_git_dir_credential_file(
+            parts[len(git_dir_parts) :]
+        ):
+            return True
+    return False
+
+
 def is_denied_credential_path(
     path: str,
     *,
@@ -83,23 +176,33 @@ def is_denied_credential_path(
     """Whether *path* names git credential material or the askpass tree.
 
     The path is resolved against *cwd* first. It is denied when its resolved
-    location ends in a denied checkout-relative path (``.git/config``,
-    ``.git/credentials``; compared case-insensitively so a case-insensitive
-    filesystem gives no second spelling), is the same file as one of those
-    under *cwd* or any of *checkout_roots*, or sits inside the askpass
-    credentials tree under *tmpdir*.
+    location is ``config``, ``config.worktree`` or ``credentials`` of a git
+    directory: any ``.git`` directory, a git directory nested under its
+    ``modules/`` or ``worktrees/`` subtree, or the git directory (and common
+    directory) a ``.git`` file under *cwd* or any of *checkout_roots* points
+    at. Names are compared case-insensitively so a case-insensitive filesystem
+    gives no second spelling. It is also denied when it is the same file as
+    one of those in a registered git directory, is a credential store file
+    (``.git-credentials``, ``git-credentials-*.config``), or sits inside the
+    askpass credentials tree under *tmpdir*.
     """
     resolved = resolve_tool_path(path, base=cwd)
     if resolved is None:
         return False
+    roots = [root for root in (cwd, *checkout_roots) if root]
+    git_dirs = _checkout_git_directories(roots)
+    if _names_git_credential_file(resolved, git_dirs):
+        return True
     denied_rel = _denied_relative_paths()
     if any(_tail_matches(resolved, rel) for rel in denied_rel):
         return True
-    for root in (cwd, *checkout_roots):
-        if not root:
-            continue
+    for root in roots:
         for rel in denied_rel:
             if _same_file(resolved, Path(root) / rel):
+                return True
+    for git_dir in git_dirs:
+        for name in _GIT_DIR_CREDENTIAL_FILES:
+            if _same_file(resolved, git_dir / name):
                 return True
     if tmpdir:
         try:

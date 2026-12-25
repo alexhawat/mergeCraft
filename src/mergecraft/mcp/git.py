@@ -7,6 +7,7 @@ import json
 import os
 import re
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -281,24 +282,85 @@ def _spawn_args(global_opts: Sequence[str], command: str, args: Sequence[str]) -
     return argv
 
 
-def _validate_ls_remote_operand(
+def _spawn_directories(bound_opts: Sequence[str], cwd: str) -> list[Path]:
+    """Directories a spawn with *bound_opts* may treat as its starting point.
+
+    The directory git runs in (the last bound ``-C``, else *cwd*) and any bound
+    ``--work-tree``. Bound values are absolute, so no joining is needed.
+    """
+    run_dir = cwd
+    work_trees: list[str] = []
+    for index, token in enumerate(bound_opts):
+        if token == "-C" and index + 1 < len(bound_opts):
+            run_dir = bound_opts[index + 1]
+        elif token.startswith("--work-tree="):
+            work_trees.append(token.partition("=")[2])
+    return [Path(value) for value in dict.fromkeys((run_dir, *work_trees))]
+
+
+def _has_origin_remote(bound_opts: Sequence[str], cwd: str) -> bool:
+    """Whether the repository the spawn selects defines an ``origin`` remote URL."""
+    try:
+        url = _run_git(_spawn_args(bound_opts, "config", ["--get", "remote.origin.url"]), cwd=cwd)
+    except RuntimeError:
+        return False
+    return bool(url.strip())
+
+
+def _require_origin_remote(bound_opts: Sequence[str], cwd: str) -> None:
+    """Refuse ``ls-remote origin`` when ``origin`` would be read as a path.
+
+    git falls back to treating the name as a local path when the selected
+    repository has no such remote. The name is accepted when the remote is
+    configured, or when no directory entry called ``origin`` exists at or above
+    the directories the spawn starts from.
+    """
+    if _has_origin_remote(bound_opts, cwd):
+        return
+    for start in _spawn_directories(bound_opts, cwd):
+        if any(os.path.lexists(parent / "origin") for parent in (start, *start.parents)):
+            msg = (
+                "Blocked: 'ls-remote origin' — this checkout has no 'origin' remote, and "
+                "only 'origin' or a registered checkout may be queried through this tool"
+            )
+            raise ToolRefusedError(msg)
+
+
+def _confined_ls_remote_args(
     normalized: NormalizedArgs,
+    bound_opts: Sequence[str],
     cwd: str,
     *,
     tmpdir: str,
     checkout_roots: Sequence[str] = (),
-) -> None:
-    """Keep ``ls-remote`` to ``origin`` or a registered checkout.
+) -> NormalizedArgs:
+    """Keep ``ls-remote`` to ``origin`` or a registered checkout; return what runs.
 
     The repository operand is the first parsed operand (or, after a real ``--``,
-    the first token that ends option parsing). No repository operand, ``origin``,
-    or a local path / ``file://`` URL that resolves to a registered checkout
-    (root or git dir) is accepted; any other remote or path is refused.
+    the first token that ends option parsing). ``origin``, or a local path /
+    ``file://`` URL that resolves to a registered checkout (root or git dir), is
+    accepted; any other remote or path is refused.
+
+    With no repository operand git would query the current branch's configured
+    remote, so ``origin`` is appended and the invocation always names its
+    repository. ``origin`` must be a configured remote of the selected
+    repository (see :func:`_require_origin_remote`). A relative repository path
+    is refused beside ``-C`` / ``--git-dir`` / ``--work-tree``: git resolves it
+    from a directory those options choose, so only an absolute path names the
+    same location to the check and to git.
     """
     candidates = (*normalized.operands, *normalized.paths)
-    repository = candidates[0] if candidates else None
-    if repository is None or repository == "origin":
-        return
+    if not candidates:
+        normalized = replace(
+            normalized,
+            operands=(*normalized.operands, "origin"),
+            argv=(*normalized.argv, "origin"),
+        )
+        candidates = ("origin",)
+    repository = candidates[0]
+    if repository == "origin":
+        _require_origin_remote(bound_opts, cwd)
+        return normalized
     value = repository[len("file://") :] if repository.startswith("file://") else repository
     refusal = ToolRefusedError(
         f"Blocked: 'ls-remote {repository}' — only 'origin' or a registered checkout "
@@ -306,6 +368,12 @@ def _validate_ls_remote_operand(
     )
     if "://" in value or not value:
         raise refusal
+    if bound_opts and not Path(value).is_absolute():
+        msg = (
+            f"Blocked: 'ls-remote {repository}' — name the repository by absolute path "
+            "when -C, --git-dir or --work-tree is given"
+        )
+        raise ToolRefusedError(msg)
     roots = [root for root in (*checkout_roots, cwd) if root]
     if is_denied_credential_path(value, cwd=cwd, tmpdir=tmpdir, checkout_roots=roots):
         raise refusal
@@ -313,6 +381,7 @@ def _validate_ls_remote_operand(
     work_trees, git_dirs = checkout_identity_paths(roots)
     if resolved is None or (resolved not in work_trees and resolved not in git_dirs):
         raise refusal
+    return normalized
 
 
 def _validate_option_values(
@@ -1030,12 +1099,16 @@ def _validate_git_invocation(
     parsed = normalize_git_args(command, args)
     _validate_option_values(command, parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     _reject_credential_path_operands(args, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
-    if command == "ls-remote":
-        _validate_ls_remote_operand(parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     _validate_positional_path_confinement(args, cwd)
     # Bind -C / --git-dir / --work-tree to a registered checkout, with relative
     # values resolved against the cwd git will run in (#257 / D7).
     bound_opts = _bound_global_opts(global_pairs, cwd, checkout_roots=checkout_roots)
+    if command == "ls-remote":
+        # After the binding: the repository rules depend on which checkout the
+        # bound options select.
+        parsed = _confined_ls_remote_args(
+            parsed, bound_opts, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots
+        )
     return bound_opts, parsed
 
 

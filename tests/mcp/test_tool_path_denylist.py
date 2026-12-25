@@ -8,6 +8,7 @@ Repositories are real git in ``tmp_path``.
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,7 @@ import pytest
 from tests.mcp.test_git_tool import _ctx
 from tests.support.policy_fixtures import commit_all, init_git_repo
 
+from mergecraft.mcp import git as git_module
 from mergecraft.mcp.git import git_tool
 from mergecraft.mcp.git_guards import shell_command_denies_credential_paths
 from mergecraft.mcp.upload import upload_file_tool
@@ -44,6 +46,10 @@ def _upload_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ToolCo
     (scratch / "credentials").mkdir(parents=True)
     (scratch / "credentials" / "helper").write_text("x\n", encoding="utf-8")
     (scratch / "artifact.txt").write_text("evidence\n", encoding="utf-8")
+    nested = root / ".git" / "modules" / "sub"
+    nested.mkdir(parents=True)
+    (nested / "config").write_text("[core]\n", encoding="utf-8")
+    (root / ".git" / "config.worktree").write_text("[core]\n", encoding="utf-8")
     ctx.tmpdir = str(scratch)
     return ctx, root
 
@@ -54,6 +60,8 @@ def _upload_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ToolCo
         pytest.param(lambda r, _s: r / ".git" / "config", id="git-config"),
         pytest.param(lambda r, _s: r / ".git" / "objects" / ".." / "config", id="dotdot"),
         pytest.param(lambda _r, s: s / "credentials" / "helper", id="askpass-tree"),
+        pytest.param(lambda r, _s: r / ".git" / "modules" / "sub" / "config", id="nested-git-dir"),
+        pytest.param(lambda r, _s: r / ".git" / "config.worktree", id="worktree-config"),
     ],
 )
 async def test_upload_refuses_credential_material(
@@ -64,6 +72,49 @@ async def test_upload_refuses_credential_material(
     result = await upload_file_tool(ctx).execute({"path": str(target)})
     assert result.is_error is True
     assert "credential material" in result.content[0]["text"]
+
+
+async def test_upload_reads_the_file_it_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative path is resolved against the checkout once, wherever the process runs."""
+    ctx, root = await asyncio.to_thread(_upload_ctx, tmp_path, monkeypatch)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "README.md").write_text("from the process directory\n", encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    result = await upload_file_tool(ctx).execute({"path": "README.md"})
+    assert result.is_error is False, result.content[0]["text"]
+    stored = tmp_path / "scratch" / "uploads" / "README.md"
+    assert stored.read_bytes() == (root / "README.md").read_bytes()
+
+
+async def test_upload_refuses_a_relative_symlink_from_any_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, root = await asyncio.to_thread(_upload_ctx, tmp_path, monkeypatch)
+    (root / "link.txt").symlink_to(root / "README.md")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "link.txt").write_text("plain file\n", encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    result = await upload_file_tool(ctx).execute({"path": "link.txt"})
+    assert result.is_error is True
+    assert "symlink" in result.content[0]["text"]
+    assert not (tmp_path / "scratch" / "uploads").exists()
+
+
+async def test_upload_refuses_a_path_that_is_not_a_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, root = await asyncio.to_thread(_upload_ctx, tmp_path, monkeypatch)
+    await asyncio.to_thread(os.mkfifo, root / "pipe")
+    refused = [
+        await upload_file_tool(ctx).execute({"path": str(target)})
+        for target in (root / "pipe", root / ".git" / "objects", root / "missing.txt")
+    ]
+    assert [result.is_error for result in refused] == [True, True, True]
+    assert "file not found" in refused[2].content[0]["text"]
 
 
 async def test_upload_refuses_out_of_workspace_and_accepts_allowed_roots(
@@ -129,6 +180,109 @@ async def test_ls_remote_allows_origin_and_own_checkout(
     ctx, _stray = await asyncio.to_thread(_ls_remote_setup, tmp_path, monkeypatch)
     result = await git_tool(ctx).execute({"command": "ls-remote", "args": args})
     assert result.is_error is False, result.content[0]["text"]
+
+
+class _ArgsRecorder:
+    """Record the args of every ``_run_git`` call, then run it."""
+
+    def __init__(self) -> None:
+        self.real = git_module._run_git
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str], **kwargs: Any) -> str:
+        self.calls.append(list(args))
+        return self.real(args, **kwargs)
+
+    def ls_remote_calls(self) -> list[list[str]]:
+        return [args for args in self.calls if "ls-remote" in args]
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param([], ["ls-remote", "origin"], id="no-operand"),
+        pytest.param(["--heads"], ["ls-remote", "--heads", "origin"], id="flag-only"),
+        pytest.param(["--heads", "--"], ["ls-remote", "--heads", "--", "origin"], id="dashdash"),
+        pytest.param(["origin"], ["ls-remote", "origin"], id="origin"),
+        pytest.param(
+            ["--heads", "origin", "main"], ["ls-remote", "--heads", "origin", "main"], id="pattern"
+        ),
+    ],
+)
+async def test_ls_remote_names_its_repository_explicitly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], expected: list[str]
+) -> None:
+    ctx, _stray = await asyncio.to_thread(_ls_remote_setup, tmp_path, monkeypatch)
+    recorder = _ArgsRecorder()
+    monkeypatch.setattr(git_module, "_run_git", recorder)
+    result = await git_tool(ctx).execute({"command": "ls-remote", "args": args})
+    assert result.is_error is False, result.content[0]["text"]
+    assert recorder.ls_remote_calls() == [expected]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param([], id="no-operand"),
+        pytest.param(["origin"], id="origin"),
+        pytest.param(["-C", "src", "--heads"], id="from-a-subdirectory"),
+    ],
+)
+async def test_ls_remote_origin_needs_a_configured_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    """Without an ``origin`` remote, a directory entry of that name is not queried."""
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    root = await asyncio.to_thread(_checkout, tmp_path)
+    (root / "src").mkdir()
+    await asyncio.to_thread(
+        subprocess.run,
+        ["git", "init", "-q", "--bare", str(root / "origin")],
+        check=True,
+        capture_output=True,
+    )
+    recorder = _ArgsRecorder()
+    monkeypatch.setattr(git_module, "_run_git", recorder)
+    result = await git_tool(_ctx(root)).execute({"command": "ls-remote", "args": args})
+    assert result.is_error is True
+    assert "Blocked" in result.content[0]["text"]
+    assert recorder.ls_remote_calls() == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["-C", "src", "."], id="dash-C"),
+        pytest.param(["-C", "src", "--", ".."], id="dash-C-after-dashdash"),
+        pytest.param(["--git-dir=.git", "."], id="git-dir"),
+        pytest.param(["--work-tree", ".", ".git"], id="work-tree"),
+    ],
+)
+async def test_ls_remote_refuses_a_relative_repository_beside_a_global_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    ctx, _stray = await asyncio.to_thread(_ls_remote_setup, tmp_path, monkeypatch)
+    root = tmp_path / "checkout"
+    (root / "src").mkdir()
+    recorder = _ArgsRecorder()
+    monkeypatch.setattr(git_module, "_run_git", recorder)
+    result = await git_tool(ctx).execute({"command": "ls-remote", "args": args})
+    assert result.is_error is True
+    assert "absolute path" in result.content[0]["text"]
+    assert recorder.ls_remote_calls() == []
+
+
+async def test_ls_remote_accepts_an_absolute_checkout_beside_a_global_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _stray = await asyncio.to_thread(_ls_remote_setup, tmp_path, monkeypatch)
+    root = (tmp_path / "checkout").resolve()
+    (root / "src").mkdir()
+    recorder = _ArgsRecorder()
+    monkeypatch.setattr(git_module, "_run_git", recorder)
+    result = await git_tool(ctx).execute({"command": "ls-remote", "args": ["-C", "src", str(root)]})
+    assert result.is_error is False, result.content[0]["text"]
+    assert recorder.ls_remote_calls() == [["-C", str(root / "src"), "ls-remote", str(root)]]
 
 
 def _credential_tree(tmp_path: Path) -> Path:
