@@ -8,7 +8,7 @@ every file it was handed, which shows what each side of the comparison read.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
@@ -119,15 +119,16 @@ def test_base_ref_resolution_uses_companion_files_on_the_trusted_tier_only(
 ) -> None:
     repo, base_sha = _change_with_companion(tmp_path)
 
+    cases: list[tuple[Literal["trusted", "untrusted"], dict[str, Any]]] = [
+        ("trusted", pr_event(base_sha)),
+        ("untrusted", pr_event(base_sha)),
+        ("untrusted", {}),
+    ]
     resolved = [
         resolve_analyzer_base_ref(
             repo, base_ref=None, changed_files=[_MANIFEST], tier=tier, event=event
         )
-        for tier, event in (
-            ("trusted", pr_event(base_sha)),
-            ("untrusted", pr_event(base_sha)),
-            ("untrusted", {}),
-        )
+        for tier, event in cases
     ]
 
     assert resolved == ["fixture-base", base_sha, "main"]
