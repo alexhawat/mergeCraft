@@ -41,7 +41,7 @@ def test_classifier_step_reads_from_the_base_blob() -> None:
         (["uv.lock"], "analyzers=true"),
     ],
 )
-def test_script_classifies_paths(
+def test_script_classifies_paths(  # honesty: allow text-only workflow
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paths: list[str], expected: str
 ) -> None:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))

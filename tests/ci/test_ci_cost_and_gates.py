@@ -73,7 +73,9 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
     assert uses_steps
     for step in uses_steps:
         assert "matrix.python != '3.14'" in step["if"], step.get("name")
-    gate = [s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-combine-gate"]
+    gate = [
+        s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-combine-gate"
+    ]
     assert len(gate) == 1
     shards = [
         step
@@ -95,7 +97,8 @@ def test_integration_workflow_does_not_repeat_the_keyless_integration_suite() ->
         for step in job(ci, "deterministic-integration")["steps"]
     )
     assert any(
-        step.get("run") == "make coverage-combine-gate" for step in job(ci, "coverage-gate")["steps"]
+        step.get("run") == "make coverage-combine-gate"
+        for step in job(ci, "coverage-gate")["steps"]
     )
 
 
