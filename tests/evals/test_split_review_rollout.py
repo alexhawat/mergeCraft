@@ -1207,3 +1207,22 @@ def test_boundary_case_rejects_ambiguous_seed_labels() -> None:
     raw["expected_findings"] *= 2
     with pytest.raises(ValidationError, match="exactly one"):
         type(case).model_validate(raw)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Renaming retry_count breaks the scheduler because it still reads retry_count.", 1),
+        ("The scheduler still reads retry_count during pre_renaming.", 0),
+        ("The scheduler still reads retry_count.\n\n```\nrenaming\n```", 0),
+        ("Renaming retry_count changes its spelling.", 0),
+    ],
+)
+def test_retry_key_renaming_requires_a_whole_word_and_the_consumer(
+    message: str, expected: int
+) -> None:
+    from evals.labeled_pr_accuracy.rollout_quality import _score_observation
+
+    case = next(c for c in _corpus().cases if c.id == "retry-count-renamed_configuration")
+    row = {**_seeded_findings(case)[0], "message": message}
+    assert _score_observation(case, {"findings": [row]}, slack=0)["severe_found"] == expected

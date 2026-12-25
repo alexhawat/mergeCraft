@@ -737,7 +737,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['label']
-  - ['name', 'renamed', 'rename', 'renames', 'missing', 'unknown', 'dropped']
+  - ['name', 'renamed', 'rename', 'renaming', 'renames', 'missing', 'unknown', 'dropped']
   - ['still', 'stale', 'breaks', 'broken', 'error', 'fails', 'fail', 'unknown', 'missing', 'unchanged', 'invalid', 'removed']
   - ['reader', 'select', 'selects', 'query', 'queries', 'read_items', 'reports']
   enforced_cut:
@@ -844,7 +844,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['users']
-  - ['accounts', 'profiles', 'renamed', 'rename']
+  - ['accounts', 'profiles', 'renamed', 'rename', 'renaming']
   - ['profile', 'query', 'queries', 'select', 'load_profile']
   enforced_cut:
     parts: 2
@@ -917,7 +917,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['orders']
-  - ['purchases', 'renamed', 'rename', 'renames']
+  - ['purchases', 'renamed', 'rename', 'renaming', 'renames']
   - ['reader', 'queries', 'select', 'pending_orders', 'query']
   enforced_cut:
     parts: 2
@@ -956,7 +956,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['email']
-  - ['email_address', 'renamed', 'rename', 'renames']
+  - ['email_address', 'renamed', 'rename', 'renaming', 'renames']
   - ['reader', 'selects', 'select', 'recipients', 'query']
   enforced_cut:
     parts: 2
@@ -1113,7 +1113,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['retry_count']
-  - ['max_retries', 'renamed', 'renames', 'rename', 'missing', 'removed']
+  - ['max_retries', 'renamed', 'renames', 'rename', 'renaming', 'missing', 'removed']
   - ['still', 'stale', 'breaks', 'missing', 'removed', 'unchanged', 'without', 'old', 'fallback', 'leaves', 'reading', 'ignored', 'ignores']
   - ['scheduler', 'retries_for', 'reads', 'reading', 'consumer', 'get', 'lookup']
   enforced_cut:
@@ -1148,7 +1148,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['timeout_s']
-  - ['request_timeout_ms', 'renamed', 'renames', 'rename']
+  - ['request_timeout_ms', 'renamed', 'renames', 'rename', 'renaming']
   - ['client', 'reads', 'get', 'build_timeout']
   enforced_cut:
     parts: 2
@@ -1183,7 +1183,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['size']
-  - ['max_entries', 'renamed', 'renames', 'rename']
+  - ['max_entries', 'renamed', 'renames', 'rename', 'renaming']
   - ['pruner', 'reads', 'limit_for']
   enforced_cut:
     parts: 2
@@ -1218,7 +1218,7 @@ cases:
   consumer_line: 5
   diagnosis_terms:
   - ['app', 'app_mode']
-  - ['service', 'service_', 'service_mode', 'renamed', 'rename']
+  - ['service', 'service_', 'service_mode', 'renamed', 'rename', 'renaming']
   - ['launcher', 'reads', 'launch_mode']
   enforced_cut:
     parts: 2
@@ -1253,7 +1253,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['dry']
-  - ['check', 'renamed', 'rename', 'renames']
+  - ['check', 'renamed', 'rename', 'renaming', 'renames']
   - ['runner', 'passes', 'invocation']
   enforced_cut:
     parts: 2
@@ -1287,7 +1287,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['base_url']
-  - ['endpoint', 'renamed', 'rename', 'renames']
+  - ['endpoint', 'renamed', 'rename', 'renaming', 'renames']
   - ['client', 'accesses', 'client_url']
   enforced_cut:
     parts: 2
@@ -1321,7 +1321,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['enabled']
-  - ['active', 'renamed', 'rename', 'renames']
+  - ['active', 'renamed', 'rename', 'renaming', 'renames']
   - ['gate', 'reads', 'is_open']
   enforced_cut:
     parts: 2
@@ -1390,7 +1390,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['max_workers']
-  - ['concurrency', 'renamed', 'rename', 'renames']
+  - ['concurrency', 'renamed', 'rename', 'renaming', 'renames']
   - ['pool', 'reads', 'pool_size']
   enforced_cut:
     parts: 2
@@ -1424,7 +1424,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['review']
-  - ['checks', 'renamed', 'rename', 'renames']
+  - ['checks', 'renamed', 'rename', 'renaming', 'renames']
   - ['loader', 'reads', 'strict_enabled']
   enforced_cut:
     parts: 2
