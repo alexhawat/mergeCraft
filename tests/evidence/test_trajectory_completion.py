@@ -110,7 +110,7 @@ def test_missing_completion_stays_quiet_for_the_in_flight_terminal_call() -> Non
         in_flight_tool="create_pull_request_review",
     )
 
-    assert all(f.rule_id != "missing-completion-signal" for f in findings)
+    assert findings == []
 
 
 def test_an_in_flight_non_terminal_tool_does_not_count_as_completion() -> None:

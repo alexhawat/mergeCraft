@@ -171,8 +171,8 @@ def test_staging_directory_skips_write_without_changing_record(
         before if existing_record else None
     )
     assert read_lock(lock_path) == ([_ENTRY] if existing_record else [])
-    assert existing_record or not lock_path.exists()
-    assert existing_record or lock_digest(lock_path) == "empty"
+    assert lock_path.exists() is existing_record
+    assert (lock_digest(lock_path) != "empty") is existing_record
     assert any("lock record not written" in line for line in warnings_sink)
 
 
@@ -227,7 +227,7 @@ def test_fifo_record_is_refused_without_blocking(
     os.mkfifo(repo / ".mergecraft" / name)
     lock_path = repo / ".mergecraft" / "analyzers.lock"
 
-    assert name != "analyzers.lock" or read_lock(lock_path) == []
+    assert read_lock(lock_path) == []
     write_lock(lock_path, [_ENTRY], merge=True)
 
     assert warnings_sink

@@ -6,8 +6,10 @@ sleeps, flake masking, swallowed exceptions, conditional assertions,
 self-mocking and broad ``pytest.raises`` calls. Existing grandfathered
 violations are listed in ``test_honesty_baseline.json``; ``broad_raises`` can
 never be baselined. New violations fail the gate unless suppressed with
-``# honesty: allow <reason>``. Stale baseline entries fail until pruned with
-``--prune-baseline`` (the only writer, which can only remove entries).
+``# honesty: allow <reason>``. An assert whose absent case is the contract carries
+``# honesty: accept <reason>`` instead; the baseline records how many there are. Stale
+baseline entries fail until pruned with ``--prune-baseline`` (the only writer, which can
+only remove entries and lower that number).
 
 Module: scripts.lint_test_honesty
 Depends: argparse, json, pathlib, subprocess, sys, test_honesty_visitors
@@ -50,6 +52,7 @@ class BaselineFile(NamedTuple):
 
     fingerprints: frozenset[str]
     documented_count: int | None
+    accepted_asserts: int = 0
 
 
 def load_baseline(path: Path = BASELINE_PATH) -> BaselineFile:
@@ -62,7 +65,21 @@ def load_baseline(path: Path = BASELINE_PATH) -> BaselineFile:
         raise ValueError("baseline fingerprints must be a list")
     fps = frozenset(str(item) for item in entries)
     documented = data.get("violation_count")
-    return BaselineFile(fingerprints=fps, documented_count=documented)
+    accepted = int(data.get("accepted_asserts", 0))
+    return BaselineFile(fingerprints=fps, documented_count=documented, accepted_asserts=accepted)
+
+
+def _pruned_payload(
+    recorded: dict[str, object], *, kept: list[str], accepted: int
+) -> dict[str, object]:
+    """Return the baseline content after a prune; optional keys stay only if recorded."""
+    payload: dict[str, object] = {"violation_count": len(kept)}
+    if "accepted_asserts" in recorded:
+        payload["accepted_asserts"] = accepted
+    if "rules" in recorded:
+        payload["rules"] = recorded["rules"]
+    payload["fingerprints"] = kept
+    return payload
 
 
 def filter_findings(
@@ -178,7 +195,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.prune_baseline:
         kept = sorted(fp for fp in baseline.fingerprints if fp in current_fps)
         removed = len(baseline.fingerprints) - len(kept)
-        payload = {"violation_count": len(kept), "fingerprints": kept}
+        recorded = (
+            json.loads(BASELINE_PATH.read_text(encoding="utf-8")) if BASELINE_PATH.is_file() else {}
+        )
+        accepted = min(baseline.accepted_asserts, result.accepted_asserts)
+        payload = _pruned_payload(recorded, kept=kept, accepted=accepted)
         BASELINE_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(
             f"pruned baseline: kept {len(kept)}, removed {removed} stale entries in {BASELINE_PATH}",
@@ -199,6 +220,14 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"test-honesty stale baseline: {len(stale)} fingerprint(s) match no current "
                 "finding; run `make test-honesty-prune`.",
+                file=sys.stderr,
+            )
+            exit_code = 1
+        if result.accepted_asserts != baseline.accepted_asserts:
+            print(
+                f"test-honesty accepted asserts: {result.accepted_asserts} in tests/, "
+                f"{baseline.accepted_asserts} recorded; fix the new one, or run "
+                "`make test-honesty-prune` when the number fell.",
                 file=sys.stderr,
             )
             exit_code = 1

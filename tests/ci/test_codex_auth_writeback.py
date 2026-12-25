@@ -36,7 +36,7 @@ def _jobs() -> dict[str, dict[str, Any]]:
 
 def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     # A reusable-workflow call cannot contain inline steps.
-    assert "uses" not in job or "steps" not in job
+    assert ("uses" in job) is ("steps" not in job)
     if "uses" in job:
         return []
     steps = job.get("steps")

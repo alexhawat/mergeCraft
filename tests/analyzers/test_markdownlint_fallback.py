@@ -7,8 +7,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 _CATALOG_DIR = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "analyzers" / "catalog"
 _FALLBACK_NAME = "markdownlint-default-config.json"
@@ -30,19 +34,19 @@ _MARKDOWNLINT_CLI2_ONLY_NAMES: tuple[str, ...] = (
 )
 
 
-def _detect() -> object:
+def _detect() -> ModuleType:
     from mergecraft.analyzers import detect
 
     return detect
 
 
-def _resolve() -> object:
+def _resolve() -> ModuleType:
     from mergecraft.analyzers import resolve
 
     return resolve
 
 
-def _registry() -> object:
+def _registry() -> ModuleType:
     from mergecraft.analyzers import registry
 
     return registry
@@ -175,7 +179,7 @@ def test_markdownlint_with_repo_config_keeps_repo_rules(tmp_path: Path) -> None:
     argv = resolve.expand_analyzer_argv(plan.argv, repo_root=tmp_path, changed_files=["README.md"])
     blob = " ".join(argv) + " " + (plan.config_note or "")
     assert _FALLBACK_NAME not in blob
-    assert plan.config_note is None or "fallback" not in plan.config_note.casefold()
+    assert plan.config_note is None
 
 
 def test_markdownlint_fallback_note_constant_matches_prisma_pattern() -> None:

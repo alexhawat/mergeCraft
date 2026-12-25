@@ -93,9 +93,9 @@ def _role_url(base_url: str, role_suffix: str) -> str:
 
 def _rpc_post(
     url: str,
-    payload: dict[str, Any],
+    payload: dict[str, Any] | list[dict[str, Any]],
     headers: dict[str, str] | None = None,
-) -> tuple[int, dict[str, Any]]:
+) -> tuple[int, Any]:
     body = json.dumps(payload).encode()
     req_headers = {"Content-Type": "application/json", **(headers or {})}
     request = Request(url, data=body, headers=req_headers, method="POST")
@@ -167,7 +167,7 @@ def test_tools_list_and_call_require_per_run_token(tmp_path: Path) -> None:
 
         status, body = _rpc_post(url, _CALL_PAYLOAD, headers=auth)
         assert status == 200, body
-        assert "error" not in body or body.get("error", {}).get("code") != -32600
+        assert "error" not in body
     finally:
         stop()
 
@@ -210,7 +210,7 @@ def test_select_port_is_not_3764_plus_fifty_wide_scan() -> None:
         "select_port must use bind(0) or secrets.randbelow over the ephemeral "
         f"range; source was:\n{src}"
     )
-    assert "MCP_PORT_START" not in src or "MERGECRAFT_MCP_PORT" in src
+    assert "MCP_PORT_START" not in src
 
 
 def test_mergecraft_mcp_port_override_still_honored(
@@ -232,16 +232,11 @@ def test_started_server_port_is_loopback_and_not_the_3764_band(tmp_path: Path) -
         parsed = urlparse(url)
         assert parsed.hostname == MCP_HOST
         assert parsed.port is not None
-        band = set(range(3764, 3764 + 50))
-        src = inspect.getsource(select_port)
-        if "randint(0, 49)" in src:
-            pytest.fail("port allocator still scans 3764 + offset in [0, 49]")
-        # bind(0) may coincidentally land in-band; the source pin above is the
-        # contract. This live assertion only rejects the *returned* URL using
-        # the old endpoint shape without a token surface.
+        # bind(0) may coincidentally land near the old fixed range; the source pin is the
+        # contract. This live check only covers the returned URL.
+        assert "randint(0, 49)" not in inspect.getsource(select_port)
         assert parsed.scheme == "http"
         assert url.startswith(f"http://{MCP_HOST}:")
-        assert parsed.port not in band or "randbelow" in src or "bind(" in src
     finally:
         stop()
 

@@ -103,6 +103,7 @@ def test_the_allowlist_is_finding_level_and_every_entry_is_reasoned() -> None:
         assert (REPO_ROOT / path).is_file(), f"stale allowlist entry: {path}"
         assert reason.strip(), f"{path}/{detector} must record why it is exempt"
     paths = [path for path, _ in allowed]
+    assert paths
     assert not any(path.endswith(("/", "**")) for path in paths), "no directory or glob entries"
 
 

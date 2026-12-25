@@ -41,6 +41,7 @@ _AGENT_TOOL_REF_PREFIXES: tuple[tuple[AgentId, str], ...] = (
 def test_compute_modes_returns_all_built_ins() -> None:
     result = compute_modes("opencode")
     assert [m.name for m in result] == EXPECTED_MODE_NAMES
+    assert result
     assert all(isinstance(m, Mode) for m in result)
     assert all(m.prompt and m.description for m in result)
 

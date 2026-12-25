@@ -335,6 +335,7 @@ def test_the_guard_job_holds_nothing_and_cannot_be_skipped() -> None:
     assert "if" not in spec, "a skipped job reports success to a required check"
     assert "permissions" not in spec
     steps = spec["steps"]
+    assert steps
     assert all("if" not in step and "uses" not in step for step in steps), (
         "the guard runs one unconditional script and never checks out code"
     )

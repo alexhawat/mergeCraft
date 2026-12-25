@@ -79,7 +79,7 @@ def test_analyzer_run_span_reports_adapter_invocation_status(
     assert run.attrs["analyzer.exit_code"] == expected_exit
     assert run.attrs["analyzer.findings_count"] == expected_count
     assert run.status == expected_status
-    assert adapter_result != "error" or run.attrs["error"] == "adapter unavailable"
+    assert run.attrs.get("error") == ("adapter unavailable" if adapter_result == "error" else None)
     pipelines = captured_sink.by_kind.get("mergecraft.analyzers.pipeline", [])
     assert len(pipelines) == 1
     assert run.parent_span_id == pipelines[0].span_id

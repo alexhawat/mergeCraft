@@ -348,25 +348,18 @@ def test_unknown_action_in_policy_is_rejected() -> None:
 
 
 def test_numeric_score_never_appears_without_findings_and_decision() -> None:
-    """#46's "not a dashboard" criterion: a numeric score needs findings + decision.
+    """The packet carries no numeric score, only the decision and the findings.
 
-    The merge-evidence packet is the only place a score appears (if it
-    does at all). When a score is present, ``findings`` and ``decision``
-    must be populated alongside it. A score with no findings ("looks
-    85% trustworthy") is the dashboard anti-pattern #46 forbids.
+    A score with no findings ("looks 85% trustworthy") is the dashboard anti-pattern
+    #46 forbids. If a score field is ever added, extend this test: findings and
+    decision must then be required alongside it.
     """
     from mergecraft.evidence.packet import MergeEvidencePacket
 
-    schema = MergeEvidencePacket.model_json_schema()
-    properties = schema.get("properties", {})
-    score_field = properties.get("numeric_score")
-    # Whether or not a score field exists, the packet has decision and findings.
-    # No score field is the strongest form of "not a dashboard"; a score field
-    # (if one is ever added) must require findings and decision alongside it.
+    properties = MergeEvidencePacket.model_json_schema()["properties"]
     assert "decision" in properties
     assert "findings" in properties
-    assert score_field is None or "decision" in schema.get("required", [])
-    assert score_field is None or "findings" in schema.get("required", [])
+    assert "numeric_score" not in properties
 
 
 # ── WD-T.4 — shadow mode records without blocking ───────────────────────────

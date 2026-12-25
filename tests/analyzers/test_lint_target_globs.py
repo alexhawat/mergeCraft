@@ -61,6 +61,7 @@ def test_finalize_plan_does_not_pass_markers_as_files(tmp_path: Path) -> None:
             tier="trusted",
         )
         argv = [str(arg) for arg in final.argv]
+        assert argv
         assert not any(arg.endswith(Path(marker).name) for arg in argv), (
             f"{tool_id} argv must not include enable marker {marker!r}: {argv!r}"
         )
@@ -110,12 +111,6 @@ def test_marker_only_changed_files_skip_instead_of_empty_or_unscoped_run(tmp_pat
         assert "no source files to lint" in reason or "enablement markers" in reason
         argv = [str(arg) for arg in final.argv]
         assert argv == [], f"{tool_id} skip must not expand {{files}} to argv={argv!r}"
-        joined = " ".join(argv)
-        assert tool_id != "golangci-lint" or (
-            "run" not in argv
-            and "--out-format" not in argv
-            and joined != "golangci-lint run --out-format sarif"
-        )
 
 
 def test_deleted_only_file_list_never_launches_an_unscoped_scan(tmp_path: Path) -> None:

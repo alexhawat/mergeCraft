@@ -118,7 +118,8 @@ def test_round_budgets_default_preserves_current_totals() -> None:
 
     round_budgets = getattr(settings.review, "round_budgets", None)
     multipliers = getattr(round_budgets, "multipliers", None) if round_budgets is not None else None
-    assert multipliers is None or all(multiplier == 1.0 for multiplier in multipliers)
+    assert multipliers
+    assert all(multiplier == 1.0 for multiplier in multipliers)
 
     sig = inspect.signature(resolve_run_bounds)
     assert "round_index" in sig.parameters, "W9.2: resolve_run_bounds(round_index=…)"

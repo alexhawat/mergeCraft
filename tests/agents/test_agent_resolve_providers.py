@@ -98,17 +98,11 @@ def test_resolve_runtime_agent_never_returns_opencode_for_provider_models(
     model: str,
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Document the anti-pattern: missing creds must not resolve to the ``opencode`` agent."""
+    """Missing creds are an error; they never resolve to the ``opencode`` agent."""
     _clear_provider_env(monkeypatch)
 
-    try:
-        agent = resolve_runtime_agent(model=model)
-    except (ValueError, RuntimeError):
-        return
-
-    assert agent.name != "opencode", (
-        f"resolve_runtime_agent({model!r}) silently fell through to opencode"
-    )
+    with pytest.raises((ValueError, RuntimeError)):
+        resolve_runtime_agent(model=model)
 
 
 def test_resolve_runtime_agent_selects_codex_with_codex_auth_json(

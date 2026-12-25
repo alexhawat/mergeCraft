@@ -149,7 +149,7 @@ async def test_git_failure_stderr_token_redacted(
     result = await git_tool(git_ctx(tmp_path)).execute({"command": "status"})
     text = tool_error_text(result)
     assert token not in text
-    assert "ghp_" not in text or "***" in text
+    assert "ghp_" not in text
 
 
 @pytest.mark.asyncio

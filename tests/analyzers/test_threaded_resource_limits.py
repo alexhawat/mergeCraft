@@ -36,7 +36,8 @@ def test_threaded_launch_applies_limits_without_preexec(
         if sys.platform == "linux"
         else list(resource.getrlimit(resource.RLIMIT_AS))
     )
-    pair = (resource.getrlimit(resource.RLIMIT_NPROC)[0],) * 2
+    nproc = resource.getrlimit(resource.RLIMIT_NPROC)[0]
+    pair = (nproc, nproc)
     limits = _SandboxLimits(context, process_limit=pair)
     spawn = subprocess.Popen
     callbacks = []
@@ -67,6 +68,7 @@ def test_threaded_launch_applies_limits_without_preexec(
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(launch, range(8)))
+    assert results
     assert all(result.returncode == 0 for result in results)
     assert [json.loads(result.stdout) for result in results] == [
         [list(pair), expected_memory, "private-payload", True]
@@ -111,7 +113,8 @@ def test_limited_child_timeout_is_reaped(tmp_path: Path) -> None:
         source_mount_read_only=True,
         network_default="deny",
     )
-    pair = (resource.getrlimit(resource.RLIMIT_NPROC)[0],) * 2
+    nproc = resource.getrlimit(resource.RLIMIT_NPROC)[0]
+    pair = (nproc, nproc)
     with pytest.raises(subprocess.TimeoutExpired):
         _run_in_own_session(
             [sys.executable, "-I", "-c", "import time; time.sleep(30)"],
@@ -164,6 +167,7 @@ def test_threaded_sandbox_calibration_never_uses_preexec(
 
     assert len(launches) == 2
     assert all(thread.startswith("analyzer") for thread, _ in launches)
+    assert results
     assert all(limits is not None and limits.process_limit == (32, 32) for _, limits in results)
     assert all(options.get("preexec_fn") is None for _, options in launches)
 

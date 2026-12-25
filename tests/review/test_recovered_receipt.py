@@ -178,7 +178,8 @@ async def test_an_unreadable_inline_listing_is_unknown_never_empty(
     listed = await _recovered_review_inline_comments(ctx, pull_number=7, review_id=1)
 
     assert listed is None
-    assert pages is not _full_page or len(scm.requests) == GITHUB_LIST_MAX_PAGES
+    expected_requests = GITHUB_LIST_MAX_PAGES if pages is _full_page else 1
+    assert len(scm.requests) == expected_requests
 
 
 # ── the recovered receipt ─────────────────────────────────────────────────────
@@ -373,7 +374,7 @@ def test_a_verdict_bound_receipt_adds_no_unproven_line(tmp_path: Path) -> None:
 
     review = ReviewRecord(id=1, node_id="n", reviewed_sha=HEAD_SHA, verdict="approve")
     lines = main_mod._publication_record_lines(_review_state(tmp_path, review))
-    assert not any("Publication unproven" in line for line in lines)
+    assert lines == []
 
 
 # ── end to end: a lost create response, recovered on the next publish ─────────

@@ -1,4 +1,21 @@
 {
-  "violation_count": 0,
-  "fingerprints": []
+  "violation_count": 7,
+  "accepted_asserts": 1,
+  "rules": [
+    "early_return",
+    "empty_collection_assert",
+    "fail_only_check",
+    "half_run_assert",
+    "uncalled_assert",
+    "unreachable_assert"
+  ],
+  "fingerprints": [
+    "tests/agents/test_opencode_llm_tracing.py:early_return:test_opencode_security_config_validates_against_pinned_cli:return#1",
+    "tests/agents/test_opencode_llm_tracing.py:half_run_assert:test_opencode_security_config_validates_against_pinned_cli:legacy_result is None or legacy_result.returncode == 0#1",
+    "tests/analyzers/test_dispositions.py:half_run_assert:test_generated_path_policy_records_dropped_generated:dropped is None or ( (dropped.disposition, dropped.stage) == (\"dropped:generated\", \"generated\") and bool(dropped.reason.strip()) )#1",
+    "tests/evals/permanent/test_permanent_issue_75_crashed_run_not_permissive.py:half_run_assert:test_permanent_issue_75_crashed_run_not_permissive:diff.current_decision is None or diff.current_decision == diff.expected_decision#1",
+    "tests/evals/permanent/test_permanent_issue_75_narrative_approval.py:half_run_assert:test_permanent_issue_75_narrative_approval:diff.current_decision is None or diff.current_decision == diff.expected_decision#1",
+    "tests/evals/permanent/test_permanent_issue_75_untrusted_never_approves.py:half_run_assert:test_permanent_issue_75_untrusted_never_approves:diff.current_decision is None or diff.current_decision == diff.expected_decision#1",
+    "tests/security/test_analyzer_uid_drop.py:early_return:test_userspace_egress_analysis_never_reaches_uid_zero:return#1"
+  ]
 }

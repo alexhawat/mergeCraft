@@ -238,9 +238,10 @@ def test_malformed_stream_event_is_skipped_not_fatal(
     # The parser must have processed both well-formed sides of the
     # truncated line. At minimum the result event's usage must reach the
     # AgentResult (cost / token accounting).
-    assert result.usage is None or result.usage.input_tokens >= 10, (
+    assert result.usage is not None
+    assert result.usage.input_tokens >= 10, (
         f"input_tokens should reflect the message_start event's usage, "
-        f"got {result.usage.input_tokens if result.usage is not None else None!r}"
+        f"got {result.usage.input_tokens!r}"
     )
 
 
@@ -667,8 +668,9 @@ def test_recorded_stream_fixtures_round_trip_through_jsonl(
     # The Claude fixture's last line is the result event with the expected
     # text; the codex fixture's last line is a turn.completed event.
     final_event = json.loads(lines[-1])
-    assert expected_result is None or final_event.get("type") == "result"
-    assert expected_result is None or final_event.get("result") == expected_result
+    expected_type = "turn.completed" if expected_result is None else "result"
+    assert final_event.get("type") == expected_type
+    assert final_event.get("result") == expected_result
 
 
 def stream_lines(stream: Sequence[dict[str, Any] | str]) -> Any:

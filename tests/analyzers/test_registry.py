@@ -26,6 +26,7 @@ def test_detect_respects_default_disabled_when_no_matching_files(fixture_repo: P
         changed_files=["README.md"],
         settings_overrides={},
     )
+    assert enabled
     assert all(m.id not in {"actionlint", "shellcheck", "hadolint"} for m in enabled)
 
 

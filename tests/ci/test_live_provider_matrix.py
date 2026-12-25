@@ -66,7 +66,7 @@ def test_test_integration_live_selects_live_marker() -> None:
         f"test-integration-live must delegate to run_live_integration.py:\n{body}"
     )
     assert "MERGECRAFT_LIVE_PYTEST_MARKER=live" in body
-    assert '-m "integration"' not in body or "not live" in body
+    assert '-m "integration"' not in body
 
 
 def test_missing_credential_fails_on_schedule() -> None:

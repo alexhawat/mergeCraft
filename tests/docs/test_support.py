@@ -128,19 +128,15 @@ def test_git_ref_exists_fetches_shallow_checkout_sha(monkeypatch: pytest.MonkeyP
 def test_migration_module_imports_shared_support(module_name: str) -> None:
     """W12 switches listed modules from local duplicates to ``tests.docs.support``."""
     mod = importlib.import_module(module_name)
+    assert mod.__file__ is not None
     source = Path(mod.__file__).read_text(encoding="utf-8")
     assert (
         "from tests.docs import support" in source or "from tests.docs.support import" in source
     ), f"{module_name} must import shared helpers from tests.docs.support (#405)"
-    assert "_git_ref_exists" not in source or "tests.docs.support" in source, (
-        f"{module_name} must not keep a private _git_ref_exists after W12"
-    )
-    assert "_ci_steps" not in source or "tests.docs.support" in source, (
-        f"{module_name} must not keep a private _ci_steps after W12"
-    )
-    assert "_load_harness_manifest" not in source or "tests.docs.support" in source, (
-        f"{module_name} must not keep a private _load_harness_manifest after W12"
-    )
-    assert "_makefile_prerequisite_tokens" not in source or "tests.docs.support" in source, (
-        f"{module_name} must not keep a private _makefile_prerequisite_tokens after W12"
-    )
+    for helper in (
+        "_git_ref_exists",
+        "_ci_steps",
+        "_load_harness_manifest",
+        "_makefile_prerequisite_tokens",
+    ):
+        assert f"def {helper}(" not in source, f"{module_name} must not keep a private {helper}"

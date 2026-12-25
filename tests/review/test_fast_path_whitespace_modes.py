@@ -84,7 +84,8 @@ async def test_api_patch_requires_unchanged_regular_file_modes(
         operator_owned=True,
     )
     assert decision.tier == expected
-    assert expected != "skip" or scm.refs == [BASE, HEAD]
+    # A symlink on the base side already decides: the head tree is not read.
+    assert scm.refs == ([BASE] if before_mode == "120000" else [BASE, HEAD])
 
 
 @pytest.mark.parametrize("problem", ["missing-tree", "missing-path", "truncated", "moved-head"])

@@ -174,25 +174,25 @@ def test_d9_cli_reports_inherited_drift_for_margin_fixture(
     assert "base branch" not in captured.out.lower()
 
 
-def test_no_third_attribution_flags(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("base_pct", "head_pct", "inherited", "caused"),
+    [
+        (81.0, 81.0, True, False),
+        (81.0, 80.5, True, False),
+        (83.0, 82.5, False, True),
+        (_FLOOR, _FLOOR - 1.5, True, False),
+        (84.0, 84.0, False, False),
+        (83.0, 81.5, False, True),
+    ],
+)
+def test_no_third_attribution_flags(
+    tmp_path: Path, base_pct: float, head_pct: float, inherited: bool, caused: bool
+) -> None:
     """Pin: (inherited, caused_by_change) never both True — D9 forbids a third class."""
-    module = _load_module()
-    compare = _compare_fn(module)
-    cases = (
-        (81.0, 81.0),
-        (81.0, 80.5),
-        (83.0, 82.5),
-        (_FLOOR, _FLOOR - 1.5),
-        (84.0, 84.0),
-        (83.0, 81.5),
-    )
-    case_items = list(cases)
-    assert case_items
-    for base_pct, head_pct in case_items:
-        base = _coverage_json(tmp_path / f"base-{base_pct}-{head_pct}.json", base_pct)
-        head = _coverage_json(tmp_path / f"head-{base_pct}-{head_pct}.json", head_pct)
-        result = compare(head, base, floor=_FLOOR)
-        assert not (result.inherited and result.caused_by_change)
+    base = _coverage_json(tmp_path / "base.json", base_pct)
+    head = _coverage_json(tmp_path / "head.json", head_pct)
+    result = _compare_fn(_load_module())(head, base, floor=_FLOOR)
+    assert (result.inherited, result.caused_by_change) == (inherited, caused)
 
 
 def test_recovered_head_above_floor_is_not_inherited(tmp_path: Path) -> None:

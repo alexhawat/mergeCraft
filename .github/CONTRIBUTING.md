@@ -41,7 +41,8 @@ Live-provider tests are excluded by default (`-m "not integration"`).
 `make coverage-gate` enforces the native coverage.py combined line-and-branch
 ``fail_under`` floor on every CI event. Critical module and package-prefix
 floors separately enforce pure line coverage from line counts and branch
-coverage from branch counts. The merge-base **lowering guard** that blocks
+coverage from branch counts; [`docs/coverage-issue.md`](../docs/coverage-issue.md)
+records the defect that made them separate. The merge-base **lowering guard** that blocks
 undeclared ``fail_under`` drops runs only on pull requests, because on ``push``
 / ``workflow_dispatch`` the merge-base comparison is self-referential.
 
@@ -114,6 +115,9 @@ validates their exact test collection, combines them, and enforces all floors:
 MERGECRAFT_TEST_SPLITS=2 make coverage-gate
 MERGECRAFT_TEST_SPLITS=2 make ci-resume
 ```
+
+[`docs/coverage-shards.md`](../docs/coverage-shards.md) records the design and
+its stop conditions.
 
 A partial shard never writes `coverage.json` or invokes a floor. Missing,
 overlapping, modified, stale, or incompatible manifests fail before combination.
@@ -278,10 +282,19 @@ Read them with ``gh api repos/<owner>/<repo>/rulesets/<id>``.
 `protect-main` must allow `merge` only and have no bypass actor.
 `scripts/check_ruleset_drift.py --check` checks the expectation's allowed merge
 methods against the policy and, when the API returns `bypass_actors`, the live
-payload too. When the API returns no `bypass_actors` field for a ruleset it
-prints "bypass not verifiable with this token" and does not fail that part.
-Until the operator applies the changes below, the scheduled drift job reports
-the policy gap; it is not a required check, so nothing wedges.
+payload too. The API returns that field only to a caller with write access. For
+any other token, the script reports "bypass list not readable with this token;
+not checked" and does not fail that part.
+
+The scheduled job runs with a read-only token, so it **cannot see bypass
+actors**. It adds a warning annotation and a line in the run summary, and it
+stays green even when a live ruleset has a bypass actor the policy forbids. To
+check the bypass lists, an operator runs the script with their own token.
+`--require-bypass` turns an unreadable list into exit code 2:
+
+```bash
+GH_TOKEN="$(gh auth token)" uv run python scripts/check_ruleset_drift.py --check --require-bypass
+```
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -321,8 +334,8 @@ agent never edits a live ruleset):
    repository's Dependabot settings.
 
 `protect-dep-test` is the operator's choice and is not in the policy. The
-scheduled `ruleset-drift.yml` job reports the gap until the changes are live;
-it is not a required PR check.
+scheduled `ruleset-drift.yml` job does not report a missing item 1, because it
+cannot read bypass actors; confirm it with `--require-bypass` as shown above.
 
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.
@@ -415,20 +428,29 @@ that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
 - **What runs on your pull request.** The mergeCraft review, and
-  `Verify (test tier)`: three parallel work jobs cover `make lint`,
-  `make typecheck`, `make evals-check` and `make pyright-new-tests` against the
-  pull request's base, plus the unit suite on Python 3.11 and on Python 3.14.
+  `Verify (test tier)`: four parallel work jobs. The static job covers
+  `make docs-check` and the docs tests, `make lint`, `make typecheck`,
+  `make security-bandit`, `make workflow-lint`, `make evals-check`,
+  `make pyright-new-tests` against the pull request's base, and
+  `make security-deps` when `uv.lock` changed. Two jobs run the unit suite on
+  Python 3.11 and on Python 3.14. The fourth runs `make mutation-test-gates`
+  when the change touches the approval gate or its mapped tests.
   `Verify (test tier)` is their aggregate and fails unless every work job
   succeeded (or was skipped for a documentation-only change). Run `make ci`
   locally before you open it; the full CI runs once, on the promotion pull
   request.
+- **A new document needs a reader.** `make hygiene-check` fails for a tracked
+  markdown file that nothing reachable names. Link it from a page a reader can
+  reach from `README.md`, or name its path in the code that loads it. The
+  changelog, `llms.txt`, the generated docs index and tests do not count.
 - **What lets it merge.** The `protect-test` ruleset: a pull request, a
   passing `mergecraft review` and a passing `Verify (test tier)`. No approving
   review is required and the branch need not be up to date. The ruleset has no
   bypass actor, so nobody, an administrator included, merges past a failed
   check.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from
-  `test` into `main`. It runs every check, is merged with a merge commit, and
+  `test` into `main`. It runs every check, is merged with a merge commit once its
+  CI run has finished (merging earlier makes the push to `main` repeat it), and
   `test` is then brought level with `main`.
 
 [The `test` integration branch](../docs/workflows.md#the-test-integration-branch)

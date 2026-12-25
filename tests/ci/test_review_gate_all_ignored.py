@@ -394,10 +394,11 @@ def test_hardened_gate_honors_review_step_outcome(
         str(step["run"]), tmp_path, {"REVIEW_STEP_OUTCOME": outcome}, path_prefix=gh_bin
     )
     assert (completed.returncode == 0) is passes, completed.stdout + completed.stderr
-    assert passes or (
+    names_review_step = (
         "review step failed" in completed.stdout
         and "check-runs query failed" not in completed.stderr
     )
+    assert names_review_step is not passes, completed.stdout + completed.stderr
 
 
 def test_ordinary_neutral_keeps_todays_error(tmp_path: Path) -> None:

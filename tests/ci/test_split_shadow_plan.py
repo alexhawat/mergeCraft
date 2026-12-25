@@ -151,6 +151,7 @@ def test_shadow_plan_missing_measurements_record_reason_without_a_prediction(
     assert candidates, "candidate partitions for measurement must still be recorded"
     parts = [part for candidate in candidates for part in candidate["parts"]]
     assert all(candidate["parts"] for candidate in candidates)
+    assert parts
     assert all(part["ranges"] for part in parts)
     assert all(
         [part["first_line"], part["last_line"]] == [part["ranges"][0][0], part["ranges"][-1][1]]

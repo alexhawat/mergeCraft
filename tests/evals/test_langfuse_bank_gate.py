@@ -74,7 +74,9 @@ def test_run_bank_experiment_memory_client() -> None:
     assert client.datasets["test-bank"]
     assert client.experiments
     rows = client.experiments[0]["task_results"]
-    assert all(r.get("status") == "not_evaluated" for r in rows if not r.get("evaluated"))
+    not_evaluated = [r for r in rows if not r.get("evaluated")]
+    assert len(not_evaluated) == 30
+    assert all(r.get("status") == "not_evaluated" for r in not_evaluated)
 
 
 def test_dry_run_does_not_touch_latest_json(tmp_path: Path) -> None:
