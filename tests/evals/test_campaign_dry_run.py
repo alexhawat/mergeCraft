@@ -19,6 +19,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -155,3 +156,41 @@ def test_the_runbook_step_pins_the_frozen_receipt_hash_in_the_manifest(
         manifest["detection_label_receipt_sha256"]
         == hashlib.sha256(receipt.read_bytes()).hexdigest()
     )
+
+
+def test_the_dry_run_draws_each_class_from_its_population(dry_run: _DryRun) -> None:
+    campaign = dry_run.out / "evals" / "campaigns" / _CAMPAIGN_ID
+    samples = json.loads((campaign / "manifest.json").read_text(encoding="utf-8"))["samples"]
+    draws = [line for line in _output_lines(dry_run.result) if "detection-draw" in line]
+    assert [line.rsplit("SIZE=", 1)[-1] for line in draws] == [str(row["size"]) for row in samples]
+
+
+@pytest.mark.parametrize("field", ["seed", "size", "population"])
+def test_a_draw_that_differs_from_the_recorded_sample_fails_the_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    from evals import campaign_dry_run
+
+    run_command = campaign_dry_run._run_command
+
+    def drifted(command: str, *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        proc = run_command(command, env=env)
+        if "detection-draw" in command:
+            sample: dict[str, Any] = json.loads(proc.stdout)
+            sample[field] = sample[field][1:] if field == "population" else sample[field] + 1
+            proc.stdout = json.dumps(sample)
+        return proc
+
+    monkeypatch.setattr(campaign_dry_run, "_run_command", drifted)
+    with pytest.raises(campaign_dry_run.DryRunError, match=f"another {field}"):
+        campaign_dry_run.run_dry_run(tmp_path / "out")
+
+
+def test_a_runbook_without_the_draw_command_fails_the_dry_run(tmp_path: Path) -> None:
+    from evals import campaign_dry_run
+
+    text = campaign_dry_run.RUNBOOK_PATH.read_text(encoding="utf-8")
+    runbook = tmp_path / "runbook.md"
+    runbook.write_text(text.replace("detection-draw", "detection-other"), encoding="utf-8")
+    with pytest.raises(campaign_dry_run.DryRunError, match="detection-draw"):
+        campaign_dry_run.run_dry_run(tmp_path / "out", runbook_path=runbook)

@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts. The verdict publishes one review and reuses the existing approval gate
   route without adding a check-run permission; manual `split_parts` dispatches
   and `off`, `manual` and `shadow` modes keep their existing routes and this
-  repository remains in `manual`.
+  repository runs in `shadow`.
 
 - Split review adds one read-only integration run after its parts. The run receives the
   trusted crossing manifest, every part's findings, required edges, unchanged consumers
@@ -152,6 +152,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A detection campaign's resolution names people exactly. Rater and resolver names are
+  compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON
+  list with one name per entry: both raters, or the third person who resolved. A sentence,
+  an unknown name or a repeated name is refused. A resolution addendum follows the same
+  rules with its own `resolved_by`.
+- `make -C evals campaign-dry-run` also runs `detection-draw` on each recorded population
+  and fails when the printed sample differs from the manifest.
+- The [workflow guide](docs/workflows.md#split-review-experimental) now says what split
+  review is, that it is experimental and off by default, and where it can be turned on.
 - `test` and `main` accept merge commits only: the committed ruleset expectation for
   `protect-test` and `protect-main` now allows `merge` alone, which is what
   `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
