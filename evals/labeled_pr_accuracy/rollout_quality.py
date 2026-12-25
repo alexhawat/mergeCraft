@@ -149,8 +149,22 @@ def _diagnoses_seed(
     # in a code excerpt or in a different finding cannot fill a missing concept.
     prose = re.sub(r"(?ms)^[ ]{0,3}(`{3,}|~{3,}).*?(?:^ *\1.*?$|\Z)", "", finding.message)
     prose = re.sub(r"(?m)^(?: *> |    |\t).*", "", prose)
-    words = set(re.findall(r"[a-z0-9_]+", prose.casefold()))
-    return all(words.intersection(group) for group in case.diagnosis_terms)
+    # Match literal phrases within a line. Keep punctuation and sentence boundaries
+    # intact, but allow a Markdown code span around a word such as `region`.
+    prose = prose.casefold()
+    words = set(re.findall(r"[a-z0-9_]+", prose))
+    for group in case.diagnosis_terms:
+        if words.intersection(group):
+            continue
+        phrases = (term for term in group if " " in term)
+        if not any(
+            re.search(
+                r"(?<![a-z0-9_])" + r"`?[ \t]+`?".join(term.split()) + r"(?![a-z0-9_])", prose
+            )
+            for term in phrases
+        ):
+            return False
+    return True
 
 
 def _score_observation(

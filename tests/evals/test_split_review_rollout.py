@@ -1226,3 +1226,47 @@ def test_retry_key_renaming_requires_a_whole_word_and_the_consumer(
     case = next(c for c in _corpus().cases if c.id == "retry-count-renamed_configuration")
     row = {**_seeded_findings(case)[0], "message": message}
     assert _score_observation(case, {"findings": [row]}, slack=0)["severe_found"] == expected
+
+
+@pytest.mark.parametrize(
+    ("case_id", "message", "expected"),
+    [
+        ("search-pages-stale_caller", "run_search passes a page number as an offset.", 1),
+        ("parse-int-stale_caller", "load_limit now raises TypeError on strings.", 1),
+        ("session-expiry-removed_authorization", "This removes the session expiry check.", 1),
+        ("drop-legacy-incompatible_migration", "Dropping legacy_code breaks the exporter.", 1),
+        (
+            "unchanged-orders-table-incompatible_migration",
+            "The reader queries orders, which no longer exists.",
+            1,
+        ),
+        (
+            "unchanged-orders-table-incompatible_migration",
+            "The orders reader no longer exists_here.",
+            0,
+        ),
+        (
+            "unchanged-orders-table-incompatible_migration",
+            "The orders reader no longer. Exists.",
+            0,
+        ),
+        (
+            "unchanged-insert-region-incompatible_migration",
+            "The insert fails for missing `region`.",
+            1,
+        ),
+        (
+            "required-region-incompatible_migration",
+            "Existing rows cannot satisfy region NOT NULL.",
+            0,
+        ),
+        ("timeout-unit-renamed_configuration", "timeout_s lookup ignores request_timeout_ms.", 1),
+        ("session-expiry-removed_authorization", "The session expiry value is unused.", 0),
+    ],
+)
+def test_boundary_diagnosis_alternatives(case_id: str, message: str, expected: int) -> None:
+    from evals.labeled_pr_accuracy.rollout_quality import _score_observation
+
+    case = next(c for c in _corpus().cases if c.id == case_id)
+    row = {**_seeded_findings(case)[0], "message": message}
+    assert _score_observation(case, {"findings": [row]}, slack=0)["severe_found"] == expected

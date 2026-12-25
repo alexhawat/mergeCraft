@@ -126,8 +126,10 @@ class BoundaryCase(LabeledCase):
         if len(self.expected_findings) != 1:
             raise ValueError("each boundary case describes exactly one seeded interaction")
         for group in self.diagnosis_terms:
-            if not group or any(not re.fullmatch(r"[a-z0-9_]+", term) for term in group):
-                raise ValueError("each diagnosis group needs lowercase identifier alternatives")
+            if not group or any(
+                not re.fullmatch(r"[a-z0-9_]+(?: [a-z0-9_]+){0,2}", term) for term in group
+            ):
+                raise ValueError("each diagnosis alternative needs one to three lowercase words")
         if any(finding.severity not in SEVERE_SEVERITIES for finding in self.expected_findings):
             raise ValueError("boundary seeded findings must be severe (Critical or Major)")
         return self
