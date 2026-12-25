@@ -31,6 +31,8 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     mcp_http_server_entry,
     provider_error_metadata,
+    run_private_dir,
+    run_private_path_forms,
 )
 from mergecraft.agents.verifier import (
     VERIFIER_AGENT_NAME,
@@ -211,7 +213,7 @@ _CLAUDE_MCP_TOKEN_ENV: str = str(McpEnv.model_fields["mcp_token"].validation_ali
 
 def _claude_mcp_config_dir(ctx: AgentRunContext) -> Path:
     """Run-temp child holding ``mcp.json``; denied to Claude's read and edit tools."""
-    return Path(ctx.tmpdir) / ".claude"
+    return run_private_dir(ctx.tmpdir, ".claude")
 
 
 def _claude_mcp_server_entry(ctx: AgentRunContext, agent_id: str) -> dict[str, Any]:
@@ -412,12 +414,15 @@ def _claude_unmovable_secret_paths(ctx: AgentRunContext) -> list[str]:
     """Return the run's credential paths Claude must be denied (HS4).
 
     The static set is the runner's mounts and kernel state the image cannot
-    move. The run-specific Codex ``auth.json`` is appended because the image
+    move. Every private run directory is appended, in its literal and resolved
+    spelling (``run_private_path_forms``): this run's own MCP config directory,
+    which the CLI loads and the reviewer has no reason to read, and the run
+    directories of the other harnesses a chain shares the temp dir with. The
+    run-specific Codex ``auth.json`` is named as well, because the image
     controls that file's mode and a ``Read`` would otherwise expose the
-    subscription token to the reviewer. The run's own MCP config directory is
-    appended too: the CLI loads it, and the reviewer has no reason to read it.
+    subscription token to the reviewer.
     """
-    paths = [*_CLAUDE_UNMOVABLE_SECRET_PATHS, str(_claude_mcp_config_dir(ctx))]
+    paths = [*_CLAUDE_UNMOVABLE_SECRET_PATHS, *run_private_path_forms(ctx)]
     try:
         from mergecraft.agents.codex import _codex_home
 

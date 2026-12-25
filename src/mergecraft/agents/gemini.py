@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     log_token_table,
     provider_error_metadata,
     refused_result,
+    run_private_dir,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -110,7 +111,8 @@ def _strip_provider_prefix(specifier: str) -> str:
 
 
 def _gemini_home(ctx: AgentRunContext) -> Path:
-    return Path(ctx.tmpdir) / ".gemini"
+    """Private run-temp child the CLI reads as ``$HOME/.gemini``."""
+    return run_private_dir(ctx.tmpdir, ".gemini")
 
 
 def _gemini_mcp_headers(ctx: AgentRunContext) -> dict[str, str]:

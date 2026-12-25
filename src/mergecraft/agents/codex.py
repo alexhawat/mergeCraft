@@ -58,6 +58,8 @@ from mergecraft.agents.shared import (
     payload_shell_mode,
     provider_error_metadata,
     refused_result,
+    run_private_dir,
+    run_private_path_forms,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -205,6 +207,21 @@ def _safe_codex_home_parent(ctx: AgentRunContext) -> Path:
     return cache / tmp.name
 
 
+_CODEX_HOME_DIRNAME = ".codex"
+
+
+def codex_home_root(ctx: AgentRunContext) -> Path:
+    """Return the directory that holds every Codex run home of this run.
+
+    The run temp dir's private ``.codex`` child when the temp dir is usable;
+    otherwise the same name under the relocated parent (see :func:`_codex_home`).
+    """
+    parent = _safe_codex_home_parent(ctx)
+    if parent == Path(ctx.tmpdir):
+        return run_private_dir(ctx.tmpdir, _CODEX_HOME_DIRNAME)
+    return parent / _CODEX_HOME_DIRNAME
+
+
 def _codex_home(ctx: AgentRunContext) -> Path:
     """Return ``$CODEX_HOME`` for this run.
 
@@ -212,7 +229,7 @@ def _codex_home(ctx: AgentRunContext) -> Path:
     ``/tmp`` (world-writable temp). Prefer the run tmpdir when it is safe;
     otherwise relocate under ``RUNNER_TEMP`` / workspace / cache.
     """
-    return _safe_codex_home_parent(ctx) / ".codex" / ctx.codex_home_id
+    return codex_home_root(ctx) / ctx.codex_home_id
 
 
 def _toml_string(value: str) -> str:
@@ -842,12 +859,32 @@ def render_codex_config(config: TomlTable) -> str:
     return "\n".join(_render_toml(config)) + "\n"
 
 
-def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
+def _private_directory_filesystem_table(ctx: AgentRunContext) -> TomlTable:
+    """``filesystem`` entries that close the private run directories to Codex commands.
+
+    Every private run directory (``run_private_path_forms``) is ``"none"``. The
+    directory that holds the Codex run homes is the exception: commands keep the
+    run's own home, and only each home's ``auth.json`` is closed. A ``none``
+    directory cannot be reopened for one child, so the home root is never listed
+    as a whole.
+    """
+    root = codex_home_root(ctx)
+    root_forms = list(dict.fromkeys((root.as_posix(), root.resolve().as_posix())))
+    table: TomlTable = {
+        form: "none" for form in run_private_path_forms(ctx) if form not in root_forms
+    }
+    for form in root_forms:
+        table[f"{form}/*/auth.json"] = "none"
+    return table
+
+
+def _add_read_only_mcp_network_profile(config: TomlTable, ctx: AgentRunContext) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
     config["permissions"] = {
         profile: {
             "extends": ":read-only",
+            "filesystem": _private_directory_filesystem_table(ctx),
             "network": {
                 "enabled": True,
                 "allow_local_binding": True,
@@ -905,7 +942,7 @@ def write_mcp_config(
     if handle is not None:
         add_broker_openai_config(config, handle.base_url)
     if _codex_use_permission_profiles(ctx):
-        _add_read_only_mcp_network_profile(config)
+        _add_read_only_mcp_network_profile(config, ctx)
     else:
         config["sandbox_mode"] = sandbox_mode
         if ctx.mcp_server_url and sandbox_mode == "workspace-write":

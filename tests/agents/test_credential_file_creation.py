@@ -13,6 +13,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
@@ -20,6 +21,9 @@ from tests.agents.conftest import make_agent_run_context
 from mergecraft.agents import claude, codex, gemini
 from mergecraft.agents import opencode as oc
 from mergecraft.security.opencode_auth import build_opencode_zen_auth_json
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 
@@ -33,7 +37,7 @@ _CODEX_REFRESHED_LOGIN = json.dumps(
 
 
 @pytest.fixture
-def creations(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, int]]:
+def creations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Path, int]]]:
     """Record (path, mode) for every ``os.open`` that may create a file."""
     seen: list[tuple[Path, int]] = []
     real_open = os.open

@@ -37,7 +37,7 @@ from mergecraft.agents.openai_compatible_gateways import (
     provider_config_for_model,
     resolve_gateway_endpoints,
 )
-from mergecraft.agents.shared import AgentRunContext  # noqa: TC001 — runtime get_type_hints
+from mergecraft.agents.shared import AgentRunContext, run_private_path_forms
 from mergecraft.config.env import McpEnv
 from mergecraft.mcp.tool_state import primary_repo_state
 from mergecraft.tracing.genai import ModelParams, model_params_from_mapping
@@ -501,23 +501,50 @@ def _tool_export_external_directory(exports: tuple[Path, ...]) -> dict[str, str]
     return rules
 
 
-# Run temp-dir children the agent must never read: the isolated auth store, the
-# empty per-run config dir, the generated run config, the scratch HOME, and the
-# other harnesses' run homes (a mixed-harness chain shares the temp dir).
-_TEMP_DIR_PRIVATE_CHILDREN: Final[tuple[str, ...]] = (
-    "opencode-xdg-data",
-    "opencode-xdg-config",
-    "opencode-run-config",
-    "home",
-    ".codex",
-    ".claude",
-)
-
 # Where OpenCode spills a tool result too large to return inline; the truncated
 # result tells the model to read the full text from there. It holds the agent's
 # own tool output, so it is re-allowed after the ``opencode-xdg-data`` deny — the
 # auth store beside it stays denied.
 _TEMP_DIR_TOOL_OUTPUT: Final[str] = "opencode-xdg-data/opencode/tool-output"
+
+
+def _run_temp_dirs(ctx: AgentRunContext) -> tuple[Path, ...]:
+    """The run's temp dir and the one ``create_temp_directory`` made, when they differ."""
+    return tuple(dict.fromkeys(Path(d) for d in (ctx.tmpdir, created_temp_directory()) if d))
+
+
+def _owned_temp_dirs(ctx: AgentRunContext) -> tuple[Path, ...]:
+    """Only the temp dirs this run created.
+
+    An operator-set ``MERGECRAFT_TEMP_DIR`` can be a shared root, and a registered
+    diff path's parent is agent-chosen (``establish_review_scope``), so neither is
+    granted on its own say-so. Nor is ``ctx.tmpdir`` unless it is a registered
+    ``mkdtemp``: a caller could hand in an operator-chosen or shared directory, and
+    the whole tree would be readable.
+    """
+    return tuple(d for d in _run_temp_dirs(ctx) if is_run_owned_directory(str(d)))
+
+
+def _private_directory_rules(ctx: AgentRunContext) -> dict[str, str]:
+    """Deny rules for every private run directory, for ``external_directory`` and ``read``.
+
+    The directories come from the one shared list (``run_private_path_forms``):
+    every harness's run config, login store and scratch home, and the git
+    credential helper directory, in their literal and resolved spellings. They
+    are denied whether or not the temp dir is run-owned, so a grant that happens
+    to contain the temp dir (a temp dir inside the checkout) does not open them.
+    The rules go after every allow they narrow (last match wins). OpenCode's
+    spilled tool output, under a run-owned temp dir, is re-allowed last so
+    truncated results stay readable.
+    """
+    rules: dict[str, str] = {}
+    for form in run_private_path_forms(ctx, extra_temp_dirs=_run_temp_dirs(ctx)[1:]):
+        rules[form] = "deny"
+        rules[f"{form}/**"] = "deny"
+    for root in _path_forms(_owned_temp_dirs(ctx)):
+        rules[f"{root}/{_TEMP_DIR_TOOL_OUTPUT}"] = "allow"
+        rules[f"{root}/{_TEMP_DIR_TOOL_OUTPUT}/**"] = "allow"
+    return rules
 
 
 def _review_diff_external_directory(ctx: AgentRunContext) -> dict[str, str]:
@@ -526,28 +553,14 @@ def _review_diff_external_directory(ctx: AgentRunContext) -> dict[str, str]:
     Every diff mergeCraft materialises is a top-level ``*.diff`` in the run's temp
     dir (``review.diff`` offline; ``pr-<n>.diff``, ``pr-<n>-incremental.diff`` and
     ``commit-<sha>.diff`` from the MCP tools), outside the checkout. OpenCode asks
-    for ``<file's directory>/**``, so the grant is the temp dir's ``/**``; the deny
-    rules after it (last match wins) keep the private children out of reach, except
-    OpenCode's spilled tool output, re-allowed last so truncated results stay
-    readable. Both
+    for ``<file's directory>/**``, so the grant is the temp dir's ``/**``, for the
+    temp dirs this run created only (``_owned_temp_dirs``). The deny rules after it
+    (``_private_directory_rules``) keep the private directories out of reach. Both
     the literal and the resolved path are listed, because the agent may use either
     (``/var`` and ``/private/var`` on macOS).
     """
-    # Only directories this run created: an operator-set ``MERGECRAFT_TEMP_DIR`` can
-    # be a shared root, and a registered diff path's parent is agent-chosen
-    # (``establish_review_scope``), so neither is granted on its own say-so. Nor is
-    # ``ctx.tmpdir`` unless it is a registered ``mkdtemp``: a caller could hand in
-    # an operator-chosen or shared directory, and the whole tree would be readable.
-    dirs = {Path(d) for d in (ctx.tmpdir, created_temp_directory()) if d}
-    dirs = {d for d in dirs if is_run_owned_directory(str(d))}
-    forms = sorted({form.as_posix() for d in dirs for form in (d, d.resolve())})
-    rules = {f"{root}/**": "allow" for root in forms}
-    for root in forms:
-        for child in _TEMP_DIR_PRIVATE_CHILDREN:
-            rules[f"{root}/{child}"] = "deny"
-            rules[f"{root}/{child}/**"] = "deny"
-        rules[f"{root}/{_TEMP_DIR_TOOL_OUTPUT}"] = "allow"
-        rules[f"{root}/{_TEMP_DIR_TOOL_OUTPUT}/**"] = "allow"
+    rules = {f"{root}/**": "allow" for root in _path_forms(_owned_temp_dirs(ctx))}
+    rules.update(_private_directory_rules(ctx))
     return rules
 
 
@@ -556,6 +569,9 @@ def _build_review_mode_permissions(ctx: AgentRunContext) -> dict[str, object]:
     evidence = evidence_dir(ctx)
     exports = _tool_export_dirs(ctx)
     read = _build_review_mode_read_allowlist(checkout, evidence, exports)
+    # After the allow rules (last match wins): a private directory stays unreadable
+    # even when an allowed root contains it.
+    read.update(_private_directory_rules(ctx))
     external_directory = _build_review_mode_external_directory_allowlist(checkout, evidence)
     external_directory.update(_review_diff_external_directory(ctx))
     # After the temp-dir rules (last match wins): the export directory is a child

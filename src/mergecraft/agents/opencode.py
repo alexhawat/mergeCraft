@@ -25,7 +25,6 @@ import subprocess
 import threading
 import time
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import httpx
@@ -53,6 +52,7 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     merge_agent_usage,
     provider_error_metadata,
+    run_private_dir,
     spawn_agent_cli,
     stderr_tail_for_error,
 )
@@ -66,6 +66,7 @@ from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
     from typing import Any
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -110,14 +111,14 @@ def _opencode_run_config_dir(ctx: AgentRunContext) -> Path:
     """Private run-temp child holding the generated ``opencode.json``.
 
     Outside the evidence directory (which workflows upload) and denied to the
-    reviewer by ``_TEMP_DIR_PRIVATE_CHILDREN``.
+    reviewer as one of the run's private directories (``RUN_PRIVATE_CHILDREN``).
     """
-    return Path(ctx.tmpdir) / "opencode-run-config"
+    return run_private_dir(ctx.tmpdir, "opencode-run-config")
 
 
 def _opencode_data_home(ctx: AgentRunContext) -> Path:
     """Return the XDG data root parent for this run's isolated ``auth.json``."""
-    return Path(ctx.tmpdir) / "opencode-xdg-data"
+    return run_private_dir(ctx.tmpdir, "opencode-xdg-data")
 
 
 def _opencode_config_home(ctx: AgentRunContext) -> Path:
@@ -130,7 +131,7 @@ def _opencode_config_home(ctx: AgentRunContext) -> Path:
     what a run loads is pinned against the real CLI in
     ``tests/agents/test_opencode_config_isolation.py``.
     """
-    return Path(ctx.tmpdir) / "opencode-xdg-config"
+    return run_private_dir(ctx.tmpdir, "opencode-xdg-config")
 
 
 def opencode_isolation_env(
