@@ -108,6 +108,9 @@ GIT_HARDENED_ENV: Final[Mapping[str, str]] = {
     "GIT_TERMINAL_PROMPT": "0",
     "GIT_PAGER": "cat",
     "PAGER": "cat",
+    # Set, and empty: git then uses no proxy command and does not consult the
+    # ``core.gitProxy`` setting for one.
+    "GIT_PROXY_COMMAND": "",
 }
 
 # Inherited variables a hardened git child never sees: they select config
@@ -216,6 +219,8 @@ GIT_DIFF_OUTPUT_CONFIG: Final[tuple[str, ...]] = (
 )
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
+# The two flags that stop a diff from running a program, without the output pins.
+_NO_DIFF_PROGRAM_FLAGS: Final[tuple[str, ...]] = ("--no-ext-diff", "--no-textconv")
 # Verbs that run textconv by default and accept only ``--no-textconv``.
 _TEXTCONV_ONLY_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"blame", "annotate"})
 
@@ -257,8 +262,15 @@ def _has_pickaxe_flags(args: Sequence[str], start: int) -> bool:
     return any(tok.startswith(_LOG_PICKAXE_PREFIXES) for tok in args[start:])
 
 
-def _diff_hardening_insertion(args: Sequence[str]) -> tuple[int, tuple[str, ...]] | None:
-    """Return where in *args* to insert diff-hardening flags, and which flags."""
+def _diff_hardening_insertion(
+    args: Sequence[str], *, every_log: bool = False
+) -> tuple[int, tuple[str, ...]] | None:
+    """Return where in *args* to insert diff-hardening flags, and which flags.
+
+    With *every_log*, a ``log`` whose patch output was not recognised from its
+    flags still gets :data:`_NO_DIFF_PROGRAM_FLAGS`, so no spelling of a
+    diff-producing option leaves the two program-running defaults on.
+    """
     sub_idx = _skip_global_opts(args, 0)
     if sub_idx >= len(args):
         return None
@@ -267,10 +279,12 @@ def _diff_hardening_insertion(args: Sequence[str]) -> tuple[int, tuple[str, ...]
         return sub_idx + 1, _DIFF_HARDENING_FLAGS
     if subcommand in _TEXTCONV_ONLY_SUBCOMMANDS:
         return sub_idx + 1, ("--no-textconv",)
-    if subcommand == "log" and (
-        _has_patch_flags(args, sub_idx + 1) or _has_pickaxe_flags(args, sub_idx + 1)
-    ):
-        return sub_idx + 1, _DIFF_HARDENING_FLAGS
+    if subcommand == "log":
+        if _has_patch_flags(args, sub_idx + 1) or _has_pickaxe_flags(args, sub_idx + 1):
+            return sub_idx + 1, _DIFF_HARDENING_FLAGS
+        if every_log:
+            return sub_idx + 1, _NO_DIFF_PROGRAM_FLAGS
+        return None
     if subcommand == "stash":
         show_idx = sub_idx + 1
         if (
@@ -351,9 +365,10 @@ def _git_argv_with_prefixes(
     args: Sequence[str],
     *,
     extra_config: Sequence[str] = (),
+    every_log: bool = False,
 ) -> list[str]:
     argv: list[str] = ["git", *GIT_SAFE_CONFIG, *GIT_DIFF_OUTPUT_CONFIG, *extra_config]
-    insertion = _diff_hardening_insertion(args)
+    insertion = _diff_hardening_insertion(args, every_log=every_log)
     if insertion is None:
         argv.extend(args)
         return argv
@@ -395,6 +410,108 @@ def _safe_directory_pins(paths: Iterable[str]) -> list[str]:
                 seen.add(value)
                 pins.extend(("-c", f"safe.directory={value}"))
     return pins
+
+
+# Settings through which a repository's own config names a program git runs:
+# diff textconv / command / external drivers, merge drivers, attribute filters
+# and a remote's transfer programs. Section and variable names are matched
+# case-insensitively, as git does; the subsection (the driver or remote name)
+# is free text.
+_DRIVER_QUERY_REGEX: Final[str] = (
+    r"^(diff\.external"
+    r"|diff\..*\.(textconv|cachetextconv|command)"
+    r"|merge\..*\.driver"
+    r"|filter\..*\.(clean|smudge|process|required)"
+    r"|remote\..*\.(uploadpack|receivepack))$"
+)
+_DRIVER_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?P<section>diff|merge|filter|remote)\.(?P<name>.*)\.(?P<variable>[^.]+)", re.DOTALL
+)
+# The value that makes each driver setting inert. ``textconv`` becomes ``cat``
+# (an identity conversion, so a verbose status or a patch still renders); the
+# cached conversions of the replaced program are not read.
+_INERT_DIFF_VALUES: Final[Mapping[str, str]] = {
+    "textconv": "cat",
+    "cachetextconv": "false",
+    "command": "",
+}
+_INERT_FILTER_VALUES: Final[Mapping[str, str]] = {
+    "clean": "",
+    "smudge": "",
+    "process": "",
+    "required": "false",
+}
+
+
+def subcommand_index(args: Sequence[str]) -> int | None:
+    """Return the index of the subcommand in *args*, or ``None`` when there is none.
+
+    *args* is what follows ``git``: global options, then the subcommand. An
+    invocation made only of global options (``--version``) has no subcommand.
+    """
+    index = _skip_global_opts(args, 0)
+    return index if index < len(args) else None
+
+
+def driver_config_query() -> list[str]:
+    """Return the ``git config`` args that list a repository's driver setting names.
+
+    One read of every config file git would honour for the repository
+    (includes followed), printing NUL-separated key names. git exits 1 when no
+    such key is defined.
+    """
+    return ["config", "--includes", "-z", "--name-only", "--get-regexp", _DRIVER_QUERY_REGEX]
+
+
+def is_remote_program_key(name: str) -> bool:
+    """Whether config key *name* sets a remote's transfer program."""
+    match = _DRIVER_KEY_RE.fullmatch(name)
+    return (
+        match is not None
+        and match["section"].lower() == "remote"
+        and match["variable"].lower() in {"uploadpack", "receivepack"}
+    )
+
+
+def inert_driver_config(names: Iterable[str], *, filters: bool) -> tuple[tuple[str, str], ...]:
+    """Return config pairs that override the driver programs *names* define.
+
+    *names* are config keys as :func:`driver_config_query` lists them. Diff
+    drivers (``textconv``, ``cachetextconv``, ``command``), ``diff.external``
+    and merge drivers are always overridden; a diff driver's ``textconv`` and
+    ``cachetextconv`` are overridden together. Filter drivers are overridden
+    only with *filters*, each driver with all four of its settings. A remote's
+    transfer program cannot be overridden (git keeps the first value) and is
+    not in the result.
+
+    The pairs go through the numbered ``GIT_CONFIG_*`` environment rather than
+    ``-c``, where a driver name containing ``=`` would split the key.
+    """
+    pairs: dict[str, str] = {}
+    for name in names:
+        if name.lower() == "diff.external":
+            pairs["diff.external"] = ""
+            continue
+        match = _DRIVER_KEY_RE.fullmatch(name)
+        if match is None:
+            continue
+        section, driver, variable = (
+            match["section"].lower(),
+            match["name"],
+            match["variable"].lower(),
+        )
+        if section == "diff" and variable in {"textconv", "cachetextconv"}:
+            pairs[f"diff.{driver}.textconv"] = _INERT_DIFF_VALUES["textconv"]
+            pairs[f"diff.{driver}.cachetextconv"] = _INERT_DIFF_VALUES["cachetextconv"]
+        elif section == "diff" and variable == "command":
+            pairs[f"diff.{driver}.command"] = _INERT_DIFF_VALUES["command"]
+        elif section == "merge" and variable == "driver":
+            pairs[f"merge.{driver}.driver"] = ""
+        elif section == "filter" and filters and variable in _INERT_FILTER_VALUES:
+            pairs.update(
+                {f"filter.{driver}.{key}": value for key, value in _INERT_FILTER_VALUES.items()}
+            )
+    return tuple(pairs.items())
 
 
 def hardened_git_env(
@@ -439,22 +556,33 @@ def hardened_git_command(
 
     The argv carries :data:`GIT_SAFE_CONFIG`, :data:`GIT_HARDENED_CONFIG`, a
     ``safe.directory`` pin per *safe_directories* entry, the ``insteadOf``
-    identity pins when *remote_url* is given, and the diff-hardening flags.
+    identity pins when *remote_url* is given, and the diff-hardening flags
+    (every ``log`` gets at least ``--no-ext-diff --no-textconv``).
     The env is :func:`hardened_git_env` of *env*; *config_pairs* are
     caller-built numbered command-scope pairs added after the ambient ones are
-    dropped.
+    dropped, and after the caller's own pairs when *keep_config_pairs* keeps
+    those.
     """
     extra: list[str] = [*GIT_HARDENED_CONFIG, *_safe_directory_pins(safe_directories)]
     if remote_url is not None:
         extra.extend(url_rewrite_guard_config(remote_url))
-    argv = _git_argv_with_prefixes(args, extra_config=extra)
+    argv = _git_argv_with_prefixes(args, extra_config=extra, every_log=True)
     child_env = hardened_git_env(env, keep_config_pairs=keep_config_pairs)
     if config_pairs:
-        child_env["GIT_CONFIG_COUNT"] = str(len(config_pairs))
-        for index, (key, value) in enumerate(config_pairs):
+        first = _kept_config_pair_count(child_env) if keep_config_pairs else 0
+        child_env["GIT_CONFIG_COUNT"] = str(first + len(config_pairs))
+        for index, (key, value) in enumerate(config_pairs, start=first):
             child_env[f"GIT_CONFIG_KEY_{index}"] = key
             child_env[f"GIT_CONFIG_VALUE_{index}"] = value
     return argv, child_env
+
+
+def _kept_config_pair_count(env: Mapping[str, str]) -> int:
+    """Return how many numbered config pairs *env* already declares."""
+    try:
+        return max(0, int(env.get("GIT_CONFIG_COUNT", "0") or "0"))
+    except ValueError:
+        return 0
 
 
 def run_hardened_git(
@@ -837,6 +965,7 @@ __all__ = [
     "GIT_HARDENED_ENV",
     "GIT_SAFE_CONFIG",
     "absolute_git_dir",
+    "driver_config_query",
     "git_argv",
     "git_authenticated_argv",
     "git_global_config_argv",
@@ -844,6 +973,8 @@ __all__ = [
     "hardened_git_command",
     "hardened_git_env",
     "hardened_repo_toplevel",
+    "inert_driver_config",
+    "is_remote_program_key",
     "local_review_git_enabled",
     "local_review_git_scope",
     "managed_git_ssl_cainfo",
@@ -854,5 +985,6 @@ __all__ = [
     "run_offline_git",
     "run_offline_git_bytes",
     "set_git_ssl_cainfo",
+    "subcommand_index",
     "url_rewrite_guard_config",
 ]

@@ -144,8 +144,11 @@ async def test_git_tool_closes_pipes_on_success_and_cached_show(
         assert "content" in result.content[0]["text"]
     assert len([argv for argv, _ in children if "show" in argv]) == 1
     assert len([argv for argv, _ in children if "cat-file" in argv]) == 2
+    # Each command is preceded by a listing of the repository's driver
+    # settings, which exits 1 when none is defined.
+    assert all(child.returncode == 0 for argv, child in children if "--get-regexp" not in argv)
     assert all(
-        child.returncode == 0
+        child.returncode in {0, 1}
         and child.stdout is not None
         and child.stdout.closed
         and child.stderr is not None

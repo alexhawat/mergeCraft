@@ -58,10 +58,14 @@ from mergecraft.mcp.tool_state import primary_repo_state, require_repo_state
 from mergecraft.utils.blocking import run_blocking
 from mergecraft.utils.git_hardening import (
     absolute_git_dir,
+    driver_config_query,
     hardened_git_command,
+    inert_driver_config,
+    is_remote_program_key,
     local_review_git_enabled,
     offline_filter_config_pairs,
     read_remote_origin_url,
+    subcommand_index,
 )
 from mergecraft.utils.git_process import run_git_process
 from mergecraft.utils.git_setup import run_export_directory
@@ -843,6 +847,61 @@ def _env_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]
     return tuple(pairs)
 
 
+# Subcommands that contact a remote, and so may run its transfer program.
+_REMOTE_SUBCOMMANDS = frozenset(
+    {"fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule"}
+)
+
+
+def _inert_driver_pairs(
+    args: Sequence[str], *, cwd: str, filters: bool
+) -> tuple[tuple[str, str], ...]:
+    """Return config pairs overriding the driver programs the repository names.
+
+    Driver names are chosen by the repository, so no fixed pin covers them:
+    one hardened ``git config`` call, selecting the repository with the same
+    global options as *args*, lists the driver settings, and each is overridden
+    through the child environment. Diff and merge drivers are always covered;
+    filter drivers only with *filters*.
+
+    A spawn made only of global options has no subcommand that could run a
+    driver, so nothing is listed for it.
+
+    Raises:
+        RuntimeError: when the listing fails for any reason other than "no
+            such setting"; the caller's spawn must not run.
+        ToolRefusedError: when *args* contacts a remote and the repository
+            names its own transfer program, which cannot be overridden.
+    """
+    index = subcommand_index(args)
+    if index is None:
+        return ()
+    argv, child_env = hardened_git_command(
+        [*args[:index], *driver_config_query()],
+        safe_directories=(cwd, *registered_safe_directories()),
+    )
+    listed = run_git_process(
+        argv, cwd=cwd, env=child_env, output_limit=MAX_GIT_OUTPUT_BYTES, timeout=60
+    )
+    if listed.returncode == 1 and not listed.stderr.strip():
+        return ()
+    if listed.returncode != 0 or "\ufffd" in listed.stdout:
+        detail = redact_secrets((listed.stderr or "").strip()) or "undecodable setting name"
+        msg = (
+            f"git {args[index]} was not run: could not list the repository's driver "
+            f"settings ({listed.returncode}): {detail}"
+        )
+        raise RuntimeError(msg)
+    names = [name for name in listed.stdout.split("\0") if name]
+    if args[index] in _REMOTE_SUBCOMMANDS and any(is_remote_program_key(name) for name in names):
+        msg = (
+            f"Blocked: 'git {args[index]}' — this repository's config names its own "
+            "transfer program for a remote (uploadpack / receivepack)"
+        )
+        raise ToolRefusedError(msg)
+    return inert_driver_config(names, filters=filters)
+
+
 def _run_git(
     args: list[str],
     *,
@@ -854,11 +913,14 @@ def _run_git(
 ) -> str:
     # Every spawn runs on the hardened tier: no system/global config, inert
     # helper programs, and the registered checkouts restated as safe.directory.
-    # Local `mergecraft review` additionally neutralizes attribute filters;
-    # the hosted Action keeps its exact original behavior.
+    # Diff and merge driver programs the repository's own config names are
+    # overridden on every spawn. Local `mergecraft review` additionally
+    # neutralizes attribute filters; the hosted Action keeps repository
+    # filters (such as Git LFS).
     if local_review is None:
         local_review = local_review_git_enabled()
     safe_dirs = (cwd, *registered_safe_directories())
+    driver_pairs = _inert_driver_pairs(args, cwd=cwd, filters=local_review)
     if not local_review:
         if env is not None and env.get("GIT_CONFIG_COUNT"):
             resolved_remote = remote_url or _origin_remote_url(cwd)
@@ -868,9 +930,12 @@ def _run_git(
                 keep_config_pairs=True,
                 safe_directories=safe_dirs,
                 remote_url=resolved_remote,
+                config_pairs=driver_pairs,
             )
         else:
-            argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
+            argv, child_env = hardened_git_command(
+                args, env=env, safe_directories=safe_dirs, config_pairs=driver_pairs
+            )
     else:
         filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
         env_pairs = _env_config_pairs(env)
@@ -881,11 +946,14 @@ def _run_git(
                 env=env,
                 safe_directories=safe_dirs,
                 remote_url=resolved_remote,
-                config_pairs=(*filter_pairs, *env_pairs),
+                config_pairs=(*filter_pairs, *driver_pairs, *env_pairs),
             )
         else:
             argv, child_env = hardened_git_command(
-                args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
+                args,
+                env=env,
+                safe_directories=safe_dirs,
+                config_pairs=(*filter_pairs, *driver_pairs),
             )
     result = run_git_process(
         argv,
