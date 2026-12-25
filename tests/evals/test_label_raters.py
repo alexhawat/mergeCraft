@@ -10,7 +10,10 @@ Synthetic fixtures only: ``tests/evals/fixtures/synthetic_campaign/``.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,18 +37,29 @@ def _settle(tmp_path: Path, resolved_by: Any, agreed_by: Any) -> SyntheticCampai
 
 
 def _freeze(campaign: SyntheticCampaign) -> str:
+    """Freeze the receipt, load it as the gate does, and return its label status."""
     from evals.adjudication_pair import freeze_receipt
 
-    receipt = freeze_receipt(
+    from mergecraft.evals.publication import BenchmarkCampaignManifest, load_label_receipt
+
+    output = campaign.root / "receipts" / "frozen.json"
+    freeze_receipt(
         manifest_path=campaign.manifest_path,
         cases_path=campaign.case_list_path,
         labels_a=campaign.label_paths[0],
         labels_b=campaign.label_paths[1],
         resolution_path=campaign.resolution_path,
-        output_path=campaign.root / "receipts" / "frozen.json",
+        output_path=output,
         slack=3,
     )
-    return str(receipt["label_status"])
+    manifest = BenchmarkCampaignManifest.model_validate_json(campaign.manifest_path.read_bytes())
+    pinned = manifest.model_copy(
+        update={
+            "detection_label_receipt_path": "receipts/frozen.json",
+            "detection_label_receipt_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+        }
+    )
+    return load_label_receipt(pinned, manifest_root=campaign.root).label_status
 
 
 def _rename_rater_b(campaign: SyntheticCampaign, name: str) -> None:
@@ -128,12 +142,21 @@ def test_label_sets_of_one_rater_in_two_letter_cases_are_not_frozen(tmp_path: Pa
 
 
 def test_label_sets_of_one_rater_in_two_letter_cases_are_not_compared(tmp_path: Path) -> None:
-    from evals.adjudication_pair import compare_labels
-
     campaign = build(tmp_path)
     _rename_rater_b(campaign, _A_UPPER)
-    with pytest.raises(ValueError, match="two distinct raters"):
-        compare_labels(*campaign.label_paths, slack=3)
+    output = tmp_path / "template.json"
+    command = [sys.executable, "-m", "evals.adjudication_pair", "compare"]
+    result = subprocess.run(
+        [*command, *map(str, campaign.label_paths), str(output)],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 1
+    assert "two distinct raters" in result.stderr
+    assert not output.exists()
 
 
 def test_a_receipt_of_one_rater_in_two_letter_cases_is_refused(tmp_path: Path) -> None:
