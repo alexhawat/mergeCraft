@@ -150,6 +150,8 @@ def _result_shown_lines(result: Any) -> tuple[int, int] | None:
     a command that failed may have printed only its error. Lines of another version than
     the one under review are not lines of the change.
     """
+    if isinstance(result, ToolResult) and result.is_error:
+        return (1, 0)
     payload = _result_json(result)
     if payload is None:
         return None
