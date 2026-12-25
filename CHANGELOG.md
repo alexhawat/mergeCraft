@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A detection campaign can continue after a failed review or an interruption. It
   repeats only the reviews without a kept result (`make -C evals detection-run …
   RESUME=1`) instead of all of them.
+- Reviewers without a file-read tool, such as Codex in the Action image, can now read
+  every changed line: `read_diff` returns lines of the pull request diff, and `git show
+  <rev>:<path>` takes `offset` and `limit`. Before, a change past line 120 of a file
+  could leave an approval inconclusive.
 - Pull requests to test check documentation and audit changed lockfiles. Main
   builds can reuse successful promotion jobs for the identical Git tree.
 - A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.

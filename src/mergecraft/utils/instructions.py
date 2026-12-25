@@ -708,6 +708,7 @@ Use MCP tools from {MERGECRAFT_MCP_NAME} for all GitHub operations. Never use th
 ### File operations
 
 Use your native file read tools to inspect repository files. Do not modify them.
+If you have none, or a read is refused, read the pull request diff with `{t("read_diff")}` and a file with `{t("git")}` `show HEAD:<path>` plus `offset` and `limit`. The output of `git diff`, `git grep` and `git blame` does not count as reading a changed line.
 
 {_standalone_mode_instructions(trigger, t, output_schema)}
 

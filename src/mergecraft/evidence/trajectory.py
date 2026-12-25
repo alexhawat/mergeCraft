@@ -158,6 +158,8 @@ _TRANSIENT_FAILURE_MARKERS: Final[tuple[str, ...]] = (
 
 # The row name of a read a driver made with its own file tool (:func:`record_driver_read`).
 DRIVER_READ_TOOL: Final[str] = "read"
+# The MCP tool that reads the diff files checkout saved; its result names the lines shown.
+READ_DIFF_TOOL: Final[str] = "read_diff"
 # An explicit span whose lines are not known: observed, but it credits no line.
 UNKNOWN_READ_SPAN: Final[tuple[int, int]] = (0, -1)
 
@@ -184,6 +186,7 @@ _TOOL_INTENTS: Final[dict[str, Intent]] = {
     "get_check_suite_logs": "read",
     "analyzer_findings": "read",
     "git_fetch": "read",
+    READ_DIFF_TOOL: "read",
     # verify
     "run_analyzers": "verify",
     "run_static_checks": "verify",
@@ -1139,6 +1142,12 @@ def _diff_read_marker(
 
     if tool == DRIVER_READ_TOOL:
         return _driver_read_marker(state, arguments)
+    if tool == READ_DIFF_TOOL:
+        repo = primary_repo_state(state)
+        incremental = bool((arguments or {}).get("incremental"))
+        raw = repo.incremental_diff_path if incremental else repo.diff_path
+        # The lines come from the result; until then the read credits none.
+        return str(raw or ""), UNKNOWN_READ_SPAN
     if tool not in {"shell", "git"}:
         return "", None
     command = str((arguments or {}).get("command") or "")
@@ -1685,6 +1694,7 @@ def build_trajectory_record(
 
 __all__ = [
     "DRIVER_READ_TOOL",
+    "READ_DIFF_TOOL",
     "SOURCE_EXTERNAL_TRACE",
     "SOURCE_MCP",
     "SOURCE_RUN_DIFF",

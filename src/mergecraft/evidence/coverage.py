@@ -30,7 +30,8 @@ recorded that. This module accounts for it, as structural evidence.
   ``excluded_generated`` and do not count against completeness.
 
 Reads reach this module through :mod:`mergecraft.evidence.diff_coverage`'s line ranges:
-MCP shell reads, a driver's recorded shell commands and its native read spans. A
+MCP shell reads, the lines ``read_diff`` and a ranged ``git show`` returned, a driver's
+recorded shell commands and its native read spans. A
 whole-file read covers its file; an explicit span covers the lines it returned; a
 command whose printed lines cannot be told from it (``tail``, ``grep``, a pipeline)
 covers nothing. Claude numbered reads and Gemini read results (a whole file, or the range
