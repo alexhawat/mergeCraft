@@ -202,7 +202,7 @@ class DependencyScans:
         root = spawn.cwd or Path.cwd()
         payload = spawn.payload
         if spawn.tool == "osv-scanner":
-            targets = [Path(payload[-1])]
+            targets = [Path(part) for part in payload if part.startswith(f"{root}/")]
         else:
             targets = sorted(path for path in Path(payload[-1]).rglob("*") if path.is_file())
         files = {str(path.relative_to(root)): path.read_text(encoding="utf-8") for path in targets}

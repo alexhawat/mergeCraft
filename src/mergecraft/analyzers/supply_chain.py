@@ -33,6 +33,8 @@ from mergecraft.analyzers.run import run_plan
 from mergecraft.analyzers.sandbox import fresh_analyzer_scratch_dir, plan_sandbox
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from mergecraft.analyzers.finding import Finding
     from mergecraft.analyzers.manifest import AnalyzerManifest
     from mergecraft.analyzers.sandbox import SandboxContext
@@ -44,16 +46,64 @@ SUPPLY_CHAIN_DIFF_TOOLS: frozenset[str] = frozenset({"osv-scanner", "trivy"})
 _PKG_LINE_RE = re.compile(r"^\s*(?:[a-zA-Z0-9_.-]+\s*=\s*)?([a-zA-Z0-9_.-]+)")
 
 
-def _snapshot_dir(repo_root: Path, files: list[str]) -> Path:
-    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+#: How many times a snapshot directory name is redrawn when output redaction would
+#: rewrite a path under it. ``mkdtemp`` names are random, and a share of them make
+#: the redactor treat ``<directory>/<manifest>`` as one opaque token; a finding
+#: whose path came back rewritten no longer names its manifest.
+_SNAPSHOT_NAME_ATTEMPTS: Final[int] = 20
+
+
+def _survives_output_redaction(path: Path, *, tool_id: str) -> bool:
+    """Whether ``path`` reads back unchanged after the analyzer output redactor."""
+    from mergecraft.analyzers.redact import redact_analyzer_output
+
+    text = str(path)
+    try:
+        redacted = json.loads(redact_analyzer_output(json.dumps({"path": text}), tool_id=tool_id))
+    except ValueError:
+        return False
+    return isinstance(redacted, dict) and redacted.get("path") == text
+
+
+def _snapshot_root(
+    repo_root: Path,
+    files: list[str],
+    *,
+    tool_id: str,
+    placed_as: dict[str, str] | None = None,
+) -> tuple[Path, list[str]]:
+    """Copy ``files`` into a fresh directory and return it with the paths scanned.
+
+    ``placed_as`` maps a source path to the path it takes inside the snapshot;
+    a base copy staged under a scratch path is scanned at the path of the head
+    manifest it is the earlier version of, so both sides report the same path.
+    The directory name is redrawn (see :data:`_SNAPSHOT_NAME_ATTEMPTS`) until the
+    scanned paths survive output redaction.
+    """
+    placements = placed_as or {}
+    copies: list[tuple[Path, str]] = []
     for rel in files:
         src = safe_repo_relative_path(repo_root, rel)
         if src is None or not src.is_file():
             continue
-        dest = root / rel
+        copies.append((src, placements.get(rel, rel)))
+
+    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+    for _ in range(_SNAPSHOT_NAME_ATTEMPTS):
+        if all(_survives_output_redaction(root / dest, tool_id=tool_id) for _src, dest in copies):
+            break
+        root.rmdir()
+        root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+
+    scanned: list[str] = []
+    for src, dest_rel in copies:
+        dest = safe_repo_relative_path(root, dest_rel)
+        if dest is None:
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
-    return root
+        scanned.append(dest_rel)
+    return root, scanned
 
 
 def _provision_plan(
@@ -92,6 +142,41 @@ def _baseline_for(
         if resolved is not None and resolved.is_file():
             return str(resolved.relative_to(repo_root.resolve()))
     return None
+
+
+def _absent_at_base(repo_root: Path, head_rel: str, base_ref: str | None) -> bool:
+    """Whether ``base_ref`` names a readable revision that does not carry ``head_rel``.
+
+    ``False`` whenever the answer cannot be read (no base ref, a companion-file
+    base, an unknown revision, a git failure): only a revision that was actually
+    listed can show that a manifest is new.
+    """
+    import subprocess
+
+    from mergecraft.analyzers.contracts import (
+        _FIXTURE_BASE_REF,
+        _GIT_TIMEOUT_S,
+        _git_ref_available,
+    )
+    from mergecraft.utils.git_hardening import git_argv
+
+    if not base_ref or base_ref == _FIXTURE_BASE_REF:
+        return False
+    if safe_repo_relative_path(repo_root, head_rel) is None:
+        return False
+    if not _git_ref_available(repo_root, base_ref):
+        return False
+    try:
+        listed = subprocess.run(
+            git_argv(["-C", str(repo_root), "ls-tree", base_ref, "--", head_rel]),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return listed.returncode == 0 and not listed.stdout.strip()
 
 
 def _is_direct_dependency(manifest_path: Path, package_name: str) -> bool:
@@ -155,6 +240,7 @@ def _delta_findings(
     head: list[Finding],
     *,
     head_path_of: dict[str, str] | None = None,
+    baseline_unknown: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Return the head findings the base side does not already carry.
 
@@ -162,6 +248,9 @@ def _delta_findings(
     version of. The base copy of a manifest is scanned from a scratch path, so
     without the mapping no base advisory ever shares a key with its head twin
     and every advisory already present at base reads as introduced by the change.
+
+    ``baseline_unknown`` names head manifests that had no readable baseline:
+    every advisory in them is returned, with ``introduced_by_pr`` left unknown.
     """
     paths = head_path_of or {}
     base_by_key = {
@@ -170,6 +259,9 @@ def _delta_findings(
     }
     delta: list[Finding] = []
     for item in head:
+        if item.path in baseline_unknown:
+            delta.append(item.model_copy(update={"introduced_by_pr": "unknown"}))
+            continue
         key = _vuln_key(item)
         previous = base_by_key.get(key)
         if previous is None or _severity_increased(previous, item):
@@ -583,15 +675,19 @@ def _scan_side(
     files: list[str],
     tier: TrustTier,
     allow_repo_binaries: bool = True,
+    placed_as: dict[str, str] | None = None,
 ) -> tuple[list[Finding], str | None, str | None]:
-    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``."""
-    snapshot = _snapshot_dir(repo_root, files)
+    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``.
+
+    ``placed_as`` is passed through to :func:`_snapshot_root`.
+    """
+    snapshot, scanned = _snapshot_root(repo_root, files, tool_id=tool_id, placed_as=placed_as)
     try:
         if tool_id == "osv-scanner":
             return _run_osv_scan(
                 manifest=manifest,
                 repo_root=snapshot,
-                lockfiles=files,
+                lockfiles=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
@@ -599,7 +695,7 @@ def _scan_side(
             fs_findings, err = _run_trivy_fs(
                 manifest=manifest,
                 repo_root=snapshot,
-                files=files,
+                files=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
@@ -609,7 +705,7 @@ def _scan_side(
                 config_findings, config_err = _run_trivy_config(
                     manifest=manifest,
                     repo_root=snapshot,
-                    iac_files=_iac_files(files),
+                    iac_files=_iac_files(scanned),
                     tier=tier,
                     allow_repo_binaries=allow_repo_binaries,
                 )
@@ -639,11 +735,20 @@ def run_differential_scan(
     tool_id: str,
     repo_root: Path,
     head_files: list[str],
-    base_files: list[str],
+    base_files: Sequence[str | None],
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
+    baseline_unknown: Sequence[str] = (),
 ) -> AdapterRunResult:
-    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2)."""
+    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2).
+
+    ``base_files`` lines up with ``head_files``. An entry is the baseline copy of
+    that manifest, or ``None`` when the manifest has no baseline copy: it is then
+    compared with an empty baseline (every advisory in it is new), unless its
+    path is in ``baseline_unknown``, in which case its advisories are reported
+    with ``introduced_by_pr`` unknown. The base side is not scanned when no
+    manifest has a baseline copy.
+    """
     repo_root = repo_root.resolve()
     manifest = get_manifest(tool_id)
 
@@ -654,7 +759,7 @@ def run_differential_scan(
             skip_reason=f"skipped {tool_id}: no head manifest paths",
         )
 
-    if head_files == base_files:
+    if head_files == list(base_files):
         # Head and base resolve to the same manifest paths (e.g. scanning an
         # unchanged ``*.base`` lockfile). The CVE delta is empty by definition;
         # skip duplicate network scans that can flake under parallel xdist.
@@ -680,24 +785,30 @@ def run_differential_scan(
             findings=head_findings, skipped=True, skip_reason=head_err, could_not_run=True
         )
 
-    try:
-        base_findings, base_err, _ = _scan_side(
-            tool_id,
-            manifest=manifest,
-            repo_root=repo_root,
-            files=base_files,
-            tier=tier,
-            allow_repo_binaries=allow_repo_binaries,
-        )
-    except AnalyzerTimedOutError as exc:
-        return _timed_out_scan(tool_id, exc, head_findings)
-    except ValueError:
-        return AdapterRunResult(
-            findings=head_findings,
-            skipped=True,
-            tool_error=True,
-            skip_reason="invalid base supply-chain report",
-        )
+    # Each base copy is scanned at the path of the head manifest it precedes.
+    head_path_of = _staged_copy_placement(base_files, head_files)
+    base_findings: list[Finding] = []
+    base_err: str | None = None
+    if head_path_of:
+        try:
+            base_findings, base_err, _ = _scan_side(
+                tool_id,
+                manifest=manifest,
+                repo_root=repo_root,
+                files=list(head_path_of),
+                tier=tier,
+                allow_repo_binaries=allow_repo_binaries,
+                placed_as=head_path_of,
+            )
+        except AnalyzerTimedOutError as exc:
+            return _timed_out_scan(tool_id, exc, head_findings)
+        except ValueError:
+            return AdapterRunResult(
+                findings=head_findings,
+                skipped=True,
+                tool_error=True,
+                skip_reason="invalid base supply-chain report",
+            )
     if base_err and not head_findings:
         # The base side is incomplete, so its findings are not the PR's delta.
         return AdapterRunResult(
@@ -724,10 +835,22 @@ def run_differential_scan(
         findings=_delta_findings(
             base_findings,
             head_findings,
-            head_path_of=dict(zip(base_files, head_files, strict=False)),
+            head_path_of=head_path_of,
+            baseline_unknown=frozenset(baseline_unknown),
         ),
         pass_reason=head_pass_reason,
     )
+
+
+def _staged_copy_placement(
+    base_files: Sequence[str | None], head_files: Sequence[str]
+) -> dict[str, str]:
+    """Map each baseline copy to the head manifest path it is scanned at."""
+    return {
+        base_rel: head_rel
+        for base_rel, head_rel in zip(base_files, head_files, strict=False)
+        if base_rel is not None
+    }
 
 
 def run_supply_chain_adapter(
@@ -739,7 +862,15 @@ def run_supply_chain_adapter(
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    """Run differential supply-chain adapters through the production adapter path (C2)."""
+    """Run differential supply-chain adapters through the production adapter path (C2).
+
+    Each changed manifest that exists in the tree is scanned. One with a baseline
+    copy is compared with it; one the base revision does not carry is new and is
+    compared with an empty baseline; one whose baseline cannot be read is still
+    scanned, and its advisories are reported with novelty unknown. When none of
+    the changed manifests exists in the tree (the change removed them), there is
+    nothing to scan.
+    """
     from mergecraft.analyzers.registry import filter_changed_files_for_manifest
 
     if tool_id not in SUPPLY_CHAIN_DIFF_TOOLS:
@@ -755,19 +886,45 @@ def run_supply_chain_adapter(
             skip_reason=f"skipped {tool_id}: no changed files match detect globs",
         )
 
-    base_files: list[str] = []
-    for head_rel in scoped:
+    head_files = [rel for rel in scoped if _is_tree_file(repo_root, rel)]
+    if not head_files:
+        return AdapterRunResult(
+            findings=[],
+            pass_reason=(
+                "nothing to scan: no changed dependency manifest exists in this tree "
+                f"({len(scoped)} removed or absent)"
+            ),
+        )
+
+    base_files: list[str | None] = []
+    baseline_unknown: list[str] = []
+    for head_rel in head_files:
         base_rel = _baseline_for(repo_root, head_rel, base_ref, tier=tier)
-        base_files.append(base_rel or head_rel)
+        base_files.append(base_rel)
+        if base_rel is None and not _absent_at_base(repo_root, head_rel, base_ref):
+            baseline_unknown.append(head_rel)
+    if baseline_unknown:
+        logger.info(
+            "{}: no readable baseline for {} — advisories reported with novelty unknown",
+            tool_id,
+            ", ".join(baseline_unknown),
+        )
 
     return run_differential_scan(
         tool_id=tool_id,
         repo_root=repo_root,
-        head_files=scoped,
+        head_files=head_files,
         base_files=base_files,
         tier=tier,
         allow_repo_binaries=allow_repo_binaries,
+        baseline_unknown=baseline_unknown,
     )
+
+
+def _is_tree_file(repo_root: Path, rel: str) -> bool:
+    """Whether ``rel`` is a regular file inside ``repo_root``."""
+    path = safe_repo_relative_path(repo_root, rel)
+    return path is not None and path.is_file()
 
 
 __all__ = ["SUPPLY_CHAIN_DIFF_TOOLS", "run_differential_scan", "run_supply_chain_adapter"]

@@ -144,18 +144,23 @@ def test_newly_introduced_cve_reported_with_fix_and_transitive_status(
 
 
 @pytest.mark.parametrize("tool_id", ["osv-scanner", "trivy"])
-def test_pre_existing_cve_stays_silent(tool_id: str, adapter_fixture_repo: Path) -> None:
-    if tool_id not in _catalog_ids():
-        pytest.fail(f"{tool_id} manifest missing from catalog")
+def test_pre_existing_cve_stays_silent(
+    tool_id: str, adapter_fixture_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manifest equal to its baseline is scanned on both sides and reports nothing."""
+    from tests.analyzers.support_recorded_runs import DependencyScans, record_runs
 
-    result = _run(
-        tool_id,
-        adapter_fixture_repo,
-        ["requirements.base.txt"],
-        tier="trusted",
-    )
-    cve_findings = [f for f in result.findings if "CVE" in f.rule_id or "GHSA" in f.rule_id]
-    assert not cve_findings, f"{tool_id} must not flood pre-existing CVEs on unchanged base"
+    pinned = "requests==2.33.0\n"
+    (adapter_fixture_repo / "requirements.txt").write_text(pinned, encoding="utf-8")
+    (adapter_fixture_repo / "requirements.base.txt").write_text(pinned, encoding="utf-8")
+    scans = DependencyScans()
+    record_runs(monkeypatch, scans)
+
+    result = _run(tool_id, adapter_fixture_repo, ["requirements.txt"], tier="trusted")
+
+    assert scans.contents() == [[pinned], [pinned]]
+    assert result.findings == []
+    assert result.skipped is False
 
 
 def _skipped_egress_result(tool_id: str) -> Any:

@@ -177,6 +177,12 @@ appears as an `unavailable` row in the Analyzers pre-merge summary.
   the head is trusted, not a sandbox. Namespace wrapping and limits apply to
   a trusted run only when a filtered-egress session is in use.
 
+On both tiers `osv-scanner` and `trivy` report the advisories a change
+introduces. A dependency manifest that is new in the change is compared with
+an empty baseline; one whose baseline cannot be read is still scanned and its
+advisories are reported with novelty unknown; a manifest the change removes
+leaves nothing to scan.
+
 On macOS, `sandbox-exec` is the MCP-shell backend (reads limited to the
 workspace, system paths and common toolchain directories, with the rest
 of `$HOME` denied; workspace-only writes,
