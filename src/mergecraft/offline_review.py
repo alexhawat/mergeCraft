@@ -884,7 +884,7 @@ class _OfflineDiffReviewRun:
 
         if limitations:
             logger.warning(
-                "review coverage limited: {} path(s) excluded — {}",
+                "review coverage limited: {} path(s) excluded or shown in part — {}",
                 len(limitations),
                 "; ".join(limitations),
             )

@@ -24,6 +24,7 @@ from mergecraft.cli.exits import (
     CLI_CONFIGURATION_EXIT_CODE,
 )
 from mergecraft.cli.workflow_wf_yaml import DEFAULT_WORKFLOW_RELATIVE_PATH
+from mergecraft.config import validation_errors
 from mergecraft.config.agent_roster import load_roster
 from mergecraft.config.compat import migrate_config
 from mergecraft.config.env import ConfigLocatorEnv
@@ -151,6 +152,7 @@ def _config_probe(cwd: Path) -> ProbeResult:
         return ProbeResult("config", "ok", "no config file (defaults apply)")
 
     merged: dict[str, Any] = {}
+    schema_source = sources.files[0]
     for path in sources.files:
         try:
             loaded = safe_load_unique(path.read_text(encoding="utf-8"))
@@ -162,6 +164,8 @@ def _config_probe(cwd: Path) -> ProbeResult:
             continue
         if not isinstance(loaded, dict):
             return ProbeResult("config", "fail", "config root must be a mapping", hard_failure=True)
+        if "schema_version" in loaded or "schemaVersion" in loaded:
+            schema_source = path
         merged = merge_config_dicts(merged, loaded)
 
     try:
@@ -175,7 +179,7 @@ def _config_probe(cwd: Path) -> ProbeResult:
         return ProbeResult(
             "config",
             "fail",
-            f"validation error: {key}: unsupported config schema version",
+            f"validation error: {schema_source.name}: {key}: unsupported config schema version",
             hard_failure=True,
         )
     except TypeError:
@@ -185,9 +189,9 @@ def _config_probe(cwd: Path) -> ProbeResult:
     try:
         RepoSettings.model_validate(migrated)
     except ValidationError as exc:
-        errors = exc.errors(include_input=False, include_context=False)
-        detail = ", ".join(
-            ".".join(map(str, error["loc"])) + " (" + error["type"] + ")" for error in errors
+        # Paths under the checkout are shown relative to it: a table cell is narrow.
+        detail = "; ".join(validation_errors.config_error_lines(exc, sources.files)).replace(
+            f"{cwd}{os.sep}", ""
         )
         return ProbeResult("config", "fail", f"validation error: {detail}", hard_failure=True)
     except (TypeError, ValueError) as exc:
