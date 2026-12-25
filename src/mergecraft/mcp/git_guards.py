@@ -46,8 +46,10 @@ Exports:
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -59,6 +61,7 @@ from mergecraft.utils.git_setup import (
 from mergecraft.utils.path_confinement import (
     expand_operand,
     is_denied_credential_path,
+    names_git_directory,
     resolve_tool_path,
 )
 
@@ -799,52 +802,307 @@ def _reject_credential_path_operands(
 
 
 _SHELL_CHDIR_WORDS: frozenset[str] = frozenset({"cd", "pushd"})
-_SHELL_SEPARATORS: frozenset[str] = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
+# Characters that end a word. A token made only of these is an operator: a
+# command separator, a newline, or a redirection.
+_SHELL_PUNCTUATION = ";&|()<>\n"
+_SHELL_REDIRECTIONS: frozenset[str] = frozenset(
+    {"<", ">", ">>", "<<", "<<<", ">&", "<&", "&>", "&>>", "<>", ">|"}
+)
+# Words that may precede a command word without being one.
+_SHELL_KEYWORDS: frozenset[str] = frozenset(
+    {"if", "then", "elif", "else", "fi", "do", "done", "while", "until", "for", "in"}
+    | {"{", "}", "!", "time", "case", "esac", "select", "function"}
+)
+# Builtins whose operands are ``NAME=value`` assignments.
+_SHELL_ASSIGNMENT_BUILTINS: frozenset[str] = frozenset({"export", "local", "declare", "readonly"})
+_SHELL_ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
+_SHELL_VARIABLE_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+# Commands that only list, test or name a directory. A git directory may be
+# their operand; every other command is treated as one that may read contents.
+_GIT_DIR_METADATA_COMMANDS: frozenset[str] = frozenset(
+    {"ls", "test", "[", "[[", "stat", "du", "cd", "pushd", "echo", "printf", "file"}
+    | {"realpath", "tree"}
+)
+# Options whose value excludes or matches a name rather than naming a path to
+# read. The long spellings mean that to every command that has them; the
+# single-dash ones are scoped to the command that defines them, because the
+# same letters are a plain flag elsewhere.
+_SHELL_EXCLUSION_OPTIONS: frozenset[str] = frozenset(
+    {"--exclude-dir", "--exclude", "--glob", "--iglob", "--ignore", "--ignore-dir"}
+)
+_SHELL_COMMAND_EXCLUSION_OPTIONS: dict[str, frozenset[str]] = {
+    "find": frozenset(
+        {"-path", "-ipath", "-wholename", "-iwholename", "-name", "-iname", "-regex", "-iregex"}
+    ),
+    "rg": frozenset({"-g"}),
+    "tree": frozenset({"-I"}),
+}
+# Upper bound on the alternatives one word's brace expressions are expanded to.
+_SHELL_BRACE_LIMIT = 256
+
+
+class _BraceLimitError(ValueError):
+    """A word has more brace alternatives than the check evaluates."""
+
+
+@dataclass(frozen=True)
+class _ShellWord:
+    """One candidate path in a command, with the command it is handed to."""
+
+    text: str
+    # The command word of the simple command this word is an operand of; empty
+    # for the command word itself, an assignment value or a redirection target.
+    operand_of: str = ""
+    # The value of an exclusion or pattern option.
+    exclusion: bool = False
+
+
+def _without_shell_comments(command: str) -> str:
+    """Drop ``#`` comments from *command*, keeping the newline that ends each.
+
+    A ``#`` starts a comment only at the start of a word and outside quotes.
+    The newline is kept because it separates commands.
+    """
+    kept: list[str] = []
+    quote = ""
+    escaped = False
+    in_comment = False
+    word_start = True
+    for char in command:
+        if in_comment:
+            if char != "\n":
+                continue
+            in_comment = False
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and word_start:
+            in_comment = True
+            continue
+        kept.append(char)
+        word_start = not quote and not escaped and (char.isspace() or char in _SHELL_PUNCTUATION)
+    return "".join(kept)
 
 
 def _shell_tokens(command: str) -> list[str]:
+    """Split *command* into words and operator tokens (newlines included)."""
+    text = _without_shell_comments(command.replace("\\\n", " "))
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
         lexer.whitespace_split = True
-        lexer.commenters = "#"
+        lexer.whitespace = " \t\r"
+        lexer.commenters = ""
         return list(lexer)
     except ValueError:
-        return command.split()
+        # Unbalanced quoting: fall back to whitespace words, one command a line.
+        tokens: list[str] = []
+        for line in text.splitlines():
+            tokens.extend(word.strip("\"'") for word in line.split())
+            tokens.append("\n")
+        return [token for token in tokens if token]
 
 
-def _command_path_operands(command: str) -> list[str]:
-    """Best-effort operand extraction from a shell command line."""
-    operands: list[str] = []
-    for token in _shell_tokens(command):
-        if token in _SHELL_SEPARATORS:
+def _is_exclusion_option(command_word: str, option: str) -> bool:
+    return option in _SHELL_EXCLUSION_OPTIONS or option in _SHELL_COMMAND_EXCLUSION_OPTIONS.get(
+        command_word, frozenset()
+    )
+
+
+def _is_operator(token: str) -> bool:
+    return bool(token) and all(char in _SHELL_PUNCTUATION for char in token)
+
+
+def _matching_brace(word: str, start: int) -> int | None:
+    depth = 0
+    for index in range(start, len(word)):
+        if word[index] == "{":
+            depth += 1
+        elif word[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _split_top_level_commas(body: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in body:
+        if char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
             continue
-        candidate = token
-        if candidate.startswith("-") and "=" in candidate:
-            candidate = candidate.split("=", 1)[1]
-        elif "=" in candidate and not candidate.startswith("-"):
-            # ``VAR=value`` assignments and ``if=<path>``-style operands.
-            operands.append(candidate.split("=", 1)[1].strip("\"'"))
-        candidate = candidate.strip("\"'")
-        if candidate and not candidate.startswith("-"):
-            operands.append(candidate)
-    return operands
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        current.append(char)
+    parts.append("".join(current))
+    return parts
 
 
-def _command_chdir_bases(command: str, *, cwd: str) -> list[str]:
-    """Return *cwd* plus every directory a ``cd``/``pushd`` in *command* names."""
+def _brace_alternatives(word: str) -> list[str]:
+    """Expand ``a{b,c}d`` the way the shell does, innermost alternatives included.
+
+    A ``${NAME}`` reference and a brace pair without a top-level comma are left
+    as written.
+
+    Raises:
+        _BraceLimitError: past :data:`_SHELL_BRACE_LIMIT` alternatives.
+    """
+    pending = [word]
+    done: list[str] = []
+    while pending:
+        if len(pending) + len(done) > _SHELL_BRACE_LIMIT:
+            raise _BraceLimitError(word)
+        current = pending.pop()
+        expanded = False
+        search_from = 0
+        while not expanded:
+            start = current.find("{", search_from)
+            if start < 0:
+                break
+            end = _matching_brace(current, start)
+            if end is None:
+                break
+            alternatives = _split_top_level_commas(current[start + 1 : end])
+            if (start > 0 and current[start - 1] == "$") or len(alternatives) < 2:
+                search_from = start + 1
+                continue
+            pending.extend(current[:start] + option + current[end + 1 :] for option in alternatives)
+            expanded = True
+        if not expanded:
+            done.append(current)
+    return done
+
+
+def _expand_variables(word: str, variables: dict[str, str]) -> str:
+    """Substitute ``$NAME`` / ``${NAME}`` for names in *variables*; leave the rest."""
+
+    def _substitute(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(2)
+        return variables.get(name, match.group(0))
+
+    return _SHELL_VARIABLE_RE.sub(_substitute, word)
+
+
+def _word_alternatives(token: str, variables: dict[str, str]) -> list[str]:
+    return [_expand_variables(option, variables) for option in _brace_alternatives(token)]
+
+
+def _shell_words(command: str, *, variables: dict[str, str]) -> list[_ShellWord]:
+    """Return every candidate path in *command* with the command it is handed to.
+
+    Best-effort reading of the command text: words are split at operators
+    (separators, newlines, redirections with or without spaces), brace
+    alternatives are expanded, and ``$NAME`` / ``${NAME}`` are substituted from
+    *variables* and from assignments earlier in the command. *variables* is
+    updated with those assignments.
+
+    Raises:
+        _BraceLimitError: when a word has too many brace alternatives.
+    """
+    words: list[_ShellWord] = []
+    tokens = _shell_tokens(command)
+    command_word: str | None = None
+    redirect_target = False
+    exclusion_value = False
+    for index, token in enumerate(tokens):
+        if _is_operator(token):
+            if token in _SHELL_REDIRECTIONS:
+                redirect_target = True
+            else:
+                command_word, redirect_target, exclusion_value = None, False, False
+            continue
+        following = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if token.isdigit() and following in _SHELL_REDIRECTIONS:
+            continue
+        alternatives = _word_alternatives(token, variables)
+        if redirect_target:
+            redirect_target = False
+            words.extend(_ShellWord(text) for text in alternatives)
+            continue
+        assignment = _SHELL_ASSIGNMENT_RE.fullmatch(token)
+        if assignment is not None and (
+            command_word is None or command_word in _SHELL_ASSIGNMENT_BUILTINS
+        ):
+            values = _word_alternatives(assignment.group(2), variables)
+            variables[assignment.group(1)] = values[0]
+            words.extend(_ShellWord(value) for value in values)
+            continue
+        if command_word is None:
+            if token in _SHELL_KEYWORDS:
+                continue
+            command_word = Path(alternatives[0]).name or alternatives[0]
+            words.extend(_ShellWord(text) for text in alternatives)
+            continue
+        if exclusion_value:
+            exclusion_value = False
+            words.extend(_ShellWord(text, command_word, exclusion=True) for text in alternatives)
+            continue
+        for text in alternatives:
+            option, glued, value = text.partition("=")
+            if text.startswith("-"):
+                if glued and value:
+                    exclusion = _is_exclusion_option(command_word, option)
+                    words.append(_ShellWord(value, command_word, exclusion=exclusion))
+                elif _is_exclusion_option(command_word, text):
+                    exclusion_value = True
+                continue
+            if glued and value:
+                # ``if=<path>``-style operands.
+                words.append(_ShellWord(value, command_word))
+            words.append(_ShellWord(text, command_word))
+    return words
+
+
+def _chdir_bases(words: Sequence[_ShellWord], *, cwd: str) -> list[str]:
+    """Return *cwd* plus every directory a ``cd``/``pushd`` among *words* names."""
     bases = [cwd]
     current = cwd
-    tokens = _shell_tokens(command)
-    for idx, token in enumerate(tokens[:-1]):
-        if token in _SHELL_CHDIR_WORDS:
-            target = tokens[idx + 1]
-            if target in _SHELL_SEPARATORS or target.startswith("-"):
-                continue
-            resolved = resolve_tool_path(target, base=current)
-            if resolved is not None:
-                current = str(resolved)
-                bases.append(current)
+    for word in words:
+        if word.operand_of not in _SHELL_CHDIR_WORDS:
+            continue
+        resolved = resolve_tool_path(word.text, base=current)
+        if resolved is not None:
+            current = str(resolved)
+            bases.append(current)
     return bases
+
+
+def _git_directory_message(operand: str) -> str:
+    name = Path(operand).name or operand
+    return (
+        f"Blocked: handing the git directory '{name}' to a command that may read file "
+        "contents is not permitted — credential material must not reach tool output. "
+        "Listing or testing it (ls, test, stat, du) and excluding it from a search "
+        "(--exclude-dir, find -path … -prune) are available."
+    )
+
+
+def _shell_word_refusal(
+    word: _ShellWord, *, base: str, tmpdir: str, checkout_roots: Sequence[str]
+) -> str | None:
+    for candidate in expand_operand(word.text, base=base):
+        if _is_denied_credential_path(
+            candidate, cwd=base, tmpdir=tmpdir, checkout_roots=checkout_roots
+        ):
+            return _credential_path_message(word.text)
+    if not word.operand_of or word.exclusion or word.operand_of in _GIT_DIR_METADATA_COMMANDS:
+        return None
+    # A wildcard reaches a dot-named directory only when the pattern says so,
+    # as in the shell; ``grep -r x *`` does not name ``.git``.
+    for candidate in expand_operand(word.text, base=base, include_hidden=False):
+        if names_git_directory(candidate, cwd=base, checkout_roots=checkout_roots):
+            return _git_directory_message(word.text)
+    return None
 
 
 def shell_command_denies_credential_paths(
@@ -852,15 +1110,26 @@ def shell_command_denies_credential_paths(
 ) -> str | None:
     """Return a refusal reason when *command* names a denied credential path.
 
-    Best-effort: this inspects the command text, so shell indirection it cannot
-    evaluate (variables, command substitution) is outside what it can see. The
-    checks it does make resolve before matching, through the same
+    Best-effort: this inspects the command text. What it evaluates before
+    resolving a word: brace alternatives, ``$NAME`` / ``${NAME}`` for the
+    working directory (``PWD``), the process environment and assignments
+    earlier in the command, redirection operators written without a space, and
+    shell globs. Each resulting path is resolved against the working directory
+    and every directory a ``cd``/``pushd`` in the command names, then matched
+    through the same
     :func:`~mergecraft.utils.path_confinement.is_denied_credential_path` rule
-    the git and ``upload_file`` tools use: each operand is resolved against the
-    working directory and every directory a ``cd``/``pushd`` in the command
-    names, and a glob operand is expanded first, so ``.git//config``,
-    ``.git/conf*`` and ``cd .git; cat config`` get the same answer as the
-    literal spelling.
+    the git and ``upload_file`` tools use, so ``.git//config``, ``.git/conf*``
+    and ``cd .git; cat config`` get the same answer as the literal spelling.
+
+    A word that names a git directory (or its ``modules`` / ``worktrees``
+    subtree) is refused as well, unless it is the operand of a command that
+    only lists, tests or names it (:data:`_GIT_DIR_METADATA_COMMANDS`) or the
+    value of an exclusion or pattern option.
+
+    What a text check cannot see stays outside it: a path that only exists at
+    run time (command substitution, one command feeding another's arguments, a
+    program that builds the path itself) and a recursive command rooted above
+    a git directory (``grep -r … .`` from the checkout root).
     """
     lowered = command.casefold()
     for rel in reviewer_denied_relative_paths():
@@ -871,15 +1140,21 @@ def shell_command_denies_credential_paths(
         askpass_text = str(askpass_root)
         if askpass_text in command or "git-askpass" in command:
             return _credential_path_message("askpass")
-    if cwd:
-        bases = _command_chdir_bases(command, cwd=cwd)
-        for operand in _command_path_operands(command):
-            for base in bases:
-                for candidate in expand_operand(operand, base=base):
-                    if _is_denied_credential_path(
-                        candidate, cwd=base, tmpdir=tmpdir, checkout_roots=(cwd, *checkout_roots)
-                    ):
-                        return _credential_path_message(operand)
+    if not cwd:
+        return None
+    roots = (cwd, *checkout_roots)
+    try:
+        bases = _chdir_bases(_shell_words(command, variables={**os.environ, "PWD": cwd}), cwd=cwd)
+        for base in dict.fromkeys(bases):
+            for word in _shell_words(command, variables={**os.environ, "PWD": base}):
+                refusal = _shell_word_refusal(word, base=base, tmpdir=tmpdir, checkout_roots=roots)
+                if refusal is not None:
+                    return refusal
+    except _BraceLimitError:
+        return (
+            "Blocked: this command has more brace alternatives than the credential-path "
+            "check evaluates — write the paths out."
+        )
     return None
 
 

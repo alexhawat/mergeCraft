@@ -166,6 +166,43 @@ def _names_git_credential_file(resolved: Path, git_dirs: Sequence[Path]) -> bool
     return False
 
 
+def names_git_directory(path: str, *, cwd: str, checkout_roots: Iterable[str] = ()) -> bool:
+    """Whether *path* is a git directory, or a directory of nested git directories.
+
+    The path is resolved against *cwd* first and must be an existing
+    directory. True for any ``.git`` directory, for the git directory (and
+    common directory) a ``.git`` file under *cwd* or any of *checkout_roots*
+    points at, and for anything at or under the ``modules/`` or ``worktrees/``
+    subtree of one of those, where the config files of nested git directories
+    live. Other subdirectories (``refs``, ``objects``) are not included.
+    """
+    resolved = resolve_tool_path(path, base=cwd)
+    if resolved is None:
+        return False
+    try:
+        if not resolved.is_dir():
+            return False
+    except OSError:
+        return False
+
+    def _git_dir_or_nested(relative: Sequence[str]) -> bool:
+        return not relative or relative[0] in _GIT_DIR_NESTING_SUBTREES
+
+    parts = _casefold_parts(resolved)
+    if any(
+        part == ".git" and _git_dir_or_nested(parts[index + 1 :])
+        for index, part in enumerate(parts)
+    ):
+        return True
+    for git_dir in _checkout_git_directories(root for root in (cwd, *checkout_roots) if root):
+        git_dir_parts = _casefold_parts(git_dir)
+        if parts[: len(git_dir_parts)] == git_dir_parts and _git_dir_or_nested(
+            parts[len(git_dir_parts) :]
+        ):
+            return True
+    return False
+
+
 def is_denied_credential_path(
     path: str,
     *,
@@ -217,13 +254,18 @@ def is_denied_credential_path(
 _GLOB_CHARS = frozenset("*?[")
 
 
-def expand_operand(operand: str, *, base: str) -> list[str]:
-    """Return *operand* plus whatever a shell glob in it matches under *base*."""
+def expand_operand(operand: str, *, base: str, include_hidden: bool = True) -> list[str]:
+    """Return *operand* plus whatever a shell glob in it matches under *base*.
+
+    With *include_hidden* (the default, the wider reading) a wildcard also
+    matches names starting with a dot; without it the match follows the shell's
+    default, where only a pattern that itself starts with a dot does.
+    """
     if not _GLOB_CHARS.intersection(operand):
         return [operand]
     pattern = operand if os.path.isabs(operand) else os.path.join(base, operand)
     try:
-        matches = glob.glob(pattern, include_hidden=True)
+        matches = glob.glob(pattern, include_hidden=include_hidden)
     except (OSError, ValueError):  # fmt: skip
         matches = []
     return [operand, *matches]
@@ -366,6 +408,7 @@ __all__ = [
     "confine_tool_path",
     "expand_operand",
     "is_denied_credential_path",
+    "names_git_directory",
     "resolve_confined_path",
     "resolve_tool_path",
     "resolved_within_root",

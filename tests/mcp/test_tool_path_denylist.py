@@ -322,6 +322,117 @@ def test_shell_check_allows_ordinary_commands(tmp_path: Path, command: str) -> N
     )
 
 
+def _git_directory_tree(tmp_path: Path) -> Path:
+    root = _credential_tree(tmp_path)
+    nested = root / ".git" / "modules" / "sub"
+    nested.mkdir(parents=True)
+    (nested / "config").write_text("[core]\n", encoding="utf-8")
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (root / "src").mkdir()
+    (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    return root
+
+
+def _shell_refusal(command: str, root: Path, tmp_path: Path) -> str | None:
+    return shell_command_denies_credential_paths(command, tmpdir=str(tmp_path), cwd=str(root))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat .git/{config,HEAD}",
+        "cat .git/{HEAD,conf{ig,x}}",
+        "x=.git; cat $x/config",
+        "d=.git; cat ${d}/config",
+        "export G=.git && head -1 $G/config",
+        "cat $PWD/.git/conf*",
+        "cat $MC_SHELL_CHECK_DIR/config",
+        "cat<.git/conf*",
+        "cat 0<.git/c?nfig",
+        "cat .git/modules/sub/config",
+        "cd .git/modules && cat sub/config",
+    ],
+)
+def test_shell_check_expands_what_it_can_evaluate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    root = _git_directory_tree(tmp_path)
+    monkeypatch.setenv("MC_SHELL_CHECK_DIR", str(root / ".git"))
+    assert _shell_refusal(command, root, tmp_path) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -r token .git",
+        "grep -rn token .git/",
+        "grep -r token ./src/../.git",
+        "grep -r token .git/modules",
+        "find .git -name 'conf*'",
+        "tar cf - .git",
+        "cp -r .git /tmp/copy",
+        "zip -r out.zip .git",
+        "cd .git && grep -r token .",
+        "d=.git; tar cf - $d",
+        "sudo ls .git",
+        "rsync -r -g .git /tmp/copy",
+        "grep -r token -name .git",
+        "echo start\ngrep -r token .git",
+        "ls # list first\ngrep -r token .git",
+        "ls # it's quoted oddly\ngrep -r token .git",
+        "ls src \\\n  && grep -r token .git",
+    ],
+)
+def test_shell_check_refuses_reading_a_git_directory(tmp_path: Path, command: str) -> None:
+    root = _git_directory_tree(tmp_path)
+    assert _shell_refusal(command, root, tmp_path) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls .git",
+        "ls -la .git/modules",
+        "test -d .git",
+        "[ -d .git ] && echo yes",
+        "if [ -d .git ]; then echo repo; fi",
+        "[[ -d .git ]]",
+        "stat .git",
+        "du -sh .git",
+        "file .git",
+        "echo .git",
+        "cd .git && ls",
+        "cat .git/HEAD",
+        "find . -path ./.git -prune -o -type f -print",
+        "find . -name .git -prune -o -print",
+        "grep -rn foo --exclude-dir=.git .",
+        "grep -rn foo --exclude-dir .git src",
+        "rg foo -g .git",
+        "tree -a -I .git",
+        "tar cf out.tar --exclude=.git .",
+        "grep -rn foo *",
+        "grep -rn config .",
+        "cat src/{app.py,missing.py}",
+        "d=src; cat $d/app.py",
+        "cat<README.md",
+        "ls\ncat README.md",
+        "ls src # not the .git directory",
+        "echo 'a # b' && ls .git",
+        "ls src \\\n  README.md",
+    ],
+)
+def test_shell_check_keeps_ordinary_git_directory_uses(tmp_path: Path, command: str) -> None:
+    root = _git_directory_tree(tmp_path)
+    assert _shell_refusal(command, root, tmp_path) is None
+
+
+def test_shell_check_refuses_more_brace_alternatives_than_it_evaluates(tmp_path: Path) -> None:
+    root = _git_directory_tree(tmp_path)
+    command = "echo " + "{a,b,c,d}" * 6
+    assert _shell_refusal(command, root, tmp_path) is not None
+    assert _shell_refusal("echo {a,b}{c,d}", root, tmp_path) is None
+
+
 def test_denylist_matches_by_file_identity(tmp_path: Path) -> None:
     root = _credential_tree(tmp_path)
     link = tmp_path / "alias"
