@@ -9,8 +9,6 @@ import pytest
 from tests.ci.workflow_support import REPO_ROOT
 from tests.docs.support import load_script_module
 
-_RED = pytest.mark.xfail(reason="green after W5", strict=True)
-
 
 def _module() -> Any:
     return load_script_module(REPO_ROOT / "scripts" / "check_repo_hygiene.py")
@@ -24,9 +22,9 @@ def _orphans(files: dict[str, str]) -> list[str]:
 @pytest.mark.parametrize(
     "listing",
     [
-        pytest.param("CHANGELOG.md", marks=_RED),
-        pytest.param("llms.txt", marks=_RED),
-        pytest.param("llms-full.txt", marks=_RED),
+        "CHANGELOG.md",
+        "llms.txt",
+        "llms-full.txt",
         "docs/README.md",
         "docs/manifest.yaml",
     ],
@@ -40,7 +38,6 @@ def test_a_changelog_or_an_index_is_not_a_reader(listing: str) -> None:
     assert _orphans(files) == ["docs/lonely.md"]
 
 
-@_RED
 def test_a_shared_file_name_does_not_count_as_a_mention() -> None:
     files = {
         "README.md": "Read docs/install.md, or install.md for short.\n",
@@ -50,7 +47,6 @@ def test_a_shared_file_name_does_not_count_as_a_mention() -> None:
     assert _orphans(files) == ["docs/extra/install.md"]
 
 
-@_RED
 def test_a_longer_file_name_does_not_count_as_a_mention() -> None:
     files = {
         "README.md": "Read docs/live-cost.md.\n",
@@ -60,7 +56,6 @@ def test_a_longer_file_name_does_not_count_as_a_mention() -> None:
     assert _orphans(files) == ["docs/cost.md"]
 
 
-@_RED
 def test_documents_that_only_name_each_other_are_orphans() -> None:
     files = {
         "README.md": "# Project\n",
@@ -70,7 +65,6 @@ def test_documents_that_only_name_each_other_are_orphans() -> None:
     assert _orphans(files) == ["docs/a.md", "docs/b.md"]
 
 
-@_RED
 def test_a_nested_readme_nobody_names_is_not_a_reader() -> None:
     files = {
         "README.md": "# Project\n",
@@ -80,7 +74,6 @@ def test_a_nested_readme_nobody_names_is_not_a_reader() -> None:
     assert _orphans(files) == ["docs/extra/guide.md"]
 
 
-@_RED
 def test_a_test_is_a_reader_of_its_own_fixtures_only() -> None:
     files = {
         "README.md": "# Project\n",
@@ -117,7 +110,7 @@ def test_a_unique_file_name_is_a_mention() -> None:
 
 @pytest.mark.parametrize(
     "reason",
-    ["", pytest.param("used", marks=_RED), pytest.param("   loaded by it     ", marks=_RED)],
+    ["", "used", "   loaded by it     "],
 )
 def test_an_exemption_needs_a_real_reason(tmp_path: Path, reason: str) -> None:
     module = _module()

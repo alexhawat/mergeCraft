@@ -41,7 +41,8 @@ Live-provider tests are excluded by default (`-m "not integration"`).
 `make coverage-gate` enforces the native coverage.py combined line-and-branch
 ``fail_under`` floor on every CI event. Critical module and package-prefix
 floors separately enforce pure line coverage from line counts and branch
-coverage from branch counts. The merge-base **lowering guard** that blocks
+coverage from branch counts; [`docs/coverage-issue.md`](../docs/coverage-issue.md)
+records the defect that made them separate. The merge-base **lowering guard** that blocks
 undeclared ``fail_under`` drops runs only on pull requests, because on ``push``
 / ``workflow_dispatch`` the merge-base comparison is self-referential.
 
@@ -114,6 +115,9 @@ validates their exact test collection, combines them, and enforces all floors:
 MERGECRAFT_TEST_SPLITS=2 make coverage-gate
 MERGECRAFT_TEST_SPLITS=2 make ci-resume
 ```
+
+[`docs/coverage-shards.md`](../docs/coverage-shards.md) records the design and
+its stop conditions.
 
 A partial shard never writes `coverage.json` or invokes a floor. Missing,
 overlapping, modified, stale, or incompatible manifests fail before combination.
@@ -435,6 +439,10 @@ fails the required `Merge source (test only)` check.
   succeeded (or was skipped for a documentation-only change). Run `make ci`
   locally before you open it; the full CI runs once, on the promotion pull
   request.
+- **A new document needs a reader.** `make hygiene-check` fails for a tracked
+  markdown file that nothing reachable names. Link it from a page a reader can
+  reach from `README.md`, or name its path in the code that loads it. The
+  changelog, `llms.txt`, the generated docs index and tests do not count.
 - **What lets it merge.** The `protect-test` ruleset: a pull request, a
   passing `mergecraft review` and a passing `Verify (test tier)`. No approving
   review is required and the branch need not be up to date. The ruleset has no

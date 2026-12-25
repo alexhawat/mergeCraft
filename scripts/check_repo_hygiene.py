@@ -3,20 +3,24 @@
 
 Rules:
 
-* No tracked ``.md`` is an orphan: its repository path or file name appears in
-  another tracked file, unless it is a reasoned exemption below.
+* No tracked ``.md`` is an orphan: a reader names its path, or its file name when
+  no other tracked file shares it, unless it is a reasoned exemption below. A
+  reader is a file reachable from the root documents or a non-markdown file; the
+  changelog, ``llms.txt`` and the generated indexes are not readers, and a test
+  is a reader of files under ``tests/`` only.
 * No two tracked ``SKILL.md`` files are byte-identical.
 * ``.test_durations``, ``llms-full.txt``, ``docs/dev/`` and ``docs/plans/`` are
   not tracked.
 * No tracked file is over 256 KB outside the reasoned allow-list.
 
 Module: scripts.check_repo_hygiene
-Depends: argparse, dataclasses, fnmatch, hashlib, pathlib, subprocess, sys
+Depends: argparse, collections, dataclasses, fnmatch, hashlib, pathlib, posixpath,
+    re, subprocess, sys
 
 Exports:
     Exemption — one reasoned path/glob exemption with an optional loader file.
     validate_exemptions — reject exemptions without a reason or with no loader.
-    find_orphans — tracked markdown files referenced by no other tracked file.
+    find_orphans — tracked markdown files that no reachable reader names.
     main — CLI entry; exit 0 when the tree is clean.
 """
 
@@ -25,13 +29,41 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import posixpath
+import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAX_TRACKED_BYTES = 256 * 1024
+MIN_REASON_CHARS = 20
+
+# Lists of files rather than documents that use them.
+NON_READERS: frozenset[str] = frozenset(
+    {
+        "CHANGELOG.md",
+        "llms.txt",
+        "llms-full.txt",
+        "docs/README.md",
+        "docs/manifest.yaml",
+        # Its exemption patterns name files that nothing else reads.
+        "scripts/check_repo_hygiene.py",
+    }
+)
+# Documents GitHub or a person opens by location.
+ENTRY_DOCUMENTS: frozenset[str] = frozenset(
+    {
+        "README.md",
+        "SECURITY.md",
+        ".github/CODE_OF_CONDUCT.md",
+        ".github/CONTRIBUTING.md",
+    }
+)
+# Starts only where a path starts, so a long run of word characters is read once.
+_MARKDOWN_PATH = re.compile(r"(?<![\w./@+-])[\w./@+-]+\.md(?![\w-])")
 
 
 @dataclass(frozen=True)
@@ -120,8 +152,11 @@ def validate_exemptions(exemptions: tuple[Exemption, ...], root: Path) -> list[s
     """Return diagnostics for exemptions missing a reason or an existing loader."""
     errors: list[str] = []
     for exemption in exemptions:
-        if not exemption.reason.strip():
-            errors.append(f"exemption {exemption.pattern!r} has no reason")
+        if len(exemption.reason.strip()) < MIN_REASON_CHARS:
+            errors.append(
+                f"exemption {exemption.pattern!r} needs a reason of at least "
+                f"{MIN_REASON_CHARS} characters"
+            )
         if exemption.loader is not None:
             if not exemption.loader.strip():
                 errors.append(f"exemption {exemption.pattern!r} has an empty loader")
@@ -152,26 +187,62 @@ def _read_text(path: Path) -> str:
         return ""
 
 
+def _mentions(
+    reader: str, text: str, markdown: frozenset[str], unique_names: dict[str, str]
+) -> set[str]:
+    """Return the tracked markdown files that ``text``, the content of ``reader``, names.
+
+    A mention is the repository path (also inside a URL), a path relative to the
+    reader, or the bare file name when no other tracked file shares it.
+    """
+    folder = posixpath.dirname(reader)
+    found: set[str] = set()
+    for token in set(_MARKDOWN_PATH.findall(text)):
+        found |= {token, posixpath.normpath(posixpath.join(folder, token))} & markdown
+        parts = token.split("/")
+        # Two components at least: ``x/README.md`` says nothing about ``README.md``.
+        tails = {"/".join(parts[start:]) for start in range(1, len(parts) - 1)}
+        found |= tails & markdown
+        if parts[-1] in unique_names:
+            found.add(unique_names[parts[-1]])
+    return found
+
+
+def _is_entry_point(relpath: str) -> bool:
+    """True for a file that is read without another document naming it."""
+    return relpath in ENTRY_DOCUMENTS or not relpath.endswith(".md")
+
+
 def find_orphans(
     tracked: list[str],
     contents: dict[str, str],
     exemptions: tuple[Exemption, ...] = EXEMPTIONS,
 ) -> list[str]:
-    """Return tracked markdown files whose path and name appear in no other file."""
-    orphans: list[str] = []
-    for relpath in tracked:
-        if not relpath.endswith(".md") or _is_exempt(relpath, exemptions):
-            continue
-        name = Path(relpath).name
-        referenced = any(
-            other != relpath
-            and other not in {"docs/manifest.yaml", "docs/README.md"}
-            and (relpath in contents.get(other, "") or name in contents.get(other, ""))
-            for other in tracked
-        )
-        if not referenced:
-            orphans.append(relpath)
-    return orphans
+    """Return tracked markdown files that no reachable reader names.
+
+    The walk starts at the entry points (the root documents and every
+    non-markdown file) and follows mentions, so documents that only name each
+    other stay orphans. A file under ``tests/`` is a reader of other files under
+    ``tests/`` only.
+    """
+    markdown = frozenset(path for path in tracked if path.endswith(".md"))
+    name_counts = Counter(posixpath.basename(path) for path in tracked)
+    unique_names = {
+        name: path for path in markdown if name_counts[name := posixpath.basename(path)] == 1
+    }
+    reached: set[str] = set()
+    pending = [path for path in tracked if _is_entry_point(path) and path not in NON_READERS]
+    read = set(pending)
+    while pending:
+        reader = pending.pop()
+        named = _mentions(reader, contents.get(reader, ""), markdown, unique_names) - {reader}
+        if reader.startswith("tests/"):
+            named = {path for path in named if path.startswith("tests/")}
+        reached |= named
+        fresh = named - read - NON_READERS
+        read |= fresh
+        pending.extend(fresh)
+    return sorted(path for path in markdown - reached if not _is_exempt(path, exemptions))
 
 
 def _duplicate_skills(root: Path, tracked: list[str]) -> list[str]:
@@ -233,8 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     contents = {relpath: _read_text(root / relpath) for relpath in tracked}
     for orphan in find_orphans(tracked, contents, EXEMPTIONS):
         violations.append(
-            f"orphan markdown file (neither its path nor its file name appears in "
-            f"another tracked file): {orphan}"
+            f"orphan markdown file (no reader reachable from README.md or a loader names "
+            f"its path; the changelog, llms.txt, the docs index and tests do not count): {orphan}"
         )
     violations.extend(_duplicate_skills(root, tracked))
     violations.extend(_large_files(root, tracked))
