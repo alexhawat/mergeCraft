@@ -77,7 +77,6 @@ OnIncomplete = Literal["inconclusive", "warn"]
 # The rows a summary line names before it counts the rest.
 _SUMMARY_RANGE_CAP: Final[int] = 10
 _TRUNCATED_LISTING_PATH: Final[str] = "(files beyond the files-API page cap)"
-_REVIEW_MODES: Final[frozenset[str]] = frozenset({"Review", "IncrementalReview"})
 
 
 @dataclass(frozen=True, order=True, slots=True)
