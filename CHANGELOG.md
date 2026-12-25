@@ -278,7 +278,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changed-line coverage counts a read only for the lines it showed of the reviewed
   version. `git show REV:path` counts when `REV` is the reviewed commit; a read of
   the base version, a command with two line counts or an option such as `--version`,
-  and a read that returned an error cover nothing.
+  and a read that returned an error cover nothing. In a local review, whose diff may
+  hold uncommitted changes, no `git show REV:path` counts.
 - Every changed file that shows no readable text is reported as not reviewed, in the
   Action and in `mergecraft review`, unless its type is on a short
   [list of media, archive and compiled types](docs/REVIEW-CHECKS.md). Pickles,

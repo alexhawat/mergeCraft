@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from loguru import logger
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
@@ -72,8 +73,21 @@ def built(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _review(repo: Path, *args: str) -> tuple[int, str]:
-    result = CliRunner().invoke(app, ["review", "--dry-run", "--cwd", str(repo), *args], env=_ENV)
-    return result.exit_code, compact_cli_text(result.stdout + result.stderr)
+    """Return the exit code, and the printed text with every message logged.
+
+    A background thread writes the log to stderr and may finish after the runner has
+    stopped capturing, so the messages are collected as they are logged.
+    """
+    logged: list[str] = []
+    sink = logger.add(logged.append, format="{message}", level="WARNING")
+    try:
+        result = CliRunner().invoke(
+            app, ["review", "--dry-run", "--cwd", str(repo), *args], env=_ENV
+        )
+    finally:
+        logger.remove(sink)
+    printed = result.stdout + result.stderr
+    return result.exit_code, compact_cli_text(printed + "".join(logged))
 
 
 @pytest.mark.parametrize("mode", list(MODES))

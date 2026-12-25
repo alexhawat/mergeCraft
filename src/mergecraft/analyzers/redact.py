@@ -1170,7 +1170,7 @@ def _is_port_or_directory(line: _CommandWords, command: int, flag: int, value: s
     return any(_PORT_COMMAND_RE.fullmatch(owner) for owner in owners)
 
 
-def _password_argument(
+def _flag_value(
     line: _CommandWords, index: int, rule: _CommandRule
 ) -> tuple[str, _ShellToken, int] | None:
     """The flag at ``index``, the word that holds its value and where the value starts."""
@@ -1211,7 +1211,7 @@ def _add_rule_edits(
             continue
         reads_stdin |= bool(rule.subcommand) and "--password-stdin" in arguments
         for index in range(start + 1, stop):
-            found = _password_argument(line, index, rule)
+            found = _flag_value(line, index, rule)
             if found is None:
                 continue
             flag, token, offset = found
