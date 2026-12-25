@@ -58,7 +58,9 @@ or the built-in defaults runs no review. `mergecraft-approval` is `neutral` ("no
 to review", approval left to a human), and the `evidence_packet` output records
 `triage.tier: skip` with `triage.recognizer: ignorePaths`. The ignore decision uses
 the base branch's configuration, so a pull request cannot add a glob that makes its
-own files ignored.
+own files ignored. Instruction and skill files, a review skill's `references/` files,
+agent configuration and `.mergecraft/` are never ignored, so a pull request that
+changes one of them is reviewed whatever the globs say.
 
 The hardened workflow's review job (`examples/workflows/mergecraft-hardened.yml`)
 passes that pull request unreviewed. It reads the reason from this run's

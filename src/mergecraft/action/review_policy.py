@@ -84,6 +84,9 @@ async def _reapproval_gate(
     (pull request, target branch, review-policy digest) is recorded, so this run's own
     approval check can seed a later re-approval.
 
+    The proof receives ``review.instructionExtraFilenames``: a qualifying path
+    that is an instruction source is never carried over.
+
     A re-approval writes no review diff, so the prior pass is reused only after
     the repository's policy has been evaluated on the complete changed-path list
     and returned no row (:func:`_policy_allows_reapproval`).
@@ -112,6 +115,7 @@ async def _reapproval_gate(
         list_reviews=_reviews,
         workflow_path=workflow_path_from_ref(os.environ.get("GITHUB_WORKFLOW_REF")),
         version=__version__,
+        instruction_extra_filenames=ctx.settings.review.instruction_extra_filenames,
     )
     ctx.tool_state.review_stamp = outcome.stamp
     record = outcome.verdict.record
@@ -648,6 +652,10 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     repository's policy is evaluated on the complete changed-path list with the
     evaluator the review path uses; a blocking rule reaches the evidence packet
     and fails the approval check. A policy evaluation that fails reviews instead.
+
+    The matcher never ignores a file that steers reviews (an instruction or skill
+    source, a file a review skill inlines, agent or ``.mergecraft/`` configuration),
+    so a pull request that changes one is never an all-ignored skip.
     """
     assert ctx.settings is not None
     assert ctx.tool_state is not None

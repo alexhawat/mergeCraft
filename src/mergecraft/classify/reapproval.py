@@ -474,7 +474,9 @@ def _check_modes(evidence: ReapprovalEvidence, allowed: set[str]) -> None:
             raise _RefusedError(f"{path} is not a regular non-executable file at the new head")
 
 
-def _decide(evidence: ReapprovalEvidence, allowed: set[str]) -> ReapprovalRecord:
+def _decide(
+    evidence: ReapprovalEvidence, allowed: set[str], *, instruction_extra_filenames: Collection[str]
+) -> ReapprovalRecord:
     problem = _identity_problem(evidence)
     if problem is not None:
         raise _RefusedError(problem)
@@ -491,7 +493,11 @@ def _decide(evidence: ReapprovalEvidence, allowed: set[str]) -> ReapprovalRecord
     # Every qualifying path is a PR-authored change at the new head, so ``prose`` is
     # never empty here and the proof always runs for what the record calls prose.
     diff_text = "".join(_section(entry) for entry in prose)
-    if not recognize_prose_only(diff_text, head_files=evidence.head_files):
+    if not recognize_prose_only(
+        diff_text,
+        head_files=evidence.head_files,
+        instruction_extra_filenames=instruction_extra_filenames,
+    ):
         changed = ", ".join(entry.path for entry in prose)
         raise _RefusedError(f"the change to {changed} is not proven prose")
     _check_modes(evidence, allowed)
@@ -509,7 +515,10 @@ def _decide(evidence: ReapprovalEvidence, allowed: set[str]) -> ReapprovalRecord
 
 
 def decide_reapproval(
-    evidence: ReapprovalEvidence, *, qualifying_paths: Collection[str]
+    evidence: ReapprovalEvidence,
+    *,
+    qualifying_paths: Collection[str],
+    instruction_extra_filenames: Collection[str] = (),
 ) -> ReapprovalVerdict:
     """Decide whether the prior pass carries over to the new head.
 
@@ -523,11 +532,18 @@ def decide_reapproval(
     3. accounting — every path changed since the review is qualifying (a change the
        PR authors at the new head) or inherited from the base, and at least one is
        qualifying;
-    4. prose — the qualifying change at the new head is proven prose;
+    4. prose — the qualifying change at the new head is proven prose, and no
+       qualifying path steers reviews (an instruction or skill source, a file a
+       review skill inlines, agent or ``.mergecraft/`` configuration, or a name in
+       ``instruction_extra_filenames``, which is ``review.instructionExtraFilenames``);
     5. modes — unchanged on both sides of both comparisons.
     """
     try:
-        record = _decide(evidence, {path for path in qualifying_paths if path})
+        record = _decide(
+            evidence,
+            {path for path in qualifying_paths if path},
+            instruction_extra_filenames=instruction_extra_filenames,
+        )
     except _RefusedError as refusal:
         return _refuse(str(refusal))
     return ReapprovalVerdict(record=record, reason=record.reason())

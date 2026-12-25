@@ -153,6 +153,27 @@ async def test_a_carried_over_pass_makes_zero_llm_calls(
     assert rec.result.outcome is RunOutcome.passed
 
 
+async def test_the_gate_passes_the_extra_instruction_filenames_to_the_proof(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, eligible: _Evaluator, no_triage_read: list[Any]
+) -> None:
+    """``review.instructionExtraFilenames`` names instruction sources for re-approval too."""
+    settings = _settings()
+    settings.review.instruction_extra_filenames = ["TEAM.md"]
+
+    rec = await run_main_for_test(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        settings=settings,
+        event_name="pull_request_target",
+        event_payload=_EVENT,
+        agent=FakeAgent(),
+    )
+
+    assert rec.raised is None, rec.raised
+    assert len(eligible.calls) == 1
+    assert list(eligible.calls[0].get("instruction_extra_filenames", ())) == ["TEAM.md"]
+
+
 async def test_the_checks_publish_the_reused_verdict_on_the_new_head(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, eligible: _Evaluator, no_triage_read: list[Any]
 ) -> None:

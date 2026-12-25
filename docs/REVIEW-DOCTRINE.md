@@ -436,7 +436,12 @@ refusals are the design: a skipped run is stated as such on the check and the
 record, never grants approval, only counts a pin bump when its verifying check
 passed on the head SHA from a `pinBump.trustedCheckApps` GitHub App (a check
 name alone is set by its creator), reads its config from the base ref only, and
-treats any failure to read the pull request as a reason to review.
+treats any failure to read the pull request as a reason to review. One predicate
+is consulted before every content-based shortcut: a file that steers reviews (an
+instruction or skill file, a file a review skill inlines, agent or `.mergecraft/`
+configuration) is never `skip` or `lite` in triage, never ignored by a glob and
+never carried over by re-approval. The predicate is built on what instruction
+discovery can load, so the two cannot drift.
 `review.fastPath.reapproval` is the one triage outcome that carries a pass:
 it reuses a trusted earlier pass, never invents one. The same-head skip carries
 only a block: it reuses requested changes from the newest verified review of the

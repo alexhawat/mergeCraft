@@ -613,7 +613,10 @@ default (a `generated/` directory is reviewed unless `**/generated/**` is added)
 globs, and `review.ignorePathDefaults: false` reviews the defaults again. A
 renamed file is ignored only when both its old and new names match. The
 config is read from the base branch only, so a pull request cannot opt its own
-files out of review. If `mergecraft` or `mergecraft-approval` is a required check,
+files out of review. Instruction and skill files, a review skill's `references/`
+files, agent configuration (`.claude/`, `.cursor/`, `.codex/` and the like) and
+`.mergecraft/` are never ignored, whatever glob names them: a pull request that
+changes one is always reviewed. If `mergecraft` or `mergecraft-approval` is a required check,
 rely on `ignore_paths` alone: a run that `paths-ignore` skips never reports either check.
 
 ## GitHub merge queue
@@ -1201,6 +1204,12 @@ A symbolic link is read only when it ends at an instruction file the walk reads
 under that file's own path, so `CLAUDE.md -> AGENTS.md` works and a link to any
 other file does not. To give guidance for a path the walk skips, move the file
 to a directory it reads or use `review.pathInstructions` below.
+
+A change to any of these files gets the full review. `review.fastPath` never
+gives it a `skip` or `lite` tier, an ignore glob never removes it from the
+reviewer's diff, and `review.fastPath.reapproval` never carries a pass over
+it. The same holds for a review skill's `references/` files, agent
+configuration and `.mergecraft/`.
 
 ## Path-scoped review instructions
 

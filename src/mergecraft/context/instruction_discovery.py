@@ -132,6 +132,36 @@ _DIR_NAME_WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])")
 # whatever the directory is called.
 _FOREIGN_TREE_MARKERS = (".git", "pyvenv.cfg", "conda-meta")
 _OUT_OF_SCOPE_TARGET = "resolves to a file that is not read under its own path"
+# Agent instruction and configuration files, by lowercased name and by lowercased
+# path part. Discovery reads only some of them; a change to any of them steers a
+# later review or an agent run, so no content-based fast path may skip one.
+_STEERING_BASENAMES = frozenset(
+    {
+        "agents.md",
+        "claude.md",
+        "gemini.md",
+        "skill.md",
+        "copilot-instructions.md",
+        ".cursorrules",
+        ".windsurfrules",
+        ".clinerules",
+    }
+)
+_STEERING_PATH_PARTS = (
+    ".github/skills/",
+    ".github/instructions/",
+    ".github/prompts/",
+    ".github/chatmodes/",
+    ".claude/",
+    ".cursor/",
+    ".agents/",
+    ".codex/",
+    ".gemini/",
+    ".opencode/",
+    ".windsurf/",
+    ".mergecraft/",
+    "agent-instructions",
+)
 _OUTSIDE_SKILL_REFERENCES = "resolves outside the skill's references directory"
 _AGENT_CONFIG_SKILL_MARKERS = (
     ".cursor/skills/",
@@ -476,6 +506,96 @@ def is_instruction_path(rel_path: str, *, extra_filenames: Collection[str] = ())
     """
     normalized = rel_path.replace("\\", "/").removeprefix("./")
     return _is_instruction_rel(normalized, extras=frozenset(extra_filenames))
+
+
+def is_review_skill_reference_path(rel_path: str) -> bool:
+    """Whether ``rel_path`` lies under the ``references/`` directory of a review skill.
+
+    These are the only files a review skill can inline into the prompt: a
+    reference link must start with ``references/`` and must end inside the same
+    skill's ``references/`` directory.
+
+    Args:
+        rel_path (str): A repo-relative path (``\\`` is read as ``/``).
+
+    Returns:
+        bool: Whether a review skill could inline the file.
+
+    Examples:
+        >>> is_review_skill_reference_path("docs/review/references/checklist.md")
+        True
+        >>> is_review_skill_reference_path("docs/references/checklist.md")
+        False
+    """
+    parts = _normalized_rel(rel_path).split("/")
+    return any(
+        part == "references" and is_review_skill_path("/".join([*parts[:index], "SKILL.md"]))
+        for index, part in enumerate(parts[:-1])
+    )
+
+
+def is_prompt_source_path(rel_path: str, *, extra_filenames: Collection[str] = ()) -> bool:
+    """Whether discovery could put the text of ``rel_path`` into the review prompt.
+
+    The union of what discovery loads: an instruction or skill source
+    (:func:`is_instruction_path`) and a file a review skill can inline
+    (:func:`is_review_skill_reference_path`). Discovery reads no file this
+    predicate rejects, so a caller that honours it covers every loaded file.
+
+    Args:
+        rel_path (str): A repo-relative path (``\\`` is read as ``/``).
+        extra_filenames (Collection[str], optional): ``review.instructionExtraFilenames``.
+
+    Returns:
+        bool: Whether the path names a file discovery could load.
+    """
+    return is_instruction_path(
+        rel_path, extra_filenames=extra_filenames
+    ) or is_review_skill_reference_path(rel_path)
+
+
+def steers_review(rel_path: str, *, extra_filenames: Collection[str] = ()) -> bool:
+    """Whether a change to ``rel_path`` steers a review, so it always gets the full one.
+
+    The one predicate every content-based fast path consults (triage, the
+    ignore matcher, re-approval). It starts from :func:`is_prompt_source_path`,
+    so it holds for every file discovery can load, and adds agent and
+    ``.mergecraft/`` configuration. It is deliberately wider than what discovery
+    reads: other casings of the same names, agent config directories, and
+    instruction names inside directories discovery skips are covered too,
+    because a path alone cannot prove a file is out of discovery's scope.
+
+    Args:
+        rel_path (str): A repo-relative path (``\\`` is read as ``/``).
+        extra_filenames (Collection[str], optional): ``review.instructionExtraFilenames``.
+
+    Returns:
+        bool: Whether the path must never be skipped, ignored or reviewed ``lite``.
+
+    Examples:
+        >>> steers_review("docs/review/references/checklist.md"), steers_review("README.md")
+        (True, False)
+    """
+    normalized = _normalized_rel(rel_path)
+    if is_prompt_source_path(normalized, extra_filenames=extra_filenames):
+        return True
+    lowered = normalized.lower()
+    name = lowered.rsplit("/", 1)[-1]
+    if name in _STEERING_BASENAMES:
+        return True
+    if "/" not in lowered and name in {extra.lower() for extra in extra_filenames}:
+        return True
+    if is_review_skill_reference_path(lowered):
+        return True
+    return any(part in f"/{lowered}" for part in _STEERING_PATH_PARTS)
+
+
+def _normalized_rel(rel_path: str) -> str:
+    """``rel_path`` with ``/`` separators and no leading ``./`` or ``/``."""
+    normalized = rel_path.replace("\\", "/")
+    while normalized.startswith(("./", "/")):
+        normalized = normalized.removeprefix("./").removeprefix("/")
+    return normalized
 
 
 def review_skill_sort_key(rel_path: str) -> tuple[int, str]:
@@ -1273,7 +1393,9 @@ def _is_skill_reference(repo_root: Path, skill_rel: PurePosixPath, rel: str) -> 
     not the skill's own text.
     """
     prefix = f"{(skill_rel / 'references').as_posix()}/"
-    return rel.startswith(prefix) and not _inside_foreign_tree(repo_root, rel)
+    if not rel.startswith(prefix) or not is_review_skill_reference_path(rel):
+        return False
+    return not _inside_foreign_tree(repo_root, rel)
 
 
 def _walk_files(root: Path) -> list[Path]:
@@ -1411,9 +1533,12 @@ __all__ = [
     "discover_review_skill_paths",
     "hash_injected_instructions",
     "is_instruction_path",
+    "is_prompt_source_path",
     "is_review_skill_path",
+    "is_review_skill_reference_path",
     "reference_link_targets",
     "render_review_context",
     "resolve_instruction_conflicts",
     "review_skill_sort_key",
+    "steers_review",
 ]
