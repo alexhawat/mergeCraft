@@ -118,6 +118,21 @@ def test_a_range_of_an_older_version_earns_nothing(tmp_path: Path) -> None:
     assert _unread(ctx) == [("action.yml", _CHANGED, _CHANGED)]
 
 
+def test_a_committed_range_earns_nothing_while_the_change_is_uncommitted(tmp_path: Path) -> None:
+    """A local review records no commit, and its diff holds the working tree's edits."""
+    ctx = _review(tmp_path)
+    state = primary_repo_state(ctx.tool_state)
+    state.checkout_sha = None
+    _git(tmp_path / "repo", "reset", "--soft", "HEAD~1")
+
+    shown = _show(ctx, offset=280, limit=20)
+
+    assert f"line {_CHANGED}" in shown["output"], "the commit holds the old line"
+    assert _unread(ctx) == [("action.yml", _CHANGED, _CHANGED)]
+    _call(ctx, "read_diff", {})
+    assert _unread(ctx) == []
+
+
 def test_a_range_is_cut_at_a_whole_line_and_says_where_to_go_on(tmp_path: Path) -> None:
     repo = init_git_repo(tmp_path / "repo")
     (repo / "action.yml").write_text("start\n")

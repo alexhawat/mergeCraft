@@ -7,6 +7,7 @@ import json
 import os
 import re
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -488,11 +489,15 @@ def _show_range(
         raise ToolRefusedError(msg)
     text = _run_git(["cat-file", "blob", identity[1]], cwd=cwd)
     result = line_window(text, offset=offset, limit=limit)
-    head = primary_repo_state(ctx.tool_state).checkout_sha or "HEAD"
-    try:
-        reviewed = _git_show_cache_identity(cwd=cwd, global_opts=[], args=[f"{head}:{target[1]}"])
-    except RuntimeError:
-        reviewed = None
+    # A local review has no recorded commit: its diff may hold uncommitted changes, so
+    # the version of any commit can differ from the one under review.
+    head = primary_repo_state(ctx.tool_state).checkout_sha
+    reviewed = None
+    if head:
+        with suppress(RuntimeError):
+            reviewed = _git_show_cache_identity(
+                cwd=cwd, global_opts=[], args=[f"{head}:{target[1]}"]
+            )
     if reviewed is None or reviewed[1] != identity[1]:
         result["reviewedVersion"] = False
     return result
