@@ -1374,7 +1374,7 @@ def _redact_command_line(line: str) -> str:
 def _redact_argument_list(match: re.Match[str]) -> str:
     """Redact the password argument in a quoted argument list."""
     text = match.group(0)
-    if _COMMAND_MENTION_RE.search(text) is None:
+    if "--password" not in text and _COMMAND_MENTION_RE.search(text) is None:
         return text
     arguments: list[_ShellToken] = [
         ("word", item.group(0)[1:-1], item.start() + 1, item.end() - 1)
@@ -1382,6 +1382,13 @@ def _redact_argument_list(match: re.Match[str]) -> str:
     ]
     edits: list[tuple[int, int, str]] = []
     _command_segment_edits(arguments, edits)
+    # Quoted argv elements have commas between them, unlike shell words.
+    for index, (_, word, start, end) in enumerate(arguments):
+        if word == "--password" and index + 1 < len(arguments):
+            _, _, left, right = arguments[index + 1]
+            edits.append((left, right, REDACTION_SENTINEL))
+        elif word.startswith("--password="):
+            edits.append((start + len("--password="), end, REDACTION_SENTINEL))
     for start, end, replacement in sorted(edits, reverse=True):
         text = text[:start] + replacement + text[end:]
     return text

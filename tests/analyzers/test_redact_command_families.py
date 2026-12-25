@@ -17,6 +17,9 @@ from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 _PW = "canarypw1"
 
 _SPELLINGS = (
+    f'subprocess.run(["docker", "login", "--password", "{_PW}"])',
+    f'subprocess.run(["docker", "login", "--password={_PW}"])',
+    f"run(['client', '--password', '{_PW}'])",
     f"curl -su admin:{_PW} https://example.test",
     f"curl -sSu admin:{_PW} https://example.test",
     f"curl -sSLu admin:{_PW} x",
