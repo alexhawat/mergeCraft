@@ -1396,7 +1396,17 @@ jobs:
       # An absent artifact (that rung did not run or emitted nothing) is the
       # same as an absent packet file.
       - name: Download earlier rungs' evidence packets
+        id: earlier_rungs
         continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mergecraft-evidence-*
+          path: ${{ runner.temp }}/earlier-rungs
+      - name: Download earlier rungs' evidence packets (retry)
+        if: steps.earlier_rungs.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mergecraft-evidence-*
@@ -1944,8 +1954,10 @@ jobs:
             exit 1
           fi
           echo "head=${head}" >> "${GITHUB_OUTPUT}"
+      # One attempt: an operator starts this job by hand and can start it again.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.split_carry != ''
+        timeout-minutes: 5
         with:
           pattern: mergecraft-split-review-*
           path: ${{ runner.temp }}/split-earlier
@@ -2035,7 +2047,18 @@ jobs:
           UV_NO_CONFIG=1 uv pip install --python "${root}/venv/bin/python" \
             --no-cache "cryptography==51.0.1"
           echo "python=${root}/venv/bin/python" >> "${GITHUB_OUTPUT}"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download the split plan
+        id: split_plan
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-split-review-plan
+          path: ${{ runner.temp }}/split-plan
+      - name: Download the split plan (retry)
+        if: steps.split_plan.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-split-review-plan
           path: ${{ runner.temp }}/split-plan
@@ -2395,11 +2418,34 @@ jobs:
           UV_NO_CONFIG=1 uv pip install --python "${root}/venv/bin/python" \
             --no-cache "cryptography==51.0.1"
           echo "python=${root}/venv/bin/python" >> "${GITHUB_OUTPUT}"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download the split plan
+        id: split_plan
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-split-review-plan
           path: ${{ runner.temp }}/split-plan
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download the split plan (retry)
+        if: steps.split_plan.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-split-review-plan
+          path: ${{ runner.temp }}/split-plan
+      - name: Download the reviewed parts
+        id: split_parts
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mergecraft-split-review-part-*
+          path: ${{ runner.temp }}/split-parts
+          merge-multiple: true
+      - name: Download the reviewed parts (retry)
+        if: steps.split_parts.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mergecraft-split-review-part-*
           path: ${{ runner.temp }}/split-parts
@@ -2560,7 +2606,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download the plan and every part
+        id: split_outputs
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mergecraft-split-review-*
+          path: ${{ runner.temp }}/split
+          merge-multiple: true
+      - name: Download the plan and every part (retry)
+        if: steps.split_outputs.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mergecraft-split-review-*
           path: ${{ runner.temp }}/split
