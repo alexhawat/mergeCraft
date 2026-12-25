@@ -532,6 +532,7 @@ def test_http_error_text_does_not_carry_url_userinfo() -> None:
         assert all(secret not in str(value) for value in attrs.values()), secret
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_error_output_does_not_carry_url_userinfo() -> None:
     from mergecraft.tracing import MemorySink, Tracer
     from mergecraft.tracing._tool_attrs import enrich_tool_response

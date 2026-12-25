@@ -417,6 +417,7 @@ def test_recorded_claude_stream_produces_an_llm_call_span(
     assert len(captured_streaming_sink.by_kind.get("provider.call", [])) == len(message_ids)
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_claude_tool_run_produces_one_tool_span_per_call_and_one_llm_span_per_message(
     patch_driver_subprocess: Any,
     make_agent_run_context: Any,
@@ -491,6 +492,7 @@ def test_claude_failed_tool_result_marks_the_tool_span_failed(
     assert span.attrs.get("tool.exit_code") == "error"
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_claude_stream_carrying_both_forms_of_a_message_counts_it_once(
     patch_driver_subprocess: Any,
     make_agent_run_context: Any,

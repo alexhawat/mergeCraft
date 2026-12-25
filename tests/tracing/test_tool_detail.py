@@ -88,6 +88,7 @@ def test_mcp_vs_native_tool_is_distinguished(recording_sink: Any) -> None:
     assert sink.events[1].attrs["tool.origin"] == "native"
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_existing_tool_attrs_unchanged(recording_sink: Any) -> None:
     """Regression pin — pre-OB3 call signatures keep emitting the pre-OB3 attrs.
 

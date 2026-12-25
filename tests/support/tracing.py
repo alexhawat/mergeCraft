@@ -23,6 +23,19 @@ def otlp_exporter_installed() -> None:
     )
 
 
+@pytest.fixture
+def trusted_review_context() -> Iterator[None]:
+    """Bind a review context that reports the trusted tier for the test body.
+
+    Tool payload bodies and repository sink destinations are honoured only
+    under a bound trusted context; tests that assert on either opt in here.
+    """
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    with bind_review_context(ReviewContext(source="cli", trust_tier="trusted")):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def otlp_requests(
     request: pytest.FixtureRequest,

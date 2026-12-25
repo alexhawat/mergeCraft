@@ -7,13 +7,14 @@ this module gives tool payloads the same treatment from one place —
 :meth:`mergecraft.tracing.tracer.Span.close` — so every driver is covered without
 each call site having to remember the policy.
 
-On a run whose bound review context reports a non-trusted tier, the effective
-level is :func:`mergecraft.tracing.genai.resolve_capture_policy` for that tier
-(the untrusted ``metadata`` cap, lifted only by an operator-owned
+Bodies are kept only when the bound review context reports the ``trusted``
+tier. For every other span — a non-trusted tier, an empty or unrecognised tier,
+or no review context bound at all — the effective level is
+:func:`mergecraft.tracing.genai.resolve_capture_policy` for the untrusted tier
+(the ``metadata`` cap, lifted only by an operator-owned
 ``exportUntrustedContent`` source). At ``metadata`` each body attribute is
 replaced by ``<key>.bytes`` and ``<key>.sha256`` of the original; at ``off`` it
-is dropped. Trusted runs, and spans closed with no review context bound, are
-left unchanged.
+is dropped.
 
 Exports:
     TOOL_PAYLOAD_ATTRS: The span attributes that carry tool payload bodies.
@@ -64,12 +65,13 @@ def cap_tool_payload_attrs(attrs: dict[str, Any], *, trust_tier: str | None) -> 
     Args:
         attrs: The span's merged attributes.
         trust_tier: The run's trust tier from the bound review context, or
-            ``None`` when no context is bound.
+            ``None`` when no context is bound. Only the exact value
+            ``"trusted"`` keeps bodies.
 
     Returns:
         dict[str, Any]: ``attrs`` unchanged, or a copy with bodies replaced.
     """
-    if trust_tier is None or trust_tier == "trusted":
+    if trust_tier == "trusted":
         return attrs
     present = [key for key in TOOL_PAYLOAD_ATTRS if key in attrs]
     if not present:

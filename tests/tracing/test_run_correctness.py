@@ -14,6 +14,7 @@ from mergecraft.agents.codex_stream import codex_stream_event_handler
 from mergecraft.tracing import JSONLFileSink, MemorySink, TraceEvent, Tracer
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_codex_tool_span_waits_for_matching_result() -> None:
     """The real stream handler pairs results by tool id, rather than copying input."""
     sink = MemorySink()
@@ -48,6 +49,7 @@ def test_codex_tool_span_waits_for_matching_result() -> None:
     [("completed", True), ("failed", True), ("failed", False)],
     ids=["success", "tool-error-result", "transport-error"],
 )
+@pytest.mark.usefixtures("trusted_review_context")
 def test_codex_cli_mcp_tool_item_records_completed_response(status: str, has_result: bool) -> None:
     """Trace the MCP item shape emitted by the pinned Codex CLI."""
     sink = MemorySink()

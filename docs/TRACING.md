@@ -368,16 +368,21 @@ tracing:
 prompt text to a remote sink is the exfiltration path trust tiers exist
 to close.
 
-**Tool payloads follow the same level.** On a run whose review context
-reports a non-trusted tier, tool span bodies from every driver (claude,
-codex, gemini, and the MCP `tools/call` handler) — `tool.arguments`,
+**Tool payloads follow the same level.** Tool span bodies from every driver
+(claude, codex, gemini, and the MCP `tools/call` handler) — `tool.arguments`,
 `tool.input`, `tool.output`, `tool.error_message`, `gen_ai.tool.input`,
 `gen_ai.tool.output`, `gen_ai.tool.call.arguments`,
-`gen_ai.tool.call.result` — are reduced at span close
+`gen_ai.tool.call.result` — are kept only when the run's review context
+reports the `trusted` tier (redacted as described under *Cap and redaction
+behaviour*). On every other span they are reduced at span close
 (`mergecraft.tracing.tool_payload`): at `metadata` each is replaced by
-`<key>.bytes` and `<key>.sha256` of the original, at `off` it is dropped. The
-same operator-owned sources lift the cap. Trusted runs keep the bodies
-(redacted as described under *Cap and redaction behaviour*). Codex/Claude/Gemini CLI traces stamp the prompt mergeCraft
+`<key>.bytes` and `<key>.sha256` of the original, at `off` it is dropped. That
+covers a non-trusted tier, an empty or unrecognised tier, and a span closed
+with no review context bound at all (a library caller, or the experimental
+`mergecraft mcp serve` run on its own). The same operator-owned sources lift
+the cap. The MCP server thread runs in a copy of the context that started it,
+so its tool spans follow the tier of the run that started the server.
+Codex/Claude/Gemini CLI traces stamp the prompt mergeCraft
 already built (the wire request is not visible to those harnesses);
 OpenCode HTTP still sees the live request.
 

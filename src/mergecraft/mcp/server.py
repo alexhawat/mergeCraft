@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import secrets
 import threading
@@ -486,10 +487,16 @@ def _serve_in_thread(
     Returns ``(server, thread, loop)`` so callers can stop the server
     (``server.should_exit = True``), join the thread, and schedule
     cleanup on the loop.
+
+    The thread runs in a copy of the caller's :mod:`contextvars` context, taken
+    here, so request handlers observe the review context and enterprise controls
+    that were bound when the server was started. Later rebinding in the caller
+    is not visible to the thread.
     """
     server = uvicorn.Server(config)
     loop = asyncio.new_event_loop()
     serve_errors = attach_serve_error_sink(server)
+    context = contextvars.copy_context()
 
     def _run() -> None:
         try:
@@ -498,7 +505,7 @@ def _serve_in_thread(
         except BaseException as exc:
             serve_errors.append(exc)
 
-    thread = threading.Thread(target=_run, name=thread_name, daemon=True)
+    thread = threading.Thread(target=context.run, args=(_run,), name=thread_name, daemon=True)
     thread.start()
     return server, thread, loop
 

@@ -701,6 +701,7 @@ def test_tool_use_without_an_id_opens_no_span() -> None:
     assert _spans(sink, "tool.call") == []
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_recorded_tool_calls_each_open_and_close_one_span() -> None:
     """Every recorded ``tool_use`` / ``tool_result`` pair is one ``tool.call`` span.
 

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # Minimal in-process Tracer + MemorySink
 # ---------------------------------------------------------------------------
@@ -49,6 +51,7 @@ def _events_by_kind(sink: Any) -> dict[str, list[Any]]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_result_is_error_true_sets_exit_code_error() -> None:
     """W5.1a — ToolResult(is_error=True) as output= → tool.exit_code=error.
 
@@ -145,6 +148,7 @@ def test_plain_dict_with_is_error_data_stays_ok() -> None:
     assert tool_span.attrs.get("tool.exit_code") == "ok"
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_result_output_is_its_text_not_its_repr() -> None:
     """Tool spans show what the tool returned, not ``ToolResult(content=[...])``."""
     from mergecraft.mcp.shared import ToolResult

@@ -329,8 +329,9 @@ class Span:
             except Exception as attrs_exc:
                 logger.warning("trace span {} attributes failed: {}", self.kind, attrs_exc)
         attrs.update(self._attrs)
-        # Tool payload bodies follow the run's content-capture level (untrusted
-        # runs cap at ``metadata``) whichever driver stamped them.
+        # Tool payload bodies follow the run's content-capture level whichever
+        # driver stamped them: kept only under a bound trusted review context,
+        # otherwise capped at ``metadata`` (no context bound included).
         from mergecraft.tracing.tool_payload import TOOL_PAYLOAD_ATTRS, cap_tool_payload_attrs
 
         review_tier: str | None = None
@@ -340,7 +341,7 @@ class Span:
             attrs = cap_tool_payload_attrs(attrs, trust_tier=review_tier)
         except Exception as cap_exc:
             logger.warning("trace span {} tool payload cap failed: {}", self.kind, cap_exc)
-            if review_tier not in (None, "trusted"):
+            if review_tier != "trusted":
                 for key in TOOL_PAYLOAD_ATTRS:
                     attrs.pop(key, None)
         if self.error is not None:
