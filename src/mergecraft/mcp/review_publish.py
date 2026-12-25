@@ -1095,6 +1095,24 @@ async def _post_review_with_write_retry(
             raise
 
 
+def _remerge_finding_ledger(ctx: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild the ledger block at the end of ``payload``'s review body.
+
+    Demoting an inline comment appends its text after the block. Ledger rows
+    are read from the first block of marker lines, so the body is cleared and
+    the block written again once the body has its final text.
+    """
+    from mergecraft.findings.ledger import merge_ledger_into_comment
+
+    book = ctx.tool_state.finding_ledger
+    updated = dict(payload)
+    updated["body"] = merge_ledger_into_comment(
+        str(payload.get("body") or ""),
+        records=book.records() if book is not None else [],
+    )
+    return updated
+
+
 async def create_github_review_with_anchor_recovery(
     ctx: ToolContext,
     *,
@@ -1219,6 +1237,9 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if request_changes_refused:
                         current["body"] = _with_refused_request_changes_line(current["body"])
+
+                # Every branch above may have moved comment text into the body.
+                current = _remerge_finding_ledger(ctx, current)
 
                 if _payload_signature(current) == prior_sig:
                     logger.error(
