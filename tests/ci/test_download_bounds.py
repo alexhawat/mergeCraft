@@ -93,7 +93,7 @@ def test_every_cli_run_download_has_a_time_limit() -> None:
         for step in steps
         if "gh run download" in str(step.get("run", ""))
     }
-    assert len(limits) == 3
+    assert len(limits) == 4
     assert {where: pair for where, pair in limits.items() if pair[0] != pair[1]} == {}
 
 

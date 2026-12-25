@@ -42,7 +42,10 @@ def test_integration_job_runs_supported_python_matrix() -> None:
     bootstrap = next(step for step in steps if step.get("uses") == "./.github/actions/bootstrap")
     assert bootstrap["with"]["python-version"] == "${{ matrix.python }}"
     execution = next(step for step in steps if step.get("run") == "make test-integration")
-    assert not execution.get("if"), "the integration suite step itself never skips"
+    execution_if = str(execution.get("if", ""))
+    assert execution_if == "" or "steps.tree_reuse.outputs.reuse != 'true'" in execution_if, (
+        "the integration suite may skip only for promotion tree reuse on push to main"
+    )
     assert "needs.changes.outputs.code == 'true'" in integration["if"], (
         "the job may skip only for docs-only PRs via the path classifier"
     )

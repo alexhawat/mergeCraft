@@ -86,7 +86,13 @@ def test_rules_job_always_reports_and_parallel_fast_jobs_skip_it() -> None:
     assert parallel
     for name in parallel:
         assert "verify-rules" not in as_list(job(ci, name)["needs"]), name
-    for name in ("slim-image", "action-e2e", "image-scan-slim", "image-scan-analyzers", "mutation-gate"):
+    for name in (
+        "slim-image",
+        "action-e2e",
+        "image-scan-slim",
+        "image-scan-analyzers",
+        "mutation-gate",
+    ):
         assert "verify-rules" in as_list(job(ci, name)["needs"]), name
     assert "verify-rules" in as_list(job(ci, "static")["needs"])
 

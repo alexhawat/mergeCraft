@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
-import sys
 
 # Repo-relative POSIX paths whose change can affect the analyzers image build.
 _ANALYZER_IMAGE_PATHS: frozenset[str] = frozenset(
@@ -46,10 +45,7 @@ def touches_analyzer_image(paths: list[str]) -> bool:
     normalized = {_normalize(path) for path in paths}
     if normalized & _ANALYZER_IMAGE_PATHS:
         return True
-    for path in normalized:
-        if path.startswith(_ANALYZER_PREFIXES):
-            return True
-    return False
+    return any(path.startswith(_ANALYZER_PREFIXES) for path in normalized)
 
 
 def _changed_files(base: str) -> list[str] | None:

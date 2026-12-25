@@ -370,6 +370,7 @@ jobs:
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Download coverage shards
         if: steps.tree_reuse.outputs.reuse != 'true'
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}

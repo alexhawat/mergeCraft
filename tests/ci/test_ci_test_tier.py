@@ -120,10 +120,10 @@ def test_the_work_jobs_carry_the_promotion_gates_and_interpreters() -> None:
     run_test = next(step for step in _steps(changed) if step.get("run") == "make test")
     assert run_test["env"]["MERGECRAFT_PYTEST_JOBS"] == "auto"
     assert run_test["env"]["MERGECRAFT_TEST_NODES"] == "${{ steps.pr_tests.outputs.nodes }}"
-    setup = next(
-        s for s in _steps(changed) if s.get("uses") == "./.github/actions/bootstrap"
+    setup = next(s for s in _steps(changed) if s.get("uses") == "./.github/actions/bootstrap")
+    assert "tracing" in str((setup.get("env") or {}).get("MERGECRAFT_UV_EXTRAS", "")), (
+        "changed-tests"
     )
-    assert "tracing" in str((setup.get("env") or {}).get("MERGECRAFT_UV_EXTRAS", "")), "changed-tests"
     static = job(doc, "static")
     runs = "\n".join(str(step.get("run", "")) for step in _steps(static))
     for target in ("make lint", "make typecheck", "make evals-check", "make pyright-new-tests"):
