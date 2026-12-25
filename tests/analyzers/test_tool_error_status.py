@@ -459,3 +459,23 @@ def test_osv_scanner_no_package_sources_row_keeps_its_reason(
     ) is nothing_to_scan
     # Not declared benign: the text is not an OSV report, so it never reads as a pass.
     assert nothing_to_scan or "nothing to scan" not in (row.reason or "")
+
+
+@pytest.mark.parametrize(("code", "incomplete"), [(0, False), (1, True), (3, True)])
+def test_govulncheck_sarif_finishes_only_on_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, incomplete: bool
+) -> None:
+    from tests.analyzers.support import FIXTURES_DIR
+
+    manifest = get_manifest("govulncheck")
+    assert list(manifest.command[1:3]) == ["-format", "sarif"]
+    report = (FIXTURES_DIR / "sarif/govulncheck-minimal.sarif.json").read_text(encoding="utf-8")
+    plan = _plan(manifest.id, tmp_path)
+    _stub_adapter_chain(
+        monkeypatch, plan=plan, outcome=_outcome(plan, returncode=code, stdout=report)
+    )
+    result = run_adapter(
+        tool_id=manifest.id, repo_root=tmp_path, changed_files=["main.go"], tier="trusted"
+    )
+    assert result.findings
+    assert result.could_not_run is incomplete

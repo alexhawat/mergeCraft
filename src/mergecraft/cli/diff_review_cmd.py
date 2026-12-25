@@ -25,6 +25,8 @@ from mergecraft.cli.review_output import (
     HunkFileFindings,
     OutputFormat,
     dispatch_review_output,
+    print_unfinished_analyzers,
+    review_text,
 )
 from mergecraft.config.settings import parse_cli_trust_override
 from mergecraft.errors import ConfigurationError
@@ -903,6 +905,8 @@ def run(
         if result.jev_shadow_path:
             logger.info("» jev shadow: {}", result.jev_shadow_path)
 
+        if agent_mode:
+            print_unfinished_analyzers(result)
         outcome = _resolve_outcome(result)
         findings = parse_offline_review_findings(result)
         exit_code = 0 if outcome is None else cli_exit_code_for_review(outcome, findings)
@@ -922,12 +926,7 @@ def run(
             )
 
         if not result.success:
-            from mergecraft.cli.review_output import _append_timing_to_text
-
-            failed_text = _append_timing_to_text(
-                result.output or "",
-                result.llm_review_timing,
-            )
+            failed_text = review_text(result)
             if failed_text and not agent_mode:
                 console.print(failed_text)
             if agent_mode and stream is not None:

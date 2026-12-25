@@ -308,9 +308,12 @@ and of the agent JSONL protocol: bumping it announces a change to the shape of
 CLI JSON output only, and does **not** by itself mean the review snapshot or the
 agent wire format changed. The converse also holds — a change to either of those
 contracts does not move the CLI stamp. The `review --dry-run` JSON preview
-envelope is the one payload at `"1.1.0"`: the minor bump covers its additive
-`dry_run: true` and nullable `outcome: null` fields, while other commands keep
-the default `"1.0.0"`.
+envelope is at `"1.1.0"`: the minor bump covers its additive
+`dry_run: true` and nullable `outcome: null` fields. The JSON envelope of a
+finished `review` is at `"1.2.0"`: it adds `unfinished_analyzers`, a list of
+`{"id", "reason"}` objects that is empty when every selected analyzer finished.
+Other commands keep the default `"1.0.0"`. The findings file that `--json` writes
+keeps its shape; for such a run the terminal names the analyzers.
 
 ## Version startup
 

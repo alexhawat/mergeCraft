@@ -476,6 +476,23 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
+**Analyzers that did not finish.** Every summary of a review names them: the
+review body and the step summary in their Analyzers row, both check runs, the
+combined review of a split run (per part), the text of `mergecraft review` and
+its JSON output (`unfinished_analyzers`). `status_checks` only decides whether
+the check runs are posted; the other places name them either way. An analyzer
+did not finish when it could not start, timed out, returned an invalid report,
+or exited with an error code after it reported findings. Those findings are
+kept. This is information: it changes no verdict, conclusion or exit code.
+
+**Added files and the base.** `osv-scanner`, `trivy`, `oasdiff` and `buf`
+compare the change with the base revision. A file the change adds has no earlier
+version, so every finding in it is new (`oasdiff` compares it with an empty
+document, `buf` lints it). The earlier version is read from the base revision,
+never from the reviewed tree. If the base cannot be resolved, or a file cannot be
+read on one side, that file is left out and the analyzer did not finish, with the
+reason. A moved file counts as added. A deleted file needs no scan.
+
 **Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
 
 **Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.

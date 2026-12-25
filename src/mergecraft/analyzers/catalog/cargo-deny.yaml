@@ -28,3 +28,5 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: null
+# Bitset of the failed checks: advisories 1, bans 2, licenses 4, sources 8.
+findings_exits: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]

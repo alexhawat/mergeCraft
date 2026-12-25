@@ -7,7 +7,7 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -16,6 +16,8 @@ from loguru import logger
 from mergecraft.analyzers.adapters import (
     AdapterRunResult,
     AnalyzerTimedOutError,
+    failed_after_findings_reason,
+    mark_incomplete,
     timed_out_result,
 )
 from mergecraft.analyzers.execution import (
@@ -33,6 +35,8 @@ from mergecraft.analyzers.run import run_plan
 from mergecraft.analyzers.sandbox import fresh_analyzer_scratch_dir, plan_sandbox
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from mergecraft.analyzers.finding import Finding
     from mergecraft.analyzers.manifest import AnalyzerManifest
     from mergecraft.analyzers.sandbox import SandboxContext
@@ -68,17 +72,55 @@ def _provision_plan(
         return None, provisioning_failure_reason(manifest.id, exc)
 
 
-def _resolve_base_file_rel(repo_root: Path, head_rel: str, base_ref: str | None) -> str | None:
-    from mergecraft.analyzers.contracts import _fixture_base_rel, _resolve_base_file
+@dataclass(frozen=True, slots=True)
+class _ScanInputs:
+    """The changed files one differential scan covers, and the ones it cannot.
 
-    companion = _fixture_base_rel(head_rel)
-    if (repo_root / companion).is_file():
-        return companion
-    if base_ref:
-        resolved = _resolve_base_file(repo_root, head_rel, base_ref)
-        if resolved is not None and resolved.is_file():
-            return str(resolved.relative_to(repo_root.resolve()))
-    return None
+    ``base_of`` maps each head file to its earlier version, a path below the
+    repository root, or to ``None`` when the change adds the file.
+    """
+
+    base_of: dict[str, str | None]
+    problems: list[str]
+
+
+def _scan_inputs(
+    tool_id: str, repo_root: Path, changed: list[str], base_ref: str | None
+) -> _ScanInputs:
+    """Pair every changed file with its version at ``base_ref``.
+
+    A file that is gone at head and present at base was deleted and needs no
+    scan. Any other file that cannot be read on either side is a problem: it is
+    left out and named, never compared with itself.
+    """
+    from mergecraft.analyzers.contracts import (
+        _FIXTURE_BASE_REF,
+        _resolve_base_file,
+        base_lacks_file,
+        unreadable_base_reason,
+    )
+
+    base_of: dict[str, str | None] = {}
+    no_head: list[str] = []
+    no_base: list[str] = []
+    for rel in changed:
+        head = safe_repo_relative_path(repo_root, rel)
+        base = _resolve_base_file(repo_root, rel, base_ref) if base_ref else None
+        if head is None or not head.is_file():
+            if head is None or head.exists() or base is None:
+                no_head.append(rel)
+        elif base is not None:
+            base_of[rel] = str(base.relative_to(repo_root))
+        elif base_ref == _FIXTURE_BASE_REF and Path(rel).stem.endswith(".base"):
+            no_base.append(rel)  # a companion is itself a base side, not an added file
+        elif base_ref and base_lacks_file(repo_root, rel, base_ref):
+            base_of[rel] = None
+        else:
+            no_base.append(rel)
+    problems = [unreadable_base_reason(tool_id, no_base, base_ref)] if no_base else []
+    if no_head:
+        problems.append(f"{tool_id}: {', '.join(no_head[:3])} could not be read in the checkout")
+    return _ScanInputs(base_of=base_of, problems=problems)
 
 
 def _is_direct_dependency(manifest_path: Path, package_name: str) -> bool:
@@ -355,7 +397,7 @@ def _run_osv_scan(
     enriched = _enrich_osv_findings(
         findings, manifest_paths=manifest_paths, package_names=package_names
     )
-    return enriched, None, None
+    return enriched, failed_after_findings_reason(manifest, outcome.exit_code), None
 
 
 # Trivy fetches its vulnerability DB over the network on every invocation (no
@@ -379,9 +421,10 @@ def _run_trivy_and_parse(
 ) -> tuple[list[Finding], str, str | None]:
     """Run trivy and parse its output, retrying only on unparsable output.
 
-    Returns ``(findings, raw_output, error)``. ``error`` is set only for a
-    process-level failure (``outcome.ran is False``); a parse failure that
-    survives every retry is re-raised, matching the pre-retry contract.
+    Returns ``(findings, raw_output, error)``. ``error`` is set for a
+    process-level failure (``outcome.ran is False``) and for a run that
+    reported and then failed; a parse failure that survives every retry is
+    re-raised, matching the pre-retry contract.
     """
     last_error: ValueError | None = None
     for attempt in range(1, _TRIVY_MAX_ATTEMPTS + 1):
@@ -410,7 +453,7 @@ def _run_trivy_and_parse(
             if attempt < _TRIVY_MAX_ATTEMPTS:
                 time.sleep(_TRIVY_RETRY_DELAY_S)
             continue
-        return findings, raw, None
+        return findings, raw, failed_after_findings_reason(manifest, outcome.exit_code)
 
     assert last_error is not None, "loop always assigns last_error before exhausting attempts"
     raise last_error
@@ -473,9 +516,6 @@ def _run_trivy_fs(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-
     return (
         _enrich_trivy_findings(
             findings,
@@ -483,7 +523,7 @@ def _run_trivy_fs(
             manifest_paths=_manifest_paths(repo_root, files),
             package_names=_package_names_from_trivy(raw),
         ),
-        None,
+        error,
     )
 
 
@@ -557,9 +597,7 @@ def _run_trivy_config(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-    return findings, None
+    return findings, error
 
 
 def _scan_side(
@@ -626,11 +664,15 @@ def run_differential_scan(
     tool_id: str,
     repo_root: Path,
     head_files: list[str],
-    base_files: list[str],
+    base_files: Sequence[str | None],
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2)."""
+    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2).
+
+    ``base_files`` lines up with ``head_files``; ``None`` marks a file the change
+    adds, which has nothing to compare with, so every finding in it is new.
+    """
     repo_root = repo_root.resolve()
     manifest = get_manifest(tool_id)
 
@@ -639,13 +681,11 @@ def run_differential_scan(
             findings=[],
             skipped=True,
             skip_reason=f"skipped {tool_id}: no head manifest paths",
+            could_not_run=True,
         )
-
-    if head_files == base_files:
-        # Head and base resolve to the same manifest paths (e.g. scanning an
-        # unchanged ``*.base`` lockfile). The CVE delta is empty by definition;
-        # skip duplicate network scans that can flake under parallel xdist.
-        return AdapterRunResult(findings=[])
+    head_path_of = {
+        base: head for base, head in zip(base_files, head_files, strict=True) if base is not None
+    }
 
     try:
         head_findings, head_err, head_pass_reason = _scan_side(
@@ -662,17 +702,25 @@ def run_differential_scan(
         return AdapterRunResult(
             findings=[], skipped=True, tool_error=True, skip_reason="invalid supply-chain report"
         )
-    if head_err:
+    # A scanner that reported and then failed still has findings to compare; a
+    # refusal to run has none of its own.
+    reported = any(item.tool == tool_id for item in head_findings)
+    if head_err and not reported:
         return AdapterRunResult(
             findings=head_findings, skipped=True, skip_reason=head_err, could_not_run=True
         )
 
+    if not head_path_of:
+        added = AdapterRunResult(
+            findings=_delta_findings([], head_findings), pass_reason=head_pass_reason
+        )
+        return mark_incomplete(added, head_err) if head_err else added
     try:
         base_findings, base_err, _ = _scan_side(
             tool_id,
             manifest=manifest,
             repo_root=repo_root,
-            files=base_files,
+            files=list(head_path_of),
             tier=tier,
             allow_repo_binaries=allow_repo_binaries,
         )
@@ -704,17 +752,19 @@ def run_differential_scan(
             ],
             pass_reason=head_pass_reason,
             could_not_run=True,
+            incomplete_reason=base_err,
         )
 
     # A head side with nothing to scan keeps its reason on the passed row.
-    return AdapterRunResult(
+    delta = AdapterRunResult(
         findings=_delta_findings(
             base_findings,
             head_findings,
-            head_path_of=dict(zip(base_files, head_files, strict=False)),
+            head_path_of=head_path_of,
         ),
         pass_reason=head_pass_reason,
     )
+    return mark_incomplete(delta, head_err) if head_err else delta
 
 
 def run_supply_chain_adapter(
@@ -742,19 +792,32 @@ def run_supply_chain_adapter(
             skip_reason=f"skipped {tool_id}: no changed files match detect globs",
         )
 
-    base_files: list[str] = []
-    for head_rel in scoped:
-        base_rel = _resolve_base_file_rel(repo_root, head_rel, base_ref)
-        base_files.append(base_rel or head_rel)
+    from mergecraft.analyzers.contracts import _FIXTURE_BASE_REF
 
-    return run_differential_scan(
+    repo_root = repo_root.resolve()
+    # Companion ``*.base.*`` files live in the reviewed tree, so on the untrusted
+    # tier they are no base revision.
+    base = None if tier == "untrusted" and base_ref == _FIXTURE_BASE_REF else base_ref
+    inputs = _scan_inputs(tool_id, repo_root, scoped, base)
+    problem = "; ".join(inputs.problems)
+    if not inputs.base_of:
+        return AdapterRunResult(
+            findings=[],
+            skipped=True,
+            skip_reason=problem or f"skipped {tool_id}: every matching file was deleted",
+            could_not_run=bool(problem),
+        )
+    result = run_differential_scan(
         tool_id=tool_id,
         repo_root=repo_root,
-        head_files=scoped,
-        base_files=base_files,
+        head_files=list(inputs.base_of),
+        base_files=list(inputs.base_of.values()),
         tier=tier,
         allow_repo_binaries=allow_repo_binaries,
     )
+    if not problem:
+        return result
+    return mark_incomplete(result, "; ".join(filter(None, [problem, result.incomplete_reason])))
 
 
 __all__ = ["SUPPLY_CHAIN_DIFF_TOOLS", "run_differential_scan", "run_supply_chain_adapter"]

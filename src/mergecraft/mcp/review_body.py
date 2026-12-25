@@ -116,13 +116,12 @@ def _deterministic_review_block(
     run_outcome: RunOutcome | None = None,
     verdict_diagnostic: VerdictDiagnostic | str | None = None,
 ) -> str:
+    from mergecraft.analyzers.unfinished import analyzer_summary
     from mergecraft.findings.ledger import render_deterministic_review_block
     from mergecraft.utils.run_bounds import token_summary_from_usage
     from mergecraft.utils.status_checks import github_run_url
 
     tool_state = ctx.tool_state
-    analyzer_run = tool_state.analyzer_run
-    analyzer_summary = analyzer_run.pre_merge_summary if analyzer_run is not None else None
     # The terminal summary remains in the review body below the server-owned
     # record; rendering it here would publish the same summary twice.
     attempt_count = len(tool_state.usage_entries) if tool_state.usage_entries else None
@@ -142,7 +141,7 @@ def _deterministic_review_block(
         run_url=github_run_url(ctx),
         run_outcome=run_outcome,
         verdict_diagnostic=verdict_diagnostic,
-        analyzer_summary=analyzer_summary,
+        analyzer_summary=analyzer_summary(tool_state.analyzer_run),
         agent_summary=None,
         trust_tier=ctx.trust_tier,
         attempt_count=attempt_count,
