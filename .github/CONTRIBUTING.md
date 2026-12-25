@@ -415,9 +415,13 @@ that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
 - **What runs on your pull request.** The mergeCraft review, and
-  `Verify (test tier)`: three parallel work jobs cover `make lint`,
-  `make typecheck`, `make evals-check` and `make pyright-new-tests` against the
-  pull request's base, plus the unit suite on Python 3.11 and on Python 3.14.
+  `Verify (test tier)`: four parallel work jobs. The static job covers
+  `make docs-check` and the docs tests, `make lint`, `make typecheck`,
+  `make security-bandit`, `make workflow-lint`, `make evals-check`,
+  `make pyright-new-tests` against the pull request's base, and
+  `make security-deps` when `uv.lock` changed. Two jobs run the unit suite on
+  Python 3.11 and on Python 3.14. The fourth runs `make mutation-test-gates`
+  when the change touches the approval gate or its mapped tests.
   `Verify (test tier)` is their aggregate and fails unless every work job
   succeeded (or was skipped for a documentation-only change). Run `make ci`
   locally before you open it; the full CI runs once, on the promotion pull

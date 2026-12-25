@@ -58,7 +58,8 @@ column says where it runs today.
   not skip the scan, signing, verification or promotion.
 - **Mutation testing is blocking where it matters.** `Mutation (approval gate
   py3.14)` scores the approval gate on a pull request when the gate or its mapped
-  test packages change (and always on a `push`, `merge_group` or dispatch). It is
+  test packages change (and always on a `merge_group` or dispatch, and on a push
+  to `main` without a reusable promotion result). It is
   a prerequisite of `Verify (static + build …)`, so it blocks the merge without
   adding a new required context. The nightly `Verify (mutation advisory py3.14)`
   keeps scoring the other decision modules at a 30% escape threshold and stays
@@ -89,12 +90,21 @@ column says where it runs today.
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
 - **The `test` integration branch runs the promotion gates before `test`.**
   Every change lands on `test` first. A pull request into `test` runs the
-  `mergecraft.yml` review and `ci-test.yml`'s three parallel work jobs —
-  `unit-314` (the unit suite on Python 3.14), `unit-311` (the unit suite on
-  Python 3.11) and `static` (`make lint`, `make typecheck`, `make evals-check`
-  and `make pyright-new-tests` against the pull request's base) — and the
-  required `Verify (test tier)` aggregate succeeds only when all three did (or
-  were skipped for a documentation-only change). It runs none of the `ci.yml`
+  `mergecraft.yml` review and `ci-test.yml`'s four parallel work jobs:
+  - `unit-314`: the unit suite on Python 3.14.
+  - `unit-311`: the unit suite on Python 3.11.
+  - `static`: `make docs-check` and the docs tests on every change; on a code
+    change also `make lint`, `make typecheck`, `make security-bandit`,
+    `make workflow-lint` (actionlint and zizmor), the test-code type ratchet,
+    `make evals-check`, `make pyright-new-tests` against the pull request's
+    base, and `make security-deps` when `uv.lock` changed.
+  - `mutation-gate`: the blocking mutation run of the approval gate, only when
+    `scripts/ci_touches_mutation_gate.py` (read from the base) says the gate,
+    its mapped tests or the mutation harness changed.
+
+  The required `Verify (test tier)` aggregate succeeds only when all of them did
+  (the unit jobs may be skipped for a documentation-only change), so none of
+  them is a required check of its own. The tier runs none of the `ci.yml`
   jobs below, and a push to `test` runs nothing. The full tiers run once, on
   the promotion pull request from `test` into `main`. `Verify (test tier)` and
   `mergecraft review` are the required checks of `protect-test`; see
@@ -186,7 +196,7 @@ in the workflow so that changes can be checked against this inventory.
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
-| `ci-test.yml` | `changes`, `unit-314`, `unit-311`, `static`, `verify` | 1 | Unit suite on Python 3.11 and 3.14, lint, type check, `evals-check` and `pyright-new-tests` for a pull request into `test`; `verify` is the `Verify (test tier)` aggregate |
+| `ci-test.yml` | `changes`, `unit-314`, `unit-311`, `static`, `mutation-gate`, `verify` | 1 | Unit suite on Python 3.11 and 3.14, docs check, lint, type check, bandit, workflow lint, `evals-check`, `pyright-new-tests`, the lockfile audit when `uv.lock` changed, and the approval-gate mutation run when its surface changed, for a pull request into `test`; `verify` is the `Verify (test tier)` aggregate |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
 | `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |

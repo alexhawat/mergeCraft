@@ -21,8 +21,6 @@ _CLASSIFIER: Final = "scripts/ci_touches_mutation_gate.py"
 _CODE: Final = "needs.changes.outputs.code == 'true'"
 _BASH: Final = ("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c")
 
-_RED = pytest.mark.xfail(reason="green after W2", strict=True)
-
 
 def _steps(job_id: str) -> list[dict[str, Any]]:
     steps = (load_workflow(_TIER).get("jobs") or {}).get(job_id, {}).get("steps") or []
@@ -33,7 +31,6 @@ def _step_running(job_id: str, command: str) -> dict[str, Any]:
     return next((step for step in _steps(job_id) if step.get("run") == command), {})
 
 
-@_RED
 @pytest.mark.parametrize("command", ["make security-bandit", "make workflow-lint"])
 def test_the_static_job_blocks_on_the_security_and_workflow_lint(command: str) -> None:
     step = _step_running("static", command)
@@ -41,12 +38,10 @@ def test_the_static_job_blocks_on_the_security_and_workflow_lint(command: str) -
     assert "continue-on-error" not in step
 
 
-@_RED
 def test_the_workflow_lint_download_is_bounded() -> None:
     assert _step_running("static", "make workflow-lint").get("timeout-minutes") == 5
 
 
-@_RED
 def test_the_mutation_run_follows_the_classifier() -> None:
     run = _step_running("mutation-gate", "make mutation-test-gates")
     assert run.get("if") == "steps.gate.outputs.run == 'true'"
@@ -86,7 +81,6 @@ def _repository(tmp_path: Path, changed: str) -> tuple[Path, str]:
     return repo, base
 
 
-@_RED
 @pytest.mark.parametrize(
     ("changed", "expected"),
     [
@@ -120,7 +114,6 @@ def test_the_base_classifier_decides_whether_the_mutation_run_is_needed(
     assert output.read_text(encoding="utf-8").split() == [expected]
 
 
-@_RED
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
 @pytest.mark.parametrize("code", ["true", "false"])
 def test_the_required_context_fails_with_the_mutation_job(result: str, code: str) -> None:
@@ -149,7 +142,6 @@ def test_the_required_context_fails_with_the_mutation_job(result: str, code: str
     assert exit_code() == 1
 
 
-@_RED
 def test_the_required_context_waits_for_the_mutation_job() -> None:
     assert "mutation-gate" in as_list(job(load_workflow(_TIER), "verify")["needs"])
 
