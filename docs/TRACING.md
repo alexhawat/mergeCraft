@@ -293,7 +293,11 @@ the credential or, on an untrusted run, the destination — see below.
   `MERGECRAFT_LOGFIRE_TOKEN`, `LOGFIRE_TOKEN`, or a variable in the
   `MERGECRAFT_TRACING_TOKEN_*` family (case-insensitive). Any other name is
   not resolved: the sink logs a warning naming the reference and becomes a
-  no-op (it does not fall back to `MERGECRAFT_LOGFIRE_TOKEN`).
+  no-op (it does not fall back to `MERGECRAFT_LOGFIRE_TOKEN`). Where a
+  repository `tokenRef` is ignored altogether (untrusted runs and sinks built
+  with no review context, below), the reference is dropped before this check
+  and the sink uses the operator's `MERGECRAFT_LOGFIRE_TOKEN`; the named
+  variable is never read.
 - **Untrusted runs.** On any tier other than `trusted` (fork PRs,
   `pull_request_target`), `endpoint` and `tokenRef` from
   `.mergecraft/config.yaml` are ignored, as is an `otel` sink's `region`.
@@ -309,6 +313,13 @@ the credential or, on an untrusted run, the destination — see below.
   kept only when the PR base's `.mergecraft/config.yaml` declares a sink of
   the same type with the same values; otherwise it is ignored as above. A
   PR cannot introduce a new destination for its own review.
+
+- **No review context.** A remote sink built with no review context bound —
+  a library caller, an eval run, or the experimental `mergecraft mcp serve` —
+  is treated like an untrusted run: `endpoint`, `tokenRef` and an `otel`
+  sink's `region` from `.mergecraft/config.yaml` are ignored, and
+  operator-supplied endpoints are kept. Supply the destination through
+  `MERGECRAFT_OTEL_ENDPOINT` or `--otel-endpoint` there.
 
 The settings scrub runs in `apply_trust_tier_to_repo_settings`, and sink
 construction applies the same policy from the bound review context

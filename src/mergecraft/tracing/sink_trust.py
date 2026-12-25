@@ -7,9 +7,10 @@ bearer token) and ``endpoint`` (where spans are sent). This module bounds both:
 * ``tokenRef`` may only name a tracing token: ``MERGECRAFT_LOGFIRE_TOKEN``,
   ``LOGFIRE_TOKEN``, or a ``MERGECRAFT_TRACING_TOKEN_*`` variable. Any other
   name is refused at every trust tier.
-* On a non-trusted run, ``endpoint`` and ``tokenRef`` from repository config are
-  ignored; on a trusted run whose run-start tree is a PR head, they are kept only
-  when the PR base declares the same value. Destinations supplied by the operator
+* On a non-trusted run, and when a sink is built with no review context bound,
+  ``endpoint`` and ``tokenRef`` from repository config are ignored; on a trusted
+  run whose run-start tree is a PR head, they are kept only when the PR base
+  declares the same value. Destinations supplied by the operator
   (``MERGECRAFT_OTEL_ENDPOINT`` / ``--otel-endpoint`` / the ``otel-endpoint``
   Action input) are not repository config and are always kept. An ``otel`` sink's
   ``region`` describes its endpoint, so it follows the endpoint.
@@ -152,11 +153,13 @@ def _base_match(
 def restrict_sink_entry(entry: TraceSinkEntry) -> TraceSinkEntry:
     """Apply the run's destination policy to one remote sink entry at construction time.
 
-    The tier comes from the bound review context. With no context bound (a
-    library caller, or a path that already scrubbed its settings) the entry is
-    returned unchanged. A non-trusted run drops repository ``tokenRef`` /
-    ``endpoint``; a trusted run whose run-start tree is a PR head keeps them only
-    when the PR base declares the same values.
+    The tier comes from the bound review context. Repository ``tokenRef`` /
+    ``endpoint`` (and an ``otel`` region) are kept only under a context that
+    reports the trusted tier: a non-trusted run drops them, and so does a sink
+    built with no context bound (a library caller, an eval or a standalone
+    server), where nothing vouches for the config. A trusted run whose run-start
+    tree is a PR head keeps them only when the PR base declares the same values.
+    Operator-supplied endpoints are kept in every case.
 
     Args:
         entry: A sink entry from the resolved tracing settings.
@@ -169,8 +172,6 @@ def restrict_sink_entry(entry: TraceSinkEntry) -> TraceSinkEntry:
     from mergecraft.enterprise.trusted_base import context_trust_tier, read_trusted_base
 
     tier = context_trust_tier()
-    if tier is None:
-        return entry
     keep: TraceSinkEntry | None = None
     if tier == "trusted":
         base = read_trusted_base(None, trust_tier=tier)

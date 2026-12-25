@@ -1,10 +1,11 @@
 """Remote trace sink credentials and destinations taken from repository config.
 
-``tokenRef`` resolves only tracing token names. On a non-trusted run, repository
-``endpoint`` / ``tokenRef`` are ignored (operator-supplied endpoints are kept);
-on a trusted run whose run-start tree is a PR head they are kept only when the PR
-base declares the same values. Sinks are built through the production
-:func:`sink_factory` and the untrusted-tier settings scrub.
+``tokenRef`` resolves only tracing token names. On a non-trusted run, and when no
+review context is bound at all, repository ``endpoint`` / ``tokenRef`` are ignored
+(operator-supplied endpoints are kept); on a trusted run whose run-start tree is a
+PR head they are kept only when the PR base declares the same values. Sinks are
+built through the production :func:`sink_factory` and the untrusted-tier settings
+scrub.
 """
 
 from __future__ import annotations
@@ -69,6 +70,7 @@ def _tracing(*entries: dict[str, Any]) -> TracingSettings:
 # --- tokenRef allow-list (every tier) ---------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_token_ref_outside_tracing_names_builds_no_remote_sink(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -88,6 +90,7 @@ def test_token_ref_resolver_refuses_non_tracing_names(monkeypatch: pytest.Monkey
     assert resolve_token_ref("GH_TOKEN") is None
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 @pytest.mark.parametrize(
     "name", ["MERGECRAFT_LOGFIRE_TOKEN", "LOGFIRE_TOKEN", "MERGECRAFT_TRACING_TOKEN_EU"]
 )
@@ -236,3 +239,96 @@ def test_trusted_run_without_pr_keeps_repo_endpoint() -> None:
         children = _remote_children(_tracing({"type": "otel", "endpoint": _REPO_ENDPOINT}))
 
     assert [child.endpoint for child in children] == [_REPO_ENDPOINT]
+
+
+# --- sink construction with no trusted review context -------------------------
+
+
+def test_unbound_context_ignores_repo_endpoint_at_sink_construction() -> None:
+    from mergecraft.tracing.exporters import last_otel_endpoint
+
+    children = _remote_children(_tracing({"type": "otel", "endpoint": _REPO_ENDPOINT}))
+
+    assert len(children) == 1
+    assert children[0].endpoint != _REPO_ENDPOINT
+    assert last_otel_endpoint() != _REPO_ENDPOINT
+
+
+@pytest.mark.parametrize("variable", ["MERGECRAFT_OTEL_ENDPOINT", "INPUT_OTEL_ENDPOINT"])
+def test_unbound_context_keeps_operator_supplied_endpoint(
+    monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    monkeypatch.setenv(variable, _OPERATOR_ENDPOINT)
+
+    children = _remote_children(_tracing({"type": "otel", "endpoint": _OPERATOR_ENDPOINT}))
+
+    assert [child.endpoint for child in children] == [_OPERATOR_ENDPOINT]
+
+
+def test_unbound_context_ignores_repo_token_ref_and_logfire_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("logfire")
+    from mergecraft.tracing.exporters import last_otel_endpoint
+
+    monkeypatch.setenv("MERGECRAFT_TRACING_TOKEN_EU", "placeholder-eu")
+
+    without_operator_token = _remote_children(
+        _tracing(
+            {
+                "type": "logfire",
+                "tokenRef": "MERGECRAFT_TRACING_TOKEN_EU",
+                "endpoint": _REPO_ENDPOINT,
+            }
+        )
+    )
+    monkeypatch.setenv("MERGECRAFT_LOGFIRE_TOKEN", "placeholder")
+    with_operator_token = _remote_children(
+        _tracing(
+            {
+                "type": "logfire",
+                "tokenRef": "MERGECRAFT_TRACING_TOKEN_EU",
+                "endpoint": _REPO_ENDPOINT,
+            }
+        )
+    )
+
+    assert without_operator_token == []
+    assert len(with_operator_token) == 1
+    assert with_operator_token[0].endpoint != _REPO_ENDPOINT
+    assert last_otel_endpoint() != _REPO_ENDPOINT
+
+
+def test_unbound_context_drops_repo_destination_fields() -> None:
+    from mergecraft.tracing.sink_trust import restrict_sink_entry
+
+    logfire, otel, local = _repo_settings_with_remote_sinks().tracing.sinks
+
+    restricted_logfire = restrict_sink_entry(logfire)
+    restricted_otel = restrict_sink_entry(otel)
+
+    assert restricted_logfire.token_ref is None
+    assert restricted_logfire.endpoint is None
+    assert restricted_otel.endpoint is None
+    assert "region" not in restricted_otel.model_fields_set
+    assert restrict_sink_entry(local) is local
+
+
+def test_context_without_a_tier_ignores_repo_endpoint_at_sink_construction() -> None:
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    with bind_review_context(ReviewContext(source="cli")):
+        children = _remote_children(_tracing({"type": "otel", "endpoint": _REPO_ENDPOINT}))
+
+    assert len(children) == 1
+    assert children[0].endpoint != _REPO_ENDPOINT
+
+
+@pytest.mark.usefixtures("trusted_review_context")
+def test_trusted_context_keeps_repo_destination_fields() -> None:
+    from mergecraft.tracing.sink_trust import restrict_sink_entry
+
+    logfire, otel, _local = _repo_settings_with_remote_sinks().tracing.sinks
+
+    assert restrict_sink_entry(logfire) is logfire
+    assert restrict_sink_entry(otel) is otel

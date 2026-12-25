@@ -120,6 +120,7 @@ def test_logfire_and_otel_share_endpoint_resolution() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_otel_sink_exports_to_arbitrary_endpoint_and_headers(
     trace_event_payload: dict[str, Any],
 ) -> None:
@@ -206,6 +207,7 @@ def test_otel_sink_uses_default_endpoint_when_unset() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_remote_sink_failure_never_fails_the_run(
     trace_event_payload: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
