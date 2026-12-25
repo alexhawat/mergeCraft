@@ -39,6 +39,9 @@ def test_classifier_step_reads_from_the_base_blob() -> None:
         (["docker/Dockerfile.analyzers"], "analyzers=true"),
         (["src/mergecraft/analyzers/catalog/foo.py"], "analyzers=true"),
         (["uv.lock"], "analyzers=true"),
+        (["scripts/package-lock.json"], "analyzers=true"),
+        (["scripts/package.json"], "analyzers=true"),
+        (["scripts/hatch_build.py"], "analyzers=true"),
     ],
 )
 def test_script_classifies_paths(  # honesty: allow text-only workflow

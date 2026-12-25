@@ -85,6 +85,31 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
     assert len(shards) == 1
 
 
+def test_docs_only_prs_skip_coverage_shard_and_combine_downloads() -> None:
+    code_guard = "needs.changes.outputs.code == 'true'"
+
+    def must_guard(job_id: str, step: dict[str, Any]) -> bool:
+        run = str(step.get("run", ""))
+        uses = str(step.get("uses", ""))
+        return (
+            run in {"make coverage-measure", "make coverage-combine-gate"}
+            or ("gh run download" in run and "coverage-gate-shard" in run)
+            or uses.startswith("actions/cache")
+            or (
+                uses.startswith("actions/upload-artifact@")
+                and str((step.get("with") or {}).get("name", "")).startswith("coverage-gate-shard")
+            )
+        )
+
+    missing = [
+        (job_id, step.get("name"))
+        for job_id in ("coverage-gate-shard", "coverage-gate")
+        for step in job(load_workflow("ci.yml"), job_id)["steps"]
+        if must_guard(job_id, step) and code_guard not in str(step.get("if", ""))
+    ]
+    assert missing == []
+
+
 def test_integration_workflow_does_not_repeat_the_keyless_integration_suite() -> None:
     """ci.yml owns both the keyless suite and the one coverage-delta check."""
     integration = load_workflow("integration.yml")

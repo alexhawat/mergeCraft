@@ -250,6 +250,9 @@ jobs:
   coverage-gate-shard:
     name: Coverage shard (py3.14 ${{ matrix.group }}/3)
     needs: [changes]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -285,7 +288,7 @@ jobs:
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Restore test durations cache
         id: test_durations
-        if: steps.tree_reuse.outputs.reuse != 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .test_durations
@@ -294,7 +297,7 @@ jobs:
             test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
             test-durations-${{ runner.os }}-
       - name: Measure coverage shard
-        if: steps.tree_reuse.outputs.reuse != 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
           MERGECRAFT_PYTEST_JOBS: auto
@@ -302,11 +305,12 @@ jobs:
           MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
         run: make coverage-measure
       - name: Upload coverage shard
-        if: steps.tree_reuse.outputs.reuse != 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-gate-shard-${{ matrix.group }}
           path: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}/group-${{ matrix.group }}/
+          include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
 
@@ -369,7 +373,7 @@ jobs:
           # Measure the SDK review driver and tracing exporters inside the full coverage run.
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Download coverage shards
-        if: steps.tree_reuse.outputs.reuse != 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
@@ -451,6 +455,9 @@ jobs:
     # A push to `main` reuses the promotion's result for the same tree.
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Required integration (py${{ matrix.python }})
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 55
     strategy:
@@ -636,6 +643,9 @@ jobs:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
     needs: [changes]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -686,12 +696,12 @@ jobs:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make ci-static
       - name: Type-check test code
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-tests-ratchet
       - name: Require clean types in new test modules
-        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && matrix.python == '3.14'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-new-tests
@@ -699,10 +709,10 @@ jobs:
       # .github/zizmor.yml). The SARIF step further down is evidence only. This
       # used to run solely in integration.yml's unrequired security-scope job.
       - name: Workflow lint (actionlint + zizmor, blocking)
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         run: make workflow-lint
       - name: Installed wheel acceptance (runtime dependencies only)
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         run: make test-wheel-corpus
       - name: Docs-check (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
@@ -716,7 +726,7 @@ jobs:
           UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv-dev
         run: uv run pytest tests/docs tests/skills tests/evals/test_packaged_cases_sync.py -q --tb=short
       - name: Action pin freshness
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         run: |
           # PR-scoped rules only: rung self-consistency, env parity, and
           # freshness. Staleness (main's pin vs main's tip) reads nothing from
@@ -830,9 +840,13 @@ jobs:
               if name in reuse_output and reused.get(reuse_output[name]) == "true":
                   return True
               return (image_only and name in image_skipped) or (docs_only and name in docs_skipped)
+          def acceptable(name, result):
+              if may_skip(name):
+                  return result in ("skipped", "success")
+              return result == "success"
           failed = {
-              name: job.get("result") for name, job in jobs.items()
-              if job.get("result") != ("skipped" if may_skip(name) else "success")
+              name: result for name, result in ((n, jobs.get(n, {}).get("result")) for n in jobs)
+              if not acceptable(name, result)
           }
           if not jobs or failed:
               print(f"Required checks did not succeed: {failed or 'no prerequisite results'}", file=sys.stderr)

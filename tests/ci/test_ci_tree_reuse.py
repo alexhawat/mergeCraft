@@ -257,11 +257,16 @@ def test_workflow_contract_uploads_and_reuses_the_proof() -> None:
     assert uploads, "static must upload the ci-tree-proof artifact on a PR into main"
     assert "ci-tree-proof.json" in str(uploads[0]["with"]["path"])
 
-    for job_id in ("test", "coverage-gate"):
+    tree_reuse_jobs = [
+        job_id
+        for job_id, spec in (ci.get("jobs") or {}).items()
+        if "scripts/ci_tree_reuse.py" in json.dumps(spec)
+    ]
+    assert tree_reuse_jobs, "ci.yml must call ci_tree_reuse.py somewhere"
+    for job_id in tree_reuse_jobs:
         spec = job(ci, job_id)
-        commands = "\n".join(str(step.get("run", "")) for step in spec["steps"])
-        assert "scripts/ci_tree_reuse.py" in commands, f"{job_id} must check tree reuse"
-        assert "actions" in (spec.get("permissions") or {}), f"{job_id} needs actions: read"
+        perms = spec.get("permissions") or {}
+        assert perms.get("actions") == "read", f"{job_id} needs actions: read"
     assert "changed-tests" in (ci.get("jobs") or {})
     assert "github.base_ref != 'main'" in str(job(ci, "changed-tests").get("if", ""))
     assert "changed-tests" not in as_list(static.get("needs"))

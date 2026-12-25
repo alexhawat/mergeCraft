@@ -122,12 +122,12 @@ def test_the_audit_and_the_root_proofs_are_not_reused(job_id: str) -> None:
 _REUSED: Final = {"static-checks": "static", "deterministic-integration": "integration"}
 
 
-def _gate(event: str, skipped: str, outputs: dict[str, str]) -> int:
+def _gate(event: str, job_name: str, job_result: str, outputs: dict[str, str]) -> int:
     spec = job(load_workflow("ci.yml"), "static")
     results: dict[str, Any] = {name: {"result": "success"} for name in as_list(spec["needs"])}
     results["changes"]["outputs"] = {"code": "true", "image_only": "false"}
     results["verify-rules"]["outputs"] = outputs
-    results[skipped]["result"] = "skipped"
+    results[job_name]["result"] = job_result
     return subprocess.run(
         ["bash", "-ec", spec["steps"][0]["run"]],
         env={
@@ -143,18 +143,36 @@ def _gate(event: str, skipped: str, outputs: dict[str, str]) -> int:
 @pytest.mark.parametrize("job_id", sorted(_REUSED))
 def test_the_final_gate_accepts_a_skip_only_with_the_promotion_result(job_id: str) -> None:
     output = _REUSED[job_id]
-    assert _gate("push", job_id, {output: "true"}) == 0
-    assert _gate("push", job_id, {output: "false"}) == 1
-    assert _gate("push", job_id, {}) == 1
-    assert _gate("pull_request", job_id, {output: "true"}) == 1
-    assert _gate("merge_group", job_id, {output: "true"}) == 1
+    assert _gate("push", job_id, "skipped", {output: "true"}) == 0
+    assert _gate("push", job_id, "success", {output: "true"}) == 0
+    assert _gate("push", job_id, "skipped", {output: "false"}) == 1
+    assert _gate("push", job_id, "skipped", {}) == 1
+    assert _gate("pull_request", job_id, "skipped", {output: "true"}) == 1
+    assert _gate("merge_group", job_id, "skipped", {output: "true"}) == 1
 
 
 def test_the_final_gate_accepts_no_other_skip_on_a_push() -> None:
     everything = {"static": "true", "integration": "true", "mutation": "true", "slim": "true"}
     needs = as_list(job(load_workflow("ci.yml"), "static")["needs"])
-    accepted = {name for name in needs if _gate("push", name, everything) == 0}
+    accepted = {name for name in needs if _gate("push", name, "skipped", everything) == 0}
     assert accepted <= set(_REUSED)
+
+
+def test_static_checks_code_steps_skip_when_tree_is_reused() -> None:
+    spec = job(load_workflow("ci.yml"), "static-checks")
+    work = [
+        step
+        for step in spec["steps"]
+        if str(step.get("run", "")).startswith("make ")
+        and step.get("name") not in {"Docs-check (docs-only PRs)", "Hygiene check (docs-only PRs)"}
+    ]
+    assert work, "static-checks must run make targets for code PRs"
+    unguarded = [
+        step.get("name")
+        for step in work
+        if "steps.tree_reuse.outputs.reuse != 'true'" not in str(step.get("if", ""))
+    ]
+    assert unguarded == []
 
 
 def _lookup(
