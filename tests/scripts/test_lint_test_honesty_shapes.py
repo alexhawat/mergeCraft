@@ -60,7 +60,6 @@ def _rules(tmp_path: Path, body: str) -> list[str]:
         "flag and (y or (x if flag else y))",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_assert_that_can_skip_an_operand_is_flagged(tmp_path: Path, expression: str) -> None:
     assert _rules(tmp_path, f"assert {expression}") == [HALF_RUN]
 
@@ -98,7 +97,6 @@ def test_a_shape_flagged_before_keeps_its_one_finding(tmp_path: Path, expression
         ("match x:\n    case 1:\n        return\nassert x", 7),
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_return_before_a_later_assert_is_flagged(tmp_path: Path, body: str, line_no: int) -> None:
     findings = [item for item in _scan(tmp_path, body) if item.rule == EARLY_RETURN]
     assert [item.line_no for item in findings] == [line_no]
@@ -126,7 +124,6 @@ def test_a_return_that_skips_no_assert_is_accepted(tmp_path: Path, body: str) ->
         "for item in (1, 2):\n    raise ValueError\n    assert item",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_assert_after_an_unconditional_raise_is_flagged(tmp_path: Path, body: str) -> None:
     assert _rules(tmp_path, body) == [UNREACHABLE]
 
@@ -144,7 +141,6 @@ def test_an_assert_after_a_raises_block_is_accepted(tmp_path: Path) -> None:
         "def helper():\n    assert x\n    helper()\ny()",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_assert_in_a_helper_the_test_never_uses_is_flagged(tmp_path: Path, body: str) -> None:
     assert _rules(tmp_path, body) == [UNCALLED]
 
@@ -178,7 +174,6 @@ def test_a_helper_that_is_used_or_checks_nothing_is_accepted(tmp_path: Path, bod
         "with y:\n    assert all(item for item in xs)\nassert xs",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_check_of_every_item_of_a_possibly_empty_name_is_flagged(
     tmp_path: Path, body: str
 ) -> None:
@@ -209,7 +204,6 @@ def test_a_check_of_every_item_of_a_name_shown_to_hold_items_is_accepted(
     assert _rules(tmp_path, body) == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_emptiness_guard_inside_a_branch_proves_nothing(tmp_path: Path) -> None:
     body = "if flag:\n    assert xs\nassert all(item for item in xs)"
     assert _rules(tmp_path, body) == ["conditional_assert", EMPTY]
@@ -222,7 +216,6 @@ def test_an_emptiness_guard_inside_a_branch_proves_nothing(tmp_path: Path) -> No
         "for item in xs:\n    if item:\n        pytest.fail('no')",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_guarded_fail_as_the_only_check_is_flagged(tmp_path: Path, body: str) -> None:
     assert _rules(tmp_path, body) == [FAIL_ONLY]
 
@@ -267,7 +260,6 @@ def test_a_marker_with_a_reason_accepts_one_assert(tmp_path: Path, body: str) ->
         "assert x is None or y  # honesty: " + f"allow {_REASON}",
     ],
 )
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_marker_without_a_reason_or_on_another_line_accepts_nothing(
     tmp_path: Path, body: str
 ) -> None:
@@ -300,13 +292,7 @@ def _write_baseline(repo: Path, **fields: object) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("recorded", "expected"),
-    [
-        pytest.param(0, 1, marks=pytest.mark.xfail(reason="green after W2", strict=True)),
-        (1, 0),
-        pytest.param(2, 1, marks=pytest.mark.xfail(reason="green after W2", strict=True)),
-    ],
-    ids=["more", "equal", "fewer"],
+    ("recorded", "expected"), [(0, 1), (1, 0), (2, 1)], ids=["more", "equal", "fewer"]
 )
 def test_the_lint_compares_accepted_asserts_with_the_recorded_number(
     lint_repo: Path, recorded: int, expected: int
@@ -316,7 +302,6 @@ def test_the_lint_compares_accepted_asserts_with_the_recorded_number(
 
 
 @pytest.mark.parametrize(("recorded", "kept"), [(0, 0), (1, 1), (4, 1)])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_prune_lowers_the_number_of_accepted_asserts_and_never_raises_it(
     lint_repo: Path, recorded: int, kept: int
 ) -> None:
@@ -346,7 +331,6 @@ def _ratchet_errors(
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_entries_of_a_rule_the_base_does_not_know_are_recorded_once(
     lint_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,7 +354,6 @@ def test_a_new_rule_admits_no_entry_of_another_rule(
     assert f"{_BASE_REL}: fingerprint not in base: {entry}" in errors
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_recorded_rule_cannot_leave_the_list(
     lint_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -386,12 +369,7 @@ def test_a_recorded_rule_cannot_leave_the_list(
         ({}, 3, []),
         ({"accepted_asserts": 3}, 3, []),
         ({"accepted_asserts": 3}, 2, []),
-        pytest.param(
-            {"accepted_asserts": 3},
-            4,
-            [f"{_BASE_REL}: accepted asserts rose from 3 to 4"],
-            marks=pytest.mark.xfail(reason="green after W2", strict=True),
-        ),
+        ({"accepted_asserts": 3}, 4, [f"{_BASE_REL}: accepted asserts rose from 3 to 4"]),
     ],
 )
 def test_the_recorded_number_of_accepted_asserts_only_falls(
