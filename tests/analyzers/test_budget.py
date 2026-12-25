@@ -258,4 +258,5 @@ def test_agent_findings_win_ties_over_analyzer() -> None:
     placement = budget.place_findings([*at_cap, agent, analyzer], inline_budget=INLINE_BUDGET)
     inline_sources = {f.source for f in placement.inline if f.path == "src/tie.py"}
     assert "agent" in inline_sources
-    assert "analyzer" not in inline_sources or len(placement.mechanical) >= 1
+    assert "analyzer" not in inline_sources
+    assert analyzer in placement.mechanical

@@ -9,8 +9,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @pytest.mark.parametrize(
@@ -38,7 +42,7 @@ def test_lightweight_imports_do_not_load_server(module: str, tmp_path: Path) -> 
     loaded_commands = [
         name for name in modules if name.startswith("mergecraft.cli.") and name.endswith("_cmd")
     ]
-    assert module != "mergecraft.cli.app" or not loaded_commands
+    assert loaded_commands == []
 
 
 @pytest.mark.parametrize(
@@ -132,11 +136,18 @@ print(json.dumps({"items": [item.value for item in items], "modules": list(sys.m
 
 
 @pytest.mark.parametrize(
-    "args",
-    [["-v"], ["version", "--format", "json"], ["--help"], ["provider", "--help"]],
+    ("args", "read"),
+    [
+        (["-v"], str.strip),
+        (["version", "--format", "json"], lambda output: json.loads(output)["version"]),
+        (["--help"], str.strip),
+        (["provider", "--help"], lambda output: "auth" in output),
+    ],
     ids=["short-version", "version-json", "help", "provider-help"],
 )
-def test_installed_entrypoint_preserves_parser_routes(args: list[str], tmp_path: Path) -> None:
+def test_installed_entrypoint_preserves_parser_routes(
+    args: list[str], read: Callable[[str], object], tmp_path: Path
+) -> None:
     result = subprocess.run(
         [str(Path(sys.executable).with_name("mergecraft")), *args],
         cwd=tmp_path,
@@ -146,9 +157,7 @@ def test_installed_entrypoint_preserves_parser_routes(args: list[str], tmp_path:
         check=True,
         timeout=30,
     )
-    assert result.stdout.strip()
-    assert args != ["version", "--format", "json"] or json.loads(result.stdout)["version"]
-    assert args != ["provider", "--help"] or "auth" in result.stdout
+    assert read(result.stdout)
 
 
 def test_installed_entrypoint_keeps_invalid_option_errors(tmp_path: Path) -> None:

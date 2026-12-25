@@ -53,7 +53,7 @@ def test_adversarial_corpora_stay_out_of_the_human_reference_bank() -> None:
         assert cases
         for case in cases:
             case_id = getattr(case, "case_id", None) or case.get("case_id") or str(case)
-            assert Path(str(case_id)).stem not in human_ids or "/" in str(case_id)
+            assert Path(str(case_id)).stem not in human_ids
 
 
 def test_eval_gate_fails_the_release_on_an_adversarial_regression(tmp_path: Path) -> None:

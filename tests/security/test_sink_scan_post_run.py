@@ -102,11 +102,9 @@ async def test_canary_sink_fails_the_run_names_the_path_and_is_deleted(
     assert rec.result.success is False
     assert rec.result.outcome is RunOutcome.failed
     error = rec.result.error or ""
-    if run_tmpdir_sink:
-        expected_path = str(Path(agent.seen_tmpdir or "") / "leak.log")
-    else:
-        expected_path = str(runner_temp / location)
-    assert expected_path in error, error
+    tmpdir_sink = Path(agent.seen_tmpdir or "") / "leak.log"
+    sink = tmpdir_sink if run_tmpdir_sink else runner_temp / location
+    assert str(sink) in error, error
     assert _SCM_CANARY not in error, error
     assert _PROVIDER_CANARY not in error, error
 
@@ -122,9 +120,7 @@ async def test_canary_sink_fails_the_run_names_the_path_and_is_deleted(
     assert approval_runs, rec.status_check_runs
     assert all(run.get("conclusion") == "failure" for run in approval_runs), approval_runs
 
-    assert run_tmpdir_sink or not (runner_temp / location).exists(), (
-        "the sink must be removed before upload"
-    )
+    assert not sink.exists(), "the sink must be removed before upload"
 
 
 @pytest.mark.asyncio

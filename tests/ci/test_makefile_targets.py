@@ -41,8 +41,7 @@ def test_docker_build_tag_is_a_valid_docker_reference() -> None:
 def test_sharding_claims_durations_it_has() -> None:
     """The durations file is an ignored CI cache, not a tracked artefact (D18)."""
     makefile = read_text("Makefile")
-    if "least_duration" not in makefile:
-        return
+    assert "least_duration" in makefile, "sharding no longer reads the durations file"
     assert _DURATIONS_FILE.name in read_text(".gitignore"), (
         ".test_durations must be gitignored when it leaves the tracked tree"
     )

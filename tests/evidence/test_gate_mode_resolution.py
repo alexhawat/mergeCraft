@@ -107,7 +107,7 @@ def test_packet_assembly_exception_fails_closed_in_enforce_mode(
     ctx = _ctx(tmp_path)
     ctx.tool_state.pr_number = None
     result = prepare_run_packet(ctx, run_succeeded=True)
-    assert result is None or result.decision is not None
+    assert result is None
 
 
 def test_fail_closed_assembly_survives_config_mutation_after_snapshot(

@@ -166,26 +166,15 @@ async def test_offline_analyze_enabled_shell_does_not_start_pipeline(
         "mergecraft.review.offline_stages.run_analyzer_pipeline",
         _pipeline,
     )
-    raised: BaseException | None = None
-    state: AnalyzerRunState | None = None
-    try:
-        state = await run_offline_analyze(
+    with pytest.raises((RuntimeError, PermissionError), match=re.escape(_OVERRIDE)):
+        await run_offline_analyze(
             cwd=tmp_path,
             materialization=_materialization(tmp_path),
             trust_tier="trusted",
             shell="enabled",
             analyzers_enabled=True,
         )
-    except (RuntimeError, PermissionError) as exc:
-        raised = exc
     assert called == [], "fail-closed gate must run before the analyzer pipeline"
-    assert raised is None or _OVERRIDE in str(raised)
-    if raised is not None:
-        return
-    assert state is not None
-    assert state.ran is False
-    assert state.reason is not None
-    assert _OVERRIDE in state.reason
 
 
 def test_sandbox_execution_context_names_local_cli(

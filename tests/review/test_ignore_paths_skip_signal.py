@@ -112,4 +112,4 @@ async def test_a_partially_ignored_pr_carries_no_ignore_reason(
     assert rec.raised is None, rec.raised
     assert agent.calls, "a pull request with a reviewable file reaches the agent"
     packet = rec.report_status_calls[-1]["packet"]
-    assert packet.triage is None or packet.triage.recognizer != "ignorePaths"
+    assert packet.triage is None

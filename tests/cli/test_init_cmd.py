@@ -180,7 +180,7 @@ def test_scaffolded_config_uses_models_list(tmp_path: Path, monkeypatch: MonkeyP
     assert isinstance(data["models"], list), (
         "init must scaffold models: list, not singular model: (D13)"
     )
-    assert "model" not in data or data.get("model") is None
+    assert "model" not in data
 
 
 def test_scaffolded_workflow_has_no_comment_triggers(
@@ -231,7 +231,7 @@ def test_scaffolded_workflow_pin_matches_defaults_yaml(
     assert init_pin == defaults_pin, (
         f"init pin {init_pin!r} must match defaults.yaml {defaults_pin!r}"
     )
-    assert readme_pin is None or init_pin == readme_pin, (
+    assert init_pin == readme_pin, (
         f"init pin {init_pin!r} must match README Example 1 {readme_pin!r}"
     )
 

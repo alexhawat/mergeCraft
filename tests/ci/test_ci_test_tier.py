@@ -232,8 +232,7 @@ def test_the_work_jobs_skip_documentation_only_changes_without_a_job_if() -> Non
     assert any(
         step.get("run") and "make " in str(step.get("run")) for step in _steps(job(doc, "static"))
     )
-    aggregate_if = _tier_job(doc).get("if")
-    assert aggregate_if is None or aggregate_if == "always()"
+    assert _tier_job(doc).get("if") == "always()"
 
 
 def test_ci_yml_job_names_are_unchanged() -> None:

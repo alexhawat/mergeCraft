@@ -198,11 +198,15 @@ def test_numeric_knobs_do_not_turn_an_empty_value_into_a_default(
     else:
         value = getattr(model.from_env({knob: ""}), field_name)
 
-    assert raises_on_empty or value is None, f"{knob}= is absent today, not a resolved value"
+    assert value is None, f"{knob}= is absent today, not a resolved value"
     assert (knob in raise_message) is raises_on_empty
-    assert model_name != "RunBoundsEnv" or resolve_run_bounds(env={knob: ""}) == resolve_run_bounds(
-        env={}
-    ), f"{knob}= must resolve exactly like unset"
+
+
+@pytest.mark.parametrize(
+    "knob", [knob for model_name, knob, _ in _EMPTY_VALUE_PARITY if model_name == "RunBoundsEnv"]
+)
+def test_an_empty_run_bound_resolves_like_an_unset_one(knob: str) -> None:
+    assert resolve_run_bounds(env={knob: ""}) == resolve_run_bounds(env={})
 
 
 def test_agent_timeout_reads_nothing_from_the_process_environment(

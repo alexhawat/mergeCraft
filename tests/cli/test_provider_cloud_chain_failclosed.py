@@ -21,13 +21,8 @@ def _keys_for(label: str, env_index: int = 7) -> list[str]:
 
 def test_custom_label_does_not_return_bedrock_suffixes() -> None:
     """Unsupported labels must not silently inherit Bedrock suffix mapping."""
-    try:
-        keys = _keys_for("mycloud")
-    except (ValueError, typer.Exit):
-        return
-    assert BEDROCK_INDEXED_KEYS
-    for suffix in BEDROCK_INDEXED_KEYS:
-        assert indexed_env_key(7, suffix) not in keys
+    with pytest.raises((ValueError, typer.Exit)):
+        _keys_for("mycloud")
 
 
 def test_error_names_the_label_and_the_supported_set() -> None:

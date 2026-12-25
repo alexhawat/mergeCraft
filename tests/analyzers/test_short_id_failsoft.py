@@ -8,6 +8,7 @@ import pytest
 
 from mergecraft.analyzers.budget import place_findings
 from mergecraft.analyzers.finding import (
+    Finding,
     finding_short_id,
     make_finding,
     write_findings_json,
@@ -23,7 +24,7 @@ def _finding(
     fingerprint: str,
     path: str = "src/demo.py",
     line: int = 10,
-) -> object:
+) -> Finding:
     return make_finding(
         tool="ruff",
         rule_id="F401",
@@ -51,9 +52,8 @@ def test_non_hex_fingerprint_still_renders() -> None:
     """Render path must produce output without assigning a short id."""
     finding = _finding(fingerprint=_NON_HEX_FINGERPRINT)
     placement = place_findings([finding], inline_budget=INLINE_BUDGET)
-    assert placement.mechanical_section is not None or placement.deferred_section is not None
-    rendered = (placement.mechanical_section or "") + (placement.deferred_section or "")
-    assert finding.message in rendered
+    assert placement.mechanical_section is not None
+    assert finding.message in placement.mechanical_section
     assert _NON_HEX_FINGERPRINT not in placement.short_ids
 
 

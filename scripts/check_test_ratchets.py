@@ -6,7 +6,10 @@ text-only tests, pyright tests) and for the ``# honesty: allow`` count (without 
 ``allow text-only`` comments, which exempt one test from one count), the head
 must not exceed the base (``MERGECRAFT_TEST_TYPE_BASE``, default ``origin/main``):
 the count cannot grow, no fingerprint (or pyright file entry) may be absent from
-the base's file, and pyright file entries cannot rise. With no reachable base it
+the base's file, and pyright file entries cannot rise. One exception: the change that
+adds a rule to the honesty checker names it under ``rules`` in the honesty baseline and
+records that rule's existing hits; once the base names the rule, its entries only fall
+too. The number of accepted asserts in that file cannot rise either. With no reachable base it
 runs in-tree checks only and prints that it did. It also fails when the
 committed text-only baseline is stale (run ``make test-honesty-prune``) or when a
 new ratcheted text-only test is not baselined and has no
@@ -60,6 +63,19 @@ _ALLOW_COMMENT = re.compile(r"#\s*honesty:\s*allow\s+(?!text-only\b)\S", re.IGNO
 _HONESTY_FILE = "scripts/test_honesty_baseline.json"
 _TEXT_ONLY_FILE = "scripts/text_only_tests_baseline.json"
 _PYRIGHT_FILE = "scripts/pyright_tests_baseline.json"
+# Rules the honesty checker had before its baseline named rules: their entries never grow.
+_RULES_BEFORE_THE_LIST = frozenset(
+    {
+        "broad_raises",
+        "conditional_assert",
+        "except_swallow",
+        "flake_marker",
+        "rerun_config",
+        "self_mock",
+        "sleep_constant",
+        "timeout_inflated",
+    }
+)
 
 
 def _path(rel: str) -> Path:
@@ -104,6 +120,31 @@ def _fingerprints(data: dict[str, Any], *, label: str) -> list[str]:
     return entries
 
 
+def _rules(data: dict[str, Any], *, label: str) -> set[str]:
+    """Return the honesty rules recorded in ``data`` besides the ones older than the list."""
+    rules = data.get("rules", [])
+    if not isinstance(rules, list) or not all(isinstance(item, str) for item in rules):
+        raise ValueError(f"{label}: rules must be a list of strings")
+    return set(rules)
+
+
+def _entry_rule(fingerprint: str) -> str:
+    """Return the rule of a ``path:rule:anchor`` honesty fingerprint."""
+    return fingerprint.split(":", 2)[1]
+
+
+def _check_accepted_asserts(rel: str, *, head: dict[str, Any], base: dict[str, Any]) -> list[str]:
+    """Return an error when the number of accepted asserts rose, or left the file."""
+    if "accepted_asserts" not in base:
+        return []
+    recorded, allowed = head.get("accepted_asserts"), base["accepted_asserts"]
+    if not isinstance(recorded, int) or not isinstance(allowed, int):
+        return [f"{rel}: accepted_asserts must be an integer"]
+    if recorded > allowed:
+        return [f"{rel}: accepted asserts rose from {allowed} to {recorded}"]
+    return []
+
+
 def _validate_fingerprint_baseline(
     data: dict[str, Any], *, label: str, count_key: str
 ) -> tuple[list[str], list[str]]:
@@ -146,8 +187,15 @@ def _check_fingerprint_baseline(
         if not isinstance(base, dict):
             raise ValueError("base baseline is not a JSON object")
         base_fps = _fingerprints(base, label=f"base {rel}")
+        head_rules, base_rules = _rules(head, label=rel), _rules(base, label=f"base {rel}")
     except (ValueError, json.JSONDecodeError) as exc:
         return [*errors, f"{rel}: invalid base baseline ({exc})"]
+    # Only the honesty baseline names rules; its fingerprints are ``path:rule:anchor``.
+    new_rules = head_rules - base_rules - _RULES_BEFORE_THE_LIST if rel == _HONESTY_FILE else set()
+    head_fps = [fp for fp in head_fps if not new_rules or _entry_rule(fp) not in new_rules]
+    for rule in sorted(base_rules - head_rules):
+        errors.append(f"{rel}: rule no longer recorded: {rule}")
+    errors.extend(_check_accepted_asserts(rel, head=head, base=base))
     if len(head_fps) > len(base_fps):
         errors.append(f"{rel}: baseline grew from {len(base_fps)} to {len(head_fps)} entries")
     new_entries = sorted(set(head_fps) - set(base_fps))
