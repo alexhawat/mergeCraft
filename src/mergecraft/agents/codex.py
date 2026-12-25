@@ -426,8 +426,9 @@ def export_refreshed_codex_auth(
         codex_home: The run's ``$CODEX_HOME``.
         original: The ``CODEX_AUTH_JSON`` body the run started with.
         export_path: Destination; its parent is created ``0700`` and the file
-            is written ``0600``, then handed to the owner of the nearest
-            existing ancestor (the host runner user under ``$RUNNER_TEMP``).
+            is created ``0600`` as a fresh file that replaces whatever the path
+            named before, then handed to the owner of the nearest existing
+            ancestor (the host runner user under ``$RUNNER_TEMP``).
         credential_expired: The run reported ``reviewer_credential_expired``;
             a login that failed to refresh must not be written back.
     """
@@ -470,10 +471,7 @@ def export_refreshed_codex_auth(
     try:
         export_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         _chown_to_parent_owner(export_path.parent)
-        fd = os.open(export_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(current)
-        os.chmod(export_path, 0o600)
+        write_private_file(export_path, current)
         _chown_to_parent_owner(export_path)
     except OSError as exc:
         logger.warning("could not export refreshed Codex login to {}: {}", export_path, exc)
@@ -879,7 +877,8 @@ def write_mcp_config(
         instructions_parts.append(ctx.instructions.system)
     instructions_parts.append(_build_subagent_instructions(subagent_block))
     instructions_path = codex_home / "mergecraft-instructions.md"
-    instructions_path.write_text("\n\n".join(instructions_parts), encoding="utf-8")
+    # Owner-only from creation, like the drivers' other run config files.
+    write_private_file(instructions_path, "\n\n".join(instructions_parts))
 
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
@@ -916,7 +915,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text(render_codex_config(config), encoding="utf-8")
+    write_private_file(config_path, render_codex_config(config))
     return str(config_path)
 
 
