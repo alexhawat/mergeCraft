@@ -155,10 +155,48 @@ def _is_within(path: Path, root: Path) -> bool:
     return True
 
 
-def _validate_path_confinement(
-    global_opts: list[str], cwd: str, *, checkout_roots: Sequence[str] = ()
-) -> None:
-    """Bind -C / --git-dir / --work-tree in *global_opts* to a registered checkout.
+# Global options the tool forwards. Each takes exactly one value.
+_VALUE_GLOBAL_OPTS = ("-C", "--git-dir", "--work-tree")
+_INLINE_VALUE_GLOBAL_OPTS = ("--git-dir", "--work-tree")
+
+
+def _global_opt_pairs(global_opts: Sequence[str]) -> list[tuple[str, str]]:
+    """Pair every hoisted global option with its value.
+
+    Each token must be consumed as ``-C <value>``, ``--git-dir <value>`` /
+    ``--git-dir=<value>`` or ``--work-tree <value>`` / ``--work-tree=<value>``,
+    with a non-empty value. Pure token work: nothing is resolved or spawned.
+
+    Raises:
+        ToolRefusedError: for an option without a value, or any other token.
+    """
+    pairs: list[tuple[str, str]] = []
+    idx = 0
+    while idx < len(global_opts):
+        tok = global_opts[idx]
+        flag, sep, value = tok.partition("=")
+        if sep and flag in _INLINE_VALUE_GLOBAL_OPTS:
+            idx += 1
+        elif tok in _VALUE_GLOBAL_OPTS and idx + 1 < len(global_opts):
+            flag, value = tok, global_opts[idx + 1]
+            idx += 2
+        elif tok in _VALUE_GLOBAL_OPTS:
+            flag, value = tok, ""
+            idx += 1
+        else:
+            msg = f"Blocked: '{tok}' is not a global option this tool forwards"
+            raise ToolRefusedError(msg)
+        if not value:
+            msg = f"Blocked: '{flag}' requires a value naming a registered checkout"
+            raise ToolRefusedError(msg)
+        pairs.append((flag, value))
+    return pairs
+
+
+def _bound_global_opts(
+    pairs: Sequence[tuple[str, str]], cwd: str, *, checkout_roots: Sequence[str] = ()
+) -> list[str]:
+    """Bind -C / --git-dir / --work-tree to a registered checkout; return git's tokens.
 
     ``-C`` must land in a registered checkout root, or in a directory of it
     from which git discovers that same checkout; ``--git-dir`` must be a
@@ -168,26 +206,21 @@ def _validate_path_confinement(
 
     git applies successive ``-C`` options **cumulatively** and resolves each
     relative to the previous one, so the walk carries the accumulated directory
-    forward rather than validating every value against the starting cwd — which
-    would accept a pair whose combined effect escapes.
+    forward rather than validating every value against the starting cwd.
+
+    The result is what git is given, not the caller's spelling: ``-C`` followed
+    by the resolved directory, and single ``--git-dir=<path>`` /
+    ``--work-tree=<path>`` tokens carrying the resolved path. Every option
+    therefore arrives with its value attached and names the location the check
+    resolved.
     """
-    if not global_opts:
-        return
+    if not pairs:
+        return []
     roots = [root for root in (*checkout_roots, cwd) if root]
     work_trees, git_dirs = checkout_identity_paths(roots)
     current = cwd
-    idx = 0
-    while idx < len(global_opts):
-        tok = global_opts[idx]
-        if tok.startswith(("--git-dir=", "--work-tree=")):
-            flag, _, value = tok.partition("=")
-            idx += 1
-        elif tok in {"-C", "--git-dir", "--work-tree"} and idx + 1 < len(global_opts):
-            flag, value = tok, global_opts[idx + 1]
-            idx += 2
-        else:
-            idx += 1
-            continue
+    bound: list[str] = []
+    for flag, value in pairs:
         if flag == "-C":
             target = _confine_to_repo_root(value, "-C", current)
             if not _names_registered_checkout(
@@ -195,11 +228,57 @@ def _validate_path_confinement(
             ):
                 raise _checkout_refusal(flag, value)
             current = str(target)
+            bound.extend(("-C", current))
             continue
         resolved = resolve_tool_path(value, base=current)
         allowed = git_dirs if flag == "--git-dir" else work_trees
         if resolved is None or resolved not in allowed:
             raise _checkout_refusal(flag, value)
+        bound.append(f"{flag}={resolved}")
+    return bound
+
+
+def _subcommand_git_reads(argv: Sequence[str]) -> str | None:
+    """Return the token git treats as its subcommand in *argv*, or ``None``.
+
+    Models only the option forms :func:`_bound_global_opts` emits: ``-C`` with
+    the next token as its directory, and ``--git-dir=`` / ``--work-tree=``
+    carrying their value. Any other leading option, or no subcommand at all,
+    yields ``None``.
+    """
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "-C":
+            idx += 2
+            continue
+        if tok.startswith(("--git-dir=", "--work-tree=")):
+            idx += 1
+            continue
+        if tok.startswith("-") or not tok:
+            return None
+        return tok
+    return None
+
+
+def _spawn_args(global_opts: Sequence[str], command: str, args: Sequence[str]) -> list[str]:
+    """Join bound options, the subcommand and its args for one tool spawn.
+
+    The only place the tool builds what it hands to :func:`_run_git`. The
+    subcommand must be on the read-only allowlist and must be the token git
+    itself reads as the subcommand once the options before it are consumed.
+
+    Raises:
+        ToolRefusedError: when either condition does not hold.
+    """
+    argv = [*global_opts, command, *args]
+    if command not in _READONLY_SUBCOMMANDS or _subcommand_git_reads(argv) != command:
+        msg = (
+            f"Blocked: git would not run {command!r} as the subcommand of this "
+            "invocation (read-only allowlist)"
+        )
+        raise ToolRefusedError(msg)
+    return argv
 
 
 def _validate_ls_remote_operand(
@@ -375,7 +454,7 @@ def _git_show_cache_identity(
         return None
     identity = (
         _run_git(
-            [*global_opts, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+            _spawn_args(global_opts, "cat-file", ["--batch-check=%(objectname) %(objecttype)"]),
             cwd=cwd,
             input_text=args[0] + "\n",
         )
@@ -880,7 +959,7 @@ def _validate_git_invocation(
     *,
     tmpdir: str = "",
     checkout_roots: Sequence[str] = (),
-) -> NormalizedArgs:
+) -> tuple[list[str], NormalizedArgs]:
     """Run every guard a normalized git invocation must pass, in order.
 
     The order is the contract, which is why it lives in one function rather than
@@ -897,7 +976,8 @@ def _validate_git_invocation(
     layer).
 
     Returns:
-        The one parse of the invocation, whose ``argv`` the tool runs.
+        The global options bound to a registered checkout, as the tokens git is
+        given, and the one parse of the invocation, whose ``argv`` the tool runs.
 
     Raises:
         ToolRefusedError: on every refusal — the verb redirect, the read-only
@@ -914,6 +994,9 @@ def _validate_git_invocation(
     # the one extracted global option no path rule can confine.
     _reject_namespace_flag(global_opts)
     _reject_namespace_flag(args)
+    # Every remaining hoisted token must be a forwarded option with its value;
+    # checked on the tokens alone, before anything is resolved or spawned.
+    global_pairs = _global_opt_pairs(global_opts)
     redirect = _REDIRECT_TO_TOOL.get(command)
     if redirect:
         msg = f"git {command} is not available through this tool — {redirect}"
@@ -952,8 +1035,8 @@ def _validate_git_invocation(
     _validate_positional_path_confinement(args, cwd)
     # Bind -C / --git-dir / --work-tree to a registered checkout, with relative
     # values resolved against the cwd git will run in (#257 / D7).
-    _validate_path_confinement(global_opts, cwd, checkout_roots=checkout_roots)
-    return parsed
+    bound_opts = _bound_global_opts(global_pairs, cwd, checkout_roots=checkout_roots)
+    return bound_opts, parsed
 
 
 def _repo_dir_for(ctx: ToolContext, repo: object) -> str:
@@ -1012,8 +1095,9 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         checkout_roots = [state.dir for state in ctx.tool_state.repos.values()]
         # Run exactly what the guards resolved: the parsed argv names the option
         # each guard checked, with its original value binding, so git cannot
-        # resolve a different option than the one the checks applied to.
-        normalized = await run_blocking(
+        # resolve a different option than the one the checks applied to. The
+        # global options are replaced by their bound, resolved tokens.
+        bound_opts, normalized = await run_blocking(
             _validate_git_invocation,
             command,
             args,
@@ -1031,12 +1115,12 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                 len(args) == 1
                 and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", show_target[0]) is not None
             )
-            lookup = json.dumps([str(Path(cwd).resolve()), global_opts, args])
+            lookup = json.dumps([str(Path(cwd).resolve()), bound_opts, args])
             identity = immutable_show_ids.get(lookup) if immutable else None
             if identity is None:
                 try:
                     identity = await run_blocking(
-                        _git_show_cache_identity, cwd=cwd, global_opts=global_opts, args=args
+                        _git_show_cache_identity, cwd=cwd, global_opts=bound_opts, args=args
                     )
                 except RuntimeError:
                     # Let git show report its own path/ref diagnostic. A cache
@@ -1058,16 +1142,16 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         try:
             if command == "grep":
                 output, matched = await run_blocking(
-                    _run_grep, [*global_opts, command, *args], cwd=cwd
+                    _run_grep, _spawn_args(bound_opts, command, args), cwd=cwd
                 )
             elif command == "merge-base":
                 output, merge_base_found = await run_blocking(
-                    _run_merge_base, [*global_opts, command, *args], cwd=cwd
+                    _run_merge_base, _spawn_args(bound_opts, command, args), cwd=cwd
                 )
             else:
                 output = await run_blocking(
                     _run_git,
-                    [*global_opts, command, *run_args],
+                    _spawn_args(bound_opts, command, run_args),
                     cwd=cwd,
                 )
         except RuntimeError as err:
