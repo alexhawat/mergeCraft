@@ -442,6 +442,7 @@
       "src/mergecraft/config/env/dotenv.py:variable:env_settings",
       "src/mergecraft/config/env/dotenv.py:variable:file_secret_settings",
       "src/mergecraft/mcp/git_guards.py:attribute:commenters",
+      "src/mergecraft/mcp/git_guards.py:attribute:whitespace",
       "src/mergecraft/mcp/git_guards.py:attribute:whitespace_split",
       "src/mergecraft/mcp/server.py:attribute:should_exit",
       "src/mergecraft/security/broker.py:attribute:close_connection",
