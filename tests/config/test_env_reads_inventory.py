@@ -1095,35 +1095,36 @@ def _field_name(models: dict[str, type[BaseSettings]], model_name: str, name: st
 # ── 1. every in-scope name is declared once, by the model that owns it ──────
 
 
-@pytest.mark.parametrize(
-    "row",
-    IN_SCOPE,
-    ids=[f"{row.name}-{row.wave}" for row in IN_SCOPE],
-)
+def _row_ids(rows: Sequence[InScope]) -> list[str]:
+    return [f"{row.name}-{row.wave}" for row in rows]
+
+
+_DOTENV_ROWS: Final = [row for row in IN_SCOPE if row.model == "LocalDotEnv"]
+_PROCESS_ROWS: Final = [row for row in IN_SCOPE if row.model != "LocalDotEnv"]
+_NAMED_ROWS: Final = [row for row in _PROCESS_ROWS if row.model is not None]
+
+
+def _process_declaring(row: InScope) -> list[str]:
+    return [name for name in _declaring(_env_models(), row.name) if name != "LocalDotEnv"]
+
+
+@pytest.mark.parametrize("row", _DOTENV_ROWS, ids=_row_ids(_DOTENV_ROWS))
+def test_dotenv_resident_name_is_declared_by_the_dotenv_view(row: InScope) -> None:
+    """``LocalDotEnv`` is a file view: it declares the names a process model cannot own."""
+    declaring = _declaring(_env_models(), row.name)
+    assert "LocalDotEnv" in declaring, f"{row.name}: declared by {declaring}"
+
+
+@pytest.mark.parametrize("row", _PROCESS_ROWS, ids=_row_ids(_PROCESS_ROWS))
+def test_in_scope_name_is_declared_by_exactly_one_process_model(row: InScope) -> None:
+    """The ``.env`` view is not counted: it is not a process-environment reader."""
+    declaring = _process_declaring(row)
+    assert len(declaring) == 1, f"{row.name}: found {declaring or 'none'}"
+
+
+@pytest.mark.parametrize("row", _NAMED_ROWS, ids=_row_ids(_NAMED_ROWS))
 def test_in_scope_name_is_declared_by_its_model(row: InScope) -> None:
-    """Each in-scope variable is a field alias of exactly one process-env model.
-
-    The ``.env`` view (``LocalDotEnv``) is exempt from the "exactly once" count:
-    it is a file view, not a process-environment reader, and it declares the
-    ``.env``-resident names a process model cannot own.
-    """
-    models = _env_models()
-    declaring = _declaring(models, row.name)
-
-    assert row.model != "LocalDotEnv" or "LocalDotEnv" in declaring, (
-        f"{row.name} must be declared by LocalDotEnv; declared by {declaring}"
-    )
-    if row.model == "LocalDotEnv":
-        return
-
-    process_declaring = [name for name in declaring if name != "LocalDotEnv"]
-    assert len(process_declaring) == 1, (
-        f"{row.name} must be declared by exactly one process-env model, "
-        f"found {process_declaring or 'none'}"
-    )
-    assert row.model is None or process_declaring == [row.model], (
-        f"{row.name} must be declared by {row.model}, found {process_declaring}"
-    )
+    assert _process_declaring(row) == [row.model]
 
 
 @pytest.mark.parametrize("model_name", REGISTERED_MODELS)

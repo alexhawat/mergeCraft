@@ -577,7 +577,7 @@ class TestModePromptVersions:
         # An empty sequence is normalised to ``None`` at the packet wire
         # boundary (``build_packet`` and the existing schema contract); this
         # matches what the pre-S5 envelope returns when no mode ran.
-        assert packet.mode_prompt_versions is None or (len(packet.mode_prompt_versions) == 0)
+        assert packet.mode_prompt_versions is None
 
 
 def test_merge_findings_empty_fingerprint_does_not_duplicate() -> None:
@@ -894,7 +894,7 @@ def test_zero_finding_packet_with_in_flight_terminal_call_has_no_run_health_rows
     packet = build_run_packet(ctx, run_succeeded=True, in_flight_tool="create_pull_request_review")
 
     assert packet.findings == []
-    assert packet.run_health is None or packet.run_health.findings == []
+    assert packet.run_health is None
 
 
 def test_zero_finding_packet_without_in_flight_tool_keeps_the_signal(

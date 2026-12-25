@@ -151,9 +151,7 @@ def test_action_inputs_do_not_clobber_github_token(monkeypatch: pytest.MonkeyPat
     resolved = resolve_tracing_from_action_inputs()
     assert resolved["logfire_token"] == "logfire_canary"
     # The GitHub INPUT_TOKEN must not appear under the tracing umbrella.
-    assert (
-        resolved.get("github_token") != "ghp_github_token_canary" or "github_token" not in resolved
-    )
+    assert "github_token" not in resolved
 
 
 def test_unset_action_inputs_default_to_disabled(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -169,7 +169,7 @@ def test_live_skip_policy_is_in_conftest() -> None:
 def test_live_module_has_no_inline_module_level_skip(relpath: str) -> None:
     """CQ-2: skip must come from the conftest hook, not a module-level ``pytest.skip`` call."""
     source = (REPO_ROOT / relpath).read_text(encoding="utf-8")
-    assert "pytest.skip(" not in source or "allow_module_level" not in source, (
+    assert "allow_module_level" not in source, (
         f"{relpath} still has a module-level pytest.skip — remove it; "
         "the conftest hook centralizes the live-skip policy"
     )

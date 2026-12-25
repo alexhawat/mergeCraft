@@ -327,7 +327,7 @@ def test_reviewer_toolset_does_not_admit_commit_or_push(tmp_path: Path) -> None:
     assert not leaked, f"/mcp/reviewer admitted write tools: {sorted(leaked)}"
     assert "commit_changes" not in names
     assert "push_branch" not in names
-    assert "git" not in names or "commit" not in names
+    assert "commit" not in names
 
 
 # ── Coding-agent shaped attempts (not claude) ─────────────────────────────────

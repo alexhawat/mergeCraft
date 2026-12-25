@@ -70,13 +70,8 @@ def test_resolve_runtime_agent_unknown_provider_not_opencode(
     monkeypatch: MonkeyPatch,
 ) -> None:
     clear_legacy_gateway_env(monkeypatch)
-    try:
-        agent = resolve_runtime_agent(model=_UNKNOWN_SLUG)
-    except _configuration_error_types():
-        return
-    assert agent.name != "opencode", (
-        f"unknown provider {_UNKNOWN_SLUG!r} silently routed to opencode"
-    )
+    with pytest.raises(_configuration_error_types()):
+        resolve_runtime_agent(model=_UNKNOWN_SLUG)
 
 
 def test_classify_unknown_provider_error_maps_to_configuration_error() -> None:

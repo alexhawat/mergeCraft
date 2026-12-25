@@ -58,15 +58,12 @@ def test_mcp_page_answers_three_questions() -> None:
 
 def test_mcp_page_has_separate_openai_and_anthropic_sections() -> None:
     text = _read(_MCP_PAGE)
-    assert re.search(r"openai|chatgpt", text, re.IGNORECASE)
-    assert re.search(r"anthropic|claude", text, re.IGNORECASE)
-    openai_pos = text.lower().find("openai")
-    chatgpt_pos = text.lower().find("chatgpt")
-    anthropic_pos = text.lower().find("anthropic")
-    claude_pos = text.lower().find("claude desktop")
-    assert max(openai_pos, chatgpt_pos) >= 0
-    assert max(anthropic_pos, claude_pos) >= 0
-    assert openai_pos != anthropic_pos or chatgpt_pos != claude_pos
+    headings = [line.lower() for line in text.splitlines() if line.startswith("#")]
+    openai = [line for line in headings if re.search(r"openai|chatgpt", line)]
+    anthropic = [line for line in headings if re.search(r"anthropic|claude", line)]
+    assert openai
+    assert anthropic
+    assert set(openai).isdisjoint(anthropic)
 
 
 def test_readme_agent_section_links_docs_mcp() -> None:

@@ -99,7 +99,7 @@ def test_pr_comment_render_preserves_core_semantics(case_id: str) -> None:
         f"{finding.path}:{finding.start_line}" if finding.start_line is not None else finding.path
     )
     assert location_anchor in body
-    assert finding.start_line is not None or f"{finding.path}:" not in body
+    assert (f"{finding.path}:" in body) is (finding.start_line is not None)
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -116,13 +116,10 @@ def test_sarif_export_preserves_core_semantics(case_id: str) -> None:
 
     physical = result["locations"][0]["physicalLocation"]
     assert physical["artifactLocation"]["uri"] == finding.path
-    region = physical.get("region") if finding.start_line is not None else None
     assert ("region" in physical) == (finding.start_line is not None)
-    assert finding.start_line is None or (
-        region is not None
-        and region["startLine"] == finding.start_line
-        and (finding.end_line is None or region["endLine"] == finding.end_line)
-    )
+    region = physical.get("region", {})
+    assert region.get("startLine") == finding.start_line
+    assert region.get("endLine") == finding.end_line
 
 
 @pytest.mark.parametrize(

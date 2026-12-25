@@ -194,14 +194,12 @@ async def _run(
             return _pull()
 
         async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-            assert "threadId" not in variables or "comments(first: 20, after: $cursor)" in query
-            assert "reviewThreads" not in query or (
-                "reviewThreads(first: 50, after: $cursor)" in query
-            )
-            assert "reviewThreads" not in query or "comments(first: 20)" in query
-            assert "reviewThreads" not in query or (
-                "reactions(first: 1, content: THUMBS_DOWN)" in query
-            )
+            asks_threads = "reviewThreads" in query
+            assert ("threadId" in variables) is ("comments(first: 20, after: $cursor)" in query)
+            assert ("reviewThreads(first: 50, after: $cursor)" in query) is asks_threads
+            assert ("comments(first: 20)" in query) is asks_threads
+            reads_comments = asks_threads or "threadId" in variables
+            assert ("reactions(first: 1, content: THUMBS_DOWN)" in query) is reads_comments
             if "threadId" in variables:
                 thread = next(
                     row

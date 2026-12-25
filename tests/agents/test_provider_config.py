@@ -268,8 +268,7 @@ def test_partial_pair_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert PROVIDER_1_ID not in records
 
     emitted = build_custom_provider("provider_1/some-model")
-    assert emitted is None or (isinstance(emitted, dict) and PROVIDER_1_ID not in emitted)
-    assert not emitted
+    assert emitted is None
 
 
 def test_gaps_in_indices_are_preserved(monkeypatch: pytest.MonkeyPatch) -> None:

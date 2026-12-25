@@ -362,6 +362,7 @@ def test_main_push_runs_of_artifact_publishers_are_never_cancelled(workflow: str
 
 
 def test_artifact_publishing_workflows_are_all_covered() -> None:
+    cancelling = []
     for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
         doc = load_workflow(path.name)
         triggers = workflow_on(doc)
@@ -369,7 +370,8 @@ def test_artifact_publishing_workflows_are_all_covered() -> None:
             continue  # PR-only workflows have no main push run to cancel
         cancels = str(doc["concurrency"].get("cancel-in-progress"))
         if cancels != "False" and _uploads_artifact(doc):
-            pytest.fail(f"{path.name} uploads artifacts under a cancelling group; pin it above")
+            cancelling.append(path.name)
+    assert cancelling == [], "uploads artifacts under a cancelling group; pin it above"
 
 
 def test_commit_keyed_image_builds_are_not_cancelled_by_a_newer_merge() -> None:

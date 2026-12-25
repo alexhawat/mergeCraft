@@ -183,7 +183,7 @@ def test_reusable_cli_golden_for_first_finding_exists() -> None:
     kinds = [event.get("event") for event in events]
     assert "finding" in kinds
     finding_index = kinds.index("finding")
-    assert "verdict" not in kinds or finding_index < kinds.index("verdict")
+    assert finding_index < kinds.index("verdict")
     first_finding = events[finding_index]
     assert "stdout_stream" not in first_finding
     assert "stderr_stream" not in first_finding

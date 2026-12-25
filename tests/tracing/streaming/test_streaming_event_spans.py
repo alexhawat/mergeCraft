@@ -238,9 +238,10 @@ def test_malformed_stream_event_is_skipped_not_fatal(
     # The parser must have processed both well-formed sides of the
     # truncated line. At minimum the result event's usage must reach the
     # AgentResult (cost / token accounting).
-    assert result.usage is None or result.usage.input_tokens >= 10, (
+    assert result.usage is not None
+    assert result.usage.input_tokens >= 10, (
         f"input_tokens should reflect the message_start event's usage, "
-        f"got {result.usage.input_tokens if result.usage is not None else None!r}"
+        f"got {result.usage.input_tokens!r}"
     )
 
 

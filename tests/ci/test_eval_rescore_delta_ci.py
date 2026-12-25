@@ -137,4 +137,4 @@ def test_rescore_delta_cli_prints_summary_on_stdout(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.stdout + result.stderr
     assert "Pass-rate" in result.stdout
-    assert "Pass-rate" not in result.stderr or result.stdout.count("Pass-rate") >= 1
+    assert "Pass-rate" not in result.stderr

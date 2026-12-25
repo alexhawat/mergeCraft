@@ -95,8 +95,8 @@ def test_container_image_vulnerability_gate_is_distinct_from_make_security() -> 
     passed = getattr(report, "passed", None)
     if passed is None and isinstance(report, dict):
         passed = report.get("passed")
-    assert passed is None or passed is False
-    assert name is None or name != "make security"
+    assert passed is False
+    assert name != "make security"
 
 
 def test_threat_model_document_is_tied_to_executable_tests() -> None:
