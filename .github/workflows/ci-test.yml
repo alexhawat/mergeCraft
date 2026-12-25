@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
-# The promotion gates for pull requests into `test`: the unit suite on the
-# bootstrap interpreter and on the Python floor, plus lint, type check, bandit,
-# the workflow lint, evals-check and the new-test type gate, and the approval
-# gate's mutation run when its surface changes. `Verify (test tier)` is the aggregate
-# required context; the work jobs run in parallel. A workflow of its own, so
-# ci.yml's job names (required contexts on `main`) cannot change with it.
+# The promotion gates for pull requests into `test`: changed-path unit tests on
+# the Python floor, plus lint, type check, bandit, the workflow lint, evals-check
+# and the new-test type gate. `Verify (test tier)` is the aggregate required
+# context; the work jobs run in parallel. A workflow of its own, so ci.yml's
+# job names (required contexts on `main`) cannot change with it.
 name: CI (test tier)
 
 on:
@@ -25,22 +24,18 @@ jobs:
     with:
       classify-code: true
 
-  unit-314:
-    name: Unit tests (py3.14)
-    # No job-level `if`: a skipped job reports no result, so a
-    # documentation-only pull request runs the job and skips its steps.
+  changed-tests:
+    name: Changed tests (py3.14, test tier)
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Docs-only skip
         if: needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Unit tests skipped::Documentation-only change; Python 3.14 unit tests skipped."
+        run: echo "::notice title=Unit tests skipped::Documentation-only change; changed-path unit tests skipped."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
         with:
-          # Ref-resolution checks ask git whether a tag or branch exists, as in
-          # ci.yml's unit shards; a shallow fetch answers "no".
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
@@ -48,34 +43,21 @@ jobs:
         with:
           python-version: "3.14"
         env:
-          # Exporter unit tests need logfire/otel installed, as in ci.yml.
           MERGECRAFT_UV_EXTRAS: tracing
-      - name: Unit tests
+      - name: Resolve PR test selection
+        id: pr_tests
         if: needs.changes.outputs.code == 'true'
-        run: make test
-
-  unit-311:
-    name: Unit tests (py3.11)
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Docs-only skip
-        if: needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Unit tests skipped::Documentation-only change; Python 3.11 unit tests skipped."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.code == 'true'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/bootstrap
-        if: needs.changes.outputs.code == 'true'
-        with:
-          python-version: "3.11"
         env:
-          MERGECRAFT_UV_EXTRAS: tracing
-      - name: Unit tests
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "${BASE_REF:-test}"
+          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}" || echo tests)
+          echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
+      - name: Changed tests
         if: needs.changes.outputs.code == 'true'
+        env:
+          MERGECRAFT_PYTEST_JOBS: auto
+          MERGECRAFT_TEST_NODES: ${{ steps.pr_tests.outputs.nodes }}
         run: make test
 
   static:
@@ -142,49 +124,12 @@ jobs:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-new-tests
 
-  # The blocking mutation run of ci.yml, before the promotion. It always reports
-  # and passes cheaply when the diff touches nothing the approval gate's test
-  # packages cover; the classifier is read from the base blob, so a pull request
-  # cannot classify itself out.
-  mutation-gate:
-    name: Mutation (approval gate, test tier)
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Does the diff touch the approval gate?
-        id: gate
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git show "$BASE_SHA:scripts/ci_touches_mutation_gate.py" > "$RUNNER_TEMP/ci-touches-mutation-gate.py"; then
-            python3 -I "$RUNNER_TEMP/ci-touches-mutation-gate.py" --event "$EVENT" --base "${BASE_REF:-test}"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Skipped (no approval-gate surface touched)
-        if: steps.gate.outputs.run != 'true'
-        run: echo "::notice title=Mutation gate skipped::No approval-gate module or mapped test package changed."
-      - uses: ./.github/actions/bootstrap
-        if: steps.gate.outputs.run == 'true'
-        with:
-          python-version: "3.14"
-      - name: Approval-gate mutation run
-        if: steps.gate.outputs.run == 'true'
-        run: make mutation-test-gates
-
   verify:
     name: Verify (test tier)
     # The aggregate required context. `always()` makes it report even when a
     # work job failed, and it succeeds only when each work job either succeeded
     # or was skipped for a documentation-only change.
-    needs: [changes, unit-314, unit-311, static, mutation-gate]
+    needs: [changes, changed-tests, static]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -203,10 +148,10 @@ jobs:
           if jobs.get("changes", {}).get("result") != "success":
               failed["changes"] = jobs.get("changes", {}).get("result")
           # Every job in `needs` counts, so a job added there cannot be ignored here.
-          work = {"unit-314", "unit-311", "static"} | set(jobs) - {"changes"}
+          work = {"changed-tests", "static"} | set(jobs) - {"changes"}
           for name in sorted(work):
               result = jobs.get(name, {}).get("result")
-              if result == "success" or (docs_only and name.startswith("unit-") and result == "skipped"):
+              if result == "success" or (docs_only and name == "changed-tests" and result == "skipped"):
                   continue
               failed[name] = result
           if failed:

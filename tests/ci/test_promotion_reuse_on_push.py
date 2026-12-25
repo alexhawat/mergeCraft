@@ -106,14 +106,12 @@ def test_the_job_and_step_names_match_the_workflow(monkeypatch: pytest.MonkeyPat
     assert (_MUTATION, _NOT_NEEDED) in legs
 
 
-@pytest.mark.parametrize(
-    ("job_id", "output"),
-    [("static-checks", "static"), ("deterministic-integration", "integration")],
-)
-def test_a_reused_job_does_not_start(job_id: str, output: str) -> None:
+@pytest.mark.parametrize("job_id", ["static-checks", "deterministic-integration"])
+def test_a_reused_job_skips_work_via_tree_reuse(job_id: str) -> None:
     spec = job(load_workflow("ci.yml"), job_id)
-    assert f"needs.verify-rules.outputs.{output} != 'true'" in str(spec.get("if", ""))
-    assert "||" not in str(spec.get("if", "")).rsplit("&&", 1)[-1]
+    text = json.dumps(spec)
+    assert "scripts/ci_tree_reuse.py" in text
+    assert "verify-rules.outputs" not in str(spec.get("if", ""))
 
 
 @pytest.mark.parametrize("job_id", ["security", "privilege-root"])

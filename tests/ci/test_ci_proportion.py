@@ -297,9 +297,15 @@ def test_three_eleven_shards_and_coverage_gate_still_run_the_suite() -> None:
     gate_steps = [
         step
         for step in job(ci, "coverage-gate")["steps"]
-        if isinstance(step, dict) and step.get("run") == "make coverage-gate"
+        if isinstance(step, dict) and step.get("run") == "make coverage-combine-gate"
     ]
     assert len(gate_steps) == 1
+    shard_steps = [
+        step
+        for step in job(ci, "coverage-gate-shard")["steps"]
+        if isinstance(step, dict) and step.get("run") == "make coverage-measure"
+    ]
+    assert len(shard_steps) == 1
 
 
 def _git(repo: Path, *args: str) -> str:

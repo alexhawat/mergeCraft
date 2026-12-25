@@ -108,7 +108,7 @@ jobs:
         run: make action-candidate-check
 
   toolchain:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     name: Verify (toolchain py${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -133,7 +133,7 @@ jobs:
         run: make lockcheck
 
   test:
-    needs: [changes, verify-rules]
+    needs: [changes]
     permissions:
       contents: read
       # Reads the promotion run history for the same tree on a push to main.
@@ -203,6 +203,7 @@ jobs:
       - name: Unit tests (shard ${{ matrix.group }} of 2)
         if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
+          MERGECRAFT_PYTEST_JOBS: auto
           MERGECRAFT_TEST_SPLITS: "2"
           MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
         run: make test
@@ -213,7 +214,7 @@ jobs:
     # signal. It is not a required check and replaces nothing: the py3.11 shards
     # above still run the whole unit lane on every code PR. When the selection
     # cannot be narrowed it does no work, because the shards already cover it.
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: github.event_name == 'pull_request' && github.base_ref != 'main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -241,13 +242,77 @@ jobs:
       - name: Changed tests
         if: steps.pr_tests.outputs.nodes != 'tests'
         env:
+          MERGECRAFT_PYTEST_JOBS: auto
           # Passed as data: the value is derived from changed file names.
           MERGECRAFT_TEST_NODES: ${{ steps.pr_tests.outputs.nodes }}
         run: make test
 
+  coverage-gate-shard:
+    name: Coverage shard (py3.14 ${{ matrix.group }}/3)
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - name: Docs-only skip
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true'
+        run: echo "::notice title=Coverage shard skipped::Documentation-only change; coverage shard skipped."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Shard reused from promotion
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Coverage shard skipped::The promotion run for this tree already passed the coverage gate."
+      - uses: ./.github/actions/bootstrap
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        with:
+          python-version: "3.14"
+        env:
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents
+      - name: Restore test durations cache
+        id: test_durations
+        if: steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
+            test-durations-${{ runner.os }}-
+      - name: Measure coverage shard
+        if: steps.tree_reuse.outputs.reuse != 'true'
+        env:
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+          MERGECRAFT_PYTEST_JOBS: auto
+          MERGECRAFT_TEST_SPLITS: "3"
+          MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
+        run: make coverage-measure
+      - name: Upload coverage shard
+        if: steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-gate-shard-${{ matrix.group }}
+          path: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}/group-${{ matrix.group }}/
+          retention-days: 1
+          if-no-files-found: error
+
   coverage-gate:
     name: Verify (coverage gate py3.14)
-    needs: [changes, verify-rules]
+    needs: [changes, coverage-gate-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -303,25 +368,27 @@ jobs:
         env:
           # Measure the SDK review driver and tracing exporters inside the full coverage run.
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
-      - name: Restore test durations cache
-        id: test_durations
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .test_durations
-          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
-            test-durations-${{ runner.os }}-
-      - name: No test durations cache (equal split)
-        if: steps.test_durations.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
-        run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
+      - name: Download coverage shards
+        if: steps.tree_reuse.outputs.reuse != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          run_dir="${MERGECRAFT_COVERAGE_RUN_DIR}"
+          mkdir -p "${run_dir}"
+          for group in 1 2 3; do
+            dest="${run_dir}/group-${group}"
+            rm -rf "${dest}"
+            gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"
+          done
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
-          MERGECRAFT_TEST_SPLITS: "2"
-        run: make coverage-gate
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+          MERGECRAFT_TEST_SPLITS: "3"
+        run: make coverage-combine-gate
       - name: Upload coverage shard logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -376,12 +443,12 @@ jobs:
           python3 scripts/check_coverage_delta.py coverage.json --base "${base}"
 
   deterministic-integration:
-    needs: [changes, verify-rules]
+    needs: [changes]
     # The one keyless integration run per PR: integration.yml no longer repeats
     # `make test-integration`. Docs-only PRs skip it. Tier 3 (#1493): it also
     # runs on `merge_group`, and stays on PRs until a merge queue requires it.
     # A push to `main` reuses the promotion's result for the same tree.
-    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && needs.verify-rules.outputs.integration != 'true'
+    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Required integration (py${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -394,12 +461,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Reuse promotion integration result
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Integration reused::The promotion run for this tree already passed the keyless integration suite."
       - uses: ./.github/actions/bootstrap
+        if: steps.tree_reuse.outputs.reuse != 'true'
         with:
           python-version: ${{ matrix.python }}
         env:
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Keyless integration acceptance
+        if: steps.tree_reuse.outputs.reuse != 'true'
         run: make test-integration
 
   # The privileged boundary proofs (filtered egress, sandbox write/network
@@ -410,7 +491,7 @@ jobs:
   # classifier is read from the base blob so a PR cannot classify itself out.
   privileged-proofs:
     name: Privileged boundary proofs
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -544,7 +625,7 @@ jobs:
 
   image-scan-analyzers:
     needs: [changes, verify-rules]
-    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || needs.changes.outputs.analyzers_scan == 'true')
     uses: ./.github/workflows/image-security.yml
     with:
       image: analyzers
@@ -553,10 +634,7 @@ jobs:
   static-checks:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
-    needs: [changes, verify-rules]
-    # A push to `main` reuses the promotion's result for the same tree; the final
-    # gate below accepts that skip and no other.
-    if: needs.verify-rules.outputs.static != 'true'
+    needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -576,13 +654,25 @@ jobs:
           # tag builds. Full history is what makes those answers truthful.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: needs.changes.outputs.image_only != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Reuse promotion static result
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Static checks reused::The promotion run for this tree already passed the static tier."
       - uses: ./.github/actions/bootstrap
-        if: needs.changes.outputs.image_only != 'true'
+        if: needs.changes.outputs.image_only != 'true' && steps.tree_reuse.outputs.reuse != 'true'
         id: bootstrap
         with:
           python-version: ${{ matrix.python }}
       - name: Restore mypy analysis cache
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
@@ -590,7 +680,7 @@ jobs:
           restore-keys: |
             mypy-v1-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
       - name: Static, typecheck, build tier
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make ci-static
@@ -771,7 +861,7 @@ jobs:
 
   security:
     name: Verify (security audit py${{ matrix.python }})
-    needs: [changes, verify-rules]
+    needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -998,7 +1088,7 @@ jobs:
   # The check summary (GITHUB_STEP_SUMMARY / format_pr_gate_summary) states
   # that this proves structural replay, not live detection quality.
   eval-gate:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Eval gate (structural replay, not live detection)
     runs-on: ubuntu-latest
@@ -1039,7 +1129,7 @@ jobs:
           make eval-trajectory-gate
 
   eval-rescore-delta:
-    needs: [changes, verify-rules]
+    needs: [changes]
     name: Eval rescore delta (advisory, reviewer surface)
     if: needs.changes.outputs.image_only != 'true' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
@@ -1078,7 +1168,7 @@ jobs:
   # is not a live-reviewer comparison and leaves #737 open.
   # continue-on-error keeps it advisory, and it reads no provider secret.
   shadow-comparison:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     name: Shadow fixture replay (advisory, keyless)
     runs-on: ubuntu-latest

@@ -1,10 +1,10 @@
 """A pull request into ``test`` runs the promotion gates before promotion.
 
-``ci-test.yml`` has three parallel work jobs — the unit suite on Python 3.14,
-the unit suite on Python 3.11, and the static checks (lint, type check,
-``evals-check`` and ``pyright-new-tests``) — and the required context
-``Verify (test tier)`` is their aggregate. A documentation-only change skips
-the work steps while still reporting the required context.
+``ci-test.yml`` has two parallel work jobs — changed-path unit tests on Python
+3.14 and the static checks (lint, type check, ``evals-check`` and
+``pyright-new-tests``) — and the required context ``Verify (test tier)`` is
+their aggregate. A documentation-only change skips the work steps while still
+reporting the required context.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from tests.ci.workflow_support import WORKFLOWS, as_list, job, load_workflow, wo
 TIER_WORKFLOW: Final = "ci-test.yml"
 TIER_JOB_NAME: Final = "Verify (test tier)"
 _SHA_PINNED: Final = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
-_WORK_JOBS: Final = ("unit-314", "unit-311", "static")
+_WORK_JOBS: Final = ("changed-tests", "static")
 
 # ``ci.yml``'s job display names. Several are required contexts on ``main``;
 # adding the ``test`` tier must leave every one of them as it is.
@@ -31,6 +31,7 @@ _CI_JOB_NAMES: Final = frozenset(
         "Verify (toolchain py${{ matrix.python }})",
         "Verify (tests py${{ matrix.python }} ${{ matrix.group }}/2)",
         "Changed tests (py3.11, fast feedback)",
+        "Coverage shard (py3.14 ${{ matrix.group }}/3)",
         "Verify (coverage gate py3.14)",
         "Required integration (py${{ matrix.python }})",
         "Privileged boundary proofs",
@@ -106,19 +107,23 @@ def test_the_tier_keeps_the_aggregate_context_name() -> None:
     assert len(named) == 1
 
 
-def test_the_three_work_jobs_carry_the_promotion_gates_and_interpreters() -> None:
+def test_the_work_jobs_carry_the_promotion_gates_and_interpreters() -> None:
     doc = _tier()
     assert set(_WORK_JOBS) <= set(doc.get("jobs") or {})
-    assert _bootstrap_python(job(doc, "unit-314")) == "3.14"
-    assert _bootstrap_python(job(doc, "unit-311")) == "3.11"
+    assert _bootstrap_python(job(doc, "changed-tests")) == "3.14"
     assert _bootstrap_python(job(doc, "static")) == "3.14"
-    for job_id in ("unit-314", "unit-311"):
-        runs = [str(step.get("run", "")) for step in _steps(job(doc, job_id))]
-        assert runs.count("make test") == 1, job_id
-        setup = next(
-            s for s in _steps(job(doc, job_id)) if s.get("uses") == "./.github/actions/bootstrap"
-        )
-        assert "tracing" in str((setup.get("env") or {}).get("MERGECRAFT_UV_EXTRAS", "")), job_id
+    changed = job(doc, "changed-tests")
+    runs = [str(step.get("run", "")) for step in _steps(changed)]
+    assert runs.count("make test") == 1
+    select = next(step for step in _steps(changed) if step.get("id") == "pr_tests")
+    assert "ci_select_tests.py" in str(select.get("run", ""))
+    run_test = next(step for step in _steps(changed) if step.get("run") == "make test")
+    assert run_test["env"]["MERGECRAFT_PYTEST_JOBS"] == "auto"
+    assert run_test["env"]["MERGECRAFT_TEST_NODES"] == "${{ steps.pr_tests.outputs.nodes }}"
+    setup = next(
+        s for s in _steps(changed) if s.get("uses") == "./.github/actions/bootstrap"
+    )
+    assert "tracing" in str((setup.get("env") or {}).get("MERGECRAFT_UV_EXTRAS", "")), "changed-tests"
     static = job(doc, "static")
     runs = "\n".join(str(step.get("run", "")) for step in _steps(static))
     for target in ("make lint", "make typecheck", "make evals-check", "make pyright-new-tests"):
@@ -151,9 +156,9 @@ def test_every_action_in_the_tier_is_pinned_and_every_job_is_bounded() -> None:
     assert {job: refs for job, refs in unpinned.items() if refs} == {}
 
 
-def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
+def test_verify_is_an_aggregate_over_all_work_jobs() -> None:
     spec = _tier_job(_tier())
-    assert set(as_list(spec.get("needs"))) >= {"unit-314", "unit-311", "static"}
+    assert set(as_list(spec.get("needs"))) >= set(_WORK_JOBS)
     assert spec.get("if") == "always()", "a failed work job must still report the context"
     guard = next(step for step in _steps(spec) if "REQUIRED_JOB_RESULTS" in (step.get("env") or {}))
     assert guard.get("env", {}).get("EVENT_NAME") == "${{ github.event_name }}"
@@ -177,8 +182,7 @@ def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
     def results() -> dict[str, Any]:
         return {
             "changes": {"result": "success", "outputs": {"code": "true"}},
-            "unit-314": {"result": "success"},
-            "unit-311": {"result": "success"},
+            "changed-tests": {"result": "success"},
             "static": {"result": "success"},
         }
 

@@ -32,7 +32,7 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     ci = load_workflow("ci.yml")
     checks = job(ci, "static-checks")
     gate = job(ci, "static")
-    assert as_list(checks["needs"]) == ["changes", "verify-rules"]
+    assert as_list(checks["needs"]) == ["changes"]
     assert checks["strategy"]["matrix"]["python"] == ["3.11", "3.14"]
     assert checks["strategy"]["fail-fast"] is False
     assert not checks.get("continue-on-error", False)
@@ -48,8 +48,7 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     assert not gate["steps"][0].get("continue-on-error", False)
 
 
-_GATED_ON_RULES = (
-    "coverage-gate",
+_PARALLEL_FAST = (
     "privileged-proofs",
     "static-checks",
     "security",
@@ -58,11 +57,10 @@ _GATED_ON_RULES = (
     "shadow-comparison",
     "toolchain",
     "test",
+    "changed-tests",
+    "coverage-gate-shard",
+    "coverage-gate",
     "deterministic-integration",
-    "slim-image",
-    "action-e2e",
-    "image-scan-slim",
-    "image-scan-analyzers",
 )
 _TIER_THREE_ON_PRS = (
     "deterministic-integration",
@@ -74,12 +72,8 @@ _TIER_THREE_ON_PRS = (
 )
 
 
-def test_rules_job_always_reports_and_gates_the_expensive_jobs() -> None:
-    """Tier 1 (#1493): a rule violation stops the expensive jobs from starting.
-
-    The rules job has no job-level ``if``: a skipped job skips every job that
-    needs it, which would fail the required gate on docs-only and image-only PRs.
-    """
+def test_rules_job_always_reports_and_parallel_fast_jobs_skip_it() -> None:
+    """Tier 1 (#1493): fast jobs start with classification only; Docker keeps rules."""
     ci = load_workflow("ci.yml")
     rules = job(ci, "verify-rules")
     assert "if" not in rules
@@ -88,10 +82,13 @@ def test_rules_job_always_reports_and_gates_the_expensive_jobs() -> None:
         step.get("run") == "make lint && make typecheck && make lockcheck"
         for step in rules["steps"]
     )
-    gated_jobs = list(_GATED_ON_RULES)
-    assert gated_jobs
-    for name in gated_jobs:
+    parallel = list(_PARALLEL_FAST)
+    assert parallel
+    for name in parallel:
+        assert "verify-rules" not in as_list(job(ci, name)["needs"]), name
+    for name in ("slim-image", "action-e2e", "image-scan-slim", "image-scan-analyzers", "mutation-gate"):
         assert "verify-rules" in as_list(job(ci, name)["needs"]), name
+    assert "verify-rules" in as_list(job(ci, "static")["needs"])
 
 
 def test_tier_three_jobs_still_run_on_code_prs() -> None:
