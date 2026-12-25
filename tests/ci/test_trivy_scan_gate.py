@@ -285,9 +285,8 @@ def test_release_scans_both_images_and_retains_attribution_after_findings() -> N
 def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     """Untrusted PR image builds cannot publish; both images keep a hard gate.
 
-    CI calls image-security.yml for both images (and ``static`` needs both jobs), so the
-    scan is reachable from every code PR without a path filter that source-only or
-    entrypoint changes could slip past; only a docs-only PR skips it.
+    CI calls image-security.yml for both images. The slim scan runs on every code PR;
+    the analyzers scan is path-gated via ``changes`` so unrelated PRs skip its build.
     """
     doc = load_workflow("image-security.yml")
     trigger = workflow_on(doc)
@@ -313,6 +312,7 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     }
     for name in ("image-scan-slim", "image-scan-analyzers"):
         assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
+    assert "analyzers_scan" in job(ci, "image-scan-analyzers")["if"]
 
 
 def test_required_static_gate_does_not_need_the_scan_jobs_which_still_fail_high_critical() -> None:

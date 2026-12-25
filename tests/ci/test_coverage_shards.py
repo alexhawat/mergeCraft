@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from coverage import Coverage
 
-from tests.ci.workflow_support import REPO_ROOT, read_text
+from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text
 
 _COVERAGE_SHARD_SELECTORS = (
     "MERGECRAFT_TEST_SPLITS",
@@ -74,13 +74,27 @@ def test_make_exposes_explicit_combine_gate() -> None:
     assert "coverage_shards.py combine" in result.stdout
 
 
-def test_ci_keeps_sharding_inside_one_coverage_gate_stage() -> None:
+def test_ci_shards_coverage_in_parallel_jobs_then_combines_in_the_gate() -> None:
     makefile = read_text("Makefile")
     steps = next(line for line in makefile.splitlines() if line.startswith("CI_STEPS :="))
 
     assert steps.split().count("coverage-gate") == 1
     assert "coverage-measure" not in steps
     assert "coverage-combine-gate" not in steps
+    ci = read_text(".github/workflows/ci.yml")
+    assert "coverage-gate-shard" in ci
+    assert "make coverage-combine-gate" in ci
+
+
+def test_shard_upload_includes_hidden_dotfile_coverage() -> None:
+    uploads = [
+        step
+        for step in job(load_workflow("ci.yml"), "coverage-gate-shard")["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and (step.get("with") or {}).get("name", "").startswith("coverage-gate-shard")
+    ]
+    assert len(uploads) == 1
+    assert uploads[0]["with"].get("include-hidden-files") is True
 
 
 def test_partial_coverage_measure_has_no_floor_commands() -> None:

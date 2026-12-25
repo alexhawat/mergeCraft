@@ -73,8 +73,41 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
     assert uses_steps
     for step in uses_steps:
         assert "matrix.python != '3.14'" in step["if"], step.get("name")
-    gate = [s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-gate"]
+    gate = [
+        s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-combine-gate"
+    ]
     assert len(gate) == 1
+    shards = [
+        step
+        for step in job(load_workflow("ci.yml"), "coverage-gate-shard")["steps"]
+        if step.get("run") == "make coverage-measure"
+    ]
+    assert len(shards) == 1
+
+
+def test_docs_only_prs_skip_coverage_shard_and_combine_downloads() -> None:
+    code_guard = "needs.changes.outputs.code == 'true'"
+
+    def must_guard(job_id: str, step: dict[str, Any]) -> bool:
+        run = str(step.get("run", ""))
+        uses = str(step.get("uses", ""))
+        return (
+            run in {"make coverage-measure", "make coverage-combine-gate"}
+            or ("gh run download" in run and "coverage-gate-shard" in run)
+            or uses.startswith("actions/cache")
+            or (
+                uses.startswith("actions/upload-artifact@")
+                and str((step.get("with") or {}).get("name", "")).startswith("coverage-gate-shard")
+            )
+        )
+
+    missing = [
+        (job_id, step.get("name"))
+        for job_id in ("coverage-gate-shard", "coverage-gate")
+        for step in job(load_workflow("ci.yml"), job_id)["steps"]
+        if must_guard(job_id, step) and code_guard not in str(step.get("if", ""))
+    ]
+    assert missing == []
 
 
 def test_integration_workflow_does_not_repeat_the_keyless_integration_suite() -> None:
@@ -89,7 +122,8 @@ def test_integration_workflow_does_not_repeat_the_keyless_integration_suite() ->
         for step in job(ci, "deterministic-integration")["steps"]
     )
     assert any(
-        step.get("run") == "make coverage-gate" for step in job(ci, "coverage-gate")["steps"]
+        step.get("run") == "make coverage-combine-gate"
+        for step in job(ci, "coverage-gate")["steps"]
     )
 
 
@@ -136,7 +170,6 @@ def test_docs_only_prs_skip_image_builds_and_scans() -> None:
     for name in (
         "slim-image",
         "image-scan-slim",
-        "image-scan-analyzers",
         "action-e2e",
         "privilege-root",
         "deterministic-integration",
@@ -145,6 +178,9 @@ def test_docs_only_prs_skip_image_builds_and_scans() -> None:
         condition = doc["jobs"][name]["if"]
         assert "needs.changes.outputs.code == 'true'" in condition, name
         assert "github.event_name != 'pull_request'" in condition, name
+    analyzers = doc["jobs"]["image-scan-analyzers"]["if"]
+    assert "needs.changes.outputs.code == 'true'" in analyzers
+    assert "needs.changes.outputs.analyzers_scan == 'true'" in analyzers
 
 
 def test_pull_request_image_scan_workflow_trigger_is_gone() -> None:
@@ -482,7 +518,7 @@ def test_push_to_main_skips_the_suite_and_reuses_coverage_for_the_same_tree() ->
     gate_steps = gate_job["steps"]
     gate_text = _all_step_text(gate_job)
     assert "scripts/ci_tree_reuse.py" in gate_text
-    gate_run = next(step for step in gate_steps if step.get("run") == "make coverage-gate")
+    gate_run = next(step for step in gate_steps if step.get("run") == "make coverage-combine-gate")
     assert "steps.tree_reuse.outputs.reuse != 'true'" in str(gate_run.get("if", ""))
     assert "mergecraft-coverage-json" in gate_text
     assert "source_run_id" in gate_text
