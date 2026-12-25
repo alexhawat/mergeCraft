@@ -117,6 +117,8 @@ def load(name: str, *, directory: Path) -> dict[str, Any]:
         parsed = safe_load_unique(text)
     except DuplicateKeyError:
         raise LibraryError(422, "not-a-pipeline", "the pipeline contains a duplicate key") from None
+    except YamlLimitError:
+        raise
     except yaml.YAMLError:
         raise LibraryError(422, "not-a-pipeline", "the pipeline could not be parsed") from None
     if not isinstance(parsed, Mapping):
@@ -188,7 +190,11 @@ def delete(name: str, *, directory: Path) -> None:
 
 
 def list_entries(*, directory: Path) -> list[dict[str, Any]]:
-    """Return the library's entries as ``{name, modified, pipeline}``, sorted by name."""
+    """Return the library's entries as ``{name, modified, pipeline, error}``, sorted by name.
+
+    An entry that cannot be read has an empty pipeline and says why in ``error``;
+    it never hides the others.
+    """
     library_directory = Path(directory)
     if not library_directory.is_dir():
         return []
@@ -196,12 +202,15 @@ def list_entries(*, directory: Path) -> list[dict[str, Any]]:
     for path in library_directory.iterdir():
         if path.suffix != ".yaml" or path.is_symlink() or not path.is_file():
             continue
+        if not valid_name(path.stem):
+            continue
+        error: str | None = None
         try:
             pipeline = load(path.stem, directory=library_directory)
-        except (LibraryError, YamlLimitError):
-            continue
+        except (LibraryError, YamlLimitError) as exc:
+            pipeline, error = {}, exc.message
         modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
-        rows.append({"name": path.stem, "modified": modified, "pipeline": pipeline})
+        rows.append({"name": path.stem, "modified": modified, "pipeline": pipeline, "error": error})
     rows.sort(key=lambda row: str(row["name"]))
     return rows
 

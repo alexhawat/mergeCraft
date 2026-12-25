@@ -41,7 +41,8 @@ from mergecraft.config.roster_graph import (
     validate_after_graph,
 )
 from mergecraft.config.settings import RepoSettings
-from mergecraft.config.yaml_unique import YamlLimitError, check_yaml_limits
+from mergecraft.config.yaml_unique import YamlLimitError, YamlLoadError, safe_load_unique
+from mergecraft.friend.agent_limits import entry_problems
 from mergecraft.friend.credentials import effective_model_slots, status_for_document
 from mergecraft.friend.layout import layout as build_layout
 from mergecraft.friend.safe_files import (
@@ -403,6 +404,12 @@ def _roster_issues(document: Mapping[str, Any]) -> list[dict[str, Any]]:
             validate_agent_name(str(name))
         except AgentRosterError as exc:
             issues.append(issue("error", "roster", f"agents.{name}", str(exc)))
+        entry = raw_agents[name]
+        if isinstance(entry, Mapping):
+            issues.extend(
+                issue("error", "roster", f"agents.{name}.{field}", problem)
+                for field, problem in entry_problems(entry)
+            )
 
     try:
         validate_single_orchestrator(raw_agents)
@@ -465,21 +472,21 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
     before = data.decode("utf-8")
     try:
         after = _render_config(before, document)
+        return _comment_warnings(before, after, document)
     except YamlLimitError:
         raise
+    except YamlLoadError as exc:
+        # The error's own source is the writer's temporary copy, so name the file.
+        message = f"{relative} could not be parsed ({exc.reason}){exc.position}"
+        return [issue("error", "document", "", message)]
     except yaml.YAMLError as exc:
         return [issue("error", "document", "", str(exc))]
     except ValueError as exc:
         return [issue("error", "writer", "", str(exc))]
-    return _comment_warnings(before, after, document)
 
 
 def _comment_warnings(before: str, after: str, document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    try:
-        before_data = yaml.safe_load(before) or {}
-    except yaml.YAMLError:
-        return []
-    check_yaml_limits(before_data)
+    before_data = safe_load_unique(before) or {}
     if not isinstance(before_data, Mapping):
         return []
     after_data = dict(document)

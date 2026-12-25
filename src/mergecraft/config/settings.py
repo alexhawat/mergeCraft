@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
-import yaml
 from loguru import logger
 from pydantic import (
     BaseModel,
@@ -2494,11 +2493,11 @@ def load_repo_settings(
             # An explicitly named config that is missing must not fall back to defaults.
             raise ConfigParseError(f"config file not found: {candidate}")
         from mergecraft.config.layered import config_parse_error
-        from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
+        from mergecraft.config.yaml_unique import YamlLoadError, safe_load_unique
 
         try:
             loaded = safe_load_unique(candidate.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
+        except (OSError, UnicodeDecodeError, YamlLoadError) as exc:
             # Fail closed: a config that cannot be parsed must not widen to defaults.
             raise config_parse_error(candidate, exc) from exc
         if loaded is None:

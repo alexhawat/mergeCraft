@@ -76,6 +76,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.evals.ids import CASE_ID_RE
 from mergecraft.evals.multi_round_types import (
     CATEGORY_MULTI_ROUND_CONVERGENCE,
@@ -206,7 +207,7 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         closing_offset += len(line) + 1  # ``+1`` for the stripped newline
     body = text[closing_offset:].lstrip("\n")
     try:
-        parsed = yaml.safe_load(raw_yaml) if raw_yaml.strip() else {}
+        parsed = safe_load_bounded(raw_yaml) if raw_yaml.strip() else {}
     except yaml.YAMLError as exc:
         msg = f"front-matter YAML failed to parse: {exc}"
         raise _FrontmatterError(Path("<text>"), msg) from exc

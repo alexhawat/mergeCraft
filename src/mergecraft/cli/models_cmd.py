@@ -19,6 +19,7 @@ from mergecraft.cli.typer_group import mergecraft_typer
 from mergecraft.config import load_repo_settings
 from mergecraft.config.env import AgentRuntimeEnv
 from mergecraft.config.settings import _DEFAULT_CONFIG_REL
+from mergecraft.config.yaml_unique import safe_load_unique
 from mergecraft.models import MODEL_ALIASES
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ def _config_path(cwd: Path) -> Path:
 def _load_config_dict(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    loaded = safe_load_unique(path.read_text(encoding="utf-8"), source=path)
     if loaded is None:
         return {}
     if not isinstance(loaded, dict):

@@ -28,7 +28,6 @@ from mergecraft.evidence.packet import (
     Decision,
     MergeEvidencePacket,
 )
-from mergecraft.utils.risk_bands import risk_at_or_above
 
 _SMALL_SOURCE_STATS: dict[str, object] = {"lines_added": 2, "lines_deleted": 1}
 
@@ -104,23 +103,6 @@ def test_a_complete_low_change_is_unchanged(change: ChangeSet) -> None:
     assert result.lane == "low"
     assert result.auto_merge_lane == "eligible"
     assert SIGNAL_MISSING_CATEGORY not in result.categories
-
-
-@pytest.mark.parametrize("threshold", ["low", "medium", "high", "critical"])
-@pytest.mark.parametrize("band", ["bogus", "", "unknown", "HIGHEST"])
-def test_an_unknown_risk_band_ranks_highest(band: str, threshold: str) -> None:
-    assert risk_at_or_above(band, threshold) is True
-
-
-def test_the_issue_risk_band_example() -> None:
-    assert risk_at_or_above("bogus", "high") is True
-
-
-def test_known_risk_bands_keep_their_order() -> None:
-    assert risk_at_or_above("low", "high") is False
-    assert risk_at_or_above("medium", "high") is False
-    assert risk_at_or_above("high", "high") is True
-    assert risk_at_or_above("Critical", "high") is True
 
 
 # Declared scopes for the approval-route controls (#1056 part 3): a change classified

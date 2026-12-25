@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-import yaml
 from pydantic import NonNegativeInt, TypeAdapter, ValidationError
 
 from mergecraft.cli.consoles import err_console as console
@@ -46,7 +45,7 @@ from mergecraft.config.provider_registry import (
 )
 from mergecraft.config.runtime_provider_registry import SEED_PROVIDER_URLS
 from mergecraft.config.settings import _DEFAULT_CONFIG_REL
-from mergecraft.config.yaml_unique import YamlLimitError
+from mergecraft.config.yaml_unique import YamlLoadError
 from mergecraft.models import PROVIDERS
 
 if TYPE_CHECKING:
@@ -191,7 +190,7 @@ def _load_config_dict(path: Path) -> dict[str, Any]:
     """
     try:
         return _load_config_dict_raw(path)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
+    except (OSError, UnicodeDecodeError, YamlLoadError) as exc:
         raise config_parse_error(path, exc) from exc
     except ValueError as exc:
         cli_bail(str(exc))

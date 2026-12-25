@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.review_taxonomy import FINDING_SEVERITIES
 
 if TYPE_CHECKING:
@@ -241,7 +242,7 @@ def load_manifest_yaml(
 ) -> AnalyzerManifest:
     """Parse and validate one manifest YAML document."""
     try:
-        data = yaml.safe_load(raw)
+        data = safe_load_bounded(raw)
     except yaml.YAMLError as exc:
         raise ManifestValidationError(str(exc)) from exc
     if not isinstance(data, dict):

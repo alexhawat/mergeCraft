@@ -237,6 +237,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Configuration, workflow, policy, saved-pipeline and other YAML files are read
+  with fixed limits: at most 64 levels of nesting and a bounded size once aliases
+  and merge keys are expanded. A value YAML cannot represent, such as an invalid
+  date or an oversized integer, is a configuration error (exit `30`) that names the
+  file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- The local editor answers an unreadable YAML document with a `422` and a fixed
+  message, lists every saved pipeline and marks the ones it cannot read, never
+  overwrites a configuration it cannot parse, and applies the same timeout, lens
+  and required-flag rules to a save as to an edit.
+- With `enterprise.caFile`, a run revokes its GitHub App tokens before it removes
+  the CA bundle, and then restores the trust variables it had changed. A revocation
+  that fails is named in the step summary.
 - Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
   authentication, rate-limit and server errors are classified from the error's
   HTTP status, Codex reports its final failure instead of an earlier reconnect

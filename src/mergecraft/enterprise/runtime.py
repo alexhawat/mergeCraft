@@ -85,6 +85,8 @@ _BOUND: ContextVar[EnterpriseSettings | None] = ContextVar(
 _CA_BUNDLE: Path | None = None
 #: The root-owned directory holding the generated bundle, protected from agents.
 _CA_BUNDLE_DIR: Path | None = None
+#: Each variable a CA binding set: its value before the first binding, and now.
+_CA_ENV: dict[str, tuple[str | None, str]] = {}
 
 
 def current_enterprise_settings() -> EnterpriseSettings:
@@ -103,13 +105,38 @@ def _cleanup_bundle(bundle: Path | None, bundle_dir: Path | None) -> None:
             bundle_dir.rmdir()
 
 
+def _set_ca_env(name: str, value: str) -> None:
+    """Point *name* at the bound CA, remembering what it was before any binding."""
+    previous = _CA_ENV[name][0] if name in _CA_ENV else os.environ.get(name)
+    _CA_ENV[name] = (previous, value)
+    os.environ[name] = value
+
+
+def _restore_ca_env() -> None:
+    """Undo :func:`_set_ca_env`, except for a variable something else changed since."""
+    for name, (previous, bound) in _CA_ENV.items():
+        if os.environ.get(name) != bound:
+            continue
+        if previous is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = previous
+    _CA_ENV.clear()
+
+
 def _remove_ca_bundle() -> None:
-    """Remove the generated CA bundle and its directory, if one exists."""
+    """Restore the trust variables, then remove the generated CA bundle, if one exists.
+
+    A client created afterwards uses the trust store it would have used before
+    the binding instead of failing on a missing file.
+    """
     global _CA_BUNDLE, _CA_BUNDLE_DIR
     bundle = _CA_BUNDLE
     bundle_dir = _CA_BUNDLE_DIR
     _CA_BUNDLE = None
     _CA_BUNDLE_DIR = None
+    _restore_ca_env()
+    set_git_ssl_cainfo(None)
     _cleanup_bundle(bundle, bundle_dir)
 
 
@@ -213,7 +240,6 @@ def reset_enterprise_runtime() -> None:
     from mergecraft.enterprise.trusted_base import reset_trusted_base_cache
 
     _BOUND.set(None)
-    set_git_ssl_cainfo(None)
     _remove_ca_bundle()
     reset_trusted_base_cache()
 
@@ -254,10 +280,9 @@ def bind_enterprise_from_settings(
 
         register_temp_cleanup(_remove_ca_bundle)
         set_git_ssl_cainfo(str(bundle))
-        os.environ["SSL_CERT_FILE"] = str(bundle)
-        os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
-        os.environ["GIT_SSL_CAINFO"] = str(bundle)
-        os.environ["NODE_EXTRA_CA_CERTS"] = str(ca_path)
+        for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO"):
+            _set_ca_env(name, str(bundle))
+        _set_ca_env("NODE_EXTRA_CA_CERTS", str(ca_path))
         _cleanup_bundle(previous, previous_dir)
 
 
