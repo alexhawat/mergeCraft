@@ -695,16 +695,32 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   repository root: a changed file inside the directory is evidence, a change elsewhere
   leaves its files alone, and a change to a directory that holds it, or a working
   directory with no plain repository root above it, makes every instruction file evidence.
-- **Instruction files behind symbolic links** — a file read through a symbolic link counts
-  as changed when the pull request changed the path it is read at, any link on the way
-  (a linked directory included), the file the links end at, or a directory that holds one
-  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
-  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
-  when it moves the submodule `sub`. Links are followed one at a time
+- **Which instruction files are read** — discovery reads the repository's own guidance
+  and decides its scope by rule. Of the hidden directories only `.github`, `.cursor` and
+  `.windsurf` are read. Dependency, vendored, environment, build-output and specimen
+  directories (`vendor`, `third_party`, `external`, `node_modules`, `venv`, `dist`,
+  `generated`, `fixtures`, `examples`, `samples`, `templates` and the like) are skipped
+  at any depth, under any spelling of the name: case, `_`, `-` and `.` do not count. A
+  test tree (`tests`, `spec`, `__tests__`, `integration_tests`) contributes the files in
+  its own directory and nothing below it. A nested repository or submodule (a directory
+  holding `.git`) and a nested environment (`pyvenv.cfg`, `conda-meta`) are skipped
+  whatever they are called. Use `review.pathInstructions` to give guidance for a path
+  the walk does not read.
+- **Instruction files behind symbolic links** — a link is a second name for an
+  instruction file, never a way to read another file: it is followed only when it ends at
+  a file discovery would read under that file's own path (`CLAUDE.md -> AGENTS.md`,
+  `docs/CLAUDE.md -> ../services/api/AGENTS.md`). A link to any other file, into a skipped
+  directory or into a nested repository or submodule is not read, and a review skill's
+  linked reference is read only when it ends inside the same skill's `references/`
+  directory. A file read through a link counts as changed when the pull request changed
+  the path it is read at, any link on the way (a linked directory included), the file
+  the links end at, or a changed path that holds one of them: `CLAUDE.md -> AGENTS.md` is
+  evidence when the pull request edits `AGENTS.md`. Links are followed one at a time
   inside the checkout, at most eight of them. A link that leaves the checkout, does not
-  end at a file or needs more links than that is not read at all, and the run records a
-  notice naming its repository-relative path. A link inside the checkout whose whole
-  chain the pull request left alone is read as an instruction, as before.
+  end at a file or needs more links than that is not read at all. Every link that is not
+  read is recorded in a notice naming its repository-relative path. A link inside the
+  checkout whose whole chain the pull request left alone is read as an instruction, as
+  before.
 - **The Gemini reviewer is not used on a repository with its own Gemini files** — the
   Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
   instructions, reads a `.gemini/` folder in its working directory as its own

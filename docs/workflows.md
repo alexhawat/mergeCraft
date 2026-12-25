@@ -1175,6 +1175,33 @@ hardened workflow gate reports that result as not reviewed and leaves approval
 to a human. An unavailable lite review remains inconclusive and does not
 qualify for the policy skip exception.
 
+## Repository instruction files
+
+mergeCraft reads the repository's own guidance into the review prompt:
+`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `SKILL.md` files, Copilot
+instructions, Cursor and Windsurf rules, and the repository-root names listed in
+`review.instructionExtraFilenames`. A file in a subdirectory
+(`services/api/AGENTS.md`) is read too.
+
+Only guidance the repository wrote for itself is read. The walk skips:
+
+- hidden directories other than `.github`, `.cursor` and `.windsurf`;
+- dependency, vendored, environment and build-output directories, such as
+  `node_modules`, `vendor`, `third_party`, `external`, `deps`, `venv`, `env`,
+  `dist`, `build`, `out` and `generated`, under any spelling of the name (case,
+  `_`, `-` and `.` do not count);
+- `fixtures`, `examples`, `samples` and `templates` directories, whose files
+  are specimens rather than guidance for this repository;
+- everything below a test tree's own directory: `tests/AGENTS.md` is read,
+  `tests/unit/AGENTS.md` is not;
+- nested repositories and submodules (a directory holding `.git`) and nested
+  environments (`pyvenv.cfg` or `conda-meta`), whatever they are called.
+
+A symbolic link is read only when it ends at an instruction file the walk reads
+under that file's own path, so `CLAUDE.md -> AGENTS.md` works and a link to any
+other file does not. To give guidance for a path the walk skips, move the file
+to a directory it reads or use `review.pathInstructions` below.
+
 ## Path-scoped review instructions
 
 On a pull request, mergeCraft prioritizes discovered guidance from the changed
