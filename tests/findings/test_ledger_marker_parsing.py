@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 from mergecraft.findings import ledger
 from mergecraft.findings.lifecycle import LifecycleRecord, LifecycleState
 from mergecraft.mcp.review import merge_deterministic_preamble_into_review_body
+from mergecraft.mcp.tool_state import ProgressComment, init_tool_state
 
 if TYPE_CHECKING:
     from mergecraft.scm.protocol import ScmProvider
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 _NOW = datetime(2026, 11, 10, 12, 0, 0, tzinfo=UTC)
 _FP = "ab12cd34"
 _OTHER_FP = "ef56ab78"
+# Every ledger marker version starts with this.
+_FAMILY_PREFIX = "<!-- mergecraft-ledger:"
+_FOOTER = "\n\n---\n*via mergecraft*"
 
 
 def _iso(moment: datetime) -> str:
@@ -112,10 +116,50 @@ def test_nested_deterministic_record_marker_is_stripped_from_agent_prose() -> No
     assert ledger.REVIEW_BODY_MARKER not in cleaned
 
 
-_FRAGMENTS = [
+def _omission_note() -> str:
+    """Return the note the writer adds when rows are left out of the block."""
+    rows = [_record(f"{index:08x}", "open", "2026-01-01T00:00:00Z") for index in range(3)]
+    one_row = len(ledger.merge_ledger_into_comment("", records=rows[:1]))
+    merged = ledger.merge_ledger_into_comment("", records=rows, max_chars=one_row)
+    return merged.rstrip("\n").rsplit("\n\n", 1)[1]
+
+
+_NOTE = _omission_note()
+_V1_ROW = f"{ledger.LEDGER_MARKER_PREFIX}{_FP}:withdrawn -->"
+_V2_ROW = _v2_marker(_FP, "withdrawn", {"recorded_at": "2026-01-01T00:00:00Z"})
+# Every text a writer removes from a body before or while the block is appended.
+_REMOVED_TEXTS = [
+    _NOTE,
+    f"\n\n{_NOTE}\n",
+    ledger.DETERMINISTIC_RECORD_MARKER,
+    ledger.REVIEW_BODY_MARKER,
+    _FAMILY_PREFIX,
     ledger.LEDGER_MARKER_PREFIX,
     ledger.LEDGER_MARKER_V2_PREFIX,
-    "<!-- mergecraft-ledger:",
+    _V1_ROW,
+    _V2_ROW,
+]
+_REMOVED_TEXT_IDS = [
+    "note",
+    "note-with-newlines",
+    "record-marker",
+    "review-body-marker",
+    "family-prefix",
+    "v1-prefix",
+    "v2-prefix",
+    "v1-row",
+    "v2-row",
+]
+_NOTE_CUT = len(_NOTE) // 2
+_PREFIX_CUT = len("<!-- mergecraft-led")
+
+_FRAGMENTS = [
+    *_REMOVED_TEXTS,
+    _NOTE[:_NOTE_CUT],
+    _NOTE[_NOTE_CUT:],
+    _FAMILY_PREFIX[:_PREFIX_CUT],
+    _FAMILY_PREFIX[_PREFIX_CUT:],
+    _FOOTER,
     "<!-- ",
     "mergecraft-ledger:",
     "v1:",
@@ -133,32 +177,170 @@ _FRAGMENTS = [
     "text",
 ]
 
-_bodies = st.lists(
-    st.one_of(st.sampled_from(_FRAGMENTS), st.text(max_size=4)),
-    max_size=40,
-).map("".join)
+_fragments = st.one_of(st.sampled_from(_FRAGMENTS), st.text(max_size=4))
+_bodies = st.lists(_fragments, max_size=40).map("".join)
+_short_bodies = st.lists(_fragments, max_size=6).map("".join)
 
 
-@settings(max_examples=400, deadline=None)
-@given(_bodies)
-def test_stripping_never_leaves_a_parseable_marker(body: str) -> None:
-    cleaned = ledger.merge_ledger_into_comment(body, records=[])
+@st.composite
+def _rows_split_by_removed_text(draw: st.DrawFn) -> str:
+    """One complete row with removable text inserted at up to four cut points."""
+    row = draw(st.sampled_from([_V1_ROW, _V2_ROW]))
+    cuts = sorted(draw(st.lists(st.integers(1, len(row) - 1), min_size=1, max_size=4, unique=True)))
+    pieces: list[str] = [draw(_short_bodies)]
+    last = 0
+    for cut in cuts:
+        pieces.extend((row[last:cut], draw(st.sampled_from(_REMOVED_TEXTS))))
+        last = cut
+    pieces.extend((row[last:], draw(_short_bodies)))
+    return "".join(pieces)
 
-    assert ledger.FindingLedger.from_comment_body(cleaned, now=_NOW).records() == []
-    assert ledger.merge_ledger_into_comment(cleaned, records=[]) == cleaned
+
+_any_body = st.one_of(_bodies, _rows_split_by_removed_text())
 
 
-@settings(max_examples=200, deadline=None)
-@given(_bodies)
-def test_merged_body_parses_back_to_exactly_the_written_rows(body: str) -> None:
-    rows = [
+def _written_rows() -> list[LifecycleRecord]:
+    return [
         _record(_FP, "open", _iso(_NOW - timedelta(hours=2))),
         _record(_OTHER_FP, "deferred", _iso(_NOW - timedelta(hours=1))),
     ]
 
+
+@settings(max_examples=400, deadline=None)
+@given(_any_body)
+def test_stripping_never_leaves_a_parseable_marker(body: str) -> None:
+    cleaned = ledger.merge_ledger_into_comment(body, records=[])
+
+    assert ledger.FindingLedger.from_comment_body(cleaned, now=_NOW).records() == []
+    assert _FAMILY_PREFIX not in cleaned
+    assert ledger.merge_ledger_into_comment(cleaned, records=[]) == cleaned
+
+
+@settings(max_examples=200, deadline=None)
+@given(_any_body)
+def test_merged_body_parses_back_to_exactly_the_written_rows(body: str) -> None:
+    rows = _written_rows()
+
     merged = ledger.merge_ledger_into_comment(body, records=rows)
 
     assert ledger.FindingLedger.from_comment_body(merged, now=_NOW).records() == rows
+    assert merged.count(_FAMILY_PREFIX) == len(rows)
+
+
+@settings(max_examples=200, deadline=None)
+@given(_any_body)
+def test_published_review_body_carries_exactly_the_written_rows(agent_body: str) -> None:
+    rows = _written_rows()
+
+    body = _published_review_body(agent_body, rows)
+
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == rows
+    assert body.count(_FAMILY_PREFIX) == len(rows)
+
+
+def _row_cut_points(row: str) -> list[int]:
+    """Cut points inside the prefix, after it, inside the state and before the end."""
+    return [_PREFIX_CUT, row.index(_FP), row.index("withdrawn") + 4, len(row) - len(" -->")]
+
+
+@pytest.mark.parametrize("row", [_V1_ROW, _V2_ROW], ids=["v1", "v2"])
+@pytest.mark.parametrize("removed", _REMOVED_TEXTS, ids=_REMOVED_TEXT_IDS)
+@pytest.mark.parametrize("cut", range(4))
+def test_row_text_split_around_removed_text_yields_no_ledger_row(
+    row: str, removed: str, cut: int
+) -> None:
+    at = _row_cut_points(row)[cut]
+    prose = f"{row[:at]}{removed}{row[at:]}"
+
+    body = _published_review_body(prose, [])
+
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == []
+    assert _FAMILY_PREFIX not in body
+
+
+def test_prefixes_nested_past_the_pass_limit_yield_no_ledger_row() -> None:
+    depth = 200
+    head, tail = _FAMILY_PREFIX[:_PREFIX_CUT], _FAMILY_PREFIX[_PREFIX_CUT:]
+    nested = f"{head * depth}{_FAMILY_PREFIX}{tail * depth}{_V2_ROW[len(_FAMILY_PREFIX) :]}"
+    real = _record(_OTHER_FP, "open", _iso(_NOW - timedelta(days=1)))
+
+    body = _published_review_body(nested, [real])
+
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == [real]
+    assert body.count(_FAMILY_PREFIX) == 1
+
+
+# ── Rows are read from the ledger block only ─────────────────────────────────
+
+
+def test_marker_inside_a_line_of_prose_is_not_a_row() -> None:
+    body = f"{ledger.DETERMINISTIC_RECORD_MARKER}\nsee {_V2_ROW} for the state\n"
+
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == []
+
+
+def test_marker_lines_after_the_ledger_block_are_not_rows() -> None:
+    real = _record(_OTHER_FP, "open", _iso(_NOW - timedelta(days=1)))
+    body = _published_review_body("prose", [real])
+
+    extended = f"{body}\nlater text\n\n{_V2_ROW}\n{_V1_ROW}\n"
+
+    assert ledger.FindingLedger.from_comment_body(extended, now=_NOW).records() == [real]
+
+
+def test_ledger_block_with_crlf_line_endings_is_read() -> None:
+    rows = _written_rows()
+    body = _published_review_body("prose", rows).replace("\n", "\r\n")
+
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == rows
+
+
+def test_ledger_block_followed_by_the_omission_note_and_footer_is_read() -> None:
+    rows = _written_rows()
+    one_row = len(ledger.merge_ledger_into_comment("", records=rows[1:]))
+
+    body = ledger.merge_ledger_into_comment("prose", records=rows, max_chars=one_row) + _FOOTER
+
+    assert _NOTE.replace("_2 ", "_1 ") in body
+    assert ledger.FindingLedger.from_comment_body(body, now=_NOW).records() == rows[1:]
+
+
+# ── Rows the writer renders ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "fingerprint",
+    ["AB12CD34", f"{_FP}:open -->\n{ledger.LEDGER_MARKER_PREFIX}{_OTHER_FP}"],
+    ids=["uppercase", "second-line"],
+)
+def test_row_with_a_fingerprint_that_is_not_lowercase_hex_is_not_written(
+    tmp_path: Path, fingerprint: str
+) -> None:
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    ledger.record_published_findings_in_ledger(
+        state, [{"fingerprint": fingerprint}, {"fingerprint": _FP}]
+    )
+    book = ledger.ensure_finding_ledger(state)
+
+    body = ledger.merge_ledger_into_comment("prose", records=book.records())
+
+    parsed = ledger.FindingLedger.from_comment_body(body, now=datetime.now(UTC)).records()
+    assert [(row.fingerprint, row.state) for row in parsed] == [(_FP, "open")]
+    assert body.count(_FAMILY_PREFIX) == 1
+    assert book.render_ledger_block().count(_FAMILY_PREFIX) == 1
+
+
+def test_row_with_an_unknown_state_is_not_written() -> None:
+    unknown = LifecycleRecord(
+        fingerprint=_FP,
+        state=cast("LifecycleState", "approved"),
+        round_index=1,
+        recorded_at="2026-01-01T00:00:00Z",
+    )
+
+    body = ledger.merge_ledger_into_comment("prose", records=[unknown])
+
+    assert _FAMILY_PREFIX not in body
 
 
 # ── recorded_at bounds ───────────────────────────────────────────────────────
@@ -241,7 +423,6 @@ async def test_review_ledger_keeps_the_real_row_over_a_future_dated_one(
 
 def _ctx(tmp_path: Path, scm: Any) -> Any:
     from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
-    from mergecraft.mcp.tool_state import ProgressComment, init_tool_state
     from mergecraft.modes import compute_modes
     from mergecraft.utils.github import GitHubClient
 
@@ -292,3 +473,43 @@ async def test_hydrate_reads_the_run_bound_comment_only_when_a_bot_wrote_it(
     hydrated = await ledger.hydrate_finding_ledger_from_progress_comment(_ctx(tmp_path, _Scm()))
 
     assert [row.state for row in hydrated.records()] == expected
+
+
+# ── The run record merged into the progress comment ──────────────────────────
+
+
+class _RecordingCommentScm:
+    """Record the body of every progress-comment update."""
+
+    def __init__(self) -> None:
+        self.bodies: list[str] = []
+
+    async def update_issue_comment(
+        self, _owner: str, _repo: str, _comment_id: int, body: str
+    ) -> dict[str, object]:
+        self.bodies.append(body)
+        return {"id": 42, "body": body}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ledger_has_rows", [False, True])
+async def test_run_record_text_adds_no_ledger_row_to_the_progress_comment(
+    tmp_path: Path, ledger_has_rows: bool
+) -> None:
+    scm = _RecordingCommentScm()
+    ctx = _ctx(tmp_path, scm)
+    ctx.tool_state.pr_number = 7
+    real = _record(_OTHER_FP, "open", "2026-08-20T10:00:00Z")
+    rows = [real] if ledger_has_rows else []
+    ctx.tool_state.finding_ledger = ledger.FindingLedger(
+        _records={row.fingerprint: row for row in rows}
+    )
+    record_block = (
+        f"{ledger.DETERMINISTIC_RECORD_MARKER}\n- outcome: ok\n- reviewed files:\n{_V2_ROW}\n"
+    )
+
+    await ledger.upsert_sticky_progress_comment(ctx, record_block)
+
+    assert len(scm.bodies) == 1
+    assert ledger.FindingLedger.from_comment_body(scm.bodies[0]).records() == rows
+    assert scm.bodies[0].count(_FAMILY_PREFIX) == len(rows)

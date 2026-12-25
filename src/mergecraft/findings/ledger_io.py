@@ -37,6 +37,7 @@ from mergecraft.findings.ledger_model import (
     FindingLedger,
     ensure_finding_ledger,
     merge_ledger_into_comment,
+    strip_ledger_markers,
 )
 from mergecraft.findings.record_render import (
     DETERMINISTIC_RECORD_MARKER,
@@ -665,6 +666,10 @@ async def upsert_sticky_progress_comment(ctx: ToolContext, record_block: str) ->
     ledger record added after that snapshot is re-merged here before the footer
     is appended. The snapshot keeps the learnings delta; this merge keeps the
     records; both are pure and need no extra API call (LG-D1).
+
+    The record is cleared of ledger marker text before it is merged, whether or
+    not the ledger is re-merged afterwards: the record sits above the ledger
+    block, and rows are read from the first block of marker lines.
     """
     from mergecraft.mcp.comment import add_footer
     from mergecraft.mcp.tool_state import ProgressComment, primary_repo_state
@@ -680,6 +685,7 @@ async def upsert_sticky_progress_comment(ctx: ToolContext, record_block: str) ->
 
     book = tool_state.finding_ledger
     records = book.records() if book is not None else []
+    record_block = strip_ledger_markers(record_block)
 
     try:
         base_body = str(tool_state.last_progress_body or "").strip()
