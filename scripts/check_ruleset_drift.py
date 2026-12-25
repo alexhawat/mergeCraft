@@ -27,8 +27,11 @@ file: the API only returns it to callers with write access, so a read-only token
 and an admin token would otherwise disagree about the same repository. The
 expectation and, when the API returns it, the live ``bypass_actors`` payload are
 also checked against ``.github/rulesets.policy.json`` (allowed merge methods
-and no bypass actor); without the field the script prints "bypass not verifiable
-with this token" and does not fail the bypass part.
+and no bypass actor). Without the field the bypass part is not checked, and the
+script says so: on stderr, and on an Actions run also as a warning annotation and
+a line in the step summary. The run still passes, because a read-only token never
+receives the field; ``--require-bypass`` makes it exit 2 for an operator whose
+token can read it.
 
 Reading rulesets needs no write scope and no admin secret. GitHub documents
 "List repository rulesets" and "Get a repository ruleset" as needing only
@@ -49,6 +52,7 @@ Exports:
     unproduced_contexts — required contexts that no workflow job produces.
     policy_violations — expectation and live bypass payload against the policy.
     FetchError — a ruleset read failed (not drift).
+    report_unread_bypass — make an unchecked bypass list visible.
     main — CLI entry; exit 0 clean, 1 drift, 2 unreadable.
 """
 
@@ -382,8 +386,24 @@ def policy_violations(
                         f"live has {got_bypass!r}"
                     )
         else:
-            notices.append(f"{name}: bypass not verifiable with this token")
+            notices.append(
+                f"{name}: bypass not verifiable with this token: "
+                "bypass list not readable with this token; not checked"
+            )
     return problems, notices
+
+
+def report_unread_bypass(notices: Sequence[str]) -> None:
+    """Print each notice; on an Actions run also annotate it and add it to the summary."""
+    on_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    for notice in notices:
+        print(f"ruleset-drift: {notice}", file=sys.stderr)
+        if on_actions:
+            print(f"::warning title=Ruleset bypass list not checked::{notice}")
+        if on_actions and summary:
+            with Path(summary).open("a", encoding="utf-8") as handle:
+                handle.write(f"- ⚠️ Not checked: {notice}\n")
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -395,6 +415,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--expected", type=Path, default=DEFAULT_EXPECTED)
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
     parser.add_argument("--workflows", type=Path, default=WORKFLOW_DIR)
+    parser.add_argument(
+        "--require-bypass",
+        action="store_true",
+        help="exit 2 when the token cannot read a bypass list the policy covers",
+    )
     return parser.parse_args(argv)
 
 
@@ -428,8 +453,7 @@ def main(argv: Sequence[str] | None = None, *, fetch: Fetch = http_fetch) -> int
     problems += unproduced_contexts(expected, args.workflows)
     policy_problems, notices = policy_violations(policy, expected, raw_live)
     problems += policy_problems
-    for notice in notices:
-        print(f"ruleset-drift: {notice}", file=sys.stderr)
+    report_unread_bypass(notices)
     if problems:
         print(f"ruleset-drift: FAILED ({len(problems)} difference(s))", file=sys.stderr)
         for line in problems:
@@ -441,7 +465,14 @@ def main(argv: Sequence[str] | None = None, *, fetch: Fetch = http_fetch) -> int
             file=sys.stderr,
         )
         return 1
-    print(f"ruleset-drift: OK ({len(live['rulesets'])} rulesets match {args.expected.name})")
+    if notices and args.require_bypass:
+        print("ruleset-drift: a bypass list could not be read", file=sys.stderr)
+        return 2
+    unchecked = "; bypass lists not checked" if notices else ""
+    print(
+        f"ruleset-drift: OK ({len(live['rulesets'])} rulesets match "
+        f"{args.expected.name}{unchecked})"
+    )
     return 0
 
 

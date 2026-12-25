@@ -273,15 +273,37 @@ JOB_STEPS = {
     "scan_slim": ("image-scan-slim / Image scan (slim)", "Scan built image"),
     "scan_analyzers": ("image-scan-analyzers / Image scan (analyzers)", "Scan built image"),
     "mutation": ("Mutation (approval gate py3.14)", "Approval-gate mutation run"),
+    "static_311": ("Static checks (py3.11)", "Static, typecheck, build tier"),
+    "static_314": ("Static checks (py3.14)", "Static, typecheck, build tier"),
+    "integration_311": ("Required integration (py3.11)", "Keyless integration acceptance"),
+    "integration_314": ("Required integration (py3.14)", "Keyless integration acceptance"),
 }
+
+# A job that skipped its work step because its classifier found the work not
+# needed reports that verdict through this step. The verdict holds for the tree.
+NOT_NEEDED_STEPS = {"mutation": "Skipped (no approval-gate surface touched)"}
+
+
+def _step_conclusion(job: dict[str, Any], step_name: str) -> str | None:
+    """Return the conclusion of the one step with this name; None when it is not unique."""
+    steps = [step for step in job.get("steps", []) if step.get("name") == step_name]
+    return steps[0].get("conclusion") if len(steps) == 1 else None
 
 
 def reusable_jobs(jobs: list[dict[str, Any]], now: datetime) -> set[str]:
-    """Accept only successful jobs whose work ran, with fresh scan evidence."""
+    """Accept only successful jobs whose work ran or was not needed, with fresh scans."""
     reusable = set()
     for key, (name, step_name) in JOB_STEPS.items():
         matches = [job for job in jobs if job.get("name") == name]
         if len(matches) != 1 or matches[0].get("conclusion") != "success":
+            continue
+        not_needed = NOT_NEEDED_STEPS.get(key)
+        if (
+            not_needed is not None
+            and _step_conclusion(matches[0], step_name) == "skipped"
+            and _step_conclusion(matches[0], not_needed) == "success"
+        ):
+            reusable.add(key)
             continue
         steps = [step for step in matches[0].get("steps", []) if step.get("name") == step_name]
         if len(steps) != 1 or steps[0].get("conclusion") != "success":
@@ -295,6 +317,23 @@ def reusable_jobs(jobs: list[dict[str, Any]], now: datetime) -> set[str]:
                 continue
         reusable.add(key)
     return reusable
+
+
+def _write_summary(run_id: int | None, reason: str, reused: Sequence[str]) -> None:
+    """Say in the step summary what the push reuses, or why every job runs."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    if run_id is not None:
+        parts = ", ".join(["unit tests", "coverage", *reused])
+        line = f"Reusing promotion run {run_id} for this tree: {parts}."
+    else:
+        line = (
+            f"No reusable promotion result, so every job runs: {reason}. A promotion merged "
+            "before its CI run finished has no result to reuse."
+        )
+    with Path(path).open("a", encoding="utf-8") as handle:
+        handle.write(f"### Promotion reuse\n\n{line}\n")
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -336,18 +375,19 @@ def main(
         f"source_run_id={decision.run_id if decision.run_id is not None else ''}",
         f"reason={reason}",
     ]
+    reused: list[str] = []
     if args.jobs and decision.reused and decision.run_id:
         try:
             payload = (fetch_json or http_fetch_json)(
                 f"repos/{args.repo}/actions/runs/{decision.run_id}/jobs?per_page=100"
             )
             if payload["total_count"] == len(payload["jobs"]):
-                lines.extend(
-                    f"{name}=true"
-                    for name in sorted(reusable_jobs(payload["jobs"], datetime.now(UTC)))
-                )
+                reused = sorted(reusable_jobs(payload["jobs"], datetime.now(UTC)))
+                lines.extend(f"{name}=true" for name in reused)
         except (FetchError, KeyError, ValueError, TypeError, AttributeError):
             print("Incomplete job evidence; running promotion jobs again.")
+    if args.jobs:
+        _write_summary(decision.run_id, reason, reused)
     if args.output:
         with Path(args.output).open("a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")

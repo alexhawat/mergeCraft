@@ -445,6 +445,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- A pull request into `test` also runs bandit, actionlint and zizmor, and the
+  approval gate's mutation run when the change touches the gate or its tests. The
+  required checks keep their names.
+- The ruleset drift check says when it could not read a bypass list: a warning on
+  the run and a line in its summary. `--require-bypass` makes that exit code 2.
+- Artifact downloads in the workflows have a time limit and one retry, except one
+  manually started job that has only the limit. A push to `main` also reuses the
+  promotion's static checks, integration suite and "mutation run not needed"
+  verdict for the identical tree, and its summary says why when it cannot.
+- `make hygiene-check` counts a document as read only when a file reachable from
+  `README.md` or from code names its path. The changelog, `llms.txt`, shared file
+  names and documents that only name each other no longer count.
 - Reviews of this repository may use 24M tokens per run instead of 8M (`runBounds.tokenBudget` in
   `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
   without a verdict. The default for other repositories is unchanged.

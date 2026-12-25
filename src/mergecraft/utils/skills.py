@@ -11,6 +11,7 @@ SKILL_TARGET_DIRS: tuple[str, ...] = (".opencode/skills", ".claude/skills", ".ag
 
 
 def _resolve_skill_path(name: str) -> Path:
+    """Return the packaged file, such as ``src/mergecraft/skills/git-archaeology/SKILL.md``."""
     here = Path(__file__).resolve().parent
     candidates = [
         here.parent / "skills" / name / "SKILL.md",
