@@ -1491,7 +1491,7 @@ class TracingSettings(BaseModel):
         if shorthand == "local_files":
             data["sinks"] = [{"type": "jsonl_file", "path": _SHORTHAND_LOCAL_FILES_DEFAULT_PATH}]
             return data
-        msg = f"unknown tracing shorthand: {shorthand!r}"
+        msg = "unknown tracing shorthand: expected local_files"
         raise ValueError(msg)
 
 

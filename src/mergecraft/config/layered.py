@@ -90,6 +90,14 @@ def _requested_config_file(path: Path, *, source: str = "config file") -> Path:
     return path
 
 
+def _migrate_source(data: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Keep the contributing file in schema errors without repeating its values."""
+    try:
+        return migrate_config(data)
+    except ConfigParseError as exc:
+        raise ConfigParseError(f"{path}: {exc}") from exc
+
+
 def load_layered_config_dict(
     *,
     root: Path,
@@ -104,14 +112,16 @@ def load_layered_config_dict(
     """
     _ = strict
     if explicit_path is not None:
-        return migrate_config(_read_yaml_mapping(_requested_config_file(Path(explicit_path))))
+        path = _requested_config_file(Path(explicit_path))
+        return _migrate_source(_read_yaml_mapping(path), path)
 
     env_path = ConfigLocatorEnv().config_path
     if env_path:
         env_file = _requested_config_file(Path(env_path), source="MERGECRAFT_CONFIG file")
-        return migrate_config(_read_yaml_mapping(env_file))
+        return _migrate_source(_read_yaml_mapping(env_file), env_file)
 
-    committed = migrate_config(_read_yaml_mapping(config_path_for_root(root)))
+    path = config_path_for_root(root)
+    committed = _migrate_source(_read_yaml_mapping(path), path)
     use_local = include_local if include_local is not None else not running_in_github_actions()
     if not use_local:
         return committed
@@ -119,7 +129,7 @@ def load_layered_config_dict(
     local_raw = _read_yaml_mapping(local_config_path(root))
     if not local_raw:
         return committed
-    return migrate_config(merge_config_dicts(committed, local_raw))
+    return _migrate_source(merge_config_dicts(committed, local_raw), local_config_path(root))
 
 
 @dataclass(frozen=True, slots=True)

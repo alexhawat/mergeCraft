@@ -231,6 +231,7 @@ def test_the_message_names_the_file_that_holds_each_key(
 
 
 WRONG_VALUES = {
+    "tracing-to": (f"tracing:\n  to: {CANARY}\n", "tracing"),
     "sandbox": (f"trust:\n  agentSandbox: {CANARY}\n", "trust.agentSandbox"),
     "telemetry": (f"enterprise:\n  telemetry: {CANARY}\n", "enterprise.telemetry"),
     "schema-version": (f"schema_version: {CANARY}\n", "schema_version"),
@@ -320,3 +321,47 @@ def test_a_valid_config_is_still_read(isolated: Path, monkeypatch: pytest.Monkey
     result = CliRunner().invoke(app, ["models", "list"])
 
     assert result.exit_code == 0, result.output
+
+
+def test_tracing_shorthand_stays_out_of_action_errors(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft import main as action
+    from mergecraft.cli import gha_cmd
+
+    repo = _repo(isolated / "repo", WRONG_VALUES["tracing-to"][0])
+    with pytest.raises(ValidationError) as caught:
+        load_repo_settings(root=repo)
+    assert CANARY not in str(caught.value)
+
+    async def fail_setup() -> action.MainResult:
+        return await action._action_failure_result(
+            action.RunContext(settings=RepoSettings()), caught.value
+        )
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(action, "main", fail_setup)
+    result = CliRunner().invoke(gha_cmd.app, [])
+    assert "::error::" in result.output
+    assert "tracing" in result.output
+    assert CANARY not in result.output
+
+
+def test_bad_local_schema_names_the_overlay(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(isolated / "repo", "{}\n", local=WRONG_VALUES["schema-version"][0])
+    monkeypatch.chdir(repo)
+    result = CliRunner().invoke(app, ["models", "list"])
+    assert "config.local.yaml" in _shown(result.output)
+    assert CANARY not in result.output
+
+
+@pytest.mark.parametrize("argv", [["models", "list"], ["doctor"], ["review", "--dry-run"]])
+def test_bad_schema_names_the_committed_file(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    monkeypatch.chdir(_repo(isolated / "repo", WRONG_VALUES["schema-version"][0]))
+    result = CliRunner().invoke(app, argv)
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert "config.yaml" in _shown(result.output)
