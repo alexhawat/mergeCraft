@@ -238,14 +238,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `osv-scanner` and `trivy` scan the dependency manifests, lockfiles, Dockerfiles and
-  Terraform files that a pull request adds, and report every finding in them as new.
-  `oasdiff` and `buf` no longer skip a whole run because one file was added. The earlier
-  version of a file is read from the base revision only.
-- A differential analyzer whose base cannot be resolved, or that scanned none of its
-  matching files, is reported as incomplete instead of passed.
-- An analyzer that reports findings and then exits with an error code keeps the findings and
-  is also reported as incomplete.
 - Codex and OpenCode review runs now parse the recorded CLI streams: OpenCode
   authentication, rate-limit and server errors are classified from the error's
   HTTP status, Codex reports its final failure instead of an earlier reconnect
@@ -266,6 +258,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route and leaving the file unchanged. Validation errors on the editor's routes
   return the field location and message without repeating submitted input, and a
   launch from a subdirectory opens the git root.
+- `osv-scanner` and `trivy` scan the dependency manifests, lockfiles, Dockerfiles and
+  Terraform files that a pull request adds, and report every finding in them as new.
+  `oasdiff` and `buf` no longer skip a whole run because one file was added. The earlier
+  version of a file is read from the base revision only.
+- A differential analyzer whose base cannot be resolved, or that scanned none of its
+  matching files, is reported as incomplete instead of passed.
+- An analyzer that reports findings and then exits with an error code keeps the findings and
+  is also reported as incomplete.
 - A configured enterprise `caFile` now reaches git and the trusted client stack
   through a generated bundle in a protected root-owned directory outside the
   agent-writable run directory (the default CAs plus the configured

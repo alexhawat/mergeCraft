@@ -472,20 +472,6 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
-**Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
-
-**Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
-
-**Verification:** Critical/Major analyzer hits are **hypotheses** until the read-only `mergecraft-verifier` subagent confirms, downgrades, or drops them. Drops write a reason under `## Withdrawn review findings (known non-issues)` **and** are recorded against the hit in the disposition ledger (`dropped:verifier`, or `downgraded` with the old and new severity).
-
-**Incomplete scans.** The check summary names selected analyzers that timed out,
-could not start, or returned an invalid report. Disabled tools, tools without
-matching files and absent repository-provided tools do not count as failures.
-When no analyzer produced a verdict the catalog stays unavailable. Findings
-on a changed file withheld from the reviewer appear with path, rule ID and
-severity only. Findings on unchanged files remain a count. These notices do
-not change approval.
-
 **Analyzers that did not finish.** Every summary of a review names them: the
 review body and the step summary in their Analyzers row, both check runs, the
 combined review of a split run (per part), the text of `mergecraft review` and
@@ -502,6 +488,20 @@ document, `buf` lints it). The earlier version is read from the base revision,
 never from the reviewed tree. If the base cannot be resolved, or a file cannot be
 read on one side, that file is left out and the analyzer did not finish, with the
 reason. A moved file counts as added. A deleted file needs no scan.
+
+**Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
+
+**Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
+
+**Verification:** Critical/Major analyzer hits are **hypotheses** until the read-only `mergecraft-verifier` subagent confirms, downgrades, or drops them. Drops write a reason under `## Withdrawn review findings (known non-issues)` **and** are recorded against the hit in the disposition ledger (`dropped:verifier`, or `downgraded` with the old and new severity).
+
+**Incomplete scans.** The check summary names selected analyzers that timed out,
+could not start, or returned an invalid report. Disabled tools, tools without
+matching files and absent repository-provided tools do not count as failures.
+When no analyzer produced a verdict the catalog stays unavailable. Findings
+on a changed file withheld from the reviewer appear with path, rule ID and
+severity only. Findings on unchanged files remain a count. These notices do
+not change approval.
 
 **Source coverage.** A new Git LFS pointer in place of source is unreviewable.
 For a source rename with no patch or line counts the files API fallback checks
