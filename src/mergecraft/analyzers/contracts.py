@@ -6,6 +6,7 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
@@ -110,12 +111,24 @@ def _resolve_base_file(repo_root: Path, head_path: str, base_ref: str) -> Path |
     if result.returncode != 0:
         return None
     scratch_rel = f".mergecraft/analyzer-scratch/base/{base_ref}/{head_path}"
-    dest = safe_repo_relative_path(repo_root, scratch_rel)
-    if dest is None:
+    return _write_contract_input(repo_root, scratch_rel, result.stdout)
+
+
+def _write_contract_input(repo_root: Path, rel: str, content: str) -> Path | None:
+    """Reject redirected scratch paths and replace files without writing through links."""
+    root = repo_root.resolve()
+    target = root / rel
+    try:
+        if safe_repo_relative_path(root, rel) != target:
+            return None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent) as temp:
+            scratch = Path(temp) / "input"
+            scratch.write_text(content, encoding="utf-8")
+            scratch.replace(target)
+    except (OSError, RuntimeError):
         return None
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(result.stdout, encoding="utf-8")
-    return dest
+    return target
 
 
 def base_lacks_file(repo_root: Path, head_path: str, base_ref: str) -> bool:
@@ -154,12 +167,9 @@ _EMPTY_SPEC = '{"openapi": "3.0.3", "info": {"title": "empty", "version": "0"}, 
 
 def _empty_spec(repo_root: Path) -> Path | None:
     """Write the OpenAPI document with no operations that an added spec is compared with."""
-    path = safe_repo_relative_path(repo_root, ".mergecraft/analyzer-scratch/empty/openapi.json")
-    if path is None:
-        return None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_EMPTY_SPEC, encoding="utf-8")
-    return path
+    return _write_contract_input(
+        repo_root, ".mergecraft/analyzer-scratch/empty/openapi.json", _EMPTY_SPEC
+    )
 
 
 def _compared_result(
@@ -281,7 +291,11 @@ def _run_oasdiff(
     tier: TrustTier,
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    scoped = _scope_changed_files(manifest, changed_files)
+    scoped = [
+        path
+        for path in _scope_changed_files(manifest, changed_files)
+        if (repo_root / path).is_file()
+    ]
     if not scoped:
         return AdapterRunResult(
             findings=[],
@@ -459,7 +473,11 @@ def _run_buf(
     tier: TrustTier,
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    scoped = _scope_changed_files(manifest, changed_files)
+    scoped = [
+        path
+        for path in _scope_changed_files(manifest, changed_files)
+        if (repo_root / path).is_file()
+    ]
     if not scoped:
         return AdapterRunResult(
             findings=[],

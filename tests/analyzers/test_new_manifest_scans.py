@@ -430,3 +430,39 @@ def test_a_scanner_that_fails_after_reporting_is_incomplete(
     assert [item.path for item in result.findings] == ([] if known else ["requirements.txt"])
     assert result.could_not_run is True
     assert "exited 127" in _why(result)
+
+
+@pytest.mark.parametrize("tool_id", ["oasdiff", "buf"])
+def test_deleted_contract_does_not_run_a_scanner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
+) -> None:
+    name = _CHANGED[tool_id]
+    repo = _repo(tmp_path, {name: _SPEC}, {"README": "changed"})
+    (repo / name).unlink()
+    runs = _stub(monkeypatch, tmp_path, tool_id)
+    result = _scan(tool_id, repo, [name])
+    assert not runs
+    assert result.skipped
+    assert not result.could_not_run
+
+
+@pytest.mark.parametrize("added", [True, False])
+@pytest.mark.parametrize("link_parent", [True, False])
+def test_contract_scratch_refuses_redirected_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, added: bool, link_parent: bool
+) -> None:
+    name = _CHANGED["oasdiff"]
+    repo = _repo(tmp_path, {} if added else {name: _SPEC}, {name: _SPEC + "\n"})
+    rel = "empty/openapi.json" if added else f"base/main/{name}"
+    path = repo / ".mergecraft/analyzer-scratch" / rel
+    victim = repo / "protected" / path.name
+    victim.parent.mkdir()
+    victim.write_text("unchanged", encoding="utf-8")
+    link = path.parent if link_parent else path
+    link.parent.mkdir(parents=True)
+    link.symlink_to(victim.parent if link_parent else victim)
+    runs = _stub(monkeypatch, tmp_path, "oasdiff")
+    result = _scan("oasdiff", repo, [name])
+    assert victim.read_text(encoding="utf-8") == "unchanged"
+    assert result.could_not_run
+    assert not runs
