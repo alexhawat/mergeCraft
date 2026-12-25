@@ -307,13 +307,19 @@ jobs:
           exit 1
 
       - name: Download and verify the dist
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ steps.build.outputs.run_id }}
         run: |
           set -euo pipefail
-          gh run download "$RUN_ID" -n artifact-python-dist -D dist
+          fetch() {
+            rm -rf dist
+            timeout 120s gh run download "$RUN_ID" -n artifact-python-dist -D dist
+          }
+          # One retry; both attempts fit in the step's time limit.
+          fetch || fetch
           # The build-provenance stamp travels with the artifact but is not a
           # distribution; keep only the wheel and sdist for the upload.
           find dist -mindepth 1 -maxdepth 1 ! -name '*.whl' ! -name '*.tar.gz' -exec rm -rf {} +

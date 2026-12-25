@@ -27,8 +27,6 @@ _LEGS: Final = {
     "integration_314": ("Required integration (py3.14)", "Keyless integration acceptance"),
 }
 
-_RED = pytest.mark.xfail(reason="green after W4", strict=True)
-
 
 def _module(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
@@ -48,7 +46,6 @@ def _reusable(monkeypatch: pytest.MonkeyPatch, *jobs: dict[str, Any]) -> set[str
     return found
 
 
-@_RED
 def test_a_mutation_run_that_was_not_needed_is_a_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
     steps = {_NOT_NEEDED: "success", "Approval-gate mutation run": "skipped"}
     assert _reusable(monkeypatch, _job(_MUTATION, steps)) == {"mutation"}
@@ -75,7 +72,6 @@ def test_an_incomplete_mutation_job_is_no_verdict(
     assert _reusable(monkeypatch, candidate) == set()
 
 
-@_RED
 @pytest.mark.parametrize("key", sorted(_LEGS))
 def test_a_static_or_integration_leg_is_reusable_only_when_its_work_ran(
     monkeypatch: pytest.MonkeyPatch, key: str
@@ -86,7 +82,6 @@ def test_a_static_or_integration_leg_is_reusable_only_when_its_work_ran(
     assert _reusable(monkeypatch, _job(name, {work: "success"}, "failure")) == set()
 
 
-@_RED
 @pytest.mark.parametrize("output", ["static", "integration"])
 def test_both_interpreter_legs_are_needed_for_reuse(output: str) -> None:
     outputs = job(load_workflow("ci.yml"), "verify-rules")["outputs"]
@@ -96,7 +91,6 @@ def test_both_interpreter_legs_are_needed_for_reuse(output: str) -> None:
     )
 
 
-@_RED
 def test_the_job_and_step_names_match_the_workflow(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = load_workflow("ci.yml")["jobs"]
     legs = {
@@ -112,7 +106,6 @@ def test_the_job_and_step_names_match_the_workflow(monkeypatch: pytest.MonkeyPat
     assert (_MUTATION, _NOT_NEEDED) in legs
 
 
-@_RED
 @pytest.mark.parametrize(
     ("job_id", "output"),
     [("static-checks", "static"), ("deterministic-integration", "integration")],
@@ -149,7 +142,6 @@ def _gate(event: str, skipped: str, outputs: dict[str, str]) -> int:
     ).returncode
 
 
-@_RED
 @pytest.mark.parametrize("job_id", sorted(_REUSED))
 def test_the_final_gate_accepts_a_skip_only_with_the_promotion_result(job_id: str) -> None:
     output = _REUSED[job_id]
@@ -212,7 +204,6 @@ _PROMOTION: Final[dict[str, Any]] = {
 }
 
 
-@_RED
 def test_the_summary_names_the_run_and_the_reused_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -222,7 +213,6 @@ def test_the_summary_names_the_run_and_the_reused_jobs(
     assert "static_311" in summary
 
 
-@_RED
 def test_the_summary_says_why_everything_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

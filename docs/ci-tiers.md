@@ -39,6 +39,7 @@ column says where it runs today.
   gate re-uploads that run's `mergecraft-coverage-json` artifact; a different
   tree, a fork, a failed or unreadable run runs the jobs as usual. That push
   still publishes the coverage baseline every later PR reads.
+  [Promotion evidence](#promotion-evidence) lists the other jobs a push reuses.
 - **Tier 3 still runs on every code PR.** `ci.yml` listens for `merge_group`,
   but the repository has no merge queue yet, so nothing would run or require
   these jobs there. They stay on PRs, and stay required through
@@ -175,20 +176,20 @@ token cannot read them, or reads one ruleset with
 | `Changed tests (py3.11, fast feedback)` | 2 | PR (not base `main`) | Early signal from the tests mapped to the changed paths; not required |
 | `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite, coverage floors, and the one patch/delta check per PR |
 | `Verify (security audit …)` | 2 | PR, merge group, push | Secret scans always; the dependency audit only when the change touches dependencies |
-| `Static checks (py*)` | 2 | PR, merge group, push | Build, docs and workflow lint |
+| `Static checks (py*)` | 2 | PR, merge group, push without a reusable promotion result | Build, docs and workflow lint |
 | `Verify changed deployment candidates` | 2 | PR, merge group, push | Checks an `action.yml` image pin when one changes |
 | `Privileged boundary proofs` | 2 | PR, merge group, push | Security-sensitive; must stay required on PRs |
 | `Eval gate` | 2 | PR, merge group, push | Structural replay of the review evals for the change |
 | `Eval rescore delta` | 2 | PR | Advisory; reviewer-surface comparison |
 | `Shadow fixture replay` | 2 | PR, merge group, push | Advisory |
 | `Verify (static + build …)` | 2 | PR, merge group, push | Final gate: fails unless every required job above and below succeeded |
-| `Required integration (py*)` | 3 | PR, merge group, push | Keyless integration suite |
+| `Required integration (py*)` | 3 | PR, merge group, push without a reusable promotion result | Keyless integration suite |
 | `Build slim image (shared)` | 3 | PR, merge group, push | Image the scans and E2E consume |
 | `Action-image E2E` | 3 | PR, merge group, push | End-to-end run of the built action image |
 | `Image scan (slim)` / `Image scan (analyzers)` | 3 | PR, merge group, push | Non-required Trivy scans; blocking in the release pipeline's `sbom-scan` and nightly |
 | `Verify (root container privilege py3.14)` | 3 | PR, merge group, push | Root-container proof against the built image |
 | `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly escape score over the decision modules; threshold 30%, non-blocking |
-| `Mutation (approval gate py3.14)` | 2 | PR when the gate changes, merge group, push | Blocking mutation run for the approval gate |
+| `Mutation (approval gate py3.14)` | 2 | PR when the gate changes, merge group, push without a reusable promotion result | Blocking mutation run for the approval gate |
 
 Docs-only PRs skip the work in the code-only jobs, and image-only PRs (a sole
 `action.yml` image pin) skip everything but the deployment-candidate check; the
@@ -301,8 +302,28 @@ fetch available SARIF reports from seven tools to locate diagnostics. If the
 wait times out, review continues without CI context.
 
 On a push to main, the tree lookup also checks each promotion job and its work
-step. The slim build, Action E2E, both image scans and approval mutation gate
-can each reuse a successful result for the same tree. A skipped step supplies
-no evidence. Scans expire after 24 hours. If the slim artifact cannot be
-restored, CI rebuilds it for the downstream jobs. Published images still
-undergo independent scanning, signing and verification in `ci-cd.yml`.
+step. The slim build, Action E2E, both image scans, the static checks, the
+integration suite and the approval mutation gate can each reuse a successful
+result for the same tree. The static checks and the integration suite are reused
+only when both of their Python legs passed. A skipped work step supplies no
+evidence, with one exception: the mutation gate's verdict that no approval-gate
+file changed also counts, because it holds for the same tree. Scans expire after
+24 hours. If the slim artifact cannot be restored, CI rebuilds it for the
+downstream jobs. CodeQL, the security audit and the root-container proofs run
+again on every push. Published images still undergo independent scanning,
+signing and verification in `ci-cd.yml`.
+
+**Let a promotion's CI run finish before you merge it.** Only a finished,
+successful run is evidence. When a promotion merges earlier, the push to `main`
+finds no result for its tree and repeats every job, which costs about as much as
+the promotion itself. The summary of `Verify (rules py3.14)` on the push names
+the run it reuses, or says why every job runs.
+
+## Download limits
+
+Every step that downloads an artifact has a time limit: 5 minutes, or 15 for the
+slim image. A failed or stalled download is tried once more. The exception is the
+`split-plan` job of `mergecraft.yml`, which an operator starts by hand: its
+download has the time limit and no second attempt. The base coverage lookup in
+`Verify (coverage gate py3.14)` makes up to six attempts of one minute each, and
+a miss is a warning.

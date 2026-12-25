@@ -1,4 +1,4 @@
-"""Every artifact download in a workflow has a time limit and exactly one retry.
+"""Every artifact download in a workflow has a time limit, and automatic ones one retry.
 
 A download that stalls must not hold a runner until the job's own limit.
 """
@@ -19,9 +19,10 @@ _ARTIFACT_MINUTES: Final = 5
 _IMAGE_MINUTES: Final = 15
 # The slim image tarball, by name or through the called workflows' inputs.
 _IMAGE_NAMES: Final = ("slim-image", "inputs.image-artifact", "inputs.slim-artifact")
+# An operator starts this job by hand to carry an earlier run's parts forward and
+# can start it again, so its download gets the time limit but no second attempt.
+_STARTED_BY_HAND: Final = "mergecraft.yml:split-plan"
 _BASH: Final = ("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c")
-
-_RED = pytest.mark.xfail(reason="green after W4", strict=True)
 
 
 def _step_lists() -> dict[str, list[dict[str, Any]]]:
@@ -47,7 +48,6 @@ def _is_retry_of(first: dict[str, Any], second: dict[str, Any]) -> bool:
     )
 
 
-@_RED
 def test_every_artifact_download_has_a_time_limit() -> None:
     downloads = {
         f"{where}:{index}": (step.get("timeout-minutes"), _limit(step))
@@ -59,11 +59,11 @@ def test_every_artifact_download_has_a_time_limit() -> None:
     assert {where: pair for where, pair in downloads.items() if pair[0] != pair[1]} == {}
 
 
-@_RED
 def test_every_artifact_download_is_retried_once() -> None:
     downloads = {
         where: [step for step in steps if str(step.get("uses", "")).startswith(_ACTION)]
         for where, steps in _step_lists().items()
+        if where != _STARTED_BY_HAND
     }
     not_paired = {
         where: len(found)
@@ -86,7 +86,6 @@ def test_a_retry_follows_its_first_attempt_directly() -> None:
     assert apart == []
 
 
-@_RED
 def test_every_cli_run_download_has_a_time_limit() -> None:
     limits = {
         f"{where}:{step.get('name')}": (step.get("timeout-minutes"), _limit(step))
@@ -152,7 +151,6 @@ def _records(tmp_path: Path, name: str) -> list[str]:
     return (tmp_path / name).read_text(encoding="utf-8").split()
 
 
-@_RED
 @pytest.mark.parametrize(
     ("job_id", "name", "deliver", "minutes"),
     [
@@ -196,7 +194,6 @@ def test_an_image_that_cannot_be_fetched_is_rebuilt(tmp_path: Path) -> None:
     assert _records(records, "output") == []
 
 
-@_RED
 def test_the_base_coverage_lookup_bounds_each_attempt(tmp_path: Path) -> None:
     steps = job(load_workflow("ci.yml"), "coverage-gate")["steps"]
     delta = next(step for step in steps if step.get("name") == "Coverage delta vs main")

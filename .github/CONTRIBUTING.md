@@ -441,7 +441,8 @@ fails the required `Merge source (test only)` check.
   bypass actor, so nobody, an administrator included, merges past a failed
   check.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from
-  `test` into `main`. It runs every check, is merged with a merge commit, and
+  `test` into `main`. It runs every check, is merged with a merge commit once its
+  CI run has finished (merging earlier makes the push to `main` repeat it), and
   `test` is then brought level with `main`.
 
 [The `test` integration branch](../docs/workflows.md#the-test-integration-branch)
