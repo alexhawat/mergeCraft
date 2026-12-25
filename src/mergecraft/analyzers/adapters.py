@@ -207,10 +207,17 @@ def _scan_antislop_in_process(
     repo_root: Path,
     scoped: list[str],
     analyzers_settings: AnalyzersSettings | None = None,
+    tier: TrustTier = "trusted",
     **_context: Any,
 ) -> _NativeScanOutcome:
     from mergecraft.analyzers.antislop import scan_changed_files
 
+    if analyzers_settings is None and tier == "untrusted":
+        # No resolved settings reached this call: use built-in defaults rather than
+        # letting the scanner fall back to the reviewed tree's own config.
+        from mergecraft.config.settings import AnalyzersSettings as _AnalyzersSettings
+
+        analyzers_settings = _AnalyzersSettings()
     antislop_result = scan_changed_files(
         repo_root=repo_root, changed_files=scoped, analyzers_settings=analyzers_settings
     )
@@ -542,6 +549,8 @@ def run_adapter(
             repo_root,
             base_ref=base_ref,
             changed_files=changed_files,
+            tier=tier,
+            event=resolved_event,
         )
         return run_differential_adapter(
             tool_id=tool_id,
@@ -562,6 +571,8 @@ def run_adapter(
             repo_root,
             base_ref=base_ref,
             changed_files=changed_files,
+            tier=tier,
+            event=resolved_event,
         )
         return run_supply_chain_adapter(
             tool_id=tool_id,

@@ -180,14 +180,32 @@ def _load_learnings(repo_root: Path) -> str:
     return load_learnings_text(repo_root / ".mergecraft" / "learnings.md") or ""
 
 
+@dataclass(frozen=True, slots=True)
+class _RunSettings:
+    """The settings one pipeline run applies, and where they came from."""
+
+    full: RepoSettings
+    analyzers: AnalyzersSettings
+    resolved_from: str | None = None
+    detail: str | None = None
+
+
 def _pipeline_settings(
-    repo_root: Path, analyzers_settings: AnalyzersSettings | None
-) -> tuple[RepoSettings, AnalyzersSettings]:
-    """Return ``(full settings, analyzer settings)`` without trusting the PR head (#942).
+    repo_root: Path,
+    analyzers_settings: AnalyzersSettings | None,
+    *,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
+    base_ref: str | None = None,
+) -> _RunSettings:
+    """Return the run's settings without trusting the PR head (#942).
 
     Callers on a PR run pass the pinned ``analyzers_settings``; the checkout is then
-    never read. Without them (offline review, the CLI, tests) the run-start snapshot
-    wins and only a run with no snapshot at all falls back to the checkout.
+    never read. Without them the untrusted tier resolves settings from an
+    operator-owned snapshot, the base revision (``event``'s PR base, then
+    ``base_ref``) or built-in defaults, and records which; it never reads the
+    checkout. On the trusted tier (the CLI, tests) the run-start snapshot wins and
+    only a run with no snapshot at all falls back to the checkout.
     """
     from mergecraft.config.settings import RepoSettings
     from mergecraft.config.settings_snapshot import run_scope_settings_snapshot
@@ -196,19 +214,31 @@ def _pipeline_settings(
     snapshot_applies = snapshot is not None and snapshot.repo_root == repo_root.resolve()
     if analyzers_settings is not None:
         full = snapshot.settings if snapshot is not None else RepoSettings()
-        return full, analyzers_settings
+        return _RunSettings(full, analyzers_settings)
+    if tier == "untrusted":
+        from mergecraft.analyzers.settings_pin import resolve_untrusted_analyzer_settings
+
+        pinned = resolve_untrusted_analyzer_settings(repo_root, event=event, base_ref=base_ref)
+        full = snapshot.settings if snapshot is not None else RepoSettings()
+        return _RunSettings(full, pinned.settings, pinned.resolved_from, pinned.detail)
     if snapshot is not None and snapshot_applies:
-        return snapshot.settings, snapshot.settings.analyzers
+        return _RunSettings(snapshot.settings, snapshot.settings.analyzers)
     live = load_repo_settings(root=repo_root, load_learnings_files=False)
-    return live, live.analyzers
+    return _RunSettings(live, live.analyzers)
 
 
 def _settings_overrides(settings: AnalyzersSettings) -> dict[str, Any]:
+    """The resolved settings in the shape manifest detection reads.
+
+    ``pattern`` is always present, so detection takes the backend from these
+    settings (the default when none is named) and never from the checkout.
+    """
     return {
         "analyzers": {
             "enabled": settings.enabled,
             "inlineBudget": settings.inline_budget,
             "baseComparison": settings.base_comparison,
+            "pattern": {"backend": settings.pattern.backend},
             "overrides": {
                 analyzer_id: {"enabled": override.enabled}
                 for analyzer_id, override in settings.overrides.items()
@@ -431,7 +461,9 @@ def run_analyzer_pipeline(
     ``analyzers_settings`` are the *pinned* analyzer settings (resolved from the PR's
     base by :mod:`mergecraft.analyzers.settings_pin`); ``settings_resolved_from`` /
     ``settings_detail`` record their provenance on the returned state. A PR's own
-    ``analyzers.*`` config is never applied to its own review (#942).
+    ``analyzers.*`` config is never applied to its own review (#942). An untrusted
+    run handed no pinned settings resolves them from the base revision or built-in
+    defaults (never the checkout) and records that provenance itself.
     ``adapter_diff_text`` is the diff the in-process ``self-silencing`` analyzer reads
     when the caller scoped findings without supplying one.
 
@@ -441,12 +473,25 @@ def run_analyzer_pipeline(
     request's own copies suppress nothing. ``None`` keeps the workspace read, which
     is what the CLI and the offline path use.
     """
+    import os
+
     from mergecraft.analyzers.sandbox import require_sandbox_for_enabled_shell
     from mergecraft.tracing.tracer import Span, get_tracer_from_settings
+    from mergecraft.utils.payload import read_github_event
 
     require_sandbox_for_enabled_shell(shell=shell)
-    full_settings, settings = _pipeline_settings(repo_root, analyzers_settings)
-    tracer = get_tracer_from_settings(full_settings)
+    resolved_event_name = (
+        event_name if event_name is not None else os.environ.get("GITHUB_EVENT_NAME", "")
+    )
+    resolved_event = event if event is not None else read_github_event()
+    run_settings = _pipeline_settings(
+        repo_root, analyzers_settings, tier=tier, event=resolved_event, base_ref=base_ref
+    )
+    settings = run_settings.analyzers
+    if settings_resolved_from is None and run_settings.resolved_from is not None:
+        settings_resolved_from = run_settings.resolved_from
+        settings_detail = run_settings.detail
+    tracer = get_tracer_from_settings(run_settings.full)
     if not settings.enabled:
         return AnalyzerRunState(
             ran=False,
@@ -462,6 +507,8 @@ def run_analyzer_pipeline(
         repo_root=repo_root,
         changed_files=changed_files,
         settings_overrides=_settings_overrides(settings),
+        tier=tier,
+        event=resolved_event,
     )
     if not manifests:
         return AnalyzerRunState(
@@ -474,15 +521,7 @@ def run_analyzer_pipeline(
             settings_detail=settings_detail,
         )
 
-    import os
-
-    from mergecraft.utils.payload import read_github_event
-
     repo_binaries_allowed = allow_repo_provided_binaries(shell=shell, tier=tier)
-    resolved_event_name = (
-        event_name if event_name is not None else os.environ.get("GITHUB_EVENT_NAME", "")
-    )
-    resolved_event = event if event is not None else read_github_event()
     effective_mode = resolve_effective_analyzers_mode(mode=mode, tier=tier)
     selection_tier = resolve_selection_tier(mode=effective_mode, tier=tier)
     tier_skip_cause = (

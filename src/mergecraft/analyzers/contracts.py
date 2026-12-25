@@ -6,7 +6,7 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
@@ -563,18 +563,29 @@ def resolve_analyzer_base_ref(
     *,
     base_ref: str | None,
     changed_files: list[str] | None = None,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
 ) -> str | None:
     """Resolve the base revision for differential contract adapters (D6).
 
     Prefers an explicit ``base_ref``, then fixture ``*.base.*`` companions used
     by ``tests/analyzers/fixtures/repo``, then a git-detectable merge base for
     offline review and PR checkouts.
+
+    On the untrusted tier companion files are not a base: they live in the
+    reviewed tree. The base is then the PR base commit named by ``event`` (the
+    run's GitHub event when omitted), or the merge base.
     """
     if base_ref:
         return base_ref
-    for head_rel in changed_files or []:
-        if (repo_root / _fixture_base_rel(head_rel)).is_file():
-            return _FIXTURE_BASE_REF
+    if tier == "untrusted":
+        event_base = _event_base_commit(repo_root, event)
+        if event_base is not None:
+            return event_base
+    else:
+        for head_rel in changed_files or []:
+            if (repo_root / _fixture_base_rel(head_rel)).is_file():
+                return _FIXTURE_BASE_REF
     try:
         from mergecraft.utils.offline_diff import detect_default_base
 
@@ -584,6 +595,17 @@ def resolve_analyzer_base_ref(
     if _git_ref_available(repo_root, detected):
         return detected
     return None
+
+
+def _event_base_commit(repo_root: Path, event: dict[str, Any] | None) -> str | None:
+    """The PR base commit of ``event`` (the run's GitHub event when ``None``), if readable."""
+    from mergecraft.analyzers.pattern import _event_base_revision
+
+    if event is None:
+        from mergecraft.utils.payload import read_github_event
+
+        event = read_github_event()
+    return _event_base_revision(repo_root, event)
 
 
 __all__ = [

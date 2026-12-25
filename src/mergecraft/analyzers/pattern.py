@@ -156,23 +156,32 @@ def _raw_analyzers(repo_root: Path) -> dict[str, object]:
 def pattern_backend_from_settings(
     repo_root: Path,
     settings: dict[str, object] | None = None,
+    *,
+    tier: TrustTier = "trusted",
 ) -> str:
-    """Return configured pattern backend id (default ``semgrep``, C1/C3.1)."""
-    if settings is not None:
-        analyzers = settings.get("analyzers")
-        if isinstance(analyzers, dict):
-            pattern = analyzers.get("pattern")
-            if isinstance(pattern, dict):
-                backend = pattern.get("backend")
-                if isinstance(backend, str) and backend in PATTERN_SCANNER_IDS:
-                    return backend
-    block = _raw_analyzers(repo_root)
-    pattern = block.get("pattern")
+    """Return configured pattern backend id (default ``semgrep``, C1/C3.1).
+
+    An ``analyzers`` block in ``settings`` is the run's resolved configuration and
+    the only source: a block that names no backend means the default. The
+    checkout's config is read only when the caller resolved no settings at all
+    (local tooling), and never on the untrusted tier.
+    """
+    analyzers = settings.get("analyzers") if settings is not None else None
+    if isinstance(analyzers, dict):
+        return _backend_in(analyzers) or "semgrep"
+    if tier == "untrusted":
+        return "semgrep"
+    return _backend_in(_raw_analyzers(repo_root)) or "semgrep"
+
+
+def _backend_in(analyzers: dict[str, object]) -> str | None:
+    """The pattern backend an ``analyzers`` mapping names, when it is a known one."""
+    pattern = analyzers.get("pattern")
     if isinstance(pattern, dict):
         backend = pattern.get("backend")
         if isinstance(backend, str) and backend in PATTERN_SCANNER_IDS:
             return backend
-    return "semgrep"
+    return None
 
 
 def detect_semgrep_repo_config(repo_root: Path) -> PatternRulesetSelection | None:
@@ -255,18 +264,37 @@ def has_astgrep_config(repo_root: Path) -> bool:
     return detect_astgrep_repo_config(repo_root) is not None
 
 
+def astgrep_opted_in(
+    repo_root: Path,
+    *,
+    tier: TrustTier = "trusted",
+    event: dict[str, object] | None = None,
+) -> bool:
+    """Whether the ``sgconfig.yml`` that enables ast-grep is present for this run.
+
+    The trusted tier reads the checkout. The untrusted tier reads the base revision
+    named by ``event``, so the file being added to or removed from the reviewed
+    tree does not change which pattern scanner is selected.
+    """
+    if tier == "untrusted":
+        return astgrep_config_in_base(repo_root, event)
+    return has_astgrep_config(repo_root)
+
+
 def pattern_tool_enabled(
     manifest_id: str,
     *,
     repo_root: Path,
     settings: dict[str, object] | None = None,
+    tier: TrustTier = "trusted",
+    event: dict[str, object] | None = None,
 ) -> bool:
     """Return whether a pattern manifest should enter detection (D13/C1)."""
-    backend = pattern_backend_from_settings(repo_root, settings)
+    backend = pattern_backend_from_settings(repo_root, settings, tier=tier)
     if manifest_id in PATTERN_SCANNER_IDS:
         return manifest_id == backend
     if manifest_id == "ast-grep":
-        return has_astgrep_config(repo_root)
+        return astgrep_opted_in(repo_root, tier=tier, event=event)
     return True
 
 

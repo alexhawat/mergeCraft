@@ -68,13 +68,26 @@ def _provision_plan(
         return None, provisioning_failure_reason(manifest.id, exc)
 
 
-def _resolve_base_file_rel(repo_root: Path, head_rel: str, base_ref: str | None) -> str | None:
-    from mergecraft.analyzers.contracts import _fixture_base_rel, _resolve_base_file
+def _baseline_for(
+    repo_root: Path, head_rel: str, base_ref: str | None, *, tier: TrustTier
+) -> str | None:
+    """Repo-relative path of the baseline copy of ``head_rel``, or ``None`` without one.
 
-    companion = _fixture_base_rel(head_rel)
-    if (repo_root / companion).is_file():
-        return companion
-    if base_ref:
+    A companion ``*.base.*`` file beside the manifest is the baseline on the
+    trusted tier only: it lives in the reviewed tree. The untrusted tier reads
+    the manifest from the base revision ``base_ref`` names.
+    """
+    from mergecraft.analyzers.contracts import (
+        _FIXTURE_BASE_REF,
+        _fixture_base_rel,
+        _resolve_base_file,
+    )
+
+    if tier == "trusted":
+        companion = _fixture_base_rel(head_rel)
+        if (repo_root / companion).is_file():
+            return companion
+    if base_ref and base_ref != _FIXTURE_BASE_REF:
         resolved = _resolve_base_file(repo_root, head_rel, base_ref)
         if resolved is not None and resolved.is_file():
             return str(resolved.relative_to(repo_root.resolve()))
@@ -744,7 +757,7 @@ def run_supply_chain_adapter(
 
     base_files: list[str] = []
     for head_rel in scoped:
-        base_rel = _resolve_base_file_rel(repo_root, head_rel, base_ref)
+        base_rel = _baseline_for(repo_root, head_rel, base_ref, tier=tier)
         base_files.append(base_rel or head_rel)
 
     return run_differential_scan(

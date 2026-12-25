@@ -219,6 +219,7 @@ def collect_base_analyzer_findings(
         repo_root,
         base_ref=base_ref,
         changed_files=changed_files,
+        tier=tier,
     )
     if not resolved:
         logger.info("baseline suppression: base ref unavailable — skipping base collection")

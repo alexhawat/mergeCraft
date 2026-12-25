@@ -92,6 +92,20 @@ def _extension(path: str) -> str:
     return dot.lower()
 
 
+def _declaration_scan_argv(
+    binary: str, rule_path: Path, files: list[str], *, tier: TrustTier
+) -> tuple[str, ...]:
+    """Argv for one declaration scan.
+
+    On the untrusted tier ``-c`` names mergeCraft's empty root config, so
+    ast-grep does not discover an ``sgconfig.yml`` in the reviewed tree it runs in.
+    """
+    from mergecraft.analyzers.pattern import _untrusted_astgrep_config_argv
+
+    pinned = _untrusted_astgrep_config_argv() if tier == "untrusted" else ()
+    return (binary, "scan", "--json", *pinned, "-r", str(rule_path), *files)
+
+
 def _run_ast_grep(
     binary: str,
     rule_path: Path,
@@ -129,7 +143,7 @@ def _run_ast_grep(
     plan = AnalyzerPlan(
         manifest_id="ast-grep-impact",
         mode="managed",
-        argv=(binary, "scan", "--json", "-r", str(rule_path), *files),
+        argv=_declaration_scan_argv(binary, rule_path, files, tier=tier),
         cwd=repo_root,
         env=env,
         timeout_s=30,
