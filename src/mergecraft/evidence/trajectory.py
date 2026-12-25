@@ -1011,18 +1011,12 @@ def _commit_of(cwd: str, revision: str) -> str | None:
 def _names_reviewed_head(state: ToolState, cwd: str, revisions: set[str]) -> bool:
     """Return whether every revision resolves, in *cwd*, to the reviewed head commit.
 
-    The reviewed head is the commit the checkout recorded. A run that recorded none
-    reviews its checkout as it stands, so there it is the checkout's own ``HEAD``.
+    The reviewed head is the commit the checkout recorded. A local review records none,
+    and its diff may hold uncommitted changes, so no commit is known to be that version.
     """
     from mergecraft.mcp.tool_state import primary_repo_state
 
-    repo = primary_repo_state(state)
-    root = posixpath.normpath(repo.dir)
-    head = (repo.checkout_sha or "").strip().lower()
-    if not head:
-        if cwd == root and revisions == {"HEAD"}:
-            return True
-        head = _commit_of(root, "HEAD") or ""
+    head = (primary_repo_state(state).checkout_sha or "").strip().lower()
     return bool(head) and all(_commit_of(cwd, revision) == head for revision in revisions)
 
 

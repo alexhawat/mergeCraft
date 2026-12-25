@@ -135,19 +135,40 @@ def test_a_revision_that_names_no_commit_covers_nothing(tmp_path: Path, revision
 
 
 @pytest.mark.parametrize("revision", ["HEAD", "sha", "short", "head-tag", "HEAD~0"])
-@pytest.mark.parametrize("bound", [True, False], ids=["checkout", "no-recorded-head"])
 async def test_a_read_of_the_reviewed_head_covers_the_lines_it_returned(
-    tmp_path: Path, revision: str, bound: bool
+    tmp_path: Path, revision: str
 ) -> None:
     ctx = _ctx(tmp_path, lines=300)
     sha = _git(_repo(ctx), "rev-parse", "HEAD")
     revision = {"sha": sha, "short": sha[:12]}.get(revision, revision)
-    if not bound:
-        primary_repo_state(ctx.tool_state).checkout_sha = None
 
     assert await _show(ctx, f"{revision}:big.py")
 
     assert _unread(ctx) == [(_PREVIEW + 1, 300)]
+
+
+@pytest.mark.parametrize("revision", ["HEAD", "HEAD~0", "old-tag"])
+async def test_no_commit_covers_an_uncommitted_change(tmp_path: Path, revision: str) -> None:
+    """A local review of a dirty worktree records no commit, and ``HEAD`` is its base."""
+    ctx = _ctx(tmp_path)
+    primary_repo_state(ctx.tool_state).checkout_sha = None
+    _git(_repo(ctx), "reset", "-q", "--soft", "old-tag")
+    assert _git(_repo(ctx), "show", "HEAD:big.py") == "old"
+
+    assert await _show(ctx, f"{revision}:big.py")
+
+    assert _unread(ctx) == [(1, 100)]
+    assert state_fresh_approval_gap(ctx.tool_state) is not None
+
+
+async def test_a_clean_worktree_without_a_recorded_commit_earns_nothing(tmp_path: Path) -> None:
+    """Without a recorded commit nothing says which version the diff shows."""
+    ctx = _ctx(tmp_path)
+    primary_repo_state(ctx.tool_state).checkout_sha = None
+
+    assert await _show(ctx, "HEAD:big.py")
+
+    assert _unread(ctx) == [(1, 100)]
 
 
 async def test_a_whole_file_at_the_head_completes_the_coverage(tmp_path: Path) -> None:
@@ -178,7 +199,6 @@ async def test_a_nested_repository_has_its_own_head(tmp_path: Path) -> None:
     (nested / "big.py").write_text("nested\n", encoding="utf-8")
     _git(nested, "add", ".")
     _git(nested, "commit", "-qm", "nested")
-    primary_repo_state(ctx.tool_state).checkout_sha = None
 
     record_tool_call(
         ctx.tool_state,

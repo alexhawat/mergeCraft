@@ -178,7 +178,9 @@ lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
 the lines it returned. `git show REV:<path>` counts only when `REV` is the reviewed
-commit; a read of the base version covers no added line. A command that names two line
+commit; a read of the base version covers no added line. A local review records no
+reviewed commit, because its diff may hold uncommitted changes, so there `git show
+REV:<path>` covers nothing. A command that names two line
 counts, or carries an option that prints something else (`--help`, `--version`), covers
 nothing. When the output was cut, only the lines that came back count: the
 end of a long `shell` output, the start of a `git show` preview, and none where the
