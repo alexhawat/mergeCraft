@@ -76,6 +76,7 @@ def test_start_agent_protocol_negotiates_default_offer(
     assert "materialize" not in phase_names
     assert "review" not in phase_names
     events = [json.loads(line) for line in lines]
+    assert events
     assert not any(event.get("event") == "phase" for event in events)
 
 

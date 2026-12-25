@@ -309,6 +309,7 @@ def test_plan_pairs_three_repetitions_for_every_change_and_arm() -> None:
     assert len(pairs) == len(corpus.cases) * module.REPETITIONS_PER_CHANGE
     assert len({row["pair_id"] for row in pairs}) == len(pairs)
     case_ids = {case.id for case in corpus.cases}
+    assert pairs
     assert all(row["change_id"] in case_ids for row in pairs)
     assert all(row["repetition"] in (1, 2, 3) for row in pairs)
     assert all(row["arms"] == list(module.REQUIRED_ARMS) for row in pairs)

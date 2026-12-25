@@ -62,6 +62,7 @@ def test_boundary_type1_error_range_four_settings() -> None:
         (SimulationSettings(n=70, margin=0.05, discordance=0.10, runs=1), 1),
     ]
     rates = [boundary_type1_rate(settings=row, seed=seed) for row, seed in settings]
+    assert rates
     assert all(0.022 <= rate <= 0.056 for rate in rates)
 
 

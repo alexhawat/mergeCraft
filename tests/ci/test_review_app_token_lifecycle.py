@@ -47,10 +47,12 @@ def test_review_workflow_never_grants_actions_write() -> None:
     job_permissions = [
         job.get("permissions", {}).get("actions") for job in workflow["jobs"].values()
     ]
+    assert job_permissions
     assert all(permission != "write" for permission in job_permissions)
     step_permissions = [
         step.get("with", {}).get("permission-actions")
         for job in workflow["jobs"].values()
         for step in job.get("steps", [])
     ]
+    assert step_permissions
     assert all(permission != "write" for permission in step_permissions)

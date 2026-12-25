@@ -332,6 +332,7 @@ def test_sandbox_exec_policy_keeps_credential_dirs_under_home_denied(secret_dir:
     allowed_paths = [
         allowed for rule in allow_rules for allowed in re.findall(r'\(subpath "([^"]+)"\)', rule)
     ]
+    assert allowed_paths
     assert all(
         target != allowed and not target.startswith(allowed.rstrip("/") + "/")
         for allowed in allowed_paths

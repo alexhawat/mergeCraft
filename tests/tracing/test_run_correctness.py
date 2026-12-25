@@ -186,6 +186,7 @@ async def test_detached_requests_resolve_their_own_concurrent_run(
     try:
         ids = await asyncio.gather(review(), review())
         assert len(set(ids)) == (1 if trace_id else 2)
+        assert entered
         assert all(trace_mod.tracer_for_trace_parent(parent) is None for parent in entered)
     finally:
         trace_mod.reset_process_tracer_cache()

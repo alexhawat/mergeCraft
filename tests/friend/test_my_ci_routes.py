@@ -418,6 +418,7 @@ def test_contract_mismatch_marks_nothing_and_reports_the_reason(
     assert meta["state"] == "contract-mismatch"
     assert meta["reason"] == "my-ci speaks contract 2"
     rows = client.get("/api/repos", headers=auth()).json()["repos"]
+    assert rows
     assert all("myCi" not in row for row in rows)
 
 

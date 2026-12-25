@@ -217,6 +217,7 @@ def test_a_tmpdir_this_run_did_not_create_is_not_granted(tmp_path: Path) -> None
     evidence = _evidence_dir(ctx).resolve().as_posix()
     exports = agent_export_directory(str(run_dir)).resolve().as_posix()
     granted = {key for key in external if key.startswith(f"{root}/") or key == root}
+    assert granted
     assert all(
         key in (evidence, exports) or key.startswith((f"{evidence}/", f"{exports}/"))
         for key in granted

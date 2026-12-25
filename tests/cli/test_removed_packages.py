@@ -44,4 +44,4 @@ def test_removed_package_is_unimportable_and_has_no_extra(package: str) -> None:
     websockets_declared = any(
         requirement.startswith("websockets") for requirement in _runtime_dependencies()
     )
-    assert package != "browser" or not websockets_declared
+    assert not websockets_declared

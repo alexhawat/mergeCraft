@@ -492,7 +492,8 @@ async def test_offline_accounts_for_the_scripted_chain_like_the_action(
     models = (first, second)
     install_chain_rates(monkeypatch, models)
     # The fixture streams input tokens only.
-    assert all(attempt.output_tokens == 0 for attempt in attempts if attempt.streamed)
+    streamed_output = [attempt.output_tokens for attempt in attempts if attempt.streamed]
+    assert streamed_output == [0]
     for model, attempt in zip(models, attempts, strict=True):
         dispatch["results"][model] = attempt.result()
         if attempt.streamed:

@@ -332,11 +332,8 @@ def test_event_trust_analyzers_matrix(
     assert reached == expected
 
     # Everything the catalog offers but this cell excluded is a named skip.
-    excluded_ids = {m.id for m in _catalog()} - expected
-    assert all(
-        rows[analyzer_id].status == "unavailable" and rows[analyzer_id].reason
-        for analyzer_id in excluded_ids
-    )
+    named_skips = {row.id for row in rows.values() if row.status == "unavailable" and row.reason}
+    assert named_skips == {m.id for m in _catalog()} - expected
 
 
 @pytest.mark.parametrize(

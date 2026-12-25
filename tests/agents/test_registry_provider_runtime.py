@@ -150,55 +150,36 @@ def test_resolve_gateway_endpoint_uses_registry_url_not_preset(
 
 _HARNESS_REGISTRY_CASES = (
     pytest.param(
-        "codex",
-        "acme",
-        "acme/gateway-model-1",
-        CUSTOM_REGISTRY_URL,
-        id="registry-incompatible-harness-is-configuration-error",
-    ),
-    pytest.param(
         "opencode",
         "openai",
         "openai/gpt-5.3-codex",
-        None,
         id="openai-registry-overrides-codex-inference",
     ),
     pytest.param(
         "opencode",
         "anthropic",
         "anthropic/claude-sonnet",
-        None,
         id="anthropic-registry-overrides-claude-inference",
     ),
     pytest.param(
         "opencode",
         "google",
         "google/gemini-3.1-pro-preview",
-        None,
         id="google-registry-overrides-gemini-inference",
     ),
     pytest.param(
         "opencode",
         "cursor",
         "cursor/cloud-agent",
-        None,
         id="cursor-registry-overrides-cursor-inference",
     ),
 )
 
 
-@pytest.mark.parametrize(
-    ("harness", "label", "slug", "url"),
-    _HARNESS_REGISTRY_CASES,
-)
-def test_registry_declared_harness_respected_at_runtime(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-    harness: str,
-    label: str,
-    slug: str,
-    url: str | None,
+def _bootstrap_registry_harness(
+    tmp_path: Path, monkeypatch: MonkeyPatch, *, harness: str, label: str, url: str | None = None
 ) -> None:
+    """Register ``label`` with ``harness`` and its indexed key."""
     scaffold_mergecraft_home(tmp_path)
     monkeypatch.chdir(tmp_path)
     clear_legacy_gateway_env(monkeypatch)
@@ -217,6 +198,24 @@ def test_registry_declared_harness_respected_at_runtime(
     )
     monkeypatch.setenv(f"LLM_PROVIDER_{1}", label)
     monkeypatch.setenv(f"LLM_PROVIDER_{1}_API_KEY", f"{label}-registry-test-key")
+
+
+def test_registry_incompatible_harness_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    _bootstrap_registry_harness(
+        tmp_path, monkeypatch, harness="codex", label="acme", url=CUSTOM_REGISTRY_URL
+    )
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    with pytest.raises(_configuration_error_types(), match=r"configuration|incompatible|harness"):
+        resolve_harness(settings, "acme/gateway-model-1")
+
+
+@pytest.mark.parametrize(("harness", "label", "slug"), _HARNESS_REGISTRY_CASES)
+def test_registry_declared_harness_respected_at_runtime(
+    tmp_path: Path, monkeypatch: MonkeyPatch, harness: str, label: str, slug: str
+) -> None:
+    _bootstrap_registry_harness(tmp_path, monkeypatch, harness=harness, label=label)
     if label == "openai":
         monkeypatch.setenv("CODEX_AUTH_JSON", '{"access_token":"test-token"}')
     elif label == "anthropic":
@@ -227,12 +226,6 @@ def test_registry_declared_harness_respected_at_runtime(
         monkeypatch.setenv("CURSOR_API_KEY", "cursor-test-key")
 
     settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
-    if harness == "codex" and label == "acme":
-        with pytest.raises(
-            _configuration_error_types(), match=r"configuration|incompatible|harness"
-        ):
-            resolve_harness(settings, slug)
-        return
     resolved = resolve_harness(settings, slug)
     assert resolved == harness, (
         f"registry harness {harness!r} must win over inference for {slug!r}; got {resolved!r}"

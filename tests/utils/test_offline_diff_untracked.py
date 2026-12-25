@@ -118,6 +118,7 @@ def test_default_materialization_skips_managed_analyzer_cache_but_keeps_source(
     assert ".mergecraft/analyzer-cache/pip/semgrep/1.170.0/module.py" not in text
     assert cache_reads == []
     cache_rel = cache_file.relative_to(repo).as_posix()
+    assert git_calls
     assert not any(args[:2] == ["diff", "--no-index"] and cache_rel in args for args in git_calls)
 
 

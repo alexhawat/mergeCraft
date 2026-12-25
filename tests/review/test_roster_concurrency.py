@@ -91,7 +91,7 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
         async def run(self, ctx: Any) -> AgentResult:
             model = ctx.resolved_model
             started.add(model)
-            assert model != "mock/fourth" or finished == {"mock/second", "mock/third"}
+            assert (finished == {"mock/second", "mock/third"}) is (model == "mock/fourth")
             if model != "mock/fourth":
                 if {"mock/second", "mock/third"} <= started:
                     peers_started.set()

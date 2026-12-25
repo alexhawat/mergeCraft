@@ -167,7 +167,7 @@ def test_checker_never_walks_a_gitignored_directory(
     module = _load_checker()
     module.REPO = tmp_path
     assert module.main() == 0
-    assert not any(".ignorelocal" in path for path in walked)
+    assert walked == [], "the checker lists tracked files and walks no directory"
 
 
 def test_checker_reports_tracked_file_not_gitignored_twin(tmp_path: Path) -> None:

@@ -52,6 +52,7 @@ def test_replacements_inside_string_literals_are_not_mutated() -> None:
     module = _load_mutate_module()
     source = 'message = "a == b"\nif x == y:\n    pass\n'
     mutants = module._enumerate_line_mutants(source)
+    assert mutants
     assert not any(mutant.line_no == 1 for mutant in mutants)
     assert any(mutant.line_no == 2 for mutant in mutants)
 

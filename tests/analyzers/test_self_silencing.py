@@ -106,7 +106,7 @@ _MARKER_CASES = [
         "app.py",
         "q = build(sql)  # nosemgrep: python.lang.security.audit",
         "nosemgrep",
-        [],
+        ["python.lang.security.audit"],
         "Major",
     ),
 ]
@@ -135,7 +135,8 @@ def test_each_added_marker_produces_a_finding_naming_marker_codes_and_severity(
     assert finding.severity == severity
     assert finding.source == "analyzer"
     assert marker.casefold() in finding.message.casefold()
-    assert all(code in finding.message for code in codes)
+    silenced = ", ".join(codes) or "every rule on this line"
+    assert f"silencing {silenced};" in finding.message
     assert "justify in the PR or remove" in finding.message
 
 
@@ -393,6 +394,7 @@ def test_ruff_ignore_and_excluded_paths_are_reported_with_the_specific_change(
     assert "E501" in messages
     assert "legacy" in messages
     assert "S" in messages  # the dropped security rule family
+    assert findings
     assert all(finding.path == "ruff.toml" for finding in findings)
     assert any(finding.severity == "Major" for finding in findings)  # S (bandit) family removed
 
@@ -467,7 +469,7 @@ def test_config_files_are_read_through_confinement_never_followed_out_of_the_rep
 
     findings = _scan(repo, synthetic)
 
-    assert all("E501" not in finding.message for finding in findings)
+    assert findings == []
 
 
 # --------------------------------------------------------------------------- eligibility
@@ -574,7 +576,7 @@ def test_config_loosening_far_from_line_one_survives_diff_scoping(
     assert [finding.rule_id for finding in kept] == ["config-loosened"]
     assert kept[0].start_line is not None
     assert kept[0].start_line > 30
-    assert all(entry.disposition != "dropped:out_of_scope" for entry in entries)
+    assert entries == []
 
 
 def test_deleting_a_config_file_survives_diff_scoping(tmp_path: Path) -> None:

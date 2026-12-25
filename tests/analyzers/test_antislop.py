@@ -100,6 +100,7 @@ def test_default_catalog_skips_without_override(tmp_path: Path) -> None:
         changed_files=["step-comment.py"],
         settings_overrides={"analyzers": {"overrides": {}}},
     )
+    assert enabled
     assert all(item.id != "antislop" for item in enabled)
 
 
