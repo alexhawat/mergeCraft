@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from mergecraft.modes import Mode
+from mergecraft.review.offline_agent import _resolve_offline_instructions
 from tests.context.review_skill_support import (
     INSTRUCTION_BUNDLE_BYTE_CAP,
     init_repo_with_skill,
@@ -14,6 +18,9 @@ from tests.context.review_skill_support import (
     review_section,
 )
 from tests.context.support import REPO_INSTRUCTIONS_HEADER, section_text
+
+if TYPE_CHECKING:
+    from mergecraft.types import AgentId
 
 
 def test_cli_review_renders_the_review_skills_section(tmp_path: Path) -> None:
@@ -89,6 +96,37 @@ def test_both_call_sites_are_wired(tmp_path: Path, retry: bool) -> None:
     resolved = resolve_offline_instructions(repo, retry=retry)
     assert "REVIEW SKILLS" in resolved.full
     assert resolved.extra.get("review_skills")
+
+
+@pytest.mark.parametrize("agent_id", ["codex", "opencode", "claude"])
+def test_a_local_review_is_not_told_to_read_changes_at_a_commit(
+    tmp_path: Path, agent_id: AgentId
+) -> None:
+    """No commit read counts in a local review, whose changes may be uncommitted."""
+    repo = tmp_path / "repo"
+    init_repo_with_skill(repo, body="CLI review skill body.\n")
+    prepared = SimpleNamespace(
+        setup_script_skip_reason="",
+        trust_tier="trusted",
+        settings=SimpleNamespace(review=None),
+    )
+
+    prompt = _resolve_offline_instructions(
+        cast("Any", prepared),
+        cwd=repo,
+        shell="restricted",
+        prompt="review this diff",
+        modes=[Mode(name="Review", description="Review", prompt="review")],
+        agent_id=agent_id,
+        output_schema=None,
+        changed_paths=[],
+    ).full
+
+    assert "show HEAD:" not in prompt
+    assert "read_diff" in prompt
+    assert (
+        "the output of `git show`, `git diff`, `git grep` and `git blame` does not count" in prompt
+    )
 
 
 def _fenced_blocks(prompt: str) -> list[str]:
