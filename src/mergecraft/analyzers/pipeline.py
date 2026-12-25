@@ -173,11 +173,74 @@ def _snapshot_attrs(
     return _snap
 
 
-def _load_learnings(repo_root: Path) -> str:
-    """Read the workspace learnings file, leniently and capped, for the CLI/offline path."""
+_LEARNINGS_REL = ".mergecraft/learnings.md"
+_LEARNINGS_GIT_TIMEOUT_S = 30
+
+
+def _load_learnings(
+    repo_root: Path,
+    *,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
+    base_ref: str | None = None,
+) -> str:
+    """Learnings text for a run that was handed no pinned copy.
+
+    The trusted tier (the CLI, offline review of the operator's own tree) reads the
+    workspace file, leniently and capped. The untrusted tier reads the file from the
+    base revision instead (``event``'s PR base, then ``base_ref``), and applies none
+    when no base revision can be read.
+    """
     from mergecraft.utils.learnings import load_learnings_text
 
+    if tier == "untrusted":
+        return _base_revision_learnings(repo_root, event=event, base_ref=base_ref)
     return load_learnings_text(repo_root / ".mergecraft" / "learnings.md") or ""
+
+
+def _base_revision_learnings(
+    repo_root: Path, *, event: dict[str, Any] | None, base_ref: str | None
+) -> str:
+    """``.mergecraft/learnings.md`` at the run's base revision, capped; ``""`` without one.
+
+    A symlink at that path, a missing file and any git failure all read as empty.
+    """
+    import subprocess
+
+    from mergecraft.analyzers.contracts import _git_ref_available
+    from mergecraft.analyzers.pattern import _event_base_revision
+    from mergecraft.utils.git_hardening import git_argv
+    from mergecraft.utils.learnings import cap_learnings_text
+
+    root = repo_root.resolve()
+    try:
+        base = _event_base_revision(root, event)
+        if base is None and base_ref and _git_ref_available(root, base_ref):
+            base = base_ref
+        if base is None:
+            return ""
+        listed = subprocess.run(
+            git_argv(["-C", str(root), "ls-tree", base, "--", _LEARNINGS_REL]),
+            capture_output=True,
+            check=False,
+            timeout=_LEARNINGS_GIT_TIMEOUT_S,
+        )
+        entry = listed.stdout.decode("utf-8", errors="replace").strip()
+        # Only a regular file is read: mode 100644 / 100755, never a symlink entry.
+        if listed.returncode != 0 or not entry.startswith("100"):
+            return ""
+        shown = subprocess.run(
+            git_argv(["-C", str(root), "show", f"{base}:{_LEARNINGS_REL}"]),
+            capture_output=True,
+            check=False,
+            timeout=_LEARNINGS_GIT_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if shown.returncode != 0:
+        return ""
+    text = shown.stdout.decode("utf-8", errors="replace")
+    return cap_learnings_text(text, path=root / _LEARNINGS_REL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,8 +533,10 @@ def run_analyzer_pipeline(
     ``learnings_text`` and ``memory_root`` are the run's base-pinned review memory: an
     Action run passes the text seeded at run start (base plus this run's verifier
     withdrawals) and the directory the pinned inputs were written to, so a pull
-    request's own copies suppress nothing. ``None`` keeps the workspace read, which
-    is what the CLI and the offline path use.
+    request's own copies suppress nothing. With ``learnings_text=None`` the trusted
+    tier reads the workspace file, which is what the CLI and the offline path use;
+    the untrusted tier reads the base revision's copy instead (none when there is
+    no base revision to read).
     """
     import os
 
@@ -684,7 +749,9 @@ def run_analyzer_pipeline(
         ledger.register_raw(raw_findings)
 
         pinned_learnings = (
-            learnings_text if learnings_text is not None else _load_learnings(repo_root)
+            learnings_text
+            if learnings_text is not None
+            else _load_learnings(repo_root, tier=tier, event=resolved_event, base_ref=base_ref)
         )
         diff_scope: DiffScope | None = None
         if diff_text.strip():

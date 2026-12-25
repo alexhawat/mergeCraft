@@ -169,6 +169,8 @@ appears as an `unavailable` row in the Analyzers pre-merge summary.
   `osv-scanner` and `trivy` compare each dependency manifest with its copy in
   the base revision; companion `*.base.*` files in the tree are a baseline on
   the trusted tier only. Impact extraction pins ast-grep's root config.
+  The withdrawn-findings list comes from the run's pinned learnings copy or,
+  without one, from the base revision.
 - **Trusted tier** (`workflow_dispatch`, same-repo `pull_request`): analyzers
   run in the orchestrator's trust domain, with no namespace, no network
   isolation and no resource limits (on a root orchestrator the payload still
