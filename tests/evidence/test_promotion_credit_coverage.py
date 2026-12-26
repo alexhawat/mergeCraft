@@ -174,9 +174,13 @@ async def test_the_nudge_names_only_files_credit_does_not_cover(
         ),
         observed=True,
     )
-    monkeypatch.setattr(
-        "mergecraft.evidence.coverage.gate_read_breakdown", lambda _state: breakdown
-    )
+
+    def promotion_reads(_state: object, *, part_ranges: str) -> DiffCoverageBreakdown:
+        assert part_ranges == ""
+        return breakdown
+
+    monkeypatch.delenv("MERGECRAFT_SPLIT_PART_RANGES", raising=False)
+    monkeypatch.setattr("mergecraft.evidence.coverage.gate_read_breakdown", promotion_reads)
 
     nudge = diff_coverage_nudge_for_state(state)
 
