@@ -1511,6 +1511,11 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
         "authorPermission": "write",
     }
     text = payload.prompt
+    steps = job(load_workflow(_WORKFLOW), "split-part")["steps"]
+    actions = [step for step in steps if step.get("id") in {"review_part", "review_part_retry"}]
+    assert len(actions) == 2
+    for action in actions:
+        assert action["env"]["MERGECRAFT_SPLIT_PART_RANGES"] == "${{ matrix.lines }}"
     assert "part 2 of 5 of pull request #7" in text
     assert "Once a submission is accepted, stop" in text
     assert "these lines of the file at diffPath: 101-202, 300-340." in text

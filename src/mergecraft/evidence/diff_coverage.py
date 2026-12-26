@@ -854,6 +854,84 @@ def compute_diff_coverage(
     return DiffCoverageBreakdown(files=tuple(files), observed=observed)
 
 
+def part_preflight(
+    breakdown: DiffCoverageBreakdown,
+    entries: Sequence[DiffTocEntry],
+    diff_text: str,
+    ranges: str,
+    *,
+    calls: Sequence[ToolCallRecord],
+    diff_path: str,
+) -> DiffCoverageBreakdown | None:
+    """Restrict advisory feedback to planner ranges without granting any read credit.
+
+    Large files may be split at hunk headers. Parse each selected section with
+    its original offsets and intersect it with the observed reads. Unrecognised
+    boundaries fall back to the ordinary whole-change pre-flight.
+    """
+    lines = diff_lines(diff_text, strip_cr=True)
+    boundaries = {entry.diff_start for entry in entries}
+    boundaries.update(i for i, line in enumerate(lines, 1) if _HUNK_RE.match(line))
+    boundaries.add(len(lines) + 1)
+    # An observed read of another hunk in the same file cannot prove that
+    # a deletion in this part was shown. Use only reads of this physical diff.
+    spans = _merge_ranges(
+        observed_span
+        for call in calls
+        if call.ok and call.outcome_ok is not False and call.intent == "read"
+        if (
+            observed_span := _diff_read_range(
+                call, diff_path=diff_path, total_diff_lines=len(lines)
+            )
+        )
+        is not None
+    )
+    reads = {file.path: file for file in breakdown.files}
+    files: list[FileDiffCoverage] = []
+    previous = 0
+    for span in ranges.split(", "):
+        match = re.fullmatch(r"([1-9][0-9]{0,9})-([1-9][0-9]{0,9})", span)
+        if not match:
+            return None
+        first, last = map(int, match.groups())
+        if (
+            first <= previous
+            or first > last
+            or first not in boundaries
+            or last + 1 not in boundaries
+        ):
+            return None
+        previous = last
+        cursor = first
+        for entry in entries:
+            start, end = max(first, entry.diff_start), min(last, entry.diff_end)
+            if start > end:
+                continue
+            if start != cursor or entry.path not in reads:
+                return None
+            cursor = end + 1
+            file = reads[entry.path]
+            if start == entry.diff_start and end == entry.diff_end:
+                files.append(file)
+                continue
+            added, _, removed = _parse_file_section(lines, start_line=start, end_line=end)
+            unread = _subtract(added, file.covered)
+            files.append(
+                replace(
+                    file,
+                    ranges=added,
+                    covered=_subtract(added, unread),
+                    unread=unread,
+                    section_read=not _subtract((LineRange(start, end),), spans),
+                    removed_lines=removed,
+                    deletion_only=not added,
+                )
+            )
+        if cursor != last + 1:
+            return None
+    return replace(breakdown, files=tuple(files))
+
+
 def _is_generated(path: str) -> bool:
     """Return whether ``path`` is a generated artifact the nudge may exempt."""
     lowered = path.casefold()
@@ -1034,4 +1112,5 @@ __all__ = [
     "largely_unread",
     "parse_diff_toc",
     "parse_file_read",
+    "part_preflight",
 ]

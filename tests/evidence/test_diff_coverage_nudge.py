@@ -296,3 +296,51 @@ def test_a_depth_refusal_is_guidance_not_an_ignored_tool_error(tmp_path: Path) -
     record = build_trajectory_record(state, files_modified=[])
 
     assert not [row for row in audit_trajectory(record) if row.rule_id == "ignored-tool-error"]
+
+
+def test_split_preflight_preserves_full_gate(tmp_path: Path, monkeypatch) -> None:
+    from mergecraft.evidence.coverage import coverage_section_for_state, fresh_approval_gap
+
+    state, path = _state_with_diff(tmp_path)
+    _read(state, f"sed -n '1,7p' {path}")
+    before = coverage_section_for_state(state)
+    assert fresh_approval_gap(before)
+    monkeypatch.setenv("MERGECRAFT_SPLIT_PART_RANGES", "1-7")
+    assert diff_coverage_nudge_for_state(state) is None
+    assert coverage_section_for_state(state) == before
+    assert fresh_approval_gap(coverage_section_for_state(state))
+
+
+def test_split_preflight_keeps_unread_assigned_files(tmp_path: Path, monkeypatch) -> None:
+    state, path = _state_with_diff(tmp_path)
+    _read(state, f"sed -n '1,3p' {path}")
+    monkeypatch.setenv("MERGECRAFT_SPLIT_PART_RANGES", "8-14")
+    nudge = diff_coverage_nudge_for_state(state)
+    assert nudge is not None
+    assert "src/other.py" in nudge
+    assert "src/app.py" not in nudge
+
+
+def test_bad_split_ranges_keep_whole_preflight(tmp_path: Path, monkeypatch) -> None:
+    for ranges in ("1-6", "1-7, 7-14", "1-7, bad", "1-7, 8-15", "8-7", "0-7"):
+        state, path = _state_with_diff(tmp_path)
+        _read(state, f"sed -n '1,7p' {path}")
+        monkeypatch.setenv("MERGECRAFT_SPLIT_PART_RANGES", ranges)
+        nudge = diff_coverage_nudge_for_state(state)
+        assert nudge is not None
+        assert "src/other.py" in nudge
+
+
+def test_split_preflight_disjoint_hunks_and_removals(tmp_path: Path, monkeypatch) -> None:
+    diff = _DIFF.replace(
+        "diff --git a/src/other.py", "@@ -8 +9,0 @@\n-gone\ndiff --git a/src/other.py"
+    )
+    state, path = _state_with_diff(tmp_path, diff)
+    _read(state, f"sed -n '1,7p' {path}")
+    _read(state, f"sed -n '10,16p' {path}")
+    monkeypatch.setenv("MERGECRAFT_SPLIT_PART_RANGES", "1-7, 10-16")
+    assert diff_coverage_nudge_for_state(state) is None
+    monkeypatch.setenv("MERGECRAFT_SPLIT_PART_RANGES", "8-9")
+    nudge = diff_coverage_nudge_for_state(state)
+    assert nudge is not None
+    assert "src/app.py" in nudge

@@ -401,11 +401,11 @@ def _gate_scope(state: ToolState) -> _GateScope:
     return _GateScope(authoritative, delivered, unreviewable, delivered_diffs)
 
 
-def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
+def gate_read_breakdown(state: ToolState, *, part_ranges: str = "") -> DiffCoverageBreakdown | None:
     """Return read coverage over what the gate counts and the reviewer could read.
 
-    The verdict pre-flight asks this, so it cannot accept a submission over a scope
-    the gate then calls incomplete. A file missing from the delivered diff is left out:
+    Only the advisory pre-flight takes split ranges. The evidence packet and fresh
+    approval gate always use the full scope. A file missing from the delivered diff is left out:
     asking for it would send the reviewer after lines it was never given, and the gate
     already names it as ``not_delivered``. ``None`` when the run has no full diff.
     """
@@ -417,7 +417,22 @@ def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
     breakdown = _read_breakdown(state, scope.authoritative, scope.delivered_diffs)
     if breakdown is None:
         return None
-    readable = {entry.path for entry in parse_diff_toc(scope.delivered)}
+    entries = parse_diff_toc(scope.delivered)
+    if part_ranges and scope.delivered == scope.authoritative:
+        from mergecraft.evidence.diff_coverage import part_preflight
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        scoped = part_preflight(
+            breakdown,
+            entries,
+            scope.delivered,
+            part_ranges,
+            calls=state.tool_calls[state.review_scope_tool_call_start :],
+            diff_path=str(primary_repo_state(state).diff_path),
+        )
+        if scoped is not None:
+            return scoped
+    readable = {entry.path for entry in entries}
     return replace(breakdown, files=tuple(f for f in breakdown.files if f.path in readable))
 
 
