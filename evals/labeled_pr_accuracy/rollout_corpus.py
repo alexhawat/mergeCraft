@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 import sys
@@ -358,6 +359,16 @@ def validate_boundary_case(case: BoundaryCase) -> None:
         if case.unchanged_reader in owners:
             msg = f"{case.id}: unchanged reader {case.unchanged_reader!r} is changed in the diff"
             raise RolloutValidationError(msg)
+
+    for item in case.files:
+        if not item.path.endswith(".py"):
+            continue
+        for stage, source in (("base", item.content), ("postimage", files[item.path])):
+            try:
+                ast.parse(source, filename=item.path)
+            except SyntaxError as exc:
+                msg = f"{case.id}: invalid Python {stage} in {item.path} at line {exc.lineno}"
+                raise RolloutValidationError(msg) from exc
 
 
 def validate_boundary_corpus(corpus: BoundaryCorpus) -> None:

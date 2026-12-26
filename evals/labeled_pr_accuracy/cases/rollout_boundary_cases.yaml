@@ -315,9 +315,8 @@ cases:
   diff: "diff --git a/pkg/report/build.py b/pkg/report/build.py\n--- a/pkg/report/build.py\n+++ b/pkg/report/build.py\n\
     @@ -1,2 +1,2 @@\n def build_report(rows):\n-    return {'rows': rows, 'total': len(rows)}\n+    return\
     \ (rows, len(rows))\ndiff --git a/pkg/report/dashboard.py b/pkg/report/dashboard.py\n--- a/pkg/report/dashboard.py\n\
-    +++ b/pkg/report/dashboard.py\n@@ -1,5 +1,5 @@\n-from pkg.report.build import build_report\n+from\
-    \ pkg/report.build import build_report\n \n def render_dashboard(rows):\n     payload = build_report(rows)\n\
-    -    return payload['total']\n+    return payload['total'] + 1\n"
+    +++ b/pkg/report/dashboard.py\n@@ -1,5 +1,6 @@\n from pkg.report.build import build_report\n \n def render_dashboard(rows):\n\
+    \     payload = build_report(rows)\n-    return payload['total']\n+    total = payload['total']\n+    return total\n"
   expected_findings:
   - id: report-shape-seed
     path: pkg/report/build.py
@@ -1440,10 +1439,10 @@ cases:
   diff: "diff --git a/pkg/config/document.py b/pkg/config/document.py\n--- a/pkg/config/document.py\n\
     +++ b/pkg/config/document.py\n@@ -1,4 +1,4 @@\n SECTIONS = {\n-    'review': {'strict': True},\n+\
     \    'checks': {'strict': True},\n     'build': {'cache': True},\n }\ndiff --git a/pkg/workflow/loader.py\
-    \ b/pkg/workflow/loader.py\n--- a/pkg/workflow/loader.py\n+++ b/pkg/workflow/loader.py\n@@ -1,4 +1,4\
-    \ @@\n-from pkg.config.document import SECTIONS\n+from pkg/workflow/loader.py\n \n def strict_enabled(document):\n\
-    -    return document.get('review', SECTIONS['review'])['strict']\n+    return document.get('review',\
-    \ SECTIONS['review'])['strict'] and True\n"
+    \ b/pkg/workflow/loader.py\n--- a/pkg/workflow/loader.py\n+++ b/pkg/workflow/loader.py\n@@ -1,4 +1,5\
+    \ @@\n from pkg.config.document import SECTIONS\n \n def strict_enabled(document):\n\
+    -    return document.get('review', SECTIONS['review'])['strict']\n+    section = document.get('review',\
+    \ SECTIONS['review'])\n+    return section['strict']\n"
   expected_findings:
   - id: section-rename-seed
     path: pkg/config/document.py
