@@ -262,9 +262,8 @@ def test_an_unobserved_run_gets_no_depth_nudge(tmp_path: Path) -> None:
 
 
 def test_the_packet_metrics_record_what_the_pre_flights_refused(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
     from mergecraft.evidence.run_packet import _run_metrics
+    from tests.support.tool_context import make_tool_context
 
     state, diff_path = _state_with_diff(tmp_path, _large_diff(1200))
     _read(state, f"sed -n '1,7p' {diff_path}")
@@ -274,7 +273,7 @@ def test_the_packet_metrics_record_what_the_pre_flights_refused(tmp_path: Path) 
     assert review_depth_nudge_for_state(state) is not None
 
     metrics = _run_metrics(
-        SimpleNamespace(tool_state=state),
+        make_tool_context(tmp_path, trust_tier="untrusted", tool_state=state),
         trajectory=build_trajectory_record(state, files_modified=[]),
         diff_text=diff_path.read_text(encoding="utf-8"),
     )
