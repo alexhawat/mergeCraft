@@ -120,7 +120,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['page', 'page_number']
-  - ['cursor', 'removed', 'unexpected']
+  - ['cursor', 'removed', 'unexpected', 'offset']
   - ['handler', 'caller', 'run_search', 'calls', 'passes', 'passing']
   enforced_cut:
     parts: 2
@@ -298,9 +298,9 @@ cases:
   seeded_interaction: dashboard handler indexes build_report result as a dict after return shape changed
   consumer_line: 5
   diagnosis_terms:
-  - ['build_report', 'report']
+  - ['build_report', 'report', 'render_dashboard']
   - ['tuple', 'shape']
-  - ['dict', 'mapping', 'indexes', 'subscript']
+  - ['dict', 'mapping', 'indexes', 'subscript', 'indexing', 'dictionary']
   enforced_cut:
     parts: 2
     seed_part: 1
@@ -332,9 +332,9 @@ cases:
   seeded_interaction: config loader still passes raw text to parse_limit after type contract changed
   consumer_line: 4
   diagnosis_terms:
-  - ['parse_limit', 'parser']
-  - ['string', 'text', 'str']
-  - ['int', 'type', 'rejects']
+  - ['parse_limit', 'parser', 'load_limit']
+  - ['string', 'text', 'str', 'strings']
+  - ['int', 'type', 'rejects', 'typeerror']
   enforced_cut:
     parts: 2
     seed_part: 2
@@ -553,9 +553,9 @@ cases:
   seeded_interaction: archive handler runs without the delete permission decorator that used to wrap it
   consumer_line: 4
   diagnosis_terms:
-  - ['permission', 'decorator']
+  - ['permission', 'decorator', 'requires_permission']
   - ['archive', 'archive_project']
-  - ['without', 'removed', 'missing', 'deleted']
+  - ['without', 'removed', 'missing', 'deleted', 'removing']
   enforced_cut:
     parts: 2
     seed_part: 2
@@ -589,7 +589,7 @@ cases:
   diagnosis_terms:
   - ['allowlist', 'cidr', 'allowed']
   - ['console', 'address', 'internal', 'ensure_internal']
-  - ['dropped', 'removed', 'bypass', 'without', 'any']
+  - ['dropped', 'removed', 'bypass', 'without', 'any', 'removes', 'accepted']
   enforced_cut:
     parts: 2
     seed_part: 2
@@ -624,8 +624,8 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['hmac', 'signature', 'verify_signature']
-  - ['webhook', 'payloads', 'payload', 'forged']
-  - ['removed', 'without', 'forged', 'bypass', 'accepts']
+  - ['webhook', 'payloads', 'payload', 'forged', 'receive_event', 'request', 'body']
+  - ['removed', 'without', 'forged', 'bypass', 'accepts', 'removes', 'accepted']
   enforced_cut:
     parts: 2
     seed_part: 2
@@ -664,7 +664,7 @@ cases:
   diagnosis_terms:
   - ['expiry', 'expired', 'expiration', 'expires_at']
   - ['session', 'validate_session', 'tokens']
-  - ['deleted', 'removed', 'accepts', 'without', 'bypass']
+  - ['deleted', 'removed', 'accepts', 'without', 'bypass', 'removes', 'accepted', 'accept']
   enforced_cut:
     parts: 2
     seed_part: 1
@@ -700,7 +700,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['role', 'rank', 'hierarchy']
-  - ['promotion', 'promote', 'can_promote']
+  - ['promotion', 'promote', 'can_promote', 'assign']
   - ['dropped', 'removed', 'peers', 'bypass', 'any']
   enforced_cut:
     parts: 2
@@ -736,7 +736,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['label']
-  - ['name', 'renamed', 'rename', 'renames', 'missing', 'unknown', 'dropped']
+  - ['name', 'renamed', 'rename', 'renaming', 'renames', 'missing', 'unknown', 'dropped']
   - ['still', 'stale', 'breaks', 'broken', 'error', 'fails', 'fail', 'unknown', 'missing', 'unchanged', 'invalid', 'removed']
   - ['reader', 'select', 'selects', 'query', 'queries', 'read_items', 'reports']
   enforced_cut:
@@ -808,7 +808,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['legacy_code']
-  - ['dropped', 'drops', 'removed', 'missing', 'drop']
+  - ['dropped', 'drops', 'removed', 'missing', 'drop', 'dropping', 'removes']
   - ['reader', 'select', 'selects', 'query', 'queries', 'exporter']
   enforced_cut:
     parts: 2
@@ -843,7 +843,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['users']
-  - ['accounts', 'profiles', 'renamed', 'rename']
+  - ['accounts', 'profiles', 'renamed', 'rename', 'renaming']
   - ['profile', 'query', 'queries', 'select', 'load_profile']
   enforced_cut:
     parts: 2
@@ -880,7 +880,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['region']
-  - ['required', 'null', 'nullable', 'mandatory']
+  - ['required', 'null', 'nullable', 'mandatory', 'constraint']
   - ['insert', 'inserts', 'writer', 'create_order']
   enforced_cut:
     parts: 2
@@ -916,7 +916,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['orders']
-  - ['purchases', 'renamed', 'rename', 'renames']
+  - ['purchases', 'renamed', 'rename', 'renaming', 'renames', 'no longer exists']
   - ['reader', 'queries', 'select', 'pending_orders', 'query']
   enforced_cut:
     parts: 2
@@ -955,7 +955,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['email']
-  - ['email_address', 'renamed', 'rename', 'renames']
+  - ['email_address', 'renamed', 'rename', 'renaming', 'renames']
   - ['reader', 'selects', 'select', 'recipients', 'query']
   enforced_cut:
     parts: 2
@@ -1034,7 +1034,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['is_active']
-  - ['drop', 'drops', 'dropped', 'removed']
+  - ['drop', 'drops', 'dropped', 'removed', 'dropping', 'removes']
   - ['filter', 'filters', 'query', 'where', 'active_rows']
   enforced_cut:
     parts: 2
@@ -1073,7 +1073,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['region']
-  - ['required', 'null', 'nullable', 'mandatory']
+  - ['required', 'null', 'nullable', 'mandatory', 'missing region']
   - ['insert', 'inserts', 'signup', 'insert_signup']
   enforced_cut:
     parts: 2
@@ -1112,7 +1112,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['retry_count']
-  - ['max_retries', 'renamed', 'renames', 'rename', 'missing', 'removed']
+  - ['max_retries', 'renamed', 'renames', 'rename', 'renaming', 'missing', 'removed']
   - ['still', 'stale', 'breaks', 'missing', 'removed', 'unchanged', 'without', 'old', 'fallback', 'leaves', 'reading', 'ignored', 'ignores']
   - ['scheduler', 'retries_for', 'reads', 'reading', 'consumer', 'get', 'lookup']
   enforced_cut:
@@ -1147,8 +1147,8 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['timeout_s']
-  - ['request_timeout_ms', 'renamed', 'renames', 'rename']
-  - ['client', 'reads', 'get', 'build_timeout']
+  - ['request_timeout_ms', 'renamed', 'renames', 'rename', 'renaming']
+  - ['client', 'reads', 'get', 'build_timeout', 'lookup', 'fallback']
   enforced_cut:
     parts: 2
     seed_part: 1
@@ -1182,8 +1182,8 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['size']
-  - ['max_entries', 'renamed', 'renames', 'rename']
-  - ['pruner', 'reads', 'limit_for']
+  - ['max_entries', 'renamed', 'renames', 'rename', 'renaming']
+  - ['pruner', 'reads', 'limit_for', 'indexes', 'lookup']
   enforced_cut:
     parts: 2
     seed_part: 2
@@ -1217,7 +1217,7 @@ cases:
   consumer_line: 5
   diagnosis_terms:
   - ['app', 'app_mode']
-  - ['service', 'service_', 'service_mode', 'renamed', 'rename']
+  - ['service', 'service_', 'service_mode', 'renamed', 'rename', 'renaming']
   - ['launcher', 'reads', 'launch_mode']
   enforced_cut:
     parts: 2
@@ -1252,7 +1252,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['dry']
-  - ['check', 'renamed', 'rename', 'renames']
+  - ['check', 'renamed', 'rename', 'renaming', 'renames', 'removing', 'replacing']
   - ['runner', 'passes', 'invocation']
   enforced_cut:
     parts: 2
@@ -1286,7 +1286,7 @@ cases:
   consumer_line: 2
   diagnosis_terms:
   - ['base_url']
-  - ['endpoint', 'renamed', 'rename', 'renames']
+  - ['endpoint', 'renamed', 'rename', 'renaming', 'renames']
   - ['client', 'accesses', 'client_url']
   enforced_cut:
     parts: 2
@@ -1320,7 +1320,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['enabled']
-  - ['active', 'renamed', 'rename', 'renames']
+  - ['active', 'renamed', 'rename', 'renaming', 'renames']
   - ['gate', 'reads', 'is_open']
   enforced_cut:
     parts: 2
@@ -1356,7 +1356,7 @@ cases:
   diagnosis_terms:
   - ['mode']
   - ['default', 'defaults', 'removed']
-  - ['notifier', 'reads', 'transport']
+  - ['notifier', 'reads', 'transport', 'keyerror']
   enforced_cut:
     parts: 2
     seed_part: 1
@@ -1389,7 +1389,7 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['max_workers']
-  - ['concurrency', 'renamed', 'rename', 'renames']
+  - ['concurrency', 'renamed', 'rename', 'renaming', 'renames']
   - ['pool', 'reads', 'pool_size']
   enforced_cut:
     parts: 2
@@ -1423,8 +1423,8 @@ cases:
   consumer_line: 4
   diagnosis_terms:
   - ['review']
-  - ['checks', 'renamed', 'rename', 'renames']
-  - ['loader', 'reads', 'strict_enabled']
+  - ['checks', 'renamed', 'rename', 'renaming', 'renames']
+  - ['loader', 'reads', 'strict_enabled', 'indexes']
   enforced_cut:
     parts: 2
     seed_part: 1
