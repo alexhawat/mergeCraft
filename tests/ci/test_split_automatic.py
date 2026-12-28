@@ -1259,14 +1259,7 @@ def test_permissions_match_the_base_workflow_exactly() -> None:
             "checks": "write",
             "id-token": "write",
         },
-        "review-backstop": {
-            "contents": "read",
-            "actions": "read",
-            "pull-requests": "write",
-            "issues": "write",
-            "checks": "write",
-            "id-token": "write",
-        },
+        "review-backstop": {"contents": "read", "actions": "read"},
         "review-sonnet": {
             "contents": "read",
             "actions": "read",

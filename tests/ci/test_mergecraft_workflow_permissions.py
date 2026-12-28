@@ -157,8 +157,8 @@ class TestReviewJobRunBoundIdentity:
         )
 
 
-# The three self-review attempt jobs that publish check-runs (#1595).
-_ATTEMPT_JOBS = ("review", "review-codex", "review-backstop")
+# The self-review attempt jobs that publish check-runs (#1595).
+_ATTEMPT_JOBS = ("review", "review-codex")
 
 
 def _effective_permissions(doc: dict[str, Any], name: str) -> dict[str, str]:

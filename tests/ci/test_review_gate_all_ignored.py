@@ -12,7 +12,7 @@ evidence packet (the self-workflow's verdict recorder turns it into the
 ``approval_reason`` job output; the consumer templates read it from the action's
 ``evidence_packet`` output), never from PR text, labels or a check-run, and only after
 the neutral ``mergecraft-approval`` check has been attributed to this run and head. The
-same reason stops the Codex fallback and the Claude backstop: a later rung would reach
+same reason stops the Codex fallback: a later rung would reach
 the same result.
 
 Every case runs the workflow's own ``run:`` scripts as shell, the way the runner does.
@@ -183,7 +183,6 @@ def _record_self(tmp_path: Path, packets: dict[str, dict[str, Any]]) -> dict[str
     for rung, key in (
         ("opencode-go", "OPENCODE_GO_PACKET_FILE"),
         ("codex", "CODEX_PACKET_FILE"),
-        ("claude", "CLAUDE_PACKET_FILE"),
     ):
         path = tmp_path / f"packet-{rung}.json"
         if rung in packets:
@@ -594,33 +593,6 @@ def test_codex_fallback_still_runs_for_every_other_neutral(
     )
     assert completed.returncode == 0, completed.stderr
     assert outputs.get("need") == "true"
-
-
-@pytest.mark.parametrize(
-    ("packet", "need"),
-    [(_ALL_IGNORED, "false"), (_packet("neutral"), "true")],
-    ids=["all-ignored-holds-backstop", "failover-neutral-spends-backstop"],
-)
-def test_claude_backstop_after_a_failover_eligible_rung(
-    tmp_path: Path, packet: dict[str, Any], need: str
-) -> None:
-    """A failover-eligible failure normally lets a neutral through; not this one."""
-    root = stage_trusted_copy(tmp_path)
-    gh_dir = write_gh_mock(tmp_path, conclusion="neutral")
-    outputs, completed = run_decide_script(
-        tmp_path,
-        root / "scripts/decide_claude_fallback.sh",
-        env={
-            "OPENCODE_GO_OUTCOME": "failure",
-            "OPENCODE_GO_FAILOVER_ELIGIBLE": "true",
-            "CODEX_OUTCOME": "skipped",
-            "OPENCODE_GO_PACKET": json.dumps(packet),
-        },
-        gh_mock_dir=gh_dir,
-        cwd=root,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert outputs.get("need") == need
 
 
 def test_codex_job_runs_only_when_the_decide_step_asks() -> None:

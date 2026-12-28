@@ -99,7 +99,7 @@ neutral_is_untrusted_tier() {
 # A neutral packet whose triage records that every changed file is ignored by
 # the review ignore paths: no review ran, and none would on a later rung, which
 # resolves the same base configuration against the same file listing. That
-# neutral is final, so neither fallback rung is spent on it, and the approval
+# neutral is final, so the fallback rung is not spent on it, and the approval
 # gate passes it as "not reviewed".
 packet_is_all_ignored() {
   local packet="$1"
@@ -125,12 +125,4 @@ packet_is_policy_skip() {
   ' >/dev/null 2>&1 || return 1
   latest="$(latest_mergecraft_approval)"
   [ "$(discard_baseline_verdict "${latest}")" = "neutral" ]
-}
-
-# Claude backstop: failure|success|neutral all count as a posted verdict.
-verdict_blocks_claude_backstop() {
-  case "$1" in
-    failure|success|neutral) return 0 ;;
-    *) return 1 ;;
-  esac
 }

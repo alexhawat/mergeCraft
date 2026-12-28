@@ -16,7 +16,7 @@ def _workflow() -> dict[str, Any]:
 def test_app_tokens_are_refreshed_per_attempt_and_fallback_is_preserved() -> None:
     workflow = _workflow()
     # One rung per job since #1026; each job mints its own token.
-    rung_jobs = {"opencode_go": "review", "codex": "review-codex", "claude": "review-backstop"}
+    rung_jobs = {"opencode_go": "review", "codex": "review-codex"}
     rungs = list(rung_jobs.items())
     assert rungs
     for provider, job_name in rungs:

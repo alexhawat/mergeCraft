@@ -443,13 +443,12 @@ def test_routing_prefers_the_packet_verdict_over_a_foreign_check(
     )
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_routing_skips_fallback_on_an_untrusted_tier_neutral(tmp_path: Path, provider: str) -> None:
+def test_routing_skips_fallback_on_an_untrusted_tier_neutral(tmp_path: Path) -> None:
     """#1078 — D14 inertness: a fallback rung cannot make an untrusted run green."""
     root = stage_trusted_copy(tmp_path)
     outputs, completed = run_decide_script(
         tmp_path,
-        root / f"scripts/decide_{provider}_fallback.sh",
+        root / "scripts/decide_codex_fallback.sh",
         env={
             "OPENCODE_GO_OUTCOME": "failure",
             "OPENCODE_GO_FAILOVER_ELIGIBLE": "true",

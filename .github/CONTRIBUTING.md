@@ -184,7 +184,7 @@ What is decided and shipped:
   concurrency group with `cancel-in-progress: false`, so two consumers never
   refresh the same login at once (#882). In the self-review that is only the
   `review-codex` job, which runs the Codex rung alone (#1026): the OpenCode Go
-  rung and the Claude backstop run in their own jobs outside the group. GitHub
+  rung and the job that records the verdict run outside the group. GitHub
   keeps one running and one pending job per group, so a third queued *Codex*
   fallback still replaces the pending one, but reviews that never reach Codex
   no longer queue on it.

@@ -26,8 +26,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _ENV_VALUE_CAP = 128 * 1024
-_RUNGS = ("opencode-go", "codex", "claude")
-_RUNG_LABELS = {"opencode-go": "OpenCode Go", "codex": "Codex", "claude": "Claude"}
+_RUNGS = ("opencode-go", "codex")
+_RUNG_LABELS = {"opencode-go": "OpenCode Go", "codex": "Codex"}
 
 
 def _large_packet(verdict: str) -> str:
@@ -158,24 +158,6 @@ def test_the_codex_fallback_decision_reads_a_large_packet_file(tmp_path: Path) -
     assert outputs.get("need") == "false"
 
 
-def test_the_claude_backstop_decision_reads_a_large_packet_file(tmp_path: Path) -> None:
-    packet = tmp_path / "packet-codex.json"
-    packet.write_text(_large_packet("success"), encoding="utf-8")
-
-    outputs, _ = run_decide_script(
-        tmp_path,
-        decide_script("claude_fallback"),
-        env={
-            "OPENCODE_GO_OUTCOME": "failure",
-            "CODEX_OUTCOME": "failure",
-            "CODEX_PACKET_FILE": str(packet),
-            "OPENCODE_GO_PACKET_FILE": str(tmp_path / "packet-opencode-go.json"),
-        },
-    )
-
-    assert outputs.get("need") == "false"
-
-
 def _step_named(name: str) -> dict[str, Any]:
     for step in _review_steps():
         if step.get("name") == name:
@@ -183,12 +165,12 @@ def _step_named(name: str) -> dict[str, Any]:
     raise AssertionError(f"self-review cascade has no step named {name!r}")
 
 
-def test_the_backstop_job_places_the_earlier_rungs_packets_where_the_cascade_read_them(
+def test_the_verdict_job_places_the_earlier_rungs_packets_where_the_cascade_read_them(
     tmp_path: Path,
 ) -> None:
     """The earlier rungs ran on other runners (#1026); their artifacts become the files."""
     downloaded = tmp_path / "earlier-rungs"
-    for rung in ("opencode-go", "codex", "claude"):
+    for rung in _RUNGS:
         artifact = downloaded / f"mergecraft-evidence-{rung}"
         (artifact / "mergecraft").mkdir(parents=True)
         (artifact / f"packet-{rung}.json").write_text(_large_packet("success"), encoding="utf-8")
@@ -202,12 +184,9 @@ def test_the_backstop_job_places_the_earlier_rungs_packets_where_the_cascade_rea
 
     assert (tmp_path / "packet-opencode-go.json").is_file()
     assert (tmp_path / "packet-codex.json").is_file()
-    assert not (tmp_path / "packet-claude.json").exists(), (
-        "a Claude packet from an earlier attempt must never stand in for this attempt's"
-    )
 
 
-def test_the_backstop_job_places_a_lone_artifact_downloaded_flat(tmp_path: Path) -> None:
+def test_the_verdict_job_places_a_lone_artifact_downloaded_flat(tmp_path: Path) -> None:
     """download-artifact nests by name only for several matches; one lands flat (#1125)."""
     downloaded = tmp_path / "earlier-rungs"
     (downloaded / "mergecraft").mkdir(parents=True)
@@ -224,7 +203,7 @@ def test_the_backstop_job_places_a_lone_artifact_downloaded_flat(tmp_path: Path)
     assert not (tmp_path / "packet-codex.json").exists()
 
 
-def test_the_backstop_job_tolerates_absent_earlier_packets(tmp_path: Path) -> None:
+def test_the_verdict_job_tolerates_absent_earlier_packets(tmp_path: Path) -> None:
     """A rung that did not run uploads nothing; that is an absent packet, not an error."""
     _run_step(
         _step_named("Place earlier rungs' evidence packets"),
