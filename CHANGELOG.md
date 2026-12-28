@@ -445,6 +445,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- This repository's own reviews no longer fall back to Claude Sonnet. DeepSeek V4.1 Flash
+  runs first and Codex is the only backup. When neither reaches a verdict, the
+  `mergecraft review` check fails closed. The advisory Claude Sonnet 5.5 review of
+  pull requests into `main` is unchanged.
 - `make lint` finds more tests that can pass without checking anything: an `or` that may skip
   its check, a `return` before a later assert, an assert after a `raise` or in a helper that
   is never used, a check of every item of a possibly empty collection, and a guarded

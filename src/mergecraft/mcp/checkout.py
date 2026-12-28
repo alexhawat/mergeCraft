@@ -439,6 +439,8 @@ _RUN_BOUND_MAX_RUN_PROBES = 5
 _EVIDENCE_ARTIFACT_PREFIX = "mergecraft-evidence-"
 # ``nous`` stays last so a checkpoint from a run made before the Nous rung was
 # replaced by OpenCode Go (2026-10-16) is still readable.
+# ``claude`` no longer runs either (removed 2026-12-28). It was the last rung when
+# it did, so it keeps its place for runs made before then.
 _EVIDENCE_RUNGS = ("claude", "codex", "opencode-go", "nous")
 
 
