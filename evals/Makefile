@@ -34,7 +34,7 @@ campaign-dry-run:
 	cd .. && $(UV) run --no-sync python -m evals.campaign_dry_run "$(OUT)"
 
 detection-draw:
-	cd .. && $(UV) run --no-sync python -m evals.repeated_detection draw "$(POPULATION)" --campaign-id "$(CAMPAIGN_ID)" --size "$(SIZE)"
+	@cd .. && $(UV) run --no-sync python -m evals.repeated_detection draw "$(POPULATION)" --campaign-id "$(CAMPAIGN_ID)" --size "$(SIZE)"
 
 detection-seal-addendum:
 	cd .. && $(UV) run --no-sync python -m evals.repeated_detection seal-addendum "$(PROTOCOL)" "$(RESULTS)" "$(ADDENDUM)"

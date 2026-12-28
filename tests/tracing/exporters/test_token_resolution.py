@@ -108,6 +108,7 @@ def test_token_value_never_appears_in_logs(
         sink_factory(settings)
     finally:
         loguru.logger.remove(sink_id)
+    assert captured
     assert all(_CANARY not in msg for msg in captured), captured
 
 

@@ -158,7 +158,7 @@ async def test_check_run_states_skipped_catalog_as_unavailable_once(tmp_path: Pa
     assert len(listed) < len(_ISSUE_459_TOOL_IDS), (
         "D6: check-run must not enumerate every skipped tool; one catalog unavailable line"
     )
-    assert "findings: 0" not in text.lower() or "unavailable" in text.lower()
+    assert "unavailable" in text.lower()
 
 
 @pytest.mark.asyncio
@@ -201,4 +201,4 @@ def test_packet_clean_scan_does_not_mark_catalog_unavailable(tmp_path: Path) -> 
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
     catalog = _catalog_check(packet)
-    assert catalog is None or catalog["status"] != "unavailable"
+    assert catalog is None

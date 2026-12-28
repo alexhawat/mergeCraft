@@ -193,7 +193,8 @@ async def test_native_review_reads_policy_at_base_sha(
     assert seen_refs
     assert set(seen_refs) == {"2" * 40}
     result = record.result
-    assert base_policy != "lite" or (result is not None and "Draft lite" in (result.result or ""))
+    summary = (result.result or "") if result is not None else ""
+    assert ("Draft lite" in summary) is (base_policy == "lite")
 
 
 async def _run_with_review_history(

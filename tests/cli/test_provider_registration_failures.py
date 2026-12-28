@@ -118,7 +118,7 @@ def test_malformed_env_index_is_a_configuration_error(
 
     output = _output(result)
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, output
-    assert result.exception is None or isinstance(result.exception, SystemExit), output
+    assert isinstance(result.exception, SystemExit), output
     assert "envIndex" in output
     assert "'broken'" in output
     assert "Traceback" not in output
@@ -284,7 +284,7 @@ def test_workflow_provider_add_for_a_malformed_registered_row_is_a_configuration
 
     output = _output(result)
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, output
-    assert result.exception is None or isinstance(result.exception, SystemExit), output
+    assert isinstance(result.exception, SystemExit), output
     assert "envIndex" in output
     assert "'broken'" in output
     assert config.read_bytes() == config_before

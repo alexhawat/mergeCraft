@@ -119,7 +119,7 @@ def test_listing_is_mapped_onto_the_working_directory(
 
     mapped = listing_relative_to(listing, workdir)
 
-    assert mapped == expected or (not mapped and not expected)
+    assert mapped == expected
 
 
 def test_a_listing_that_cannot_be_mapped_is_unprovable(tmp_path: Path) -> None:

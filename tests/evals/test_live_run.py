@@ -780,6 +780,7 @@ def test_reported_cost_is_recorded_on_receipts_and_totalled(tmp_path: Path) -> N
     )
 
     receipts = [row.execution_receipt for row in metrics.case_results]
+    assert receipts
     assert all(r is not None and r.cost_known and r.cost_usd == 0.25 for r in receipts)
     assert metrics.total_cost_usd == 0.75
     assert metrics.latency is not None

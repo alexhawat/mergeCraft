@@ -144,6 +144,7 @@ async def test_base_without_file_yields_empty_not_head(tmp_path: Path) -> None:
     assert inputs.files["learnings.md"].text == ""
     assert _read_dest(dest, "learnings.md") == ""
     written = [path.read_text(encoding="utf-8") for path in dest.rglob("*") if path.is_file()]
+    assert written
     assert all(HEAD_TEXT not in text for text in written)
 
 

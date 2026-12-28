@@ -75,6 +75,7 @@ def test_sonnet_publishes_with_the_job_token_and_no_reviewer_login() -> None:
         "review-sonnet must not declare the reviewer App login"
     )
     uses = [str(s.get("uses") or "") for s in _sonnet_job().get("steps") or []]
+    assert uses
     assert not any("create-github-app-token" in u for u in uses), (
         "review-sonnet must not mint a reviewer App token"
     )

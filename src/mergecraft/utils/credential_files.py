@@ -10,7 +10,8 @@ The rules, one table:
 * the basename matches ``.env*`` at any depth (``.env``, ``.env.local``,
   ``.envrc``, and, fail closed, ``.env.example``);
 * the basename is a known credential store (``.netrc``, ``.npmrc``,
-  ``.pypirc``, ``.git-credentials``, ``credentials.json``, ...);
+  ``.pypirc``, ``.git-credentials``, ``.mylogin.cnf``, ``rclone.conf``,
+  ``credentials`` as JSON, YAML or CSV, ``secret`` as JSON or YAML, ...);
 * the basename starts with ``id_rsa``, ``id_dsa``, ``id_ecdsa`` or
   ``id_ed25519`` and does not end in ``.pub`` (``id_rsa_deploy``);
 * the basename ends in a key or keystore suffix (``.pem``, ``.key``, ``.p12``,
@@ -21,9 +22,11 @@ The rules, one table:
   ``.auto.tfvars``, ``.auto.tfvars.json``, ``.tfstate``, ``.tfstate.backup``,
   ``.pkrvars.hcl``);
 * the file is a credential only inside its tool's directory
-  (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``, and any
-  ``.ssh`` file except public keys and ``known_hosts``);
-* the basename matches ``service-account*.json``, or starts with ``secrets.``
+  (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``,
+  ``.claude/.credentials.json``, and any ``.ssh`` file except public keys and
+  ``known_hosts``);
+* the basename matches ``service-account*.json``, ``service_account*.json`` or
+  ``serviceAccountKey*.json``, or starts with ``secrets.``
   and ends in a data suffix (``secrets.yaml``, ``secrets.prod.yaml``);
 * the path is ``.mergecraft/config.local.yaml``, the local settings overlay that
   holds provider and model overrides;
@@ -63,10 +66,18 @@ _CREDENTIAL_NAMES: frozenset[str] = frozenset(
         ".git-credentials",
         ".pgpass",
         ".my.cnf",
+        ".mylogin.cnf",
+        "rclone.conf",
         ".dockercfg",
         ".envrc",
         ".dev.vars",
         "credentials.json",
+        "credentials.yml",
+        "credentials.yaml",
+        "credentials.csv",
+        "secret.json",
+        "secret.yml",
+        "secret.yaml",
         "id_rsa",
         "id_dsa",
         "id_ecdsa",
@@ -105,6 +116,7 @@ _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
 _DIRECTORY_FILES: frozenset[tuple[str, str]] = frozenset(
     {
         (".cargo", "credentials.toml"),
+        (".claude", ".credentials.json"),
         (".m2", "settings.xml"),
         (".azure", "accesstokens.json"),
         (".docker", "config.json"),
@@ -118,6 +130,14 @@ _SSH_PUBLIC_NAMES: frozenset[str] = frozenset({"known_hosts"})
 
 #: Name prefixes of SSH private keys; a ``.pub`` name is the public half.
 _PRIVATE_KEY_PREFIXES: tuple[str, ...] = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+
+#: Name prefixes of downloaded JSON keys and OAuth clients (compared lower-case).
+_JSON_KEY_PREFIXES: tuple[str, ...] = (
+    "service-account",
+    "service_account",
+    "serviceaccountkey",
+    "client_secret",
+)
 
 #: Data suffixes that make ``secrets[.<anything>].<suffix>`` a credential store.
 _SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset(
@@ -218,7 +238,7 @@ def _named_as_credential_store(path: PurePosixPath) -> bool:
         return True
     if _names_kubeconfig(name):
         return True
-    if name.startswith(("service-account", "client_secret")) and name.endswith(".json"):
+    if name.startswith(_JSON_KEY_PREFIXES) and name.endswith(".json"):
         return True
     parts = name.split(".")
     return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES

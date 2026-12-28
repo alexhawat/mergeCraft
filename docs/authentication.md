@@ -456,7 +456,8 @@ when their permissions or repository scopes differ. The current repository
 always remains in the reviewer and Git token scopes; configured cross-repository
 targets cannot displace it. Cleanup attempts to revoke every internally minted token,
 including tokens minted before a later role fails. Caller-owned `GH_TOKEN` and
-the job-token fallback are never revoked by mergeCraft.
+the job-token fallback are never revoked by mergeCraft. A revocation that fails
+does not change the run's outcome; the log and the step summary name it.
 
 If the reviewer App is absent or minting fails, review attempts retain the
 job-token fallback. `prApproveEnabled: false` makes normal publication COMMENT,

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from mergecraft.diff import reveal_hidden_text
@@ -50,13 +53,74 @@ def _reveal(path: str, body: str) -> tuple[str, tuple[str, ...]]:
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("zeros.dat", "+" + "\0" * 5000 + "\n"),
         ("pack.tar", "+name\0\0\n" + "+plain text\n" * 50),
-        ("program", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("libx.a", "+!<arch>\n+x.o\0\n" + "+plain text\n" * 50),
+        ("libx.so", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("libx.so.1.2", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("LOGO.PNG", "+\ufffdPNG\r\n+" + "\0\ufffd" * 500 + "\n"),
+        ("m.pyc", "+\ufffd\r\r\n" + "+a long docstring\n" * 50),
+        ("bun.lockb", "+#!/usr/bin/env bun\n+bun-lockfile-format-v0\n+" + "\0\2" * 500 + "\n"),
     ],
 )
-def test_binary_content_stays_out_of_the_diff(path: str, body: str) -> None:
+def test_opaque_content_stays_out_of_the_diff(path: str, body: str) -> None:
     assert _reveal(path, body) == (_binary(path), ())
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("zeros.dat", "+" + "\0" * 5000 + "\n"),
+        ("program", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("Gemfile", "+gem 'x'\n+__END__\n+" + "\0\ufffd" * 500 + "\n"),
+        ("model.pkl", "+\ufffd\4" + "\0\ufffd" * 500 + "\n"),
+        ("libx.so.py", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+        ("release.1", "+\x7fELF" + "\0\ufffd" * 500 + "\n"),
+    ],
+)
+def test_a_type_that_is_not_opaque_is_reported(path: str, body: str) -> None:
+    assert _reveal(path, body) == (_binary(path), (path,))
+
+
+@pytest.mark.parametrize("path", ["logo.png", "font.woff2", "clip.mp4", "libx.so", "m.pyc"])
+def test_text_under_an_opaque_name_is_reported(path: str) -> None:
+    """A little unreadable content does not turn a text file into media."""
+    assert _reveal(path, "+import os\n" * 50 + "+# \0\ufffd\n") == (_binary(path), (path,))
+
+
+@pytest.mark.parametrize("path", ["logo.png", "pack.tar", "libx.so"])
+def test_a_script_under_an_opaque_name_is_reported(path: str) -> None:
+    body = "+#!/bin/sh\n+echo one\n+" + "\0\ufffd" * 500 + "\n"
+
+    assert _reveal(path, body) == (_binary(path), (path,))
+
+
+def test_text_that_replaces_a_real_image_is_reported() -> None:
+    """The removed bytes are the old file's: they say nothing about the new one."""
+    rendered = _text("logo.png").replace(
+        "@@ -1 +1 @@\n-old\n+new\n",
+        "@@ -1 +1,21 @@\n-" + "\0\ufffd" * 500 + "\n" + "+import os\n" * 20 + "+# \ufffd\n",
+    )
+
+    assert reveal_hidden_text(_binary("logo.png"), lambda _specs: rendered) == (
+        _binary("logo.png"),
+        ("logo.png",),
+    )
+
+
+def test_a_removed_image_is_not_reported() -> None:
+    rendered = _text("logo.png").replace(
+        "@@ -1 +1 @@\n-old\n+new\n", "@@ -1 +0,0 @@\n-" + "\0\ufffd" * 500 + "\n"
+    )
+
+    assert reveal_hidden_text(_binary("logo.png"), lambda _specs: rendered) == (
+        _binary("logo.png"),
+        (),
+    )
+
+
+def test_readable_text_under_an_opaque_name_is_shown() -> None:
+    assert _reveal("logo.png", "+import os\n")[1] == ()
+    assert "+import os\n" in _reveal("logo.png", "+import os\n")[0]
 
 
 @pytest.mark.parametrize(
@@ -95,3 +159,14 @@ def test_a_file_too_large_to_render_is_a_gap_unless_its_format_is_binary(
     path: str, gaps: tuple[str, ...]
 ) -> None:
     assert reveal_hidden_text(_binary(path), _refuse) == (_binary(path), gaps)
+
+
+def test_the_documented_opaque_types_are_the_ones_applied() -> None:
+    from mergecraft.diff.hidden_text import _OPAQUE_SUFFIXES
+
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "docs" / "REVIEW-CHECKS.md").read_text(encoding="utf-8")
+    table = text.partition("| Kind | Types |\n")[2].partition("\n\n")[0]
+    documented = set(re.findall(r"`(\.[a-z0-9]+)`", table))
+
+    assert documented == _OPAQUE_SUFFIXES

@@ -50,6 +50,7 @@ def test_generated_package_links_exist_in_pinned_git_tree(
         text = copied.read_text()
         assert "(../../" not in text
         links = re.findall(r"https://github.com/alexhawat/mergeCraft/blob/([^/]+)/([^\s)#]+)", text)
+        assert links
         assert all(ref == module.DOCUMENTATION_REF for ref, _ in links)
         missing = [path for _, path in links if path not in tree]
         assert not missing, f"{missing} missing from pinned git tree"

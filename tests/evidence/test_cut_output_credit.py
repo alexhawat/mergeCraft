@@ -27,6 +27,13 @@ _LINES = 2000
 _SHOWN = 500
 
 
+def _head(repo: Path) -> str:
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
 def _ctx(tmp_path: Path) -> ToolContext:
     body = "".join(f"line {number:04}\n" for number in range(1, _LINES + 1))
     repo = tmp_path / "repo"
@@ -46,6 +53,7 @@ def _ctx(tmp_path: Path) -> ToolContext:
     diff_path.write_text(diff, encoding="utf-8")
     state = init_tool_state(owner="acme", name="demo", dir=str(repo))
     primary_repo_state(state).diff_path = str(diff_path)
+    primary_repo_state(state).checkout_sha = _head(repo)
     state.coverage.authoritative_diff = diff
     return make_tool_context(repo, trust_tier="trusted", tool_state=state)
 
@@ -165,6 +173,7 @@ async def test_a_git_show_preview_counts_lines_as_git_does(tmp_path: Path, endin
     ctx = _ctx(tmp_path)
     body = "".join(f"line {n:04}{ending}tail {n:04}\n" for n in range(1, _LINES + 1))
     _commit_body(tmp_path / "repo", body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(tmp_path / "repo")
 
     output = await _call(ctx, "git", {"command": "show", "args": ["HEAD:big.py"]})
 

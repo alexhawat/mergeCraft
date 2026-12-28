@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.review_taxonomy import FINDING_SEVERITIES
 
 if TYPE_CHECKING:
@@ -126,6 +127,7 @@ class AnalyzerManifest(BaseModel):
     exclusive_group: str | None = None
     declared_unavailable: str | None = None
     benign_exits: list[BenignExit] = Field(default_factory=list)
+    findings_exits: list[int] | Literal["any"] = Field(default_factory=lambda: [1])
 
     def benign_exit_reason(self, exit_code: int | None, output: str) -> str | None:
         """Reason for a declared "nothing to scan" exit, or ``None`` when it is not one."""
@@ -135,6 +137,10 @@ class AnalyzerManifest(BaseModel):
             if entry.code == exit_code and (entry.marker is None or entry.marker in output):
                 return entry.reason
         return None
+
+    def is_findings_exit(self, exit_code: int | None) -> bool:
+        """Whether this exit means the tool finished, with or without findings."""
+        return not exit_code or self.findings_exits == "any" or exit_code in self.findings_exits
 
     @field_validator("severity_map")
     @classmethod
@@ -241,7 +247,7 @@ def load_manifest_yaml(
 ) -> AnalyzerManifest:
     """Parse and validate one manifest YAML document."""
     try:
-        data = yaml.safe_load(raw)
+        data = safe_load_bounded(raw)
     except yaml.YAMLError as exc:
         raise ManifestValidationError(str(exc)) from exc
     if not isinstance(data, dict):

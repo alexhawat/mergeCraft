@@ -192,7 +192,8 @@ async def test_client_close_settles_shared_inflight_readers() -> None:
         finally:
             release.set()
             results = await asyncio.gather(producer, waiter, return_exceptions=True)
-        assert all(isinstance(result, asyncio.CancelledError) for result in results)
+        cancelled = [isinstance(result, asyncio.CancelledError) for result in results]
+        assert cancelled == [True, True]
 
 
 async def test_cancelled_waiter_disposes_later_producer_failure() -> None:

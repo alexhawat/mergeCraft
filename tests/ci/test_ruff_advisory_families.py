@@ -97,15 +97,15 @@ def _ruff_reports(snippet: str, family: str, tmp_path: Path) -> bool:
     return proc.returncode != 0
 
 
-@pytest.mark.parametrize("family", _ADVISORY_FAMILIES)
+@pytest.mark.parametrize(
+    "family", [family for family in _ADVISORY_FAMILIES if family in _ruff_lists()[0]]
+)
 def test_remaining_selected_family_is_enforced(family: str, tmp_path: Path) -> None:
     """If a former advisory family stays in ``select``, a sample violation must fail ruff.
 
-    Dropped families (absent from ``select``) are an allowed W8 outcome.
+    Dropped families (absent from ``select``) are an allowed outcome and are not cases here.
     """
-    select, ignore = _ruff_lists()
-    if family not in select:
-        return
+    _, ignore = _ruff_lists()
     assert family not in ignore, f"{family} is selected but still ignored (advisory-only lint)"
     snippet = _SAMPLES[family]
     assert _ruff_reports(snippet, family, tmp_path), (

@@ -27,3 +27,6 @@ provenance: {}
 network_allowlist:
   - "https://vuln.go.dev"
 exclusive_group: null
+# SARIF reports findings with exit 0. Exit 3 applies to the text formatter.
+# https://github.com/golang/vuln/blob/v1.1.4/cmd/govulncheck/doc.go#L75-L80
+findings_exits: []

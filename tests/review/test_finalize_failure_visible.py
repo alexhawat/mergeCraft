@@ -116,8 +116,11 @@ async def test_a_finalize_that_succeeds_logs_no_finalize_warning_and_keeps_its_o
     captured, sink_id = _warnings()
     try:
         record = await run_finalize(ctx, monkeypatch=monkeypatch, agent_result=driver_result)
+        logger.warning("capture is live")
     finally:
         logger.remove(sink_id)
 
+    assert captured
+    assert "capture is live" in captured[-1]
     assert not any("finalize" in line.lower() and "failed" in line.lower() for line in captured)
-    assert record.failure_reason is None or "finalize_failed" not in record.failure_reason
+    assert record.failure_reason is None

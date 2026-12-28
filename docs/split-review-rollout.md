@@ -103,8 +103,9 @@ the configured line slack and the file's postimage. For unchanged readers,
 the consumer is the recorded reader, never the migration registry.
 
 One finding must name the interaction. The scorer matches at least one whole,
-case-insensitive token from each case-specific group in `diagnosis_terms` in
-the same message. Inline identifiers count. Fenced code, indented excerpts,
+case-insensitive word or literal phrase from each group in `diagnosis_terms` in
+the same message. A phrase contains up to three consecutive words on one line.
+Inline identifiers count. Fenced code, indented excerpts,
 quotes and separate evidence fields do not supply a diagnosis. This deterministic
 proxy can miss paraphrases or misread negation. Audit disputed matches before
 drawing conclusions. Keep the labels and term groups out of reviewer inputs.

@@ -190,10 +190,14 @@ The comparison prints the agreement before discussion — raw case-class
 agreement, Cohen's κ on the case class and the location agreement — and lists
 every disagreement in the resolution template. The two raters discuss each
 disagreement and settle it together in writing: every disagreement needs a
-discussion summary, a final label, who agreed and the date. When `resolved_by`
-is one of the raters (or names both), `agreed_by` must list both raters; one
-rater deciding alone is refused. A third person may settle a disagreement
-instead — set `resolved_by` to that person and record them in `agreed_by`.
+discussion summary, a final label, who agreed and the date. `agreed_by` is a
+JSON list with one name per entry, `["reviewer-a", "reviewer-b"]`; a sentence,
+a name that is not one of the people involved and a repeated name are refused.
+Letter case and surrounding spaces do not matter in names: `Reviewer-A` is
+`reviewer-a`. When `resolved_by` is one of the raters (or names both),
+`agreed_by` must list both raters; one rater deciding alone is refused. A third
+person may settle a disagreement instead — set `resolved_by` to that person and
+list them, or both raters, in `agreed_by`.
 When both label sets agree on every case, no resolution of disagreements is
 needed, `resolved_by`/`resolved_at` may stay empty, and the receipt records
 `label_status: unanimous`. A disagreement the two raters cannot settle excludes
@@ -506,9 +510,11 @@ operator keeps for publication.
 Before spending provider quota, exercise the tooling and runbook with
 `make -C evals campaign-dry-run OUT=<dir outside the checkout>`. It builds a
 synthetic campaign at the release bar's size, runs the runbook's campaign
-commands in order, and expects the gate's final synthetic refusal. It proves
-the tooling works end to end; it proves nothing about review quality and its
-output is never a result.
+commands in order, and expects the gate's final synthetic refusal. It also
+draws each class again from its recorded population with `detection-draw` and
+fails when the seed, the size or the population differs from the manifest. It
+proves the tooling works end to end; it proves nothing about review quality and
+its output is never a result.
 
 1. Fix the repository pool and date window in a rules file and run
    `make -C evals campaign-build`. It records the query, pool and seed, checks

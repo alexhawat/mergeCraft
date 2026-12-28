@@ -168,8 +168,9 @@ def test_analyzer_reap_is_bounded(
     waits = child.waits
     assert child.communicates == []
     assert waits[-2:] == [5, 1]
+    assert waits
     assert all(timeout is not None and 0 < timeout <= 5 for timeout in waits)
-    assert all(timeout <= 2 for timeout in waits[:-2])
+    assert all(timeout is not None and timeout <= 2 for timeout in waits[:-2])
     assert child.killed
     assert child.pid in signals
     assert child.pid not in process_group.active_process_groups()

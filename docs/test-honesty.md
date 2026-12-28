@@ -27,6 +27,12 @@ explicitly to unit tests.
 | `timeout_inflated` | `@pytest.mark.timeout(N)` with `N > 180` or `N == 0` (disables budget) | Keep the default 180s budget or speed up the test |
 | `except_swallow` | `except ...: pass` or `contextlib.suppress` in tests | Assert expected failures or re-raise |
 | `conditional_assert` | `assert` only under `if` / loops / `try`, conditional expressions (`a if b else c`), or `not ... or ...` guards (not `with`, and not `for` over a non-empty literal) | Assert unconditionally, use an equivalence assertion, or use `pytest.raises` |
+| `half_run_assert` | An `or` with an operand that is negated or tests for absence (`not x`, `x is None`, `x is not y`, `x != y`, `x not in y`), in either order; `not (a and b)`; a conditional expression inside a longer condition | Assert the case the test sets up, or split the test into one case per operand |
+| `early_return` | A `return` in a test function that can skip a later assert | One test per case |
+| `unreachable_assert` | An assert after a `raise` in the same block | Move it out of the block |
+| `uncalled_assert` | An assert in a nested function that the test never names | Call the helper, or delete it |
+| `empty_collection_assert` | `assert all(...)` or `assert not any(...)` over a name that no earlier assert showed non-empty | Assert first that the collection holds items |
+| `fail_only_check` | `pytest.fail()` under an `if` as the only check of a test | Assert the condition |
 | `broad_raises` | `pytest.raises(Exception)`, `pytest.raises(BaseException)`, or a tuple holding either, with or without `match` | Name the exception the code under test raises; never baselinable |
 | `self_mock` (warning) | `patch("mergecraft.<module-under-test>...")` from matching `test_<mod>.py` | Patch collaborators, not the unit under test |
 
@@ -41,11 +47,26 @@ conditional. A conditional expression asserts only one branch, and a `not ... or
 the assertion when its first clause holds; rewrite either as an unconditional equivalence assertion
 (for example `assert (result is True) is expected`) or use `pytest.raises`.
 
+`half_run_assert` looks at what decides the truth of the assert, through `and`, `or`, `not`,
+`bool(...)` and `is True`. An `or` of two positive comparisons is accepted, and so is a
+conditional expression that only picks the compared value (`assert x == (1 if flag else 2)`),
+because both compare in every case. When the outcome follows a test parameter, assert an
+equivalence: `assert (name in env) is (name == active)` checks both cases, while
+`assert name == active or name not in env` checks one. Never reword a finding into a form the
+checker does not know: every operand of the new assert must run.
+
+`empty_collection_assert` takes these as proof that a name holds an item: `assert name`,
+`assert len(name) == 2` (also `>=` and `>`), a comparison with a written-out collection,
+`assert item in name`, `assert name[0] == ...`, `assert any(...)` over the name, and an
+assignment of a written-out collection. The proof must come first and outside a branch.
+`assert any(...)` alone is accepted: it fails on an empty collection.
+
 Grandfathered hits live in `scripts/test_honesty_baseline.json`. Each entry is
 `path:rule:anchor` where **anchor** is `function:construct#occurrence` (for example
 `test_poll:time.sleep(0.5)#1` or `test_foo:assert:assert x > 0#1`). Assert and
 suppress keys use the **source text** of the line so anchors match across Python
-3.11 / 3.14; they still shift if the assertion text changes. Duplicate constructs
+3.11 / 3.14; they still shift if the assertion text changes. The six rules from
+`half_run_assert` to `fail_only_check` use the text of the condition alone. Duplicate constructs
 in one function get `#2`, `#3`, … Checker fixtures live
 under `tests/scripts/fixtures/` and are excluded from pytest collection.
 
@@ -61,6 +82,10 @@ Three committed baselines can only shrink. `make lint` runs
 `origin/main`): a count cannot grow, no fingerprint or pyright file entry may
 be absent from the base's file, and pyright file entries cannot rise. Without a
 reachable base the check runs its in-tree checks only and says so.
+
+A new rule of the AST checker may find old tests that break it. The change that adds
+the rule names it under `rules` in `scripts/test_honesty_baseline.json` and records those
+hits. Once the base names the rule, its entries only fall, and a rule cannot leave the list.
 
 - **Test honesty** — `scripts/test_honesty_baseline.json` holds grandfathered
   AST findings. `broad_raises` is never baselined. Prune stale fingerprints with
@@ -104,6 +129,18 @@ time.sleep(0.05)  # honesty: allow subprocess teardown race
 
 The reason after `allow` is mandatory. Prefer fixing the test over suppressing: the
 number of allow comments cannot grow either, so a new one needs an old one removed.
+
+An assert can have two valid outcomes by contract, for example a field that older records
+do not carry. For `half_run_assert` and `empty_collection_assert`, a second marker accepts
+that one assert, on its first line or alone on the line above:
+
+```python
+assert row.cost is None or row.cost >= 0  # honesty: accept rows before 2.0 carry no cost
+```
+
+The reason needs at least 20 characters. The number of accepted asserts is recorded as
+`accepted_asserts` in the baseline and only falls. `allow` does not cover these six rules.
+
 `allow text-only` is separate. It is not counted, and it suppresses none of these rules.
 S110 sites need a real fix or `# noqa: S110` with justification; the honesty
 allow comment does not apply to Ruff. Broad `pytest.raises(Exception)` /

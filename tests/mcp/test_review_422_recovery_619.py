@@ -140,6 +140,7 @@ async def test_422_response_payload_is_logged_with_pull_number_and_event(
     assert "COMMENT" in combined
     # The errors[] array GitHub returns — the evidence a bare str(exc) drops.
     recorded_errors = recorded_github_error("review_422_unanchorable").response.json()["errors"]
+    assert recorded_errors
     assert all(error in combined for error in recorded_errors)
 
 

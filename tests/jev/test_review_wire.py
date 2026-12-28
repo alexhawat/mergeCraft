@@ -371,5 +371,6 @@ async def test_offline_judge_applies_configured_thresholds(
     findings = [
         row for row in result.jev_judge["findings"] if row["rule_id"] == "jev-evidence-unsupported"
     ]
-    assert len(findings) == (0 if expected_confidence is None else 1)
-    assert expected_confidence is None or findings[0]["confidence"] == expected_confidence
+    assert [row["confidence"] for row in findings] == (
+        [] if expected_confidence is None else [expected_confidence]
+    )

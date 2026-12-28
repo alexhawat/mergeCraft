@@ -10,7 +10,7 @@ import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from mergecraft.config.yaml_unique import check_yaml_limits
+from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
 from mergecraft.friend.api.session import workspace_payload
 from mergecraft.friend.github import check_owner_name, contents_entry
 from mergecraft.friend.safe_files import PipelineWriteFailed
@@ -150,10 +150,11 @@ def _shape(config_text: str | None) -> str:
     if config_text is None:
         return "not set up"
     try:
-        document = yaml.safe_load(config_text) or {}
+        document = safe_load_unique(config_text) or {}
+    except YamlLimitError:
+        raise
     except yaml.YAMLError:
         return "unreadable"
-    check_yaml_limits(document)
     agents = document.get("agents") if isinstance(document, dict) else None
     if not isinstance(agents, dict):
         agents = {}

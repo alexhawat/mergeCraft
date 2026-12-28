@@ -8,6 +8,7 @@ must cover nothing; a whole-file read and an explicit span still do.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ import pytest
 from mergecraft.evidence.coverage import coverage_section_for_state
 from mergecraft.evidence.packet import CoverageSection
 from mergecraft.evidence.trajectory import ToolCallRecord
-from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
+from mergecraft.mcp.tool_state import ToolState, init_tool_state, primary_repo_state
 
 # One file, one hunk; the added lines are new-side 2 and 3.
 DIFF = (
@@ -77,6 +78,17 @@ def _diff_file(tmp_path: Path, diff_text: str) -> Path:
     diff_path = tmp_path / "pr-1.diff"
     diff_path.write_text(diff_text, encoding="utf-8")
     return diff_path
+
+
+def _record_reviewed_commit(state: ToolState, repo: Path) -> None:
+    """Commit *repo* and record its head as the reviewed commit, as a checkout does."""
+    identity = ("-c", "user.name=T", "-c", "user.email=t@example.invalid")
+    for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "head")):
+        subprocess.run(["git", *identity, *args], cwd=repo, check=True, capture_output=True)
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+    )
+    primary_repo_state(state).checkout_sha = done.stdout.strip()
 
 
 def _section(
@@ -190,6 +202,7 @@ def test_a_git_show_of_the_file_covers_it(tmp_path: Path) -> None:
     diff_path.write_text(DIFF, encoding="utf-8")
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     primary_repo_state(state).diff_path = str(diff_path)
+    _record_reviewed_commit(state, tmp_path)
     state.coverage.authoritative_diff = DIFF
     record_tool_call(
         state,
@@ -221,6 +234,7 @@ def test_a_git_cat_file_probe_does_not_cover_the_file(
     diff_path.write_text(DIFF, encoding="utf-8")
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     primary_repo_state(state).diff_path = str(diff_path)
+    _record_reviewed_commit(state, tmp_path)
     state.coverage.authoritative_diff = DIFF
     record_tool_call(state, tool="git", arguments=arguments, ok=True)
 
@@ -239,6 +253,7 @@ def test_a_git_show_spelling_tolerated_by_the_tool_covers(tmp_path: Path, comman
     diff_path.write_text(DIFF, encoding="utf-8")
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     primary_repo_state(state).diff_path = str(diff_path)
+    _record_reviewed_commit(state, tmp_path)
     state.coverage.authoritative_diff = DIFF
     record_tool_call(
         state,

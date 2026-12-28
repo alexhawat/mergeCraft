@@ -156,6 +156,7 @@ def test_the_required_shards_still_run_the_whole_unit_lane() -> None:
     shard = next(step for step in steps if str(step.get("name", "")).startswith("Unit tests"))
     assert shard["run"] == "make test"
     assert "MERGECRAFT_TEST_NODES" not in shard["env"]
+    assert steps
     assert all("ci_select_tests" not in str(step.get("run", "")) for step in steps)
     assert "changed-tests" not in as_list(job(ci, "static")["needs"])
 

@@ -3,7 +3,9 @@
 The dry run builds a synthetic campaign at the release bar's size in a
 directory outside the checkout, then reads the fenced ``bash`` command block of
 ``docs/live-captures-and-campaign.md`` § Detection campaign, substitutes
-its placeholders with dry-run paths, and runs each command in order. The gate
+its placeholders with dry-run paths, and runs each command in order. Before
+them it runs the runbook's ``detection-draw`` command on each recorded
+population; the printed sample must be the one the manifest records. The gate
 step must end with exactly the synthetic refusal; any other failure is a
 runbook or tooling defect.
 
@@ -31,7 +33,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -44,6 +46,7 @@ SYNTHETIC_REFUSAL = "synthetic campaign input cannot be published"
 _RATERS = ("synthetic-rater-a", "synthetic-rater-b")
 _FENCE = re.compile(r"```bash\n(.*?)```", re.DOTALL)
 _SAFE_CAMPAIGN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_DRAW = re.compile(r"`(make [^`]*\bdetection-draw\b[^`]*)`")
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
@@ -245,6 +248,43 @@ def _build_synthetic_campaign(paths: _Paths) -> None:
     )
 
 
+def _run_draws(
+    text: str, samples: Sequence[dict[str, Any]], paths: _Paths, *, env: dict[str, str]
+) -> list[str]:
+    """Run the runbook's ``detection-draw`` command on each recorded population.
+
+    Returns the commands that ran. Raises ``DryRunError`` when the runbook has
+    no such command, it fails, or it prints another sample than the recorded one.
+    """
+    match = _DRAW.search(_section(text, "## Detection campaign"))
+    if match is None:
+        raise DryRunError("runbook § Detection campaign has no detection-draw command")
+    ran: list[str] = []
+    for index, sample in enumerate(samples, start=1):
+        population = paths.results_dir.parent / f"{paths.campaign_id}-population-{index}.json"
+        population.write_text(json.dumps(sample["population"]) + "\n", encoding="utf-8")
+        template = match.group(1).replace("<n>", str(sample["size"]))
+        template = template.replace("<urls.json>", shlex.quote(str(population)))
+        command = _fill_command(template, paths, rater=None, first_case="")
+        sys.stdout.write(f"RUN {command}\n")
+        sys.stdout.flush()
+        proc = _run_command(command, env=env)
+        ran.append(command)
+        if proc.returncode != 0:
+            raise DryRunError(
+                f"runbook command failed (exit {proc.returncode}): {command}\n"
+                f"{proc.stdout}{proc.stderr}"
+            )
+        try:
+            drawn = json.loads(proc.stdout)
+        except ValueError as exc:
+            raise DryRunError(f"detection-draw did not print one sample: {proc.stdout}") from exc
+        for field in ("seed", "size", "population"):
+            if drawn.get(field) != sample[field]:
+                raise DryRunError(f"detection-draw printed another {field} than the manifest")
+    return ran
+
+
 def run_dry_run(
     out: Path,
     *,
@@ -263,7 +303,7 @@ def run_dry_run(
 
     Raises:
         DryRunError: A runbook command failed, a placeholder could not be
-            filled, or the gate did not end with the synthetic refusal.
+            filled, a draw differs from the recorded sample, or the gate did not end with the synthetic refusal.
     """
     root = _repo_toplevel()
     resolved = out.expanduser().resolve()
@@ -285,14 +325,15 @@ def run_dry_run(
         results_dir=results_dir,
         campaign_id=campaign_id,
     )
-    commands = extract_runbook_commands(runbook_path.read_text(encoding="utf-8"))
+    runbook = runbook_path.read_text(encoding="utf-8")
+    commands = extract_runbook_commands(runbook)
     results_dir.mkdir(parents=True, exist_ok=True)
     _build_synthetic_campaign(paths)
     manifest = json.loads((input_dir / "manifest.json").read_text(encoding="utf-8"))
     first_case = str(manifest["cases"][0]["case_id"])
     env = _command_environment()
 
-    ran: list[str] = []
+    ran = _run_draws(runbook, manifest["samples"], paths, env=env)
     rater_index = 0
     gate_seen = False
     for template in commands:

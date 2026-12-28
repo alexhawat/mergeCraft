@@ -30,7 +30,8 @@ recorded that. This module accounts for it, as structural evidence.
   ``excluded_generated`` and do not count against completeness.
 
 Reads reach this module through :mod:`mergecraft.evidence.diff_coverage`'s line ranges:
-MCP shell reads, a driver's recorded shell commands and its native read spans. A
+MCP shell reads, the lines ``read_diff`` and a ranged ``git show`` returned, a driver's
+recorded shell commands and its native read spans. A
 whole-file read covers its file; an explicit span covers the lines it returned; a
 command whose printed lines cannot be told from it (``tail``, ``grep``, a pipeline)
 covers nothing. Claude numbered reads and Gemini read results (a whole file, or the range
@@ -76,7 +77,6 @@ OnIncomplete = Literal["inconclusive", "warn"]
 # The rows a summary line names before it counts the rest.
 _SUMMARY_RANGE_CAP: Final[int] = 10
 _TRUNCATED_LISTING_PATH: Final[str] = "(files beyond the files-API page cap)"
-_REVIEW_MODES: Final[frozenset[str]] = frozenset({"Review", "IncrementalReview"})
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -401,11 +401,11 @@ def _gate_scope(state: ToolState) -> _GateScope:
     return _GateScope(authoritative, delivered, unreviewable, delivered_diffs)
 
 
-def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
+def gate_read_breakdown(state: ToolState, *, part_ranges: str = "") -> DiffCoverageBreakdown | None:
     """Return read coverage over what the gate counts and the reviewer could read.
 
-    The verdict pre-flight asks this, so it cannot accept a submission over a scope
-    the gate then calls incomplete. A file missing from the delivered diff is left out:
+    Only the advisory pre-flight takes split ranges. The evidence packet and fresh
+    approval gate always use the full scope. A file missing from the delivered diff is left out:
     asking for it would send the reviewer after lines it was never given, and the gate
     already names it as ``not_delivered``. ``None`` when the run has no full diff.
     """
@@ -417,7 +417,22 @@ def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
     breakdown = _read_breakdown(state, scope.authoritative, scope.delivered_diffs)
     if breakdown is None:
         return None
-    readable = {entry.path for entry in parse_diff_toc(scope.delivered)}
+    entries = parse_diff_toc(scope.delivered)
+    if part_ranges and scope.delivered == scope.authoritative:
+        from mergecraft.evidence.diff_coverage import part_preflight
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        scoped = part_preflight(
+            breakdown,
+            entries,
+            scope.delivered,
+            part_ranges,
+            calls=state.tool_calls[state.review_scope_tool_call_start :],
+            diff_path=str(primary_repo_state(state).diff_path),
+        )
+        if scoped is not None:
+            return scoped
+    readable = {entry.path for entry in entries}
     return replace(breakdown, files=tuple(f for f in breakdown.files if f.path in readable))
 
 

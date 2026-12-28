@@ -25,3 +25,4 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: rust-lint
+findings_exits: [101]

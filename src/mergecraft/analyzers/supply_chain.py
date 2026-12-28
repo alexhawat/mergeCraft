@@ -7,7 +7,7 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -16,6 +16,8 @@ from loguru import logger
 from mergecraft.analyzers.adapters import (
     AdapterRunResult,
     AnalyzerTimedOutError,
+    failed_after_findings_reason,
+    mark_incomplete,
     timed_out_result,
 )
 from mergecraft.analyzers.execution import (
@@ -118,65 +120,55 @@ def _provision_plan(
         return None, provisioning_failure_reason(manifest.id, exc)
 
 
-def _baseline_for(
-    repo_root: Path, head_rel: str, base_ref: str | None, *, tier: TrustTier
-) -> str | None:
-    """Repo-relative path of the baseline copy of ``head_rel``, or ``None`` without one.
+@dataclass(frozen=True, slots=True)
+class _ScanInputs:
+    """The changed files one differential scan covers, and the ones it cannot.
 
-    A companion ``*.base.*`` file beside the manifest is the baseline on the
-    trusted tier only: it lives in the reviewed tree. The untrusted tier reads
-    the manifest from the base revision ``base_ref`` names.
+    ``base_of`` maps each head file to its earlier version, a path below the
+    repository root, or to ``None`` when the change adds the file.
+    """
+
+    base_of: dict[str, str | None]
+    problems: list[str]
+
+
+def _scan_inputs(
+    tool_id: str, repo_root: Path, changed: list[str], base_ref: str | None
+) -> _ScanInputs:
+    """Pair every changed file with its version at ``base_ref``.
+
+    A file that is gone at head and present at base was deleted and needs no
+    scan. Any other file that cannot be read on either side is a problem: it is
+    left out and named, never compared with itself.
     """
     from mergecraft.analyzers.contracts import (
         _FIXTURE_BASE_REF,
-        _fixture_base_rel,
         _resolve_base_file,
+        base_lacks_file,
+        unreadable_base_reason,
     )
 
-    if tier == "trusted":
-        companion = _fixture_base_rel(head_rel)
-        if (repo_root / companion).is_file():
-            return companion
-    if base_ref and base_ref != _FIXTURE_BASE_REF:
-        resolved = _resolve_base_file(repo_root, head_rel, base_ref)
-        if resolved is not None and resolved.is_file():
-            return str(resolved.relative_to(repo_root.resolve()))
-    return None
-
-
-def _absent_at_base(repo_root: Path, head_rel: str, base_ref: str | None) -> bool:
-    """Whether ``base_ref`` names a readable revision that does not carry ``head_rel``.
-
-    ``False`` whenever the answer cannot be read (no base ref, a companion-file
-    base, an unknown revision, a git failure): only a revision that was actually
-    listed can show that a manifest is new.
-    """
-    import subprocess
-
-    from mergecraft.analyzers.contracts import (
-        _FIXTURE_BASE_REF,
-        _GIT_TIMEOUT_S,
-        _git_ref_available,
-    )
-    from mergecraft.utils.git_hardening import git_argv
-
-    if not base_ref or base_ref == _FIXTURE_BASE_REF:
-        return False
-    if safe_repo_relative_path(repo_root, head_rel) is None:
-        return False
-    if not _git_ref_available(repo_root, base_ref):
-        return False
-    try:
-        listed = subprocess.run(
-            git_argv(["-C", str(repo_root), "ls-tree", base_ref, "--", head_rel]),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_TIMEOUT_S,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return listed.returncode == 0 and not listed.stdout.strip()
+    base_of: dict[str, str | None] = {}
+    no_head: list[str] = []
+    no_base: list[str] = []
+    for rel in changed:
+        head = safe_repo_relative_path(repo_root, rel)
+        base = _resolve_base_file(repo_root, rel, base_ref) if base_ref else None
+        if head is None or not head.is_file():
+            if head is None or head.exists() or base is None:
+                no_head.append(rel)
+        elif base is not None:
+            base_of[rel] = str(base.relative_to(repo_root))
+        elif base_ref == _FIXTURE_BASE_REF and Path(rel).stem.endswith(".base"):
+            no_base.append(rel)  # a companion is itself a base side, not an added file
+        elif base_ref and base_lacks_file(repo_root, rel, base_ref):
+            base_of[rel] = None
+        else:
+            no_base.append(rel)
+    problems = [unreadable_base_reason(tool_id, no_base, base_ref)] if no_base else []
+    if no_head:
+        problems.append(f"{tool_id}: {', '.join(no_head[:3])} could not be read in the checkout")
+    return _ScanInputs(base_of=base_of, problems=problems)
 
 
 def _is_direct_dependency(manifest_path: Path, package_name: str) -> bool:
@@ -240,7 +232,6 @@ def _delta_findings(
     head: list[Finding],
     *,
     head_path_of: dict[str, str] | None = None,
-    baseline_unknown: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Return the head findings the base side does not already carry.
 
@@ -248,9 +239,6 @@ def _delta_findings(
     version of. The base copy of a manifest is scanned from a scratch path, so
     without the mapping no base advisory ever shares a key with its head twin
     and every advisory already present at base reads as introduced by the change.
-
-    ``baseline_unknown`` names head manifests that had no readable baseline:
-    every advisory in them is returned, with ``introduced_by_pr`` left unknown.
     """
     paths = head_path_of or {}
     base_by_key = {
@@ -259,9 +247,6 @@ def _delta_findings(
     }
     delta: list[Finding] = []
     for item in head:
-        if item.path in baseline_unknown:
-            delta.append(item.model_copy(update={"introduced_by_pr": "unknown"}))
-            continue
         key = _vuln_key(item)
         previous = base_by_key.get(key)
         if previous is None or _severity_increased(previous, item):
@@ -460,7 +445,7 @@ def _run_osv_scan(
     enriched = _enrich_osv_findings(
         findings, manifest_paths=manifest_paths, package_names=package_names
     )
-    return enriched, None, None
+    return enriched, failed_after_findings_reason(manifest, outcome.exit_code), None
 
 
 # Trivy fetches its vulnerability DB over the network on every invocation (no
@@ -484,9 +469,10 @@ def _run_trivy_and_parse(
 ) -> tuple[list[Finding], str, str | None]:
     """Run trivy and parse its output, retrying only on unparsable output.
 
-    Returns ``(findings, raw_output, error)``. ``error`` is set only for a
-    process-level failure (``outcome.ran is False``); a parse failure that
-    survives every retry is re-raised, matching the pre-retry contract.
+    Returns ``(findings, raw_output, error)``. ``error`` is set for a
+    process-level failure (``outcome.ran is False``) and for a run that
+    reported and then failed; a parse failure that survives every retry is
+    re-raised, matching the pre-retry contract.
     """
     last_error: ValueError | None = None
     for attempt in range(1, _TRIVY_MAX_ATTEMPTS + 1):
@@ -515,7 +501,7 @@ def _run_trivy_and_parse(
             if attempt < _TRIVY_MAX_ATTEMPTS:
                 time.sleep(_TRIVY_RETRY_DELAY_S)
             continue
-        return findings, raw, None
+        return findings, raw, failed_after_findings_reason(manifest, outcome.exit_code)
 
     assert last_error is not None, "loop always assigns last_error before exhausting attempts"
     raise last_error
@@ -578,9 +564,6 @@ def _run_trivy_fs(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-
     return (
         _enrich_trivy_findings(
             findings,
@@ -588,7 +571,7 @@ def _run_trivy_fs(
             manifest_paths=_manifest_paths(repo_root, files),
             package_names=_package_names_from_trivy(raw),
         ),
-        None,
+        error,
     )
 
 
@@ -662,9 +645,7 @@ def _run_trivy_config(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-    return findings, None
+    return findings, error
 
 
 def _scan_side(
@@ -738,16 +719,11 @@ def run_differential_scan(
     base_files: Sequence[str | None],
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
-    baseline_unknown: Sequence[str] = (),
 ) -> AdapterRunResult:
     """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2).
 
-    ``base_files`` lines up with ``head_files``. An entry is the baseline copy of
-    that manifest, or ``None`` when the manifest has no baseline copy: it is then
-    compared with an empty baseline (every advisory in it is new), unless its
-    path is in ``baseline_unknown``, in which case its advisories are reported
-    with ``introduced_by_pr`` unknown. The base side is not scanned when no
-    manifest has a baseline copy.
+    ``base_files`` lines up with ``head_files``; ``None`` marks a file the change
+    adds, which has nothing to compare with, so every finding in it is new.
     """
     repo_root = repo_root.resolve()
     manifest = get_manifest(tool_id)
@@ -757,13 +733,11 @@ def run_differential_scan(
             findings=[],
             skipped=True,
             skip_reason=f"skipped {tool_id}: no head manifest paths",
+            could_not_run=True,
         )
-
-    if head_files == list(base_files):
-        # Head and base resolve to the same manifest paths (e.g. scanning an
-        # unchanged ``*.base`` lockfile). The CVE delta is empty by definition;
-        # skip duplicate network scans that can flake under parallel xdist.
-        return AdapterRunResult(findings=[])
+    head_path_of = {
+        base: head for base, head in zip(base_files, head_files, strict=True) if base is not None
+    }
 
     try:
         head_findings, head_err, head_pass_reason = _scan_side(
@@ -780,35 +754,38 @@ def run_differential_scan(
         return AdapterRunResult(
             findings=[], skipped=True, tool_error=True, skip_reason="invalid supply-chain report"
         )
-    if head_err:
+    # A scanner that reported and then failed still has findings to compare; a
+    # refusal to run has none of its own.
+    reported = any(item.tool == tool_id for item in head_findings)
+    if head_err and not reported:
         return AdapterRunResult(
             findings=head_findings, skipped=True, skip_reason=head_err, could_not_run=True
         )
 
-    # Each base copy is scanned at the path of the head manifest it precedes.
-    head_path_of = _staged_copy_placement(base_files, head_files)
-    base_findings: list[Finding] = []
-    base_err: str | None = None
-    if head_path_of:
-        try:
-            base_findings, base_err, _ = _scan_side(
-                tool_id,
-                manifest=manifest,
-                repo_root=repo_root,
-                files=list(head_path_of),
-                tier=tier,
-                allow_repo_binaries=allow_repo_binaries,
-                placed_as=head_path_of,
-            )
-        except AnalyzerTimedOutError as exc:
-            return _timed_out_scan(tool_id, exc, head_findings)
-        except ValueError:
-            return AdapterRunResult(
-                findings=head_findings,
-                skipped=True,
-                tool_error=True,
-                skip_reason="invalid base supply-chain report",
-            )
+    if not head_path_of:
+        added = AdapterRunResult(
+            findings=_delta_findings([], head_findings), pass_reason=head_pass_reason
+        )
+        return mark_incomplete(added, head_err) if head_err else added
+    try:
+        base_findings, base_err, _ = _scan_side(
+            tool_id,
+            manifest=manifest,
+            repo_root=repo_root,
+            files=list(head_path_of),
+            tier=tier,
+            allow_repo_binaries=allow_repo_binaries,
+            placed_as=head_path_of,
+        )
+    except AnalyzerTimedOutError as exc:
+        return _timed_out_scan(tool_id, exc, head_findings)
+    except ValueError:
+        return AdapterRunResult(
+            findings=head_findings,
+            skipped=True,
+            tool_error=True,
+            skip_reason="invalid base supply-chain report",
+        )
     if base_err and not head_findings:
         # The base side is incomplete, so its findings are not the PR's delta.
         return AdapterRunResult(
@@ -828,29 +805,19 @@ def run_differential_scan(
             ],
             pass_reason=head_pass_reason,
             could_not_run=True,
+            incomplete_reason=base_err,
         )
 
     # A head side with nothing to scan keeps its reason on the passed row.
-    return AdapterRunResult(
+    delta = AdapterRunResult(
         findings=_delta_findings(
             base_findings,
             head_findings,
             head_path_of=head_path_of,
-            baseline_unknown=frozenset(baseline_unknown),
         ),
         pass_reason=head_pass_reason,
     )
-
-
-def _staged_copy_placement(
-    base_files: Sequence[str | None], head_files: Sequence[str]
-) -> dict[str, str]:
-    """Map each baseline copy to the head manifest path it is scanned at."""
-    return {
-        base_rel: head_rel
-        for base_rel, head_rel in zip(base_files, head_files, strict=False)
-        if base_rel is not None
-    }
+    return mark_incomplete(delta, head_err) if head_err else delta
 
 
 def run_supply_chain_adapter(
@@ -862,15 +829,7 @@ def run_supply_chain_adapter(
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    """Run differential supply-chain adapters through the production adapter path (C2).
-
-    Each changed manifest that exists in the tree is scanned. One with a baseline
-    copy is compared with it; one the base revision does not carry is new and is
-    compared with an empty baseline; one whose baseline cannot be read is still
-    scanned, and its advisories are reported with novelty unknown. When none of
-    the changed manifests exists in the tree (the change removed them), there is
-    nothing to scan.
-    """
+    """Run differential supply-chain adapters through the production adapter path (C2)."""
     from mergecraft.analyzers.registry import filter_changed_files_for_manifest
 
     if tool_id not in SUPPLY_CHAIN_DIFF_TOOLS:
@@ -886,45 +845,32 @@ def run_supply_chain_adapter(
             skip_reason=f"skipped {tool_id}: no changed files match detect globs",
         )
 
-    head_files = [rel for rel in scoped if _is_tree_file(repo_root, rel)]
-    if not head_files:
+    from mergecraft.analyzers.contracts import _FIXTURE_BASE_REF
+
+    repo_root = repo_root.resolve()
+    # Companion ``*.base.*`` files live in the reviewed tree, so on the untrusted
+    # tier they are no base revision.
+    base = None if tier == "untrusted" and base_ref == _FIXTURE_BASE_REF else base_ref
+    inputs = _scan_inputs(tool_id, repo_root, scoped, base)
+    problem = "; ".join(inputs.problems)
+    if not inputs.base_of:
         return AdapterRunResult(
             findings=[],
-            pass_reason=(
-                "nothing to scan: no changed dependency manifest exists in this tree "
-                f"({len(scoped)} removed or absent)"
-            ),
+            skipped=True,
+            skip_reason=problem or f"skipped {tool_id}: every matching file was deleted",
+            could_not_run=bool(problem),
         )
-
-    base_files: list[str | None] = []
-    baseline_unknown: list[str] = []
-    for head_rel in head_files:
-        base_rel = _baseline_for(repo_root, head_rel, base_ref, tier=tier)
-        base_files.append(base_rel)
-        if base_rel is None and not _absent_at_base(repo_root, head_rel, base_ref):
-            baseline_unknown.append(head_rel)
-    if baseline_unknown:
-        logger.info(
-            "{}: no readable baseline for {} — advisories reported with novelty unknown",
-            tool_id,
-            ", ".join(baseline_unknown),
-        )
-
-    return run_differential_scan(
+    result = run_differential_scan(
         tool_id=tool_id,
         repo_root=repo_root,
-        head_files=head_files,
-        base_files=base_files,
+        head_files=list(inputs.base_of),
+        base_files=list(inputs.base_of.values()),
         tier=tier,
         allow_repo_binaries=allow_repo_binaries,
-        baseline_unknown=baseline_unknown,
     )
-
-
-def _is_tree_file(repo_root: Path, rel: str) -> bool:
-    """Whether ``rel`` is a regular file inside ``repo_root``."""
-    path = safe_repo_relative_path(repo_root, rel)
-    return path is not None and path.is_file()
+    if not problem:
+        return result
+    return mark_incomplete(result, "; ".join(filter(None, [problem, result.incomplete_reason])))
 
 
 __all__ = ["SUPPLY_CHAIN_DIFF_TOOLS", "run_differential_scan", "run_supply_chain_adapter"]

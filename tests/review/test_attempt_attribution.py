@@ -425,7 +425,7 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
     if order == "submit_then_publish":
         await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
     submission = ctx.tool_state.terminal_submission
-    assert order == "publish_then_submit" or submission is not None
+    assert (submission is not None) is (order == "submit_then_publish")
     publish_body = (
         "Requesting changes."
         if order == "publish_then_submit"

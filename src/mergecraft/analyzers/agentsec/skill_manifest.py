@@ -9,6 +9,7 @@ import yaml
 
 from mergecraft.analyzers.agentsec.confinement import confined_changed_file
 from mergecraft.analyzers.agentsec.policy import ManifestDocument
+from mergecraft.config.yaml_unique import safe_load_bounded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -68,9 +69,12 @@ def _parse_markdown_instruction(path: Path, *, rel: str) -> ManifestDocument:
         field_lines["body"] = body_start
         field_lines["content"] = body_start
         try:
-            meta = yaml.safe_load(frontmatter_raw)
+            meta = safe_load_bounded(frontmatter_raw)
         except yaml.YAMLError:
             meta = None
+            # Without fields to scan, the front matter stays part of the content.
+            fields["content"] = text
+            field_lines["content"] = 1
         if isinstance(meta, dict):
             for key, value in meta.items():
                 field_name = str(key)

@@ -111,4 +111,5 @@ def test_refusals_use_the_loopback_error_shape(
         str(body["error"]["message"])
         for _status, body in ((response.status_code, response.json()) for response in refusals)
     ]
+    assert messages
     assert all(messages)

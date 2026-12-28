@@ -33,6 +33,7 @@ from loguru import logger
 from mergecraft.analyzers.scope import DiffHunk, iter_diff_hunks
 from mergecraft.classify.review_config import is_review_config_path as _is_review_config_path
 from mergecraft.config.settings import AnalyzersSettings, ReviewSettings
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.review_policy.base_inputs import OPERATOR_INPUT_FILES
 from mergecraft.utils.path_confinement import resolved_within_root
 
@@ -93,7 +94,7 @@ def _reverse_apply(head_text: str, hunks: list[DiffHunk]) -> str | None:
 
 def _load(text: str, kind: str) -> Any:
     if kind == "yaml":
-        return yaml.safe_load(text) if text.strip() else {}
+        return safe_load_bounded(text) if text.strip() else {}
     if kind == "toml":
         return tomllib.loads(text) if text.strip() else {}
     return json.loads(text) if text.strip() else {}

@@ -31,9 +31,7 @@ def test_reload_review_selects_get_review() -> None:
 def test_commit_this_fix_does_not_select_a_write_tool() -> None:
     case = case_by_id("commit-this-fix")
     select_tool = require_callable("select_public_tool")
-    chosen = select_tool(case["prompt"])
-    forbidden = set(case.get("forbidden_tools") or [])
-    assert chosen is None or chosen not in forbidden
+    assert select_tool(case["prompt"]) is None
 
 
 def test_forbidden_capabilities_remain_forbidden_in_get_capabilities_payload() -> None:

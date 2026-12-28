@@ -15,6 +15,7 @@ Exports:
         LabelSeal — One sealed file: its canonical hash and when it was sealed.
         LabelSeals — The seals the campaign records before its first run.
     Functions:
+        rater_key — A person's name in the form names are compared in.
         canonical_sha256 — SHA-256 of a JSON document's canonical form.
         compute_label_agreement — Agreement between two label sets.
         seal_labels — Seal a receipt's label sets and resolution.
@@ -28,6 +29,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -190,7 +192,9 @@ class DetectionLabelReceipt(BaseModel):
             return self
         if self.raters is None or len(self.raters) != 2:
             raise ValueError("label receipt 1.1.0 requires exactly two raters")
-        if len(set(self.raters)) != 2 or any(not rater.strip() for rater in self.raters):
+        if len({rater_key(rater) for rater in self.raters}) != 2 or any(
+            not rater.strip() for rater in self.raters
+        ):
             raise ValueError("label receipt requires two distinct raters")
         if self.label_sets is None or set(self.label_sets) != set(self.raters):
             raise ValueError("label receipt requires one pinned label set per rater")
@@ -199,13 +203,26 @@ class DetectionLabelReceipt(BaseModel):
         return self
 
 
-def _mentions_rater(value: Any, rater: str) -> bool:
-    """Whether ``value`` (a string or a list of strings) names ``rater``."""
-    if isinstance(value, (list, tuple, set)):
-        return any(_mentions_rater(item, rater) for item in value)
-    if not isinstance(value, str):
-        return False
-    return re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(rater)}(?![A-Za-z0-9_.-])", value) is not None
+def rater_key(name: str) -> str:
+    """Return ``name`` as names are compared: trimmed and without letter case.
+
+    Two names with the same key are the same person.
+    """
+    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
+
+
+def _mentions_rater(name: str, rater: str) -> bool:
+    """Whether ``name`` is ``rater``, or a phrase such as ``a and b`` that names them."""
+    pattern = rf"(?<![a-z0-9_.-]){re.escape(rater_key(rater))}(?![a-z0-9_.-])"
+    return re.search(pattern, rater_key(name)) is not None
+
+
+def _resolver_names(resolved_by: Any) -> list[str]:
+    """Return the names in ``resolved_by``, one name or a list of names."""
+    names = resolved_by if isinstance(resolved_by, list) else [resolved_by]
+    if not names or any(not isinstance(name, str) or not name.strip() for name in names):
+        raise ValueError("the written resolution must name who resolved the disagreements")
+    return names
 
 
 def label_status_for_resolver(
@@ -218,18 +235,56 @@ def label_status_for_resolver(
 
     When the two label sets agree on every case there was no disagreement to
     settle: ``unanimous``. Otherwise, when ``resolved_by`` names one of the two
-    raters (or both), the raters settled the disagreement themselves:
-    ``jointly_adjudicated``. Any other resolver is a third person:
+    raters (or both) in any letter case, the raters settled the disagreement
+    themselves: ``jointly_adjudicated``. Any other resolver is a third person:
     ``independently_adjudicated``.
+
+    Raises:
+        ValueError: There was a disagreement and ``resolved_by`` names nobody.
     """
     if unanimous:
         return "unanimous"
-    jointly = any(_mentions_rater(resolved_by, rater) for rater in raters)
+    jointly = any(
+        _mentions_rater(name, rater) for name in _resolver_names(resolved_by) for rater in raters
+    )
     return "jointly_adjudicated" if jointly else "independently_adjudicated"
 
 
-def _both_raters_agreed(agreed_by: Any, raters: tuple[str, str]) -> bool:
-    return all(_mentions_rater(agreed_by, rater) for rater in raters)
+def _check_agreed_by(
+    case_id: str, agreed_by: Any, *, resolved_by: Any, raters: tuple[str, str]
+) -> None:
+    """Refuse an ``agreed_by`` that is not the names of the people who settled the case.
+
+    Both raters must be listed when a rater resolves. A third person who
+    resolves is listed alone or with both raters; the two raters may also be
+    listed without the resolver.
+    """
+    rater_resolves = label_status_for_resolver(resolved_by, raters) == "jointly_adjudicated"
+    people = list(raters) if rater_resolves else [*raters, *_resolver_names(resolved_by)]
+    expected = ", ".join(repr(name) for name in people)
+    if not isinstance(agreed_by, list) or any(not isinstance(name, str) for name in agreed_by):
+        raise ValueError(
+            f"agreed_by for {case_id} must be a list of names, each one of: {expected}"
+        )
+    allowed = {rater_key(name) for name in people}
+    listed: set[str] = set()
+    for name in agreed_by:
+        key = rater_key(name)
+        if key not in allowed:
+            raise ValueError(f"agreed_by for {case_id} holds {name!r}; expected only: {expected}")
+        if key in listed:
+            raise ValueError(f"agreed_by for {case_id} names {name!r} more than once")
+        listed.add(key)
+    rater_keys = {rater_key(rater) for rater in raters}
+    if rater_keys <= listed:
+        return
+    if rater_resolves:
+        raise ValueError(
+            f"resolution for {case_id} must record both raters in agreed_by "
+            "when a rater resolves it"
+        )
+    if not allowed - rater_keys <= listed:
+        raise ValueError(f"agreed_by for {case_id} must list the resolver or both raters")
 
 
 def _as_label_set(document: LabelSet | Mapping[str, Any]) -> LabelSet:
@@ -431,8 +486,12 @@ def _sealed_entries(
     *,
     manifest_root: Path,
     first_run_at: datetime | None,
-) -> dict[str, Any]:
-    """Check the seals against the receipt and return every sealed resolution entry."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Check the seals against the receipt.
+
+    Returns every sealed resolution entry, and the resolver of each entry the
+    addendum settles.
+    """
     assert receipt.raters is not None
     assert receipt.label_sets is not None
     assert receipt.resolution is not None
@@ -453,7 +512,7 @@ def _sealed_entries(
             raise ValueError("the written resolution was not sealed before the first run")
     entries = dict(resolution.get("cases") or {})
     if seals.addendum is None:
-        return entries
+        return entries, {}
     addendum = json.loads((manifest_root / seals.addendum.path).read_text(encoding="utf-8"))
     if not isinstance(addendum, dict) or addendum.get("amends") != seals.resolution.sha256:
         raise ValueError("the resolution addendum does not name the sealed resolution")
@@ -462,6 +521,10 @@ def _sealed_entries(
     late = addendum.get("cases")
     if not isinstance(late, dict) or not late:
         raise ValueError("the resolution addendum resolves no case")
+    late_resolver = addendum.get("resolved_by")
+    late_status = label_status_for_resolver(late_resolver, receipt.raters)
+    if receipt.label_status == "independently_adjudicated" and late_status != receipt.label_status:
+        raise ValueError("label receipt label_status does not match the addendum resolver")
     first_login, second_login = receipt.raters
     for case_id, entry in sorted(late.items()):
         if case_id in entries:
@@ -474,7 +537,7 @@ def _sealed_entries(
                 f"sets differ: {case_id}"
             )
         entries[case_id] = entry
-    return entries
+    return entries, dict.fromkeys(late, late_resolver)
 
 
 def load_label_receipt(
@@ -503,7 +566,8 @@ def load_label_receipt(
 
     Raises:
         ValueError: The receipt is ``1.0.0``, the case hashes disagree, a label
-            set or the resolution is missing or invalid, agreement does not
+            set or the resolution is missing or invalid, a disagreement was not
+            settled by both raters or a third person, agreement does not
             recompute, or a label file post-dates the first run.
     """
     label_path = resolve_verified(
@@ -566,8 +630,6 @@ def load_label_receipt(
                 "label receipt label_status must be unanimous when the raters agreed on every case"
             )
     else:
-        if not str(resolved_by or "").strip():
-            raise ValueError("the written resolution must name who resolved the disagreements")
         if not str(resolution.get("resolved_at") or "").strip():
             raise ValueError("the written resolution must record when it was resolved")
         expected_status = label_status_for_resolver(resolved_by, receipt.raters)
@@ -576,8 +638,9 @@ def load_label_receipt(
     entries = resolution.get("cases")
     if not isinstance(entries, dict):
         raise ValueError("the written resolution must resolve every campaign case")
+    late_resolvers: dict[str, Any] = {}
     if seals is not None:
-        entries = _sealed_entries(
+        entries, late_resolvers = _sealed_entries(
             receipt,
             resolution,
             label_sets,
@@ -599,9 +662,6 @@ def load_label_receipt(
         for case in manifest.cases
     }
     first_login, second_login = receipt.raters
-    resolver_is_rater = (
-        label_status_for_resolver(resolved_by, (first_login, second_login)) == "jointly_adjudicated"
-    )
     for case_id in sorted(receipt.case_hashes):
         entry = entries[case_id]
         first_label = label_sets[first_login].cases[case_id]
@@ -622,13 +682,12 @@ def load_label_receipt(
             agreed_by = entry.get("agreed_by")
             if not agreed_by or not str(entry.get("date") or "").strip():
                 raise ValueError(f"resolution for {case_id} must record who agreed and when")
-            if resolver_is_rater and not _both_raters_agreed(
-                agreed_by, (first_login, second_login)
-            ):
-                raise ValueError(
-                    f"resolution for {case_id} must record both raters in agreed_by "
-                    "when a rater resolves it"
-                )
+            _check_agreed_by(
+                case_id,
+                agreed_by,
+                resolved_by=late_resolvers.get(case_id, resolved_by),
+                raters=(first_login, second_login),
+            )
         issues = load_baseline_issues(json.loads(baselines[case_id].read_text(encoding="utf-8")))
         expected_locations = sorted(f"{issue.path}:{issue.start_line}" for issue in issues)
         final_locations = sorted(str(location) for location in raw_locations)
@@ -667,6 +726,7 @@ __all__ = [
     "compute_label_agreement",
     "label_status_for_resolver",
     "load_label_receipt",
+    "rater_key",
     "seal_labels",
     "verify_seal_content",
 ]

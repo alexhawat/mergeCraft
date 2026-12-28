@@ -304,7 +304,10 @@ repositories.** Everything else on the page keeps working.
 
 **Review and save** shows the two files' diffs, the issues and the places the
 document can go. Nothing is written until the primary button is pressed, and a
-document with an error cannot be saved.
+document with an error cannot be saved. A save checks an agent's timeout, lens
+and required flag by the rules of an edit, so a timeout outside 1–900 seconds is
+an error whichever way it reached the document. A configuration that cannot be
+parsed is never overwritten: the message names the file and the position.
 
 | Target | What it writes | When it is offered |
 |--------|----------------|--------------------|
@@ -392,7 +395,9 @@ A library entry carries a roster and nothing else: the agents, the model list
 and fallbacks, `allowFallback`, `modelPin`, `review.rosterRequired`, and the
 `label` and `harness` of each provider. It never carries a credential, a trust
 setting, a provider URL, an `envIndex` or a path. A file edited by hand to
-contain anything else is refused when it is read, with the extra keys named.
+contain anything else is refused when it is read, with the extra keys named. The
+list still shows an entry that cannot be read, with the reason, and offers only
+**Delete** for it.
 
 Four templates start a pipeline:
 

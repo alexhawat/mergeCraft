@@ -115,9 +115,8 @@ def test_the_review_job_no_longer_serialises_on_the_credential() -> None:
     jobs = yaml.safe_load((WORKFLOWS / "mergecraft.yml").read_text(encoding="utf-8"))["jobs"]
     for job_id in ("review", "review-backstop", "approval-gate"):
         concurrency = jobs[job_id].get("concurrency")
-        assert not (isinstance(concurrency, dict) and concurrency.get("group") == _GROUP), (
-            f"mergecraft.yml:{job_id} must not join {_GROUP!r}"
-        )
+        group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
+        assert group != _GROUP, f"mergecraft.yml:{job_id} must not join {_GROUP!r}"
 
 
 def test_every_consumer_joins_the_codex_subscription_auth_group() -> None:

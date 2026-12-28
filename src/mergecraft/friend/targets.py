@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from mergecraft.config.yaml_unique import check_yaml_limits
+from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
 from mergecraft.friend.document import (
     DocumentHasErrors,
     DocumentWriteFailed,
@@ -179,10 +179,11 @@ def _pr_body(files: list[dict[str, Any]]) -> str:
     for entry in files:
         if entry.get("path") == CONFIG_RELATIVE_PATH.as_posix() and entry.get("after"):
             try:
-                document = yaml.safe_load(str(entry["after"])) or {}
+                document = safe_load_unique(str(entry["after"])) or {}
+            except YamlLimitError:
+                raise
             except yaml.YAMLError:
                 document = {}
-            check_yaml_limits(document)
             agents = document.get("agents") if isinstance(document, dict) else None
             if isinstance(agents, dict) and agents:
                 roster = f"roster: {', '.join(str(name) for name in agents)}"
@@ -501,8 +502,7 @@ def save_library(
 def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
     for entry in files:
         if str(entry.get("path")) == CONFIG_RELATIVE_PATH.as_posix():
-            loaded = yaml.safe_load(str(entry.get("after") or "")) or {}
-            check_yaml_limits(loaded)
+            loaded = safe_load_unique(str(entry.get("after") or "")) or {}
             if isinstance(loaded, dict):
                 return loaded
     return {}

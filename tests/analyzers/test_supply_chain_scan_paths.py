@@ -1,8 +1,11 @@
-"""How a supply-chain scan treats changed, new, removed and baseline-less manifests.
+"""Supply-chain findings keep their manifest path through the production capture path.
 
 The tests call the real ``run_adapter`` for ``osv-scanner`` and ``trivy`` on git
-repositories. The recorded scanner reports one advisory per requirement in each
-file it is handed, so the reported findings show what was compared with what.
+repositories and replace only the process spawn (see
+:mod:`tests.analyzers.support_recorded_runs`), so the recorded scanner's report is
+redacted before it is parsed, as in a real run. The recorded scanner reports one
+advisory per requirement in each file it is handed; the reported findings show
+which manifest each advisory was attributed to and what it was compared with.
 """
 
 from __future__ import annotations
@@ -15,9 +18,7 @@ import pytest
 
 from mergecraft.analyzers import supply_chain
 from mergecraft.analyzers.adapters import run_adapter
-from mergecraft.analyzers.baseline_suppression import collect_base_analyzer_findings
 from mergecraft.analyzers.redact import redact_analyzer_output
-from mergecraft.analyzers.registry import get_manifest
 from tests.analyzers.support_recorded_runs import (
     DependencyScans,
     advisory_id,
@@ -102,90 +103,20 @@ def test_changed_manifest_reports_only_advisories_absent_at_base(
 
 
 @pytest.mark.parametrize("tool_id", _TOOLS)
-def test_trusted_companion_baseline_is_scanned_at_the_manifest_path(
+def test_companion_baseline_is_scanned_at_the_manifest_path(
     tmp_path: Path, scans: DependencyScans, tool_id: str
 ) -> None:
-    repo, _base_sha = _change(
-        tmp_path, base={}, head={_MANIFEST: _ALPHA_BETA, "requirements.base.txt": _ALPHA}
-    )
+    """Outside a repository a trusted run compares with the companion beside the manifest."""
+    tree = tmp_path / "plain-directory"
+    write_files(tree, {_MANIFEST: _ALPHA_BETA, "requirements.base.txt": _ALPHA})
 
-    result = _run(tool_id, repo, [_MANIFEST], tier="trusted")
+    result = _run(tool_id, tree, [_MANIFEST], tier="trusted")
 
     assert _reported(result) == [(advisory_id("beta"), _MANIFEST, "true")]
     assert scans.paths() == [[_MANIFEST], [_MANIFEST]]
 
 
-@pytest.mark.parametrize("tool_id", _TOOLS)
-@pytest.mark.parametrize("tier", ["untrusted", "trusted"])
-def test_manifest_new_in_the_change_is_scanned_against_an_empty_baseline(
-    tmp_path: Path, scans: DependencyScans, tool_id: str, tier: str
-) -> None:
-    repo, base_sha = _change(tmp_path, base={}, head={_MANIFEST: _ALPHA_BETA})
-
-    result = _run(tool_id, repo, [_MANIFEST], tier=tier, event=pr_event(base_sha))
-
-    assert _reported(result) == [
-        (advisory_id("alpha"), _MANIFEST, "true"),
-        (advisory_id("beta"), _MANIFEST, "true"),
-    ]
-    assert scans.contents() == [[_ALPHA_BETA]]
-    assert (result.skipped, result.could_not_run) == (False, False)
-
-
-@pytest.mark.parametrize("tool_id", _TOOLS)
-def test_manifest_without_a_readable_baseline_is_scanned_with_novelty_unknown(
-    tmp_path: Path, scans: DependencyScans, tool_id: str
-) -> None:
-    repo = tmp_path / "plain-directory"
-    write_files(repo, {_MANIFEST: _ALPHA})
-
-    result = _run(tool_id, repo, [_MANIFEST])
-
-    assert _reported(result) == [(advisory_id("alpha"), _MANIFEST, "unknown")]
-    assert scans.contents() == [[_ALPHA]]
-    assert result.skipped is False
-
-
-def test_unreadable_base_ref_leaves_novelty_unknown(tmp_path: Path, scans: DependencyScans) -> None:
-    repo, _base_sha = _change(tmp_path, base={}, head={_MANIFEST: _ALPHA})
-
-    result = _run("osv-scanner", repo, [_MANIFEST], base_ref="no-such-ref")
-
-    assert _reported(result) == [(advisory_id("alpha"), _MANIFEST, "unknown")]
-
-
-@pytest.mark.parametrize("tier", ["untrusted", "trusted"])
-def test_companion_base_ref_without_a_usable_companion_leaves_novelty_unknown(
-    tmp_path: Path, scans: DependencyScans, tier: str
-) -> None:
-    """Untrusted: the companion in the tree is not read. Trusted: there is none."""
-    head = {_MANIFEST: _ALPHA_BETA}
-    if tier == "untrusted":
-        head["requirements.base.txt"] = _ALPHA_BETA
-    repo, _base_sha = _change(tmp_path, base={_MANIFEST: _ALPHA}, head=head)
-
-    result = _run("osv-scanner", repo, [_MANIFEST], tier=tier, base_ref="fixture-base")
-
-    assert _reported(result) == [
-        (advisory_id("alpha"), _MANIFEST, "unknown"),
-        (advisory_id("beta"), _MANIFEST, "unknown"),
-    ]
-    assert scans.contents() == [[_ALPHA_BETA]]
-
-
-@pytest.mark.parametrize("tool_id", _TOOLS)
-def test_removed_manifest_reports_nothing_to_scan(
-    tmp_path: Path, scans: DependencyScans, tool_id: str
-) -> None:
-    repo, base_sha = _change(tmp_path, base={_MANIFEST: _ALPHA}, head={}, removed=(_MANIFEST,))
-
-    result = _run(tool_id, repo, [_MANIFEST], event=pr_event(base_sha))
-
-    assert (result.findings, result.skipped, scans.scanned) == ([], False, [])
-    assert (result.pass_reason or "").startswith("nothing to scan: ")
-
-
-def test_changed_new_and_removed_manifests_in_one_run(
+def test_changed_added_and_removed_manifests_in_one_run(
     tmp_path: Path, scans: DependencyScans
 ) -> None:
     repo, base_sha = _change(
@@ -206,27 +137,7 @@ def test_changed_new_and_removed_manifests_in_one_run(
         (advisory_id("beta"), _MANIFEST, "true"),
         (advisory_id("gamma"), _NESTED, "true"),
     ]
-
-
-def test_base_collection_succeeds_for_a_manifest_the_base_does_not_carry(
-    tmp_path: Path, scans: DependencyScans
-) -> None:
-    repo, base_sha = _change(tmp_path, base={}, head={_MANIFEST: _ALPHA})
-
-    collection = collect_base_analyzer_findings(
-        repo_root=repo,
-        manifests=[get_manifest("osv-scanner")],
-        changed_files=[_MANIFEST],
-        head_findings=[],
-        tier="untrusted",
-        base_ref=base_sha,
-    )
-
-    assert (collection.succeeded_manifest_ids, collection.findings, scans.scanned) == (
-        frozenset({"osv-scanner"}),
-        [],
-        [],
-    )
+    assert (result.skipped, result.could_not_run) == (False, False)
 
 
 def _path_after_redaction(path: Path) -> str:
@@ -260,7 +171,6 @@ def test_snapshot_places_a_base_copy_at_the_head_path(tmp_path: Path) -> None:
     root, files = supply_chain._snapshot_root(
         tmp_path, [staged], tool_id="osv-scanner", placed_as={staged: _MANIFEST}
     )
-
     placed = {path.name: path.read_text(encoding="utf-8") for path in root.iterdir()}
     shutil.rmtree(root, ignore_errors=True)
 

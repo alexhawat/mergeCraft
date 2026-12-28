@@ -222,6 +222,7 @@ def test_a_tmpdir_this_run_did_not_create_is_not_granted(tmp_path: Path) -> None
         for key, action in external.items()
         if action == "allow" and (key.startswith(f"{root}/") or key == root)
     }
+    assert granted
     assert external[f"{root}/opencode-xdg-data/**"] == "deny"
     assert all(
         key in (evidence, exports) or key.startswith((f"{evidence}/", f"{exports}/"))

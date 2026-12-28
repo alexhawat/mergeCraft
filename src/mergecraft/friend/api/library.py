@@ -89,6 +89,12 @@ def _summary(pipeline: Mapping[str, Any]) -> str:
     return " · ".join(parts) or "empty pipeline"
 
 
+def _agent_names(pipeline: Mapping[str, Any]) -> set[Any]:
+    """Return the roster's names; a hand-written roster that is not a mapping has none."""
+    agents = pipeline.get("agents")
+    return set(agents) if isinstance(agents, Mapping) else set()
+
+
 def _known_pipelines(state: Any) -> list[tuple[Any, dict[str, Any]]]:
     rows: list[tuple[Any, dict[str, Any]]] = []
     for workspace in state.workspaces:
@@ -111,13 +117,14 @@ def get_templates(request: Request) -> list[dict[str, Any]]:
 
 @router.get("/library")
 def list_library(request: Request) -> list[dict[str, Any]]:
-    """Return every saved pipeline with its summary and the workspaces it matches."""
+    """Return every saved pipeline with its summary, the workspaces it matches and its error."""
     state = _state(request)
     known = _known_pipelines(state)
     rows: list[dict[str, Any]] = []
     for entry in list_entries(directory=state.library_dir):
         pipeline = entry["pipeline"]
-        names = set(pipeline.get("agents") or {})
+        names = _agent_names(pipeline)
+        broken = entry["error"] is not None
         used_by = [
             {
                 "workspace": workspace.id,
@@ -125,14 +132,15 @@ def list_library(request: Request) -> list[dict[str, Any]]:
                 "same": keys == pipeline,
             }
             for workspace, keys in known
-            if set(keys.get("agents") or {}) == names
+            if not broken and _agent_names(keys) == names
         ]
         rows.append(
             {
                 "name": entry["name"],
-                "summary": _summary(pipeline),
+                "summary": "" if broken else _summary(pipeline),
                 "modified": entry["modified"],
                 "usedBy": used_by,
+                "error": entry["error"],
             }
         )
     return rows

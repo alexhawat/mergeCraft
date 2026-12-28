@@ -554,7 +554,7 @@ async def _complete_approval_check(
 
 def _catalog_unavailable_banner(ctx: ToolContext) -> str | None:
     """Show coverage gaps without changing the approval decision."""
-    from mergecraft.analyzers.pipeline import incomplete_analyzers
+    from mergecraft.analyzers.unfinished import unfinished_analyzers, unfinished_line
 
     run_state = ctx.tool_state.analyzer_run
     if run_state is None:
@@ -562,9 +562,8 @@ def _catalog_unavailable_banner(ctx: ToolContext) -> str | None:
     parts = []
     if not run_state.ran:
         parts.append("analyzers: unavailable")
-    missing = incomplete_analyzers(run_state.analyzers)
-    if missing:
-        parts.append(f"analyzers: incomplete ({', '.join(missing)})")
+    if unfinished := unfinished_line(unfinished_analyzers(run_state.analyzers)):
+        parts.append(unfinished)
     ledger = run_state.dispositions
     if ledger and ledger.withheld:
         parts.append(f"withheld findings: {ledger.withheld_summary()}")

@@ -26,3 +26,4 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: php-lint
+findings_exits: [1, 2]

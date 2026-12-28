@@ -170,6 +170,7 @@ def test_model_add_does_not_write_env_by_default(
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, result.stdout + result.stderr
 
     env = read_env_file(tmp_path)
+    assert env
     assert not any(key.startswith("LLM_PROVIDER_") and "_MODEL_" in key for key in env)
 
 

@@ -137,6 +137,7 @@ def test_symlinked_scratch_entries_are_never_followed_by_the_chown(
     run_plan(_plan(tmp_path, context.scratch_dir), sandbox_context=context)
 
     touched = [path for path, _uid, _gid in pretend_root["chowned"]]
+    assert touched
     assert not any(path.startswith(str(outside)) for path in touched)
 
 

@@ -9,6 +9,7 @@ import yaml
 
 from mergecraft.analyzers.agentsec.confinement import confined_changed_file
 from mergecraft.analyzers.agentsec.policy import ManifestDocument
+from mergecraft.config.yaml_unique import safe_load_bounded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -86,7 +87,7 @@ def _parse_json_mcp_servers(path: Path, *, rel: str) -> ManifestDocument | None:
 def _parse_mergecraft_mcp_server(path: Path, *, rel: str) -> ManifestDocument | None:
     text = path.read_text(encoding="utf-8")
     try:
-        data = yaml.safe_load(text)
+        data = safe_load_bounded(text)
     except yaml.YAMLError:
         return None
     if not isinstance(data, dict):

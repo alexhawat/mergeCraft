@@ -599,7 +599,7 @@ async def test_a_fallback_attempt_with_a_different_verdict_sets_the_mismatch_fla
 
     assert len(github.review_payloads) == 1
     assert ctx.tool_state.terminal_publication_mismatch is True
-    assert not (response.get("success") is True and response.get("skipped") is True)
+    assert (response["success"], response["skipped"]) == (False, True), response
 
 
 # ---------------------------------------------------------------------------

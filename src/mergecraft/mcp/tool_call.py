@@ -147,12 +147,17 @@ def _result_shown_lines(result: Any) -> tuple[int, int] | None:
     """Return the output lines a cut result still shows; ``None`` when it is whole.
 
     A command started in the background returns a handle and none of its output, and
-    a command that failed may have printed only its error.
+    a command that failed may have printed only its error. Lines of another version than
+    the one under review are not lines of the change.
     """
+    if isinstance(result, ToolResult) and result.is_error:
+        return (1, 0)
     payload = _result_json(result)
     if payload is None:
         return None
     if payload.get("exit_code") or ("handle" in payload and "output" not in payload):
+        return (1, 0)
+    if payload.get("reviewedVersion") is False:
         return (1, 0)
     shown = payload.get("shownLines")
     if (

@@ -312,8 +312,8 @@ async def test_concurrent_analyzer_calls_keep_distinct_scratch(
             waited_second = second_ready.wait(5)
         else:
             second_ready.set()
-        assert waited_first is None or waited_first is True
-        assert waited_second is None or waited_second is True
+        assert waited_first is (True if repo_root.name == "second" else None)
+        assert waited_second is (True if repo_root.name == "first" else None)
         assert marker.read_text() == "owned", "another call removed this run's scratch"
         return AnalyzerRunState(ran=False, reason="scratch checked")
 
@@ -325,7 +325,7 @@ async def test_concurrent_analyzer_calls_keep_distinct_scratch(
         run_analyzers_tool(analyzer_ctx(first)).execute({}),
         run_analyzers_tool(analyzer_ctx(second)).execute({}),
     )
-    assert all(not result.is_error for result in results), results
+    assert [result.is_error for result in results] == [False, False], results
 
 
 async def test_deadline_cancels_wait_for_analyzer_cache_lock(tmp_path: Path) -> None:
@@ -549,7 +549,7 @@ async def test_repeated_cancellation_joins_only_started_work(started_before_canc
         assert bool(done) is not started_before_cancel, (
             "cancellation must wait only for a running worker"
         )
-        assert started_before_cancel or not started.is_set()
+        assert started.is_set() is started_before_cancel
         assert not finished.is_set()
     finally:
         release.set()

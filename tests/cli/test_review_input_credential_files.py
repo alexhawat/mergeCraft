@@ -115,6 +115,29 @@ def test_untracked_credential_file_is_withheld(
     assert f"- {rel}" not in output
 
 
+def test_downloaded_credentials_are_withheld_and_named(tmp_path: Path, captured: _Captured) -> None:
+    names = [
+        ".claude/.credentials.json",
+        ".config/rclone/rclone.conf",
+        ".mylogin.cnf",
+        "credentials.csv",
+        "secret.yaml",
+        "serviceAccountKey.json",
+        "service_account.json",
+    ]
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    for name in names:
+        _write(repo, name, f"{SENTINEL}\n")
+
+    _review(repo, ["--unstaged"])
+
+    assert SENTINEL not in captured.text
+    assert sorted(captured.limitations) == [
+        f"credential file not reviewed: {name}" for name in sorted(names)
+    ]
+
+
 @pytest.mark.parametrize("mode", list(STAGED_MODES))
 @pytest.mark.parametrize("rel", [".env", ".npmrc", "deploy/id_rsa"])
 def test_staged_credential_file_is_withheld(

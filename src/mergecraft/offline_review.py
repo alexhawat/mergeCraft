@@ -27,6 +27,7 @@ from mergecraft.analyzers.trust import (
     build_review_source,
     derive_source_trust_tier,
 )
+from mergecraft.analyzers.unfinished import unfinished_analyzers
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff, diff_lines
 from mergecraft.evidence.merge import merge_findings
@@ -287,6 +288,7 @@ def _write_incomplete_report(result: OfflineReviewResult, json_path: Path) -> Of
         # #1623 — what the reviewer had drafted when it stopped. Unverified, and
         # not findings: a publisher must not render or count them as such.
         "draft_notes": draft_notes,
+        "unfinished_analyzers": [item.as_record() for item in result.unfinished_analyzers],
     }
     try:
         json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -884,7 +886,7 @@ class _OfflineDiffReviewRun:
 
         if limitations:
             logger.warning(
-                "review coverage limited: {} path(s) excluded — {}",
+                "review coverage limited: {} path(s) excluded or shown in part — {}",
                 len(limitations),
                 "; ".join(limitations),
             )
@@ -968,9 +970,15 @@ class _OfflineDiffReviewRun:
             findings_from_analyzer_run(self.analyzer_run) + self.local_findings,
         )
 
+    def _name_unfinished_analyzers(self, result: OfflineReviewResult) -> None:
+        """Put this run's unfinished analyzers on ``result``, a cached one included."""
+        if self.analyzer_run is not None:
+            result.unfinished_analyzers = unfinished_analyzers(self.analyzer_run.analyzers)
+
     async def publish(self, review_out: OfflineReviewResult) -> OfflineReviewResult:
         from mergecraft.tracing.tracer import get_tracer_from_settings
 
+        self._name_unfinished_analyzers(review_out)
         settings = self.settings or load_repo_settings(root=self.cwd, load_learnings_files=False)
         tracer = get_tracer_from_settings(settings)
         with tracer.start_span(
@@ -1180,6 +1188,8 @@ async def _run_offline_diff_review(
             result = await _execute_offline_lifecycle(
                 runner, driver, settings=settings, provider_budget=provider_budget
             )
+            # A run that stopped before ``publish`` still names them.
+            driver._name_unfinished_analyzers(result)
             if not result.success:
                 root_span.set_status("error", result.error or "review failed")
             return result

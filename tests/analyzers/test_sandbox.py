@@ -815,7 +815,7 @@ def test_resolve_drop_target_uid_never_raises_on_a_malformed_sudo_envelope(
 
     result = sandbox.resolve_drop_target_uid()
 
-    assert result is None or (isinstance(result, int) and not isinstance(result, bool))
+    assert result is None
 
 
 @pytest.mark.parametrize(
@@ -834,4 +834,4 @@ def test_resolve_drop_target_gid_never_raises_on_a_malformed_sudo_envelope(
 
     result = resolve_gid(sandbox)
 
-    assert result is None or (isinstance(result, int) and not isinstance(result, bool))
+    assert result is None

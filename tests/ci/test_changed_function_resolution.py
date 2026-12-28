@@ -35,6 +35,7 @@ def test_changed_functions_from_diff_returns_only_the_enclosing_function() -> No
     )
     names = [item.name for item in symbols]
     assert names == ["fn_watch"]
+    assert symbols
     assert all(item.path == "src/mod.py" for item in symbols)
 
 

@@ -385,11 +385,11 @@ async def _publish_learnings_and_status(
         approval_failure_reason=effective_sink_error,
     )
     if prepared is not None:
+        from mergecraft.analyzers.unfinished import analyzer_summary
         from mergecraft.utils.status_checks import github_run_url
         from mergecraft.utils.step_summary import append_step_summary, render_step_summary
 
         submission = tool_context.tool_state.terminal_submission
-        analyzer_run = tool_context.tool_state.analyzer_run
         outcome_label = (
             "no_verdict" if prepared.decision is None else ("success" if run_ok else "failure")
         )
@@ -400,7 +400,7 @@ async def _publish_learnings_and_status(
             run_url=github_run_url(tool_context),
             run_outcome=effective_outcome,
             verdict_diagnostic=verdict_diagnostic,
-            analyzer_summary=analyzer_run.pre_merge_summary if analyzer_run is not None else None,
+            analyzer_summary=analyzer_summary(tool_context.tool_state.analyzer_run),
             agent_summary=submission.summary if submission is not None else None,
             trust_tier=tool_context.trust_tier,
             token_summary=_token_summary(

@@ -82,7 +82,7 @@ def test_unknown_provenance_never_defaults_to_primary_reviewer() -> None:
     primary_rows = [
         row for agent_id, rows in groups if agent_id == "mergecraft-reviewer" for row in rows
     ]
-    assert all(row.get("raised_by") != "unknown" for row in primary_rows)
+    assert primary_rows == []
 
 
 def test_submit_review_verdict_schema_rejects_agent_supplied_raised_by() -> None:

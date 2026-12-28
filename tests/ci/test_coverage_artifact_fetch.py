@@ -110,7 +110,9 @@ def test_exit_status_tracks_whether_a_publisher_can_still_deliver(
 ) -> None:
     result = _fetch(tmp_path, runs)
     assert result.returncode == expected, result.stderr
-    assert expected != 0 or json.loads((tmp_path / "out.json").read_text())["totals"] == {}
+    output = tmp_path / "out.json"
+    totals = json.loads(output.read_text())["totals"] if output.is_file() else None
+    assert totals == ({} if expected == 0 else None)
 
 
 def test_ci_delta_base_fetch_is_bounded_and_stops_when_the_base_run_finished() -> None:

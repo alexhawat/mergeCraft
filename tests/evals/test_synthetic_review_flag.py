@@ -85,6 +85,7 @@ def test_synthetic_review_marks_every_result_as_synthetic(tmp_path: Path) -> Non
     )
     assert len(result_files) == 6
     payloads = [json.loads(path.read_text(encoding="utf-8")) for path in result_files]
+    assert payloads
     assert all(payload.get("synthetic") is True for payload in payloads)
     summary = summarize_campaign(campaign.protocol_path, campaign.results_dir)
     assert summary["synthetic"] is True

@@ -211,6 +211,7 @@ def test_changed_workflow_and_action_inputs_connect_consumers() -> None:
     pairs = {frozenset(_endpoint_paths(edge)) for edge in workflow_edges}
     assert frozenset({workflow_path, consumer_path}) in pairs
     assert frozenset({action_path, consumer_path}) in pairs
+    assert workflow_edges
     assert all(edge["owners"] == _owner_pair(edge) for edge in workflow_edges)
     assert any("mode" in edge["question"] for edge in workflow_edges)
     assert any("token-format" in edge["question"] for edge in workflow_edges)

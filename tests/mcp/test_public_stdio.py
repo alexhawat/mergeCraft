@@ -52,7 +52,7 @@ def test_stdio_does_not_require_bearer(tmp_path: Path) -> None:
         request=_LIST_PAYLOAD,
     )
     assert "result" in body, body
-    assert "error" not in body or body["error"] is None
+    assert "error" not in body
 
 
 def test_stdio_non_public_role_is_usage_error(tmp_path: Path) -> None:

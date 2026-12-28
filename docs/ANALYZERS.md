@@ -167,8 +167,9 @@ appears as an `unavailable` row in the Analyzers pre-merge summary.
   defaults; a change to `.mergecraft/config.yaml` or
   `.mergecraft/config.local.yaml` is reported as `scanner-config-changed` too.
   `osv-scanner` and `trivy` compare each dependency manifest with its copy in
-  the base revision; companion `*.base.*` files in the tree are a baseline on
-  the trusted tier only. Impact extraction pins ast-grep's root config.
+  the pull-request base the event names; companion `*.base.*` files count only
+  where git names no base revision, and never on the untrusted tier. Impact
+  extraction pins ast-grep's root config.
   The withdrawn-findings list comes from the run's pinned learnings copy or,
   without one, from the base revision.
 - **Trusted tier** (`workflow_dispatch`, same-repo `pull_request`): analyzers
@@ -178,12 +179,6 @@ appears as an `unavailable` row in the Analyzers pre-merge summary.
   repo-authored tool configuration (for example linter plugins). The tier is a statement that
   the head is trusted, not a sandbox. Namespace wrapping and limits apply to
   a trusted run only when a filtered-egress session is in use.
-
-On both tiers `osv-scanner` and `trivy` report the advisories a change
-introduces. A dependency manifest that is new in the change is compared with
-an empty baseline; one whose baseline cannot be read is still scanned and its
-advisories are reported with novelty unknown; a manifest the change removes
-leaves nothing to scan.
 
 On macOS, `sandbox-exec` is the MCP-shell backend (reads limited to the
 workspace, system paths and common toolchain directories, with the rest
@@ -292,6 +287,8 @@ Inline review comments from analyzers and the reviewing agent share a single cap
 ## Verification gate
 
 `Critical` and `Major` findings are hypotheses until the read-only `mergecraft-verifier` subagent reads the cited code. That gate applies to analyzer, CI, and agent-authored findings.
+
+An analyzer that did not finish is named in every summary of the review and never blocks it; see [`REVIEW-CHECKS.md`](REVIEW-CHECKS.md).
 
 Verification depth is **independent** of inline placement (`analyzers.inlineBudget`, default 8). The verifier dispatch cap is `review.verificationBudget` (default **24**), **scaled per round by `review.roundBudgets`**. Set it to **`0`** to verify every eligible finding with no cap. Three filters run in order: severity (skip `Minor`/`Trivial`), withdrawn memory (skip fingerprints already refuted under `## Withdrawn review findings`), then the verification budget — so pre-budget skips never consume slots. Over-budget fingerprints surface in `skippedOverBudget` for the open-PR ledger.
 

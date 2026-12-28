@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path  # noqa: TC003 — used at runtime for manifest I/O
 
-import yaml
-
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.utils.bounded_text import read_bounded_text, resolve_path_under_root
 from mergecraft.utils.fence import Fence, render_untrusted
 from mergecraft.xrepo.citations import validate_pinned_sha
@@ -77,7 +76,7 @@ def parse_manifest_text(text: str) -> LinkedReposManifest:
     as from disk, so the review path can diff pins between the base and head
     manifests (TB-D11).
     """
-    raw = yaml.safe_load(text)
+    raw = safe_load_bounded(text)
     if not isinstance(raw, dict):
         msg = "linked-repo manifest must be a mapping"
         raise ValueError(msg)

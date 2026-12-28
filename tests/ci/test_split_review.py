@@ -1511,6 +1511,11 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
         "authorPermission": "write",
     }
     text = payload.prompt
+    steps = job(load_workflow(_WORKFLOW), "split-part")["steps"]
+    actions = [step for step in steps if step.get("id") in {"review_part", "review_part_retry"}]
+    assert len(actions) == 2
+    for action in actions:
+        assert action["env"]["MERGECRAFT_SPLIT_PART_RANGES"] == "${{ matrix.lines }}"
     assert "part 2 of 5 of pull request #7" in text
     assert "Once a submission is accepted, stop" in text
     assert "these lines of the file at diffPath: 101-202, 300-340." in text
@@ -2168,6 +2173,7 @@ def test_integration_checks_accept_ok_problem_cannot_tell_and_reject_bad_answers
             plan, records, _answers_payload(plan, records), packet=packet
         )
         checked_cases.append((name, check_fn(plan, records, record)))
+    assert checked_cases
     assert all(checked.incomplete for _name, checked in checked_cases)
     assert all(
         "packet" in " ".join(checked.incomplete).lower()
@@ -2902,6 +2908,7 @@ def test_carry_is_invalidated_when_a_required_edge_connects_a_changed_neighbor(
         {edge["from"]["part"], edge["to"]["part"]} == set(owners["dep.py"] + owners["user.py"])
         for edge in import_edges
     )
+    assert edges
     assert all(edge["from"]["part"] != 0 and edge["to"]["part"] != 0 for edge in edges)
 
 

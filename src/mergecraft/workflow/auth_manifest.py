@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from mergecraft.config.yaml_unique import safe_load_bounded
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -150,7 +152,7 @@ def iter_mergecraft_action_steps(workflow_path: Path) -> tuple[dict[str, Any], .
         msg = f"could not read {workflow_path}: {exc}"
         raise WorkflowAuthManifestError(msg) from exc
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"could not parse {workflow_path}: {exc}"
         raise WorkflowAuthManifestError(msg) from exc

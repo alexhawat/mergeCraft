@@ -349,11 +349,10 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
-@pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale", "tampered"])
-async def test_http_timeout_finalizes_the_recorded_verdict(
+async def _run_with_http_timeout(
     tmp_path: Path, monkeypatch: MonkeyPatch, submission_state: str
-) -> None:
-    """A timeout after submission preserves the verdict unless integrity fails."""
+) -> AgentResult:
+    """Run one server turn that records ``submission_state`` and then times out."""
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
     ctx.tool_state.selected_mode = "Review"
     ctx.tool_state.attempt_id = 1
@@ -396,23 +395,35 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     assert requests == ["/session", "/session/ses_timeout/message"]
     handle.close.assert_called_once_with()
     assert result.success is False
-    tampered = submission_state == "tampered"
-    assert ("checkout integrity failure" in (result.error or "")) is tampered
-    assert result.terminal_submission_received is (submission_state == "accepted")
-    assert result.terminal_submission_id == (
-        "sub-before-timeout" if submission_state == "accepted" else None
-    )
-    assert (_classify_skip_reason(result, chain_index=1) is None) is (
-        submission_state == "accepted"
-    )
-    if tampered:
-        return
+    return result
+
+
+async def test_http_timeout_keeps_no_verdict_when_integrity_fails(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    result = await _run_with_http_timeout(tmp_path, monkeypatch, "tampered")
+
+    assert "checkout integrity failure" in (result.error or "")
+    assert result.terminal_submission_received is False
+    assert result.terminal_submission_id is None
+    assert _classify_skip_reason(result, chain_index=1) is not None
+
+
+@pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale"])
+async def test_http_timeout_finalizes_the_recorded_verdict(
+    tmp_path: Path, monkeypatch: MonkeyPatch, submission_state: str
+) -> None:
+    """A timeout after submission preserves a valid verdict from this attempt."""
+    result = await _run_with_http_timeout(tmp_path, monkeypatch, submission_state)
+
+    accepted = submission_state == "accepted"
+    assert result.terminal_submission_received is accepted
+    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
     assert result.error == (
         "opencode provider request timed out: timed out reading response\n\n"
         "recent opencode serve output:\nprovider response stalled"
     )
     assert result.metadata["retryable"] is True
-    accepted = submission_state == "accepted"
     expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
     assert result.diagnostics.get("attempt_id") == expected_attempt
     expected_reason = (

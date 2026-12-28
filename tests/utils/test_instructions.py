@@ -42,6 +42,13 @@ def _resolved_system() -> str:
     return resolved.full
 
 
+def test_a_pull_request_review_may_read_files_at_the_reviewed_head() -> None:
+    """The checkout records the reviewed commit, so a read of it counts."""
+    rendered = _resolved_system()
+    assert "`show HEAD:<path>` plus `offset` and `limit`" in rendered
+    assert "read_diff" in rendered
+
+
 def test_security_paragraph_is_present_by_default() -> None:
     """Guard — the security paragraph is in the system prompt unconditionally."""
     assert _SECURITY_SENTENCE in _resolved_system()

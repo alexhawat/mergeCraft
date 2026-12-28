@@ -780,6 +780,7 @@ def test_service_db_does_not_store_oidc_or_admission_tokens_plaintext(
     assert b"test-kid" not in raw
     assert b"eyJ" not in raw
     tokens = [str(row["token"]).encode() for row in plan["admissions"]]
+    assert tokens
     assert all(token not in raw for token in tokens)
 
 

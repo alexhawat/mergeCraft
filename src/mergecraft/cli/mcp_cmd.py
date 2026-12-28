@@ -6,6 +6,7 @@ from pathlib import Path
 
 import typer
 import uvicorn
+from pydantic import ValidationError
 
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.errors import cli_bail
@@ -21,6 +22,7 @@ from mergecraft.cli.mcp_serve import (
 from mergecraft.cli.profiles import apply_profile_env, resolve_profile
 from mergecraft.cli.typer_group import mergecraft_typer
 from mergecraft.config.settings import parse_cli_trust_override
+from mergecraft.config.yaml_unique import ConfigParseError
 from mergecraft.mcp.ports import MCP_HOST, read_env_port, select_port
 from mergecraft.mcp.stdio import run_public_stdio_server
 
@@ -68,6 +70,8 @@ def list_cmd(
                 role=role,
                 trust_override=trust,
             )
+        except (ConfigParseError, ValidationError):
+            raise  # the command group reports an invalid config
         except ValueError as exc:
             cli_bail(str(exc))
 
@@ -135,6 +139,8 @@ def serve_cmd(
     with apply_profile_env(bundle):
         try:
             ctx = build_mcp_tool_context(cwd=cwd, trust_override=trust)
+        except (ConfigParseError, ValidationError):
+            raise  # the command group reports an invalid config
         except ValueError as exc:
             cli_bail(str(exc))
 

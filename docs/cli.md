@@ -63,7 +63,9 @@ exit code `2` and a message naming both flags:
 `--base` or `--head` with `--staged` or `--unstaged`; `--cwd` with a local
 `--repo`; and a remote `--repo` with `--staged` or `--unstaged`. The
 combination `--staged --unstaged` stays allowed and reviews every uncommitted
-change.
+change. `--dry-run` is refused the same way with an output that needs findings:
+`--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or `hunk`,
+`--output-format json` with `--output`, and `--agent` with `--output`.
 
 Cache reuse requires both a matching review patch/configuration and a trustworthy
 source-context identity. Changing surrounding tracked or nonignored source,
@@ -97,17 +99,19 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 - `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too), and names
   ending in `.env` (`prod.env`, `app.env`);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `.htpasswd`, `credentials`,
-  `credentials.json`, `application_default_credentials.json`, `auth.json`,
-  `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
+  `.pgpass`, `.my.cnf`, `.mylogin.cnf`, `rclone.conf`, `.dockercfg`,
+  `.dev.vars`, `.htpasswd`, `credentials`, `credentials.json`,
+  `credentials.yml`, `credentials.yaml`, `credentials.csv`, `secret.json`,
+  `secret.yml`, `secret.yaml`, `application_default_credentials.json`,
+  `auth.json`, `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
 - names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
   (`id_rsa_deploy` too), except those ending in `.pub`;
 - names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.kdbx`,
   `.p8`, `.ppk`, `.pkcs12` or `.ovpn`;
 - `.docker/config.json`, `.aws/credentials`, `.kube/config`,
   `.cargo/credentials.toml`, `.m2/settings.xml`, `.azure/accessTokens.json`,
-  `.config/gh/hosts.yml`, and every file under an `.ssh` directory except
-  `*.pub` and `known_hosts`;
+  `.claude/.credentials.json`, `.config/gh/hosts.yml`, and every file under an
+  `.ssh` directory except `*.pub` and `known_hosts`;
 - kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
   `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
   `kubeconfig.yml`, `kubeconfig.dev`, `prod.kubeconfig`, `kubeconfig-prod`);
@@ -119,7 +123,8 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
   `.cmd`, `.sql`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`,
   `.svelte`, `.xml`) stay review input, for example `kubeconfig.go`,
   `test_kubeconfig.py`, `kubeconfig_loader.ts` and `docs/kubeconfig.md`;
-- `service-account*.json`, `client_secret*.json`, and names starting with
+- `service-account*.json`, `service_account*.json`, `serviceAccountKey*.json`,
+  `client_secret*.json`, and names starting with
   `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
   `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
   `secrets.ini`);
@@ -137,6 +142,12 @@ documented behavior, so `.env.example` remains withheld).
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
 `undecodable path not reviewed: <path>`; a deleted file is not affected.
+
+A changed file whose content is not valid UTF-8 (Latin-1 source, for example) is
+reviewed in every mode, also from a `--diff` file. Bytes that cannot be decoded
+appear as `�`, and the file is reported as
+`file not in UTF-8, some characters replaced: <path>`. An untracked file that is
+not UTF-8 stays out of the diff and is reported by name until it is staged.
 
 Local review's diff path — diff materialization, local-source git probes,
 review-result cache identity and remote `--repo` acquisition — runs on the
@@ -297,9 +308,12 @@ and of the agent JSONL protocol: bumping it announces a change to the shape of
 CLI JSON output only, and does **not** by itself mean the review snapshot or the
 agent wire format changed. The converse also holds — a change to either of those
 contracts does not move the CLI stamp. The `review --dry-run` JSON preview
-envelope is the one payload at `"1.1.0"`: the minor bump covers its additive
-`dry_run: true` and nullable `outcome: null` fields, while other commands keep
-the default `"1.0.0"`.
+envelope is at `"1.1.0"`: the minor bump covers its additive
+`dry_run: true` and nullable `outcome: null` fields. The JSON envelope of a
+finished `review` is at `"1.2.0"`: it adds `unfinished_analyzers`, a list of
+`{"id", "reason"}` objects that is empty when every selected analyzer finished.
+Other commands keep the default `"1.0.0"`. The findings file that `--json` writes
+keeps its shape; for such a run the terminal names the analyzers.
 
 ## Version startup
 

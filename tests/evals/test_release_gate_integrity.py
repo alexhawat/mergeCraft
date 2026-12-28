@@ -266,13 +266,18 @@ def _split_resolution(campaign: SyntheticCampaign, moved: str) -> dict[str, Any]
 
 
 def _write_addendum(
-    campaign: SyntheticCampaign, cases: dict[str, Any], *, sealed: bool, amends: str | None = None
+    campaign: SyntheticCampaign,
+    cases: dict[str, Any],
+    *,
+    sealed: bool,
+    amends: str | None = None,
+    resolved_by: str = "synthetic-rater-a",
 ) -> None:
     seals_path = _seals_path(campaign)
     seals = _read(seals_path)
     addendum = {
         "amends": amends if amends is not None else seals["resolution"]["sha256"],
-        "resolved_by": "synthetic-rater-a",
+        "resolved_by": resolved_by,
         "resolved_at": _LATE,
         "cases": cases,
     }
@@ -329,6 +334,83 @@ def test_a_sealed_late_resolution_of_a_disagreement_passes(tmp_path: Path) -> No
     disputed = _disputed(campaign)
     entry = _split_resolution(campaign, disputed)
     _write_addendum(campaign, {disputed: entry}, sealed=True)
+
+    check = check_published_detection(campaign.root)
+
+    assert check.passed, check.reason
+
+
+def _settled_by_a_third_person(tmp_path: Path) -> SyntheticCampaign:
+    """A runnable campaign a third person settled, with its receipt to match."""
+    campaign = build(tmp_path / "campaign", clean=30, defective=30, synthetic=False)
+    resolution = _read(campaign.resolution_path)
+    resolution["resolved_by"] = "third-person"
+    for entry in resolution["cases"].values():
+        entry["agreed_by"] = ["third-person"]
+    _write(campaign.resolution_path, resolution)
+    receipt = _read(campaign.receipt_path)
+    receipt["resolution"]["sha256"] = _sha(campaign.resolution_path)
+    receipt["label_status"] = "independently_adjudicated"
+    _write(campaign.receipt_path, receipt)
+    manifest = _read(campaign.manifest_path)
+    manifest["detection_label_receipt_sha256"] = _sha(campaign.receipt_path)
+    _write(campaign.manifest_path, manifest)
+    protocol = _read(campaign.protocol_path)
+    protocol["campaign_sha256"] = _sha(campaign.manifest_path)
+    _write(campaign.protocol_path, protocol)
+    write_runs(campaign)
+    return campaign
+
+
+@pytest.mark.parametrize(
+    ("resolved_by", "agreed_by", "phrase"),
+    [
+        (
+            "Synthetic-Rater-A",
+            ["synthetic-rater-a"],
+            "label_status does not match the addendum resolver",
+        ),
+        (
+            "synthetic-rater-a",
+            ["synthetic-rater-a", "synthetic-rater-b"],
+            "label_status does not match the addendum resolver",
+        ),
+        ("", ["third-person"], "must name who resolved"),
+    ],
+)
+def test_a_late_resolution_is_judged_by_its_own_resolver(
+    tmp_path: Path, resolved_by: str, agreed_by: list[str], phrase: str
+) -> None:
+    campaign = _settled_by_a_third_person(tmp_path)
+    disputed = _disputed(campaign)
+    entry = _split_resolution(campaign, disputed)
+    entry["agreed_by"] = agreed_by
+    _write_addendum(campaign, {disputed: entry}, sealed=True, resolved_by=resolved_by)
+
+    _refused(campaign, phrase)
+
+
+def test_a_third_person_may_settle_a_late_case_the_raters_left_open(tmp_path: Path) -> None:
+    from mergecraft.evals.release import check_published_detection
+
+    campaign = _campaign(tmp_path, synthetic=False, size=30)
+    disputed = _disputed(campaign)
+    entry = _split_resolution(campaign, disputed)
+    entry["agreed_by"] = ["third-person"]
+    _write_addendum(campaign, {disputed: entry}, sealed=True, resolved_by="third-person")
+
+    check = check_published_detection(campaign.root)
+
+    assert check.passed, check.reason
+
+
+def test_a_late_resolution_by_the_third_person_passes(tmp_path: Path) -> None:
+    from mergecraft.evals.release import check_published_detection
+
+    campaign = _settled_by_a_third_person(tmp_path)
+    disputed = _disputed(campaign)
+    entry = _split_resolution(campaign, disputed)
+    _write_addendum(campaign, {disputed: entry}, sealed=True, resolved_by="third-person")
 
     check = check_published_detection(campaign.root)
 

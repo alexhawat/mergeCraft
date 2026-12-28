@@ -175,7 +175,7 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
         if is_checkout:
             changed.set()
         waited = release.wait(5) if is_checkout else None
-        assert waited is None or waited is True
+        assert waited is (True if is_checkout else None)
         return result
 
     monkeypatch.setattr(checkout_module, "_run_git", delayed_checkout)

@@ -45,8 +45,8 @@ def _test(
 
 def _doc(
     *,
-    tests: list[dict[str, Any]] | None = None,
-    base_sha: str = BASE,
+    tests: object = None,  # any shape: the parser must refuse the wrong ones
+    base_sha: object = BASE,
     head_sha: str = HEAD,
     schema: str = SCHEMA_ID,
     **extra: Any,
@@ -277,8 +277,8 @@ def test_the_error_carries_its_kind() -> None:
     invalid = rg.RedGreenReceiptError(kind="invalid")
     oversized = rg.RedGreenReceiptError(kind="oversized")
 
-    assert isinstance(invalid, Exception)
     assert (invalid.kind, oversized.kind) == ("invalid", "oversized")
+    assert isinstance(invalid, Exception)
 
 
 # ── verdict ──────────────────────────────────────────────────────────────────
@@ -472,6 +472,7 @@ def test_the_receipt_module_does_no_io() -> None:
     assert "json" in imported or "pydantic" in imported
     forbidden = {"subprocess", "httpx", "socket", "requests", "urllib", "asyncio"}
     assert not (imported & forbidden)
+    assert imported
     assert not any(
         name.startswith(("mergecraft.utils.github", "mergecraft.scm")) for name in imported
     )

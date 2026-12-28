@@ -91,7 +91,8 @@ def test_resolved_source_controls_snapshot_manifest_and_history(
         storage = caller
 
         def acquire(source: ReviewSource, *, dest: Path) -> AcquiredSource:
-            assert remote != "url-credentials" or "synthetic-query-credential" in source.url
+            carries_credential = "synthetic-query-credential" in source.url
+            assert carries_credential is (remote == "url-credentials")
             shutil.copytree(target, dest, dirs_exist_ok=True)
             return AcquiredSource(path=dest, workspace_root=dest)
 

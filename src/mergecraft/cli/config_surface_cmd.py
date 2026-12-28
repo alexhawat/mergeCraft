@@ -22,6 +22,8 @@ from mergecraft.config.io import (
 )
 from mergecraft.config.layered import load_layered_config_dict, resolve_config_sources
 from mergecraft.config.settings import RepoSettings
+from mergecraft.config.validation_errors import config_error_text
+from mergecraft.config.yaml_unique import ConfigParseError
 
 _SETTABLE_KEYS = frozenset({"model", "models", "tracing.enabled", "tracing"})
 
@@ -110,10 +112,7 @@ def config_validate(
     if not files:
         console.print("[green]ok[/green] — no config file (defaults apply)")
         raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
-    try:
-        _validate_effective_config(cwd=root, explicit_path=config, strict=True)
-    except ValueError as exc:
-        cli_bail(str(exc))
+    _validate_effective_config(cwd=root, explicit_path=config, strict=True)
     console.print(f"[green]ok[/green] — merged configuration from {', '.join(map(str, files))}")
 
 
@@ -176,7 +175,7 @@ def config_set(
     try:
         RepoSettings.model_validate(data)
     except ValidationError as exc:
-        cli_bail(f"config validation failed: {exc}")
+        raise ConfigParseError(config_error_text(exc, [config_path])) from None
 
     _write_config_data(config_path, patch=patch)
     try:
@@ -193,8 +192,8 @@ def _validate_effective_config(
     try:
         RepoSettings.model_validate(loaded)
     except ValidationError as exc:
-        msg = f"config validation failed: {exc}"
-        raise ValueError(msg) from exc
+        files = [explicit_path] if explicit_path else resolve_config_sources(cwd).files
+        raise ConfigParseError(config_error_text(exc, files)) from None
 
 
 def validate_repo_config_or_raise(*, cwd: Path) -> None:

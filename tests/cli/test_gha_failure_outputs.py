@@ -516,8 +516,8 @@ class TestFixBriefOutput:
         _write_evidence_packet_output(str(packet_path))
 
         assert _read_output_file(out) == {"evidence_packet": packet_json}
-        assert kind != "oversize" or path.is_file(), (
-            "a large complete brief remains available as a file"
+        assert path.is_file() is (kind != "missing"), (
+            "an unusable brief remains available as a file"
         )
 
     def test_missing_packet_cannot_publish_a_leftover_brief(

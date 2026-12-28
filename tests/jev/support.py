@@ -423,5 +423,4 @@ def assert_honest_skip(
     if getattr(result, "choice", None) and not skipped and result_reason != reason:
         msg = "D4: a client skip must not become a unit assessment"
         raise AssertionError(msg)
-    assert skipped or result_reason == reason or jev_skip == reason or result is None or logged
     assert reason in (result_reason, jev_skip) or logged or skipped

@@ -68,6 +68,7 @@ _REFUSED: Final = re.compile(
     r"'https://api\.github\.com/repos/[^/\s']+/[^/\s']+/pulls/\d+/reviews'"
 )
 _PUBLISH_STEP: Final = "orchestrator.publish_review"
+_UNFINISHED_ANALYZERS: Final = re.compile(r"catalog \((.+)\)")
 _MARKER: Final = "<!-- mergecraft-split-review -->"
 _MAX_MESSAGE: Final = 4_000
 _MAX_BODY: Final = 60_000
@@ -2816,6 +2817,32 @@ def _part_coverage_lines(
     return lines
 
 
+def _unfinished_analyzer_lines(
+    plan: dict[str, Any], records: Mapping[int, object] | None
+) -> list[str]:
+    """Name, per part, the analyzers its evidence packet records as not finished.
+
+    The verdict job has no mergecraft package, so this reads the packet's
+    ``analyzers`` row (``catalog (<id>, <id>)``), which holds the names the product
+    itself computed. They are shown and never change the verdict.
+    """
+    lines: list[str] = []
+    for part in plan["parts"]:
+        record = (records or {}).get(part["part"])
+        packet = record.get("packet") if isinstance(record, Mapping) else None
+        checks = packet.get("deterministic_checks") if isinstance(packet, Mapping) else None
+        for row in checks if isinstance(checks, list) else []:
+            if not isinstance(row, Mapping) or row.get("status") != "incomplete":
+                continue
+            named = _UNFINISHED_ANALYZERS.fullmatch(str(row.get("command")))
+            names = named[1].split(", ") if named else []
+            shown = ", ".join(_code(name) for name in names) or "not named in the evidence packet"
+            lines.append(f"- Part {part['part']}: {shown}")
+    if not lines:
+        return []
+    return ["**Analyzers that did not finish**", "", *lines, ""]
+
+
 def _check_label(check: Mapping[str, Any]) -> str:
     status = check.get("status")
     if status is None:
@@ -2975,6 +3002,7 @@ def render_review(
     ]
     body.extend(_part_coverage_lines(plan, packets, records))
     body.append("")
+    body.extend(_unfinished_analyzer_lines(plan, records))
     body.extend(_integration_lines(plan, checked.checks, integration=integration))
     body.append("")
     body.extend(_recorded_cost_lines(plan, packets, integration, records=records))

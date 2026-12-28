@@ -48,11 +48,8 @@ def test_every_mode_pair_is_distinguishable() -> None:
             result = _evaluate(mode, severity="Critical")
         key = (result.contributes_blocker, result.finding.severity if result.finding else "")
         outcomes[mode] = key
-    pairs = list(outcomes.items())
-    for left_index, (left_mode, left_key) in enumerate(pairs):
-        for right_mode, right_key in pairs[left_index + 1 :]:
-            if left_key == right_key:
-                pytest.fail(f"{left_mode!r} and {right_mode!r} are indistinguishable: {left_key!r}")
+    assert len(outcomes) == len(_ENFORCEMENT_MODES)
+    assert len(set(outcomes.values())) == len(outcomes), outcomes
 
 
 def test_every_mode_agrees_with_the_gate() -> None:

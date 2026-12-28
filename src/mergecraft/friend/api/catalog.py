@@ -13,9 +13,9 @@ from mergecraft.agents.lenses import get_lens, load_lens_catalog
 from mergecraft.agents.registry import AgentRole
 from mergecraft.config.agent_roster import AGENT_NAME_PATTERN
 from mergecraft.config.yaml_unique import YamlLimitError
+from mergecraft.friend.agent_limits import MAX_TIMEOUT_S
 from mergecraft.friend.document import load_document
 from mergecraft.friend.library import LibraryError
-from mergecraft.friend.operations import MAX_TIMEOUT_S
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState

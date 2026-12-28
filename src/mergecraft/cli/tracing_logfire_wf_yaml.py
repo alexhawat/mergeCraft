@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.workflow.yaml_edit import (
     ACTION_USES,
     create_env_block,
@@ -225,7 +226,7 @@ def _assert_wired_semantics(text: str, *, step_identifiers: list[str]) -> None:
     if not step_identifiers:
         return  # nothing to assert; a selector that matched zero steps is a separate error.
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         # ``_ensure_yaml_loadable`` runs first and would already have raised
         # on a syntax error; this is a belt-and-braces second guard.
@@ -294,7 +295,7 @@ def _assert_wired_semantics(text: str, *, step_identifiers: list[str]) -> None:
 def _assert_unwired_semantics(text: str, *, step_identifiers: list[str]) -> None:
     """Confirm every selected step has no surviving owned keys (for remove)."""
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError:
         return  # ``_ensure_yaml_loadable`` already raised; nothing to add.
     if not isinstance(parsed, dict):

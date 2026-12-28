@@ -231,7 +231,10 @@ def test_untrusted_scan_pins_neutral_config(tmp_path: Path, tool_id: str) -> Non
         assert flag not in trusted.argv
     neutral = neutral_config_dir()
     neutral_parts = [part for part in untrusted.argv if part.startswith(str(neutral))]
-    assert all(Path(part).exists() for part in neutral_parts)
+    # One neutral file, unless a flag alone is enough or two files are pinned.
+    counts = {"shellcheck": 0, "zizmor": 0, "yamllint": 0, "trivy": 2, "buf": 2}
+    expected_count = counts.get(tool_id, 1)
+    assert [Path(part).exists() for part in neutral_parts] == [True] * expected_count
     assert repo not in neutral.parents
 
 

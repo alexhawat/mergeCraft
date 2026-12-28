@@ -419,6 +419,17 @@ jobs:
           subject-digest: ${{ needs.build-images.outputs.analyzers_digest }}
           push-to-registry: true
       - name: Download SBOM + scan reports
+        id: scan_reports
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-scan-reports-*
+          merge-multiple: true
+          path: reports
+      - name: Download SBOM + scan reports (retry)
+        if: steps.scan_reports.outcome == 'failure'
+        timeout-minutes: 5
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: image-scan-reports-*

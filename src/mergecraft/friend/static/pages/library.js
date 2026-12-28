@@ -112,7 +112,7 @@ export async function openApplyTemplate(context) {
     dialog.appendChild(templateList);
 
     const savedList = element("ul", "dialog-list");
-    for (const entry of entries) {
+    for (const entry of entries.filter((item) => !item.error)) {
       const item = element("li");
       item.appendChild(element("span", null, `${entry.name} — ${entry.summary}`));
       item.appendChild(button("Use saved pipeline", () => choose({ library: entry.name })));
@@ -244,7 +244,7 @@ export async function render({ api, session, reload }) {
     for (const entry of entries) {
       const row = element("tr");
       row.appendChild(element("td", null, entry.name));
-      row.appendChild(element("td", null, entry.summary));
+      row.appendChild(element("td", entry.error ? "error" : null, entry.error || entry.summary));
       const used = entry.usedBy || [];
       row.appendChild(
         element(
@@ -254,11 +254,13 @@ export async function render({ api, session, reload }) {
         ),
       );
       const actions = element("td", "row-actions");
-      actions.appendChild(button("Edit", () => void openLibraryEntry(api, entry.name)));
-      const apply = button("Apply to a repository", () => void applyEntry(entry));
-      apply.disabled = !workspaces.length;
-      actions.appendChild(apply);
-      actions.appendChild(button("Duplicate", () => void duplicate(entry)));
+      if (!entry.error) {
+        actions.appendChild(button("Edit", () => void openLibraryEntry(api, entry.name)));
+        const apply = button("Apply to a repository", () => void applyEntry(entry));
+        apply.disabled = !workspaces.length;
+        actions.appendChild(apply);
+        actions.appendChild(button("Duplicate", () => void duplicate(entry)));
+      }
       actions.appendChild(button("Delete", () => confirmDelete(entry)));
       row.appendChild(actions);
       body.appendChild(row);

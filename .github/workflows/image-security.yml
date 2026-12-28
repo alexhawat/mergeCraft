@@ -55,7 +55,17 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
       - name: Download shared slim image
+        id: slim_download
         if: inputs.reuse-promotion != true && (env.SHARED_SLIM == 'true')
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.slim-artifact }}
+          path: ${{ runner.temp }}/slim-image
+      - name: Download shared slim image (retry)
+        if: steps.slim_download.outcome == 'failure'
+        timeout-minutes: 15
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.slim-artifact }}

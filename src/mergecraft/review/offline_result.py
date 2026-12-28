@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -23,6 +23,7 @@ from mergecraft.run_outcome import RunOutcome
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mergecraft.analyzers.unfinished import UnfinishedAnalyzer
     from mergecraft.mcp.context import ToolContext
     from mergecraft.utils.offline_diff import DiffMaterialization
     from mergecraft.utils.run_bounds import ScopeReduction
@@ -60,6 +61,8 @@ class OfflineReviewResult:
     persistence_root: Path | None = None
     cost_usd: float | None = None
     total_tokens: int | None = None
+    # Selected analyzers that did not finish. Shown, never blocking.
+    unfinished_analyzers: list[UnfinishedAnalyzer] = field(default_factory=list)
 
 
 def _offline_failure(

@@ -16,7 +16,6 @@ Pinned contracts (W0):
 
 from __future__ import annotations
 
-import inspect
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -189,26 +188,8 @@ async def test_publication_requires_a_validated_submission(tmp_path: Path) -> No
     assert getattr(ctx.tool_state, "terminal_submission", None) is None
     assert ctx.tool_state.pending_review_publication is None
 
-    caught: BaseException | None = None
-    outcome: object | None = None
-    try:
-        outcome = publish_pull_request_review(ctx)
-        if inspect.isawaitable(outcome):
-            outcome = await outcome
-    except Exception as exc:
-        caught = exc
-
-    tool_outcome = outcome if isinstance(outcome, ToolResult) else None
-    message = (
-        str(caught).lower()
-        if caught is not None
-        else (_error_text(tool_outcome).lower() if tool_outcome is not None else "")
-    )
-    assert "submission" in message or "validat" in message, (
-        f"publisher error must name the missing validated submission, got {caught!r}"
-    )
-    assert caught is not None or tool_outcome is not None
-    assert tool_outcome is None or tool_outcome.is_error is True
+    with pytest.raises(ValueError, match=r"submission|validat"):
+        await publish_pull_request_review(ctx)
     assert getattr(ctx.tool_state, "terminal_submission", None) is None
     assert github.review_payloads == []
 
@@ -244,8 +225,7 @@ async def test_body_only_unapproved_legacy_review_does_not_github_approve(
     assert not any(payload.get("event") == "APPROVE" for payload in github.review_payloads), (
         f"body-only approved=false must not GitHub-APPROVE, got {github.review_payloads!r}"
     )
-    submission = getattr(ctx.tool_state, "terminal_submission", None)
-    assert submission is None or submission.verdict != "approve"
+    assert getattr(ctx.tool_state, "terminal_submission", None) is None
 
 
 @pytest.mark.asyncio
@@ -322,11 +302,7 @@ async def test_stale_approve_replay_does_not_github_approve_after_blocker(
         "when a confirmed blocker now stands; "
         f"got success: {result.content!r}"
     )
-    approval = ctx.tool_state.approval
-    assert approval is None or approval.would_approve is False, (
-        "second call must not record a successful GitHub approve on ApprovalRecord; "
-        f"got {approval!r}"
-    )
+    assert ctx.tool_state.approval is None, "the second call must not record an approve"
 
 
 def test_publisher_is_not_an_mcp_tool(tmp_path: Path) -> None:

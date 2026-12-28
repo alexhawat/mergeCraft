@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from mergecraft.config.agent_roster import AgentRosterError, preferred_model_slug
-from mergecraft.config.yaml_unique import safe_load_unique
+from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
 from mergecraft.friend.library import UnknownTemplate
 
 if TYPE_CHECKING:
@@ -105,6 +105,8 @@ def _workspace_document(workspace: Workspace) -> dict[str, Any]:
         return {}
     try:
         data = safe_load_unique(path.read_text(encoding="utf-8"))
+    except YamlLimitError:
+        raise
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return {}
     return dict(data) if isinstance(data, Mapping) else {}

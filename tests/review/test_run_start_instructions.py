@@ -284,9 +284,11 @@ review:
         assert any("NEAREST_PACKAGE_RULE" in block for block in blocks) is (
             bound_scope or scope == "missing-base"
         )
-        assert bound_scope or "BASE_SCOPED_RULE" not in prompt
+        assert ("BASE_SCOPED_RULE" in prompt) is bound_scope
     expected_file_calls = (
         [] if scope == "base-drift" else (list(range(1, 31)) if scope == "incomplete" else [1])
     )
     assert file_calls == expected_file_calls
-    assert scope != "head-drift" or identity_reads == ["pull", "pull"]
+    # The head is read again after a listing, so a scope without one has a single read.
+    expected_reads = 1 if scope in {"failed", "base-drift"} else 2
+    assert identity_reads == ["pull"] * expected_reads

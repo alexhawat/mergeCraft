@@ -11,6 +11,9 @@ Until a result set is recorded, treat every quality claim as unmeasured.
 
 ## Corpora
 
+[Language coverage](language-coverage.md) lists which languages the corpora cover
+and the public pull requests sourced for the rest.
+
 Three banks, kept separate on disk:
 
 | Bank | Path | What it is |

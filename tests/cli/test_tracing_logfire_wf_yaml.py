@@ -1281,10 +1281,8 @@ def test_unwire_workflow_handles_env_before_with(tmp_path: Path) -> None:
     step = parsed["jobs"]["review"]["steps"][0]
     assert step["with"]["prompt"] == "hi"
     # The env block may parse to None (empty mapping) or {} after the
-    # last owned key is stripped; either way, MERGECRAFT_TRACING_PROJECT
-    # must not be present.
-    env = step["env"]
-    assert env is None or "MERGECRAFT_TRACING_PROJECT" not in env
+    # last owned key is stripped.
+    assert not step["env"]
     # The file order is preserved: ``env:`` still precedes ``with:``.
     env_pos = new.index("env:")
     with_pos = new.index("with:")

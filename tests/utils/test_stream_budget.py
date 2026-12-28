@@ -164,10 +164,9 @@ def test_a_completed_step_is_charged_even_when_it_crosses_the_ceiling(
     tokens = sum(step_tokens for step_tokens, _cost in steps)
     cost = sum(step_cost for _tokens, step_cost in steps)
     # Only the crossing step returns a stop reason, and it names the token budget.
-    assert [reason is not None for reason in reasons] == [
-        index == stops_at for index in range(len(steps))
-    ]
-    assert all("token budget" in reason for reason in reasons if reason is not None)
+    crossing = [index == stops_at for index in range(len(steps))]
+    assert [reason is not None for reason in reasons] == crossing
+    assert ["token budget" in (reason or "") for reason in reasons] == crossing
     assert (tracker.last_exhausted is not None) is (stops_at is not None)
     assert tracker.tokens_used == tokens
     assert tracker.cost_used == pytest.approx(cost)

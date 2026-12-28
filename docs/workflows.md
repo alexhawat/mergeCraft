@@ -320,16 +320,19 @@ Every change to this repository lands on the long-lived `test` branch first.
 **A pull request into `test` runs the mergeCraft review and the promotion
 gates before promotion.** `mergecraft.yml` lists `test` in its
 `pull_request_target` branch list, so the pull request gets `mergecraft review`
-and the `mergecraft-approval` check. `ci-test.yml` runs three parallel work jobs
+and the `mergecraft-approval` check. `ci-test.yml` runs four parallel work jobs
 with read-only permissions and no secret: `unit-314` runs `make test` on Python
 3.14, `unit-311` runs `make test` on Python 3.11, and `static` runs
-`make lint`, `make typecheck`, `make evals-check` and `make pyright-new-tests`
-against the pull request's base commit. The static job also runs `make docs-check` and
+`make lint`, `make typecheck`, `make security-bandit`, `make workflow-lint`
+(actionlint and zizmor), `make evals-check` and `make pyright-new-tests`
+against the pull request's base commit. `mutation-gate` runs the approval gate's
+blocking mutation run when the change touches the gate, its mapped tests or the
+mutation harness, and passes without work otherwise. The static job also runs `make docs-check` and
 the documentation tests on every pull request. Changes to `uv.lock` trigger
 `make security-deps`. Documentation-only changes run the documentation checks
 and skip the code-only steps in every work job; the `Verify (test tier)`
-aggregate needs all three work jobs, requires the static job to succeed even on
-those changes, and allows only the unit jobs to be skipped. A new push to the
+aggregate needs all four work jobs, requires the static and mutation jobs to
+succeed even on those changes, and allows only the unit jobs to be skipped. A new push to the
 pull request cancels the run for the previous head.
 No other full CI workflow with a `pull_request` or `push` trigger selects
 `test`: `ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not
@@ -374,8 +377,8 @@ merge past a failed check or push to `test` directly. The committed
 `.github/rulesets.policy.json` requires `protect-test` and `protect-main` to
 allow merge only and have no bypass actor; the drift check compares the
 expectation's merge methods and, when the API returns them, the live bypass
-actors against that policy, and says "bypass not verifiable with this token"
-otherwise. Read the live bypass actors with
+actors against that policy. The scheduled job's token cannot read them, so that
+job only warns that the bypass list was not checked. Read the live bypass actors with
 `gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
@@ -697,6 +700,40 @@ review, such as `test`: whoever can change the branch can change the gate. The
 `mergecraft review` job passes only when the run's own evidence packet approves the
 exact commit the run was started on. A custom `prompt` replaces the standard
 instructions and is held to the same rule.
+
+### Split review (experimental)
+
+A split review cuts a pull request that no single run can finish into parts,
+reviews each part in its own run, checks the connections between the parts in one
+more run, and publishes one review. It is off by default (`off`) and experimental:
+its [review quality](split-review-rollout.md) has not been measured yet.
+
+The published Action, the CLI and the example workflows do not split a review.
+The jobs that do are in this repository's own
+[workflow](../.github/workflows/mergecraft.yml) and run `scripts/split_review.py`
+from its source tree. In a repository without those jobs, every mode below is
+accepted and changes nothing: a large pull request gets the ordinary review.
+
+Where the jobs are present, set the mode on the branch that pull requests target.
+The setting on the pull request's own branch is not read.
+
+```yaml
+review:
+  splitReview:
+    mode: manual
+```
+
+| Mode | What it does |
+|------|--------------|
+| `off` | Refuses split runs. |
+| `manual` | Lets someone with write access start a split run with the `split_parts` input. Nothing splits on its own. |
+| `shadow` | As `manual`, and records how a large pull request would be cut. The plan makes no model call and posts nothing. |
+| `auto` | As `manual`, and splits large pull requests on its own once a reservation service and its key are configured. Without them the ordinary review runs. |
+
+Each part and the final check is a paid review run. The sections below give the
+[settings](#preparing-split-review-settings), the
+[runs](#splitting-a-pull-request-no-single-review-can-finish) and the
+[automatic route](#automatic-split-route-and-reservations).
 
 ### Preparing split review settings
 
@@ -1033,7 +1070,7 @@ The pull request gets one review. The parts and the integration run post nothing
 their token cannot write to pull requests. When every part and the required
 integration evidence are complete, the run merges findings, drops duplicates while
 keeping every blocker, and publishes a single comment review. The review lists each
-part's coverage, what was carried over, every required edge with its answer, the
+part's coverage, the analyzers that did not finish, what was carried over, every required edge with its answer, the
 unresolved checks, the run count against the ceiling and the recorded cost when
 known; reviewer findings on a changed line get inline comments and the rest appear
 in its body. If a part or the integration run objected, that review says so and the

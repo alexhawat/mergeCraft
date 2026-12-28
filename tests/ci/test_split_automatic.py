@@ -871,6 +871,7 @@ def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> Non
         for step in steps
         if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
     ]
+    assert action_steps
     assert all(
         "steps.auto_split.outputs.selected != 'true'" in str(step.get("if", ""))
         for step in action_steps
@@ -992,6 +993,7 @@ def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts(
         for step in steps
         if step.get("id") in {"auto_split", "auto_upload", "auto_upload_report"}
     ]
+    assert auto_steps
     assert all("split_admissions" not in json.dumps(step.get("env") or {}) for step in auto_steps)
     part_begin = next(
         step for step in job(doc, "split-part")["steps"] if step.get("id") == "reserve_part"
@@ -1370,8 +1372,10 @@ def test_worker_waits_for_concurrency_and_encrypted_admissions_stay_host_only() 
         if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
     ]
     action_envs = [json.dumps(action.get("env") or {}) for action in action_steps]
+    assert action_envs
     assert all("SPLIT_ADMISSIONS" not in env for env in action_envs)
     assert all("MERGECRAFT_SPLIT_ADMISSIONS_KEY" not in env for env in action_envs)
+    assert action_steps
     assert all("admission_token" not in json.dumps(action) for action in action_steps)
     integration = job(doc, "split-integration")["steps"]
     reserve_integration = next(
@@ -1580,6 +1584,7 @@ def test_trusted_split_interpreter_is_installed_before_reviewer_and_retry_respec
         assert "cryptography==51.0.1" in runtime["run"]
         assert "workspace" not in runtime["run"]
         after_reviewer = steps[action_index + 1 :]
+        assert after_reviewer
         assert not any("pip install" in str(step.get("run", "")) for step in after_reviewer)
         trusted_steps = [
             step

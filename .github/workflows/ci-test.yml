@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
-# The promotion gates for pull requests into `test`: the unit suite on the
-# bootstrap interpreter and on the Python floor, plus lint, type check,
-# evals-check and the new-test type gate. `Verify (test tier)` is the aggregate
-# required context; the work jobs run in parallel. A workflow of its own, so
-# ci.yml's job names (required contexts on `main`) cannot change with it.
+# The promotion gates for pull requests into `test`: changed-path unit tests on
+# the Python floor, plus lint, type check, bandit, the workflow lint, evals-check
+# and the new-test type gate. `Verify (test tier)` is the aggregate required
+# context; the work jobs run in parallel. A workflow of its own, so ci.yml's
+# job names (required contexts on `main`) cannot change with it.
 name: CI (test tier)
 
 on:
@@ -24,22 +24,18 @@ jobs:
     with:
       classify-code: true
 
-  unit-314:
-    name: Unit tests (py3.14)
-    # No job-level `if`: a skipped job reports no result, so a
-    # documentation-only pull request runs the job and skips its steps.
+  changed-tests:
+    name: Changed tests (py3.14, test tier)
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Docs-only skip
         if: needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Unit tests skipped::Documentation-only change; Python 3.14 unit tests skipped."
+        run: echo "::notice title=Unit tests skipped::Documentation-only change; changed-path unit tests skipped."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
         with:
-          # Ref-resolution checks ask git whether a tag or branch exists, as in
-          # ci.yml's unit shards; a shallow fetch answers "no".
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
@@ -47,34 +43,21 @@ jobs:
         with:
           python-version: "3.14"
         env:
-          # Exporter unit tests need logfire/otel installed, as in ci.yml.
           MERGECRAFT_UV_EXTRAS: tracing
-      - name: Unit tests
+      - name: Resolve PR test selection
+        id: pr_tests
         if: needs.changes.outputs.code == 'true'
-        run: make test
-
-  unit-311:
-    name: Unit tests (py3.11)
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Docs-only skip
-        if: needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Unit tests skipped::Documentation-only change; Python 3.11 unit tests skipped."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.code == 'true'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/bootstrap
-        if: needs.changes.outputs.code == 'true'
-        with:
-          python-version: "3.11"
         env:
-          MERGECRAFT_UV_EXTRAS: tracing
-      - name: Unit tests
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "${BASE_REF:-test}"
+          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}" || echo tests)
+          echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
+      - name: Changed tests
         if: needs.changes.outputs.code == 'true'
+        env:
+          MERGECRAFT_PYTEST_JOBS: auto
+          MERGECRAFT_TEST_NODES: ${{ steps.pr_tests.outputs.nodes }}
         run: make test
 
   static:
@@ -85,7 +68,7 @@ jobs:
     steps:
       - name: Docs-only skip
         if: needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Static checks skipped::Documentation-only change; lint, type check, evals-check and the new-test type gate skipped."
+        run: echo "::notice title=Static checks skipped::Documentation-only change; lint, type check, bandit, workflow lint, evals-check and the new-test type gate skipped."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -117,6 +100,16 @@ jobs:
       - name: Type check
         if: needs.changes.outputs.code == 'true'
         run: make typecheck
+      # The two gates below also run on the promotion into `main` (ci.yml). Here
+      # they report a finding while the change that caused it is still open.
+      - name: bandit
+        if: needs.changes.outputs.code == 'true'
+        run: make security-bandit
+      - name: Workflow lint (actionlint + zizmor, blocking)
+        if: needs.changes.outputs.code == 'true'
+        # Downloads two pinned binaries; the lint itself takes a second.
+        timeout-minutes: 5
+        run: make workflow-lint
       - name: Type-check test code
         if: needs.changes.outputs.code == 'true'
         env:
@@ -136,7 +129,7 @@ jobs:
     # The aggregate required context. `always()` makes it report even when a
     # work job failed, and it succeeds only when each work job either succeeded
     # or was skipped for a documentation-only change.
-    needs: [changes, unit-314, unit-311, static]
+    needs: [changes, changed-tests, static]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -154,9 +147,11 @@ jobs:
           failed = {}
           if jobs.get("changes", {}).get("result") != "success":
               failed["changes"] = jobs.get("changes", {}).get("result")
-          for name in ("unit-314", "unit-311", "static"):
+          # Every job in `needs` counts, so a job added there cannot be ignored here.
+          work = {"changed-tests", "static"} | set(jobs) - {"changes"}
+          for name in sorted(work):
               result = jobs.get(name, {}).get("result")
-              if result == "success" or (docs_only and name != "static" and result == "skipped"):
+              if result == "success" or (docs_only and name == "changed-tests" and result == "skipped"):
                   continue
               failed[name] = result
           if failed:

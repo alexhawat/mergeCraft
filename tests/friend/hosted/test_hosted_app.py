@@ -49,6 +49,7 @@ def test_hosted_app_has_no_laptop_route(hosted_settings: Any) -> None:
         "/api/runs",
         "/api/templates",
     ):
+        assert paths
         assert not any(path == forbidden or path.startswith(f"{forbidden}/") for path in paths)
 
 

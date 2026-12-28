@@ -5,9 +5,15 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+import test_honesty_shapes as shapes  # noqa: E402  # import after sys.path bootstrap
 
 RULE_SLEEP_CONSTANT = "sleep_constant"
 RULE_FLAKE_MARKER = "flake_marker"
@@ -17,6 +23,15 @@ RULE_EXCEPT_SWALLOW = "except_swallow"
 RULE_CONDITIONAL_ASSERT = "conditional_assert"
 RULE_SELF_MOCK = "self_mock"
 RULE_BROAD_RAISES = "broad_raises"
+RULE_HALF_RUN = "half_run_assert"
+RULE_EARLY_RETURN = "early_return"
+RULE_UNREACHABLE = "unreachable_assert"
+RULE_UNCALLED = "uncalled_assert"
+RULE_EMPTY_COLLECTION = "empty_collection_assert"
+RULE_FAIL_ONLY = "fail_only_check"
+
+# The marker below accepts one assert, so it covers only the rules that flag one.
+_ACCEPTABLE_RULES = frozenset({RULE_HALF_RUN, RULE_EMPTY_COLLECTION})
 
 FindingLevel = Literal["error", "warning"]
 
@@ -25,6 +40,9 @@ _TIMEOUT_INFLATION_THRESHOLD = 180
 
 # ``allow text-only`` exempts a test from the text-only count, never from these rules.
 _HONESTY_ALLOW = re.compile(r"#\s*honesty:\s*allow\s+(?!text-only\b)(\S.+)$", re.IGNORECASE)
+
+# ``accept`` keeps one assert whose absent case is the contract; the reason must say so.
+_HONESTY_ACCEPT = re.compile(r"#\s*honesty:\s*accept\s+(\S.{19,})$", re.IGNORECASE)
 
 _RULE_MESSAGES: dict[str, str] = {
     RULE_SLEEP_CONSTANT: (
@@ -51,6 +69,14 @@ _RULE_MESSAGES: dict[str, str] = {
     RULE_BROAD_RAISES: (
         "name the exception the code under test raises — Exception and BaseException catch everything"
     ),
+    RULE_HALF_RUN: (
+        "assert the case this test sets up, or split the test into one case per operand"
+    ),
+    RULE_EARLY_RETURN: "split the test into one test per case instead of returning early",
+    RULE_UNREACHABLE: "move the assert out of the block that raises",
+    RULE_UNCALLED: "call the helper, or delete it",
+    RULE_EMPTY_COLLECTION: "assert first that the collection holds items",
+    RULE_FAIL_ONLY: "assert the condition instead of calling pytest.fail() under it",
 }
 
 
@@ -101,6 +127,7 @@ class HonestyScanResult:
     """Aggregated findings."""
 
     findings: list[HonestyFinding] = field(default_factory=list)
+    accepted_asserts: int = 0
 
 
 def _lines(source: str) -> list[str]:
@@ -115,6 +142,18 @@ def _line_has_allow(lines: list[str], line_no: int) -> bool:
         if 0 <= pos < len(lines) and _HONESTY_ALLOW.search(lines[pos]):
             return True
     return False
+
+
+def _line_has_accept(lines: list[str], line_no: int) -> bool:
+    """Return whether a marker with a reason accepts the assert that starts at ``line_no``.
+
+    The marker ends that line, or fills the comment line right above it. A marker that ends
+    the statement above belongs to that statement.
+    """
+    if _HONESTY_ACCEPT.search(lines[line_no - 1]):
+        return True
+    above = lines[line_no - 2].strip() if line_no >= 2 else ""
+    return above.startswith("#") and _HONESTY_ACCEPT.search(above) is not None
 
 
 def _is_const_number(node: ast.AST) -> bool:
@@ -212,6 +251,7 @@ class _HonestyVisitor(ast.NodeVisitor):
         lines: list[str],
         pytest_modules: set[str] | None = None,
         raises_names: set[str] | None = None,
+        filled_names: frozenset[str] = frozenset(),
     ) -> None:
         self.rel_path = rel_path
         self.lines = lines
@@ -221,6 +261,9 @@ class _HonestyVisitor(ast.NodeVisitor):
         self._anchor_seq: dict[tuple[str, str, str], int] = {}
         self._pytest_modules = pytest_modules or {"pytest"}
         self._raises_names = raises_names or {"raises"}
+        self._filled_names = filled_names
+        self._function_depth = 0
+        self.accepted_lines: set[int] = set()
 
     def _scoped_anchor(self, rule: str, base: str) -> str:
         """Return ``func:base#n`` with a per-function occurrence index."""
@@ -233,6 +276,72 @@ class _HonestyVisitor(ast.NodeVisitor):
         if _line_has_allow(self.lines, finding.line_no):
             return
         self.findings.append(finding)
+
+    def _add_shape(self, node: ast.stmt, *, rule: str, detail: str, code: ast.AST) -> None:
+        """Record a shape finding, anchored on the source text of ``code``."""
+        if rule in _ACCEPTABLE_RULES and _line_has_accept(self.lines, node.lineno):
+            self.accepted_lines.add(node.lineno)
+            return
+        text = ast.get_source_segment("\n".join(self.lines), code) or ""
+        self.findings.append(
+            HonestyFinding(
+                path=self.rel_path,
+                line_no=node.lineno,
+                rule=rule,
+                detail=detail,
+                anchor=self._scoped_anchor(rule, " ".join(text.split())),
+            )
+        )
+
+    def visit_Assert(self, node: ast.Assert) -> None:
+        known = isinstance(node.test, ast.IfExp) or _starts_with_negated_guard(node.test)
+        if not known and shapes.may_skip_operand(node.test):
+            self._add_shape(
+                node,
+                rule=RULE_HALF_RUN,
+                detail="part of the assertion may never be evaluated",
+                code=node.test,
+            )
+        self.generic_visit(node)
+
+    def _visit_test_shapes(self, node: shapes.Function) -> None:
+        """Flag the ways a test function can end without having checked anything."""
+        for returned in shapes.skipping_returns(node):
+            self._add_shape(
+                returned,
+                rule=RULE_EARLY_RETURN,
+                detail="return skips the assertions after it",
+                code=returned,
+            )
+        for unreachable in shapes.unreachable_asserts(node):
+            self._add_shape(
+                unreachable,
+                rule=RULE_UNREACHABLE,
+                detail="assertion follows an unconditional raise",
+                code=unreachable,
+            )
+        for helper in shapes.uncalled_helpers(node):
+            self._add_shape(
+                helper,
+                rule=RULE_UNCALLED,
+                detail=f"{helper.name}() holds an assertion and is never used",
+                code=helper,
+            )
+        for check in shapes.unproven_item_checks(node, filled=self._filled_names):
+            self._add_shape(
+                check,
+                rule=RULE_EMPTY_COLLECTION,
+                detail="assertion also holds for an empty collection",
+                code=check.test,
+            )
+        guard = shapes.guarded_fail_only(node)
+        if guard is not None:
+            self._add_shape(
+                guard,
+                rule=RULE_FAIL_ONLY,
+                detail="the only check is a pytest.fail() under an if",
+                code=guard.test,
+            )
 
     def _is_pytest_raises(self, node: ast.Call) -> bool:
         name = _dotted_name(node.func)
@@ -348,25 +457,25 @@ class _HonestyVisitor(ast.NodeVisitor):
             )
         self.generic_visit(node)
 
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+    def _visit_function(self, node: shapes.Function) -> None:
         prev = self._current_func
         self._current_func = node.name
         for dec in node.decorator_list:
             self._visit_decorator(dec, context=node.name)
             self._visit_patch_decorator(dec)
         self._visit_assertions_in_body(node.body)
+        if self._function_depth == 0 and node.name.startswith("test"):
+            self._visit_test_shapes(node)
+        self._function_depth += 1
         self.generic_visit(node)
+        self._function_depth -= 1
         self._current_func = prev
 
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        prev = self._current_func
-        self._current_func = node.name
-        for dec in node.decorator_list:
-            self._visit_decorator(dec, context=node.name)
-            self._visit_patch_decorator(dec)
-        self._visit_assertions_in_body(node.body)
-        self.generic_visit(node)
-        self._current_func = prev
+        self._visit_function(node)
 
     def _visit_patch_decorator(self, dec: ast.expr) -> None:
         if not isinstance(dec, ast.Call):
@@ -488,12 +597,7 @@ class _HonestyVisitor(ast.NodeVisitor):
     ) -> None:
         if isinstance(node, ast.Assert):
             test = node.test
-            guarded = (
-                isinstance(test, ast.BoolOp)
-                and isinstance(test.op, ast.Or)
-                and isinstance(test.values[0], ast.UnaryOp)
-                and isinstance(test.values[0].op, ast.Not)
-            )
+            guarded = _starts_with_negated_guard(test)
             if conditional or guarded or isinstance(test, ast.IfExp):
                 base = _source_line_anchor(self.lines, node.lineno, prefix="assert:")
                 self._maybe_add(
@@ -525,6 +629,16 @@ class _HonestyVisitor(ast.NodeVisitor):
         if isinstance(node, (ast.With, ast.AsyncWith)):
             self._walk_body(node.body, conditional=conditional)
             return
+
+
+def _starts_with_negated_guard(test: ast.expr) -> bool:
+    """Return whether ``test`` is ``not ... or ...``."""
+    return (
+        isinstance(test, ast.BoolOp)
+        and isinstance(test.op, ast.Or)
+        and isinstance(test.values[0], ast.UnaryOp)
+        and isinstance(test.values[0].op, ast.Not)
+    )
 
 
 def _raises_expected_exception(node: ast.Call) -> ast.expr | None:
@@ -643,9 +757,12 @@ def scan_file(path: Path, *, repo: Path) -> HonestyScanResult:
         lines=lines,
         pytest_modules=pytest_modules,
         raises_names=raises_names,
+        filled_names=shapes.filled_module_names(tree),
     )
     visitor.visit(tree)
-    return HonestyScanResult(findings=visitor.findings)
+    return HonestyScanResult(
+        findings=visitor.findings, accepted_asserts=len(visitor.accepted_lines)
+    )
 
 
 def _is_honesty_scannable(rel: Path) -> bool:
@@ -685,7 +802,9 @@ def _resolve_targets(targets: list[Path], *, repo: Path) -> list[Path]:
 
 def scan_paths(targets: list[Path], *, repo: Path) -> HonestyScanResult:
     """Scan many paths and merge findings."""
-    merged: list[HonestyFinding] = []
+    merged = HonestyScanResult()
     for path in iter_test_files(_resolve_targets(targets, repo=repo), repo=repo):
-        merged.extend(scan_file(path, repo=repo).findings)
-    return HonestyScanResult(findings=merged)
+        scanned = scan_file(path, repo=repo)
+        merged.findings.extend(scanned.findings)
+        merged.accepted_asserts += scanned.accepted_asserts
+    return merged

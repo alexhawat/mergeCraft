@@ -242,6 +242,7 @@ def test_codex_uses_the_chatgpt_sign_in_where_the_valid_key_would_go(
     calls = _calls(log)
     keys = [call["key"] for call in calls]
     assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
+    assert calls
     assert all(call["mode"] == 0o600 for call in calls)
     assert all(call["ambient"] == [] for call in calls)
     assert not any(Path(call["home"]).exists() for call in calls)
