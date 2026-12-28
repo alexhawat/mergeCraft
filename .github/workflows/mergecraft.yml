@@ -2109,7 +2109,7 @@ jobs:
           text="Review part ${PART} of ${TOTAL} of pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names."
           text="${text} This pull request is too large for one review, so ${TOTAL} separate runs each review one part of the same diff. Your part is these lines of the file at diffPath: ${RANGES}. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: this scope replaces any instruction to read the whole diff or only the newest commits."
           text="${text} Read those lines of the diffPath file itself, first to last, in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If your first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Open another file only to settle a specific question about your part, and submit your verdict as soon as your part is read and those questions are settled: the run has a token budget, and a run that reads on ends without a verdict."
-          text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again. Once a submission is accepted, stop: a second, different one voids the whole run."
+          text="${text} If a pre-flight refuses your verdict, read any remaining assigned ranges and address its guidance. A refusal is not a recorded verdict. Repeat after each refusal until accepted, even when only other parts remain unread. Once a submission is accepted, stop: a second, different one voids the whole run."
           text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line of your part; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
           # The Action's structured prompt. A manual run carries no pull request, and
           # without one the Action writes no evidence packet. `version` is the payload
@@ -2142,6 +2142,7 @@ jobs:
           tracing-to: logfire
           logfire-token: ${{ secrets.LOGFIRE_TOKEN }}
         env:
+          MERGECRAFT_SPLIT_PART_RANGES: ${{ matrix.lines }}
           # OpenCode Go is registered in .mergecraft/config.yaml with envIndex 9.
           LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
@@ -2268,6 +2269,7 @@ jobs:
           tracing-to: logfire
           logfire-token: ${{ secrets.LOGFIRE_TOKEN }}
         env:
+          MERGECRAFT_SPLIT_PART_RANGES: ${{ matrix.lines }}
           LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash

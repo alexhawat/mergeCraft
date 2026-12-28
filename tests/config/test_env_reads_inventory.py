@@ -301,6 +301,12 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
     ),
     AllowedRead(
         "src/mergecraft/mcp/verdict.py",
+        "MERGECRAFT_SPLIT_PART_RANGES",
+        "generated",
+        "The split planner supplies per-job diff ranges for advisory preflight feedback only",
+    ),
+    AllowedRead(
+        "src/mergecraft/mcp/verdict.py",
         "MERGECRAFT_TEMP_DIR",
         "message bus",
         "written by git setup and read back to confine review diff files",

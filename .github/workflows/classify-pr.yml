@@ -10,6 +10,8 @@ on:
         value: ${{ jobs.changes.outputs.code }}
       image_only:
         value: ${{ jobs.changes.outputs.image_only }}
+      analyzers_scan:
+        value: ${{ jobs.changes.outputs.analyzers_scan || 'true' }}
 permissions:
   contents: read
 jobs:
@@ -19,6 +21,7 @@ jobs:
     outputs:
       code: ${{ steps.image.outputs.image_only != 'true' && steps.classify.outputs.code || 'false' }}
       image_only: ${{ steps.image.outputs.image_only || 'false' }}
+      analyzers_scan: ${{ steps.analyzers.outputs.analyzers || 'true' }}
     env:
       CHECK_IMAGE: >-
         ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_target') &&
@@ -50,6 +53,19 @@ jobs:
             fi
           else
             python3 scripts/ci_pr_touches_code.py --event "$EVENT" --base "${BASE_REF:-main}"
+          fi
+      - name: Does the diff touch the analyzers image surface?
+        id: analyzers
+        if: inputs.classify-code && github.event_name == 'pull_request'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git show "$BASE_SHA:scripts/ci_pr_touches_analyzer_image.py" > "$RUNNER_TEMP/ci-pr-touches-analyzers.py"; then
+            python3 -I "$RUNNER_TEMP/ci-pr-touches-analyzers.py" --event "$EVENT" --base "${BASE_REF:-main}"
+          else
+            echo "analyzers=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Prove the image-only diff from the trusted base
         id: image

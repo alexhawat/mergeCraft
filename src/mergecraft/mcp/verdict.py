@@ -294,7 +294,9 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     if tool_state.diff_coverage_nudge_sent:
         return None
     repo = primary_repo_state(tool_state)
-    gate_breakdown = gate_read_breakdown(tool_state)
+    gate_breakdown = gate_read_breakdown(
+        tool_state, part_ranges=os.environ.get("MERGECRAFT_SPLIT_PART_RANGES", "")
+    )
     if gate_breakdown is not None:
         breakdown, path = gate_breakdown, str(repo.diff_path)
     else:
