@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from mergecraft.config.yaml_unique import safe_load_bounded
+from mergecraft.config.yaml_unique import ConfigParseError, safe_load_bounded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -144,10 +144,19 @@ def workflow_secret_bindings(workflow_path: Path) -> tuple[tuple[str, str], ...]
     return tuple(bindings)
 
 
+def read_workflow_text(path: Path) -> str:
+    """Read workflow YAML without exposing undecodable content in diagnostics."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        msg = f"{path}: workflow must be UTF-8"
+        raise ConfigParseError(msg) from None
+
+
 def iter_mergecraft_action_steps(workflow_path: Path) -> tuple[dict[str, Any], ...]:
     """Return mergeCraft action steps with job metadata from a workflow file."""
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except OSError as exc:
         msg = f"could not read {workflow_path}: {exc}"
         raise WorkflowAuthManifestError(msg) from exc
