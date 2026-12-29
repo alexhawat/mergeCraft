@@ -54,7 +54,7 @@ def context(browser: Any) -> Iterator[Any]:
             ):
                 expected.remove((url, status))
                 return
-        errors.append(message.text)
+        errors.append(f"{message.location['url']}: {message.text}")
 
     session.on("console", console)
     session.on("weberror", lambda error: errors.append(str(error.error)))
@@ -154,6 +154,9 @@ def test_graph_and_workflow(editor: Any, wired: bool) -> None:
 def test_save_refuses_link_after_preview(editor: Any, wired: bool) -> None:
     tab, config = editor
     page = tab()
+    # Keep the graph's debounced preview pending until after navigation.
+    page.clock.install(time="2026-01-01T00:00:00Z")
+    page.clock.pause_at("2026-01-01T00:01:00Z")
     review(page, "security")
     checkbox = page.get_by_label("Wire the workflow")
     if checkbox.is_checked() != wired:
@@ -164,10 +167,14 @@ def test_save_refuses_link_after_preview(editor: Any, wired: bool) -> None:
     outside.write_bytes(workflow.read_bytes())
     workflow.unlink()
     workflow.symlink_to(outside)
+    after_navigation = []
+    page.on("request", lambda request: after_navigation.append(request.url))
+    page.clock.fast_forward(500)
     page.context.expect_refusal("/api/workspaces/local/save", 409)
     with page.expect_response("**/local/save") as result:
         page.get_by_role("button", name=SAVE).click()
     assert result.value.status == 409
+    assert not any(url.endswith("/pipeline/preview") for url in after_navigation)
     assert "mergecraft.yml" in page.locator("section > .error").inner_text()
     assert "security" in page.locator(".save-diff").inner_text()
     assert outside.read_text() == WORKFLOW_YAML
