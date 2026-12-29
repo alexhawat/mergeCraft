@@ -60,13 +60,13 @@ _EXAMPLES = [
     "fixtures/credentials/db.bin",
     "cfg/.secrets/key.txt",
     "nested/.secrets/service",
+    "secrets/secret_masking.yml",
     "NESTED/CREDENTIALS/PROD",
     "secrets/keys/prod.bin",
 ]
 _DATA = [f"staging/{stem.upper()}.{ext}".rstrip(".") for stem in _STEMS for ext in _EXTENSIONS]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_all_credential_data_names_withheld(tmp_path: Path) -> None:
     names = [*_DATA, *_EXAMPLES]
     assert len(set(names)) >= 158
@@ -77,6 +77,9 @@ def test_all_credential_data_names_withheld(tmp_path: Path) -> None:
     "name",
     [
         "docs/credentials.md",
+        "secret_masking.yml",
+        "lib/mask_secrets.yml",
+        "register_secret.yml",
         "src/secret.py",
         "test/credentials/README.rst",
         "secret.sample.json",
@@ -114,3 +117,13 @@ def test_source_and_example_controls(tmp_path: Path, name: str) -> None:
 )
 def test_existing_credentials_remain_hidden(tmp_path: Path, name: str) -> None:
     assert is_credential_file(name, root=tmp_path)
+
+
+def test_review_guide_matches_credential_rules() -> None:
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    guide = (Path(__file__).parents[2] / "docs" / "REVIEW-CHECKS.md").read_text(encoding="utf-8")
+    assert (
+        f"<!-- credential-patterns:start -->\n{credential_patterns_markdown()}\n<!-- credential-patterns:end -->"
+        in guide
+    )
