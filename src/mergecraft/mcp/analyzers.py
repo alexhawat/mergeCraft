@@ -10,6 +10,7 @@ from loguru import logger
 
 from mergecraft.analyzers.dispositions import DispositionLedger
 from mergecraft.analyzers.unfinished import analyzer_summary
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.merge import merge_finding_records
 from mergecraft.mcp.shared import ToolClass, execute, tool
 from mergecraft.mcp.tool_state import (
@@ -78,7 +79,7 @@ def _load_diff_text(diff_path: Path | None, *, ctx: ToolContext) -> str:
         msg = f"diff_path {str(diff_path)!r} is not a regular file"
         raise ValueError(msg)
     try:
-        return resolved.read_text(encoding="utf-8")
+        return read_patch(resolved)
     except UnicodeDecodeError as error:
         msg = f"diff_path {str(diff_path)!r} is not valid UTF-8"
         raise ValueError(msg) from error
@@ -90,7 +91,7 @@ def _state_diff_text(ctx: ToolContext) -> str:
     if not raw:
         return ""
     try:
-        return Path(raw).read_text(encoding="utf-8")
+        return read_patch(Path(raw))
     except (OSError, UnicodeDecodeError):
         return ""
 
