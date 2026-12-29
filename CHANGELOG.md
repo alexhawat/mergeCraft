@@ -263,6 +263,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
   date or an oversized integer, is a configuration error (exit `30`) that names the
   file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- The CLI and Action report invalid agent roles and registry indices by field without
+  printing the rejected value. Unreadable workflow text and unavailable models in
+  `agent show` now produce configuration errors.
 - The local editor answers an unreadable YAML document with a `422` and a fixed
   message, lists every saved pipeline and marks the ones it cannot read, never
   overwrites a configuration it cannot parse, and applies the same timeout, lens
