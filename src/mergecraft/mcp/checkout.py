@@ -1317,6 +1317,7 @@ def _record_delivered_diff(
     """
     record = ctx.tool_state.coverage
     record.authoritative_diff = str(diff_text)
+    record.incremental_diff = None
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
     record.promotion_credit = None
@@ -1991,6 +1992,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                     result["unreviewablePaths"] = unreviewable
                 state.last_reviewed_sha = prior_sha
                 state.incremental_diff_path = incremental.path
+                ctx.tool_state.coverage.incremental_diff = incremental_text
                 state.incremental_changed_paths = list(incremental.changed_paths)
                 result["incrementalDiffPath"] = incremental.path
                 logger.info(

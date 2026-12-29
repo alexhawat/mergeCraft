@@ -1259,6 +1259,7 @@ def record_tool_call(
     duration_ms: int | None = None,
     failure_class: FailureClass | None = None,
     shown_lines: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
 ) -> ToolCallRecord:
     """Append one mediated tool call to the run's trajectory (D8).
 
@@ -1326,6 +1327,22 @@ def record_tool_call(
     elif shown_lines is not None and row.intent == "read":
         span = _shown_read_span(row, command_raw or "", shown_lines)
         row = row.model_copy(update={"diff_read": span})
+    if tool == DRIVER_READ_TOOL and ok:
+        from mergecraft.evidence.read_proof import verified_span
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        repo = primary_repo_state(state)
+        if repo.checkout_sha:
+            path = row.diff_read_path or (row.paths[0] if len(row.paths) == 1 else "")
+            verified = verified_span(
+                state,
+                path=path,
+                span=None if row.diff_read == (0, 0) else row.diff_read,
+                returned=returned,
+                commit=repo.checkout_sha,
+                diff=bool(row.diff_read_path),
+            )
+            row = row.model_copy(update={"diff_read": verified})
     state.tool_calls.append(row)
     return row
 
@@ -1335,6 +1352,7 @@ def record_driver_read(
     *,
     path: object,
     span: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
 ) -> ToolCallRecord | None:
     """Record one driver-native file read on the run's trajectory.
 
@@ -1352,6 +1370,7 @@ def record_driver_read(
         return record_tool_call(
             state,
             tool=DRIVER_READ_TOOL,
+            returned=returned,
             arguments={"path": _driver_read_operand(state, path), "span": span},
             ok=True,
             outcome_ok=True,

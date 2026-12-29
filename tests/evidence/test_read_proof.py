@@ -50,7 +50,6 @@ def _native(state: Any, driver: str, lines: list[str]) -> None:
         )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("driver", ["claude", "opencode"])
 @pytest.mark.parametrize("suffix", ["", "… [truncated]"])
 def test_numbered_prefix_is_not_a_complete_line(tmp_path: Path, driver: str, suffix: str) -> None:
