@@ -37,16 +37,19 @@ import re
 import subprocess
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from mergecraft.classify.blast_radius import _is_doc_path, _is_test_path
 from mergecraft.evals.campaign import ALLOWED_CASE_LICENCES
 from mergecraft.review_policy.manifest_names import LOCKFILE_NAMES
 from mergecraft.utils.git_hardening import hardened_git_command
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CaseClass = Literal["clean", "defective"]
 CLASSES: tuple[CaseClass, CaseClass] = ("clean", "defective")
@@ -93,8 +96,8 @@ query($search: String!, $after: String) {
       number url body mergedAt additions deletions changedFiles
       commits { totalCount }
       mergeCommit { oid }
-      closingIssuesReferences(first: 10) { nodes {
-        createdAt issueType { name } labels(first: 20) { nodes { name } }
+      closingIssuesReferences(first: 10) { totalCount nodes {
+        createdAt issueType { name } labels(first: 20) { totalCount nodes { name } }
       } }
     } }
   }
@@ -155,11 +158,18 @@ class GitHub:
         search = f"repo:{name} is:pr is:merged merged:{start}..{end} sort:created-asc"
         found: list[dict[str, Any]] = []
         after: list[str] = []
+        cursors: set[str] = set()
+        expected = None
         while True:
             answer = self.request(
                 "graphql", "-f", f"query={_PULLS_QUERY}", "-f", f"search={search}", *after
             )
+            if answer.get("errors"):
+                raise SelectionError("incomplete GitHub search")
             page = answer["data"]["search"]
+            if expected is not None and expected != page["issueCount"]:
+                raise SelectionError("changing GitHub search")
+            expected = page["issueCount"]
             if page["issueCount"] > _SEARCH_LIMIT:
                 if start == end:
                     raise SelectionError(f"{name}: too many pull requests merged on {start}")
@@ -168,10 +178,28 @@ class GitHub:
                     *self.merged_pulls(name, start, middle),
                     *self.merged_pulls(name, middle + timedelta(days=1), end),
                 ]
-            found.extend(node for node in page["nodes"] if node)
-            if not page["pageInfo"]["hasNextPage"]:
+            for node in page["nodes"]:
+                if not node:
+                    raise SelectionError("incomplete GitHub pull request")
+                issues = node.get("closingIssuesReferences")
+                if issues and (
+                    len(issues["nodes"]) != issues["totalCount"]
+                    or any(
+                        len(i["labels"]["nodes"]) != i["labels"]["totalCount"]
+                        for i in issues["nodes"]
+                    )
+                ):
+                    raise SelectionError("incomplete GitHub issue or label page")
+                found.append(node)
+            if page["pageInfo"]["hasNextPage"] is False:
+                if len(found) != expected or len({row["number"] for row in found}) != expected:
+                    raise SelectionError("incomplete GitHub pagination")
                 return found
-            after = ["-f", f"after={page['pageInfo']['endCursor']}"]
+            cursor = page["pageInfo"]["endCursor"]
+            if not cursor or cursor in cursors or len(found) >= expected:
+                raise SelectionError("incomplete GitHub pagination")
+            cursors.add(cursor)
+            after = ["-f", f"after={cursor}"]
 
 
 @dataclass(frozen=True)
@@ -666,6 +694,7 @@ def select_repository(
     merged_to: date,
     caps: dict[CaseClass, int],
     max_context_bytes: int,
+    language_policy: Callable[[bytes], str] | None = None,
 ) -> RepositorySelection:
     """Return one repository's candidates, up to ``caps`` of each class.
 
@@ -681,6 +710,8 @@ def select_repository(
     branch = str(about["default_branch"])
     clone = clones / _clone_name(repository)
     _prepare_clone(clone, clone_url, branch)
+    if language_policy and git(clone, "rev-parse", "--is-shallow-repository").strip() != b"false":
+        raise SelectionError("incomplete git history")
     selector = _Selector(repository, clone, branch, github, max_context_bytes)
     pulls = [
         _Pull(raw)
@@ -688,6 +719,8 @@ def select_repository(
             repository, merged_from, merged_to + timedelta(days=REPAIR_DAYS)
         )
     ]
+    if language_policy and not any(pull.bug_reports for pull in pulls):
+        raise SelectionError("no linked bug reports in window")
     owners: dict[bytes, _Pull] = {}
     considered: list[tuple[_Pull, _Landed]] = []
     for pull in pulls:
@@ -725,6 +758,13 @@ def select_repository(
         if isinstance(candidate, str):
             selector.skipped[candidate] += 1
         else:
+            if language_policy:
+                patch = candidate.patch(clone)
+                try:
+                    candidate = replace(candidate, language=language_policy(patch))
+                except ValueError as exc:
+                    selector.skipped[str(exc)] += 1
+                    continue
             chosen[case_class].append(candidate)
     return RepositorySelection(
         repository=repository,
