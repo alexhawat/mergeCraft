@@ -40,6 +40,9 @@ def test_an_existing_name_is_409_without_overwrite(
     document = load_config_dict(workspace.config_path)
     first = _save(client, workspace, auth, document, name="two-eyes")
     assert first.status_code == 200, first.text
+    assert (
+        first.json()["hashes"] == client.get("/api/library/two-eyes", headers=auth).json()["hashes"]
+    )
     second = _save(client, workspace, auth, document, name="two-eyes")
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "exists"
