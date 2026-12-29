@@ -644,7 +644,12 @@ languages and 72 clean and 96 defective candidates after caps of eight and eleve
 per project. These sampling signals never establish a human answer.
 
 Only the coordinator should pass the approved proposal digest to the draw after
-G1. It selects 36 and 48 cases once. Resume with the same root after interruption.
+G1. It selects 36 and 48 cases once. For a standalone approved draw, run
+`uv run python -m evals.campaign_preflight "$ROOT" --draw "$G1_DIGEST"`
+from the repository root. Resume with the same root and approved digest after
+interruption. Use `uv run python -m evals.campaign_preflight "$ROOT" --verify`
+to recheck the sealed draw without probing. Both commands print the sheet hash.
+Use the coordinator throughout a supervised run instead of mixing these modes.
 Keep `preflight/`, including the journal, clones and `coverage.json`, private.
 Only `inputs/sheet.md` supplies case data for blind handoff. Verify the frozen
 patches and contexts again before transfer and publication. Keep the language

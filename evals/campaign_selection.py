@@ -150,7 +150,12 @@ class GitHub:
 
     def licence(self, name: str, ref: str) -> tuple[str, str]:
         """Return the SPDX id and path of the licence GitHub finds at ``ref``."""
-        answer = self.request(f"repos/{name}/license?ref={ref}")
+        try:
+            answer = self.request(f"repos/{name}/license?ref={ref}")
+        except SelectionError as error:
+            if not re.search(r"\bHTTP 404\b", str(error)):
+                raise
+            return "", ""
         return str((answer.get("license") or {}).get("spdx_id")), str(answer["path"])
 
     def merged_pulls(self, name: str, start: date, end: date) -> list[dict[str, Any]]:
@@ -600,6 +605,8 @@ class _Selector:
         if self._head_licence is None:
             self._head_licence = self.github.licence(self.repository, self.head)
         spdx, path = self._head_licence
+        if not path:
+            return "", ""
         now, then = (
             git(self.clone, "ls-tree", revision, "--", path) for revision in (self.head, commit)
         )

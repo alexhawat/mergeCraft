@@ -181,7 +181,7 @@ def test_probe_shortfalls_and_incomplete_search_block_approval(
 
 
 def test_single_draw_recovers_after_rename_and_checks_replay(  # honesty: allow text-only runs draw and verifies its on-disk recovery receipt
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _config(tmp_path, [f"org/{n}" for n in range(12)])
     monkeypatch.setattr(cp, "select_repository", _population)
@@ -211,6 +211,12 @@ def test_single_draw_recovers_after_rename_and_checks_replay(  # honesty: allow 
     with ThreadPoolExecutor(max_workers=2) as threads:
         first, second = threads.map(lambda _: cp.draw(tmp_path, digest), range(2))
     assert first == second == cp.verify_draw(tmp_path)
+    capsys.readouterr()
+    assert cp._main([str(tmp_path), "--draw", digest]) == 0
+    assert json.loads(capsys.readouterr().out) == {"sheet_sha256": first}
+    assert cp._main([str(tmp_path), "--verify"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"sheet_sha256": first}
+    assert cp._main([str(tmp_path), "--draw", "wrong"]) == 2
     with monkeypatch.context() as patch:
         patch.setitem(cp.POLICY, "version", "changed")
         with pytest.raises(ValueError, match="G1"):
@@ -301,3 +307,40 @@ def test_interrupted_staging_cannot_substitute_context(
     assert not (tmp_path / "inputs").exists()
     licence.write_text("MIT")
     assert cp.draw(tmp_path, digest) == cp.verify_draw(tmp_path)
+
+
+def test_missing_license_does_not_block_eligible_repositories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Client(Projects):
+        def licence(self, name: str, ref: str) -> tuple[str, str]:
+            return GitHub.licence(self, name, ref)
+
+        def request(self, *args: str) -> Any:
+            if "/license?" in args[0]:
+                if "org/copyleft/" in args[0]:
+                    raise SelectionError("GitHub refused: Not Found (HTTP 404)")
+                if "org/denied/" in args[0]:
+                    raise SelectionError("GitHub refused: forbidden (HTTP 403)")
+                return {"license": {"spdx_id": "MIT"}, "path": "LICENSE"}
+            return super().request(*args)
+
+    _config(tmp_path, [f"org/{n}" for n in range(12)])
+    monkeypatch.setattr(cp, "select_repository", _population)
+    proposal = cp.probe(tmp_path, github=Client())
+    assert proposal["ready"]
+    assert proposal["skipped"]["org/copyleft"] == "unknown or ineligible licence"
+    with pytest.raises(SelectionError, match="403"):
+        Client().licence("org/denied", "a" * 40)
+
+
+def test_missing_historical_license_excludes_only_that_candidate(tmp_path: Path) -> None:
+    repo = FakeRepository(tmp_path, "org/repo")
+    repo.licences[repo._git("rev-parse", "HEAD")] = ""
+    repo.pull({"a.py": repo.body("a")})
+    repo.commit({"LICENSE": "changed\n"}, "relicense")
+    good = repo.pull({"b.py": repo.body("b")}, bug_opened=START)
+    repo.later()
+    result = _select(repo, tmp_path, language_policy=validate_patch)
+    assert list(result["clean"]) == [good]
+    assert result["skipped"] == {"licence not allowed": 1}
