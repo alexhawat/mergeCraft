@@ -77,15 +77,7 @@ def _sections(text: str) -> list[tuple[str | None, str | None, str, bool, list[s
     ]
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(k, marks=pytest.mark.xfail(reason="green after W2", strict=True))
-        if k == "encodings"
-        else k
-        for k in cases
-    ],
-)
+@pytest.mark.parametrize("case", sorted(cases))
 async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> None:
     head, base = cases[case]
     repo, origin, clone = tmp_path / "work", tmp_path / "origin.git", tmp_path / "clone"
@@ -123,6 +115,14 @@ async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> No
         | set(textless_limitations(gaps))
         | set(pointer_limitations(action))
     )
+    expected_paths = set(head) | set(base)
+    if case == "submodule":
+        expected_paths.add("sub")
+    assert {
+        path for section in parse_diff(action).files for path in section.paths
+    } == expected_paths
+    observed = {}
+    wanted = {}
     for mode, spec in [
         ("base", SourceResolverSpec(base="base")),
         ("refs", SourceResolverSpec(base="base", head="feature")),
@@ -146,10 +146,11 @@ async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> No
             diff_file=saved if mode == "file" else None,
         )
         text = read_patch(local.path)
-        assert _sections(text) == _sections(action), mode
+        observed[mode] = (_sections(text), set(local.coverage_limitations))
         limits = (
             expected
             if mode != "file"
             else expected.difference(result.get("coverageLimitations", []))
         )
-        assert set(local.coverage_limitations) == limits, mode
+        wanted[mode] = (_sections(action), limits)
+    assert observed == wanted

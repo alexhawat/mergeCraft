@@ -24,7 +24,12 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
-from mergecraft.diff.sections import diff_lines, read_patch, render_review_patch
+from mergecraft.diff.sections import (
+    diff_lines,
+    read_patch,
+    render_review_patch,
+    replace_undecodable,
+)
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -1189,13 +1194,17 @@ def _fetch_head_with_retry(
     return False, last_err
 
 
-def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
+def _git_review_diff(
+    args: list[str], *, cwd: str, preserve_bytes: bool = False
+) -> tuple[str, list[str]]:
     """Return the diff of ``args`` with hidden text restored, and what stays unreadable.
 
     The reviewed tree's ``.gitattributes`` can make Git print a changed file without
     its lines, so every section Git calls binary is rendered again as text.
     """
-    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
+    text, unreadable = review_diff(
+        args, lambda command: _run_git(command, cwd=cwd, preserve_bytes=preserve_bytes)
+    )
     return text, list(unreadable)
 
 
@@ -1850,7 +1859,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 if state.reviewed_merge_base
                 else ["--merge-base", f"origin/{base_ref}", "HEAD"]
             )
-            diff, unreviewable = await run_blocking(_git_review_diff, diff_args, cwd=cwd)
+            diff, unreviewable = await run_blocking(
+                _git_review_diff, diff_args, cwd=cwd, preserve_bytes=True
+            )
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"
@@ -1870,9 +1881,11 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
+        diff, encoding_notices = replace_undecodable(diff)
         pointers = head_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         diff, notices = render_review_patch(diff)
+        notices = encoding_notices + notices
         Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
         promotion_credit: dict[str, Any] | None = None
