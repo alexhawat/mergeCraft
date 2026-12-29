@@ -144,14 +144,16 @@ def test_exhausted_slots_never_repeat_successes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     matrix, seen = _matrix(tmp_path, monkeypatch, "persistent")
-    for attempt in range(1, 3):
+    counts = []
+    for _ in range(2):
         with pytest.raises(cc.Pause):
             matrix.run()
-        assert seen.count("case-1") == 6 * attempt
-        assert seen.count("case-2") == 6
+        counts.append((seen.count("case-1"), seen.count("case-2")))
         _approve(tmp_path, cc.status(tmp_path))
+    assert counts == [(6, 6), (12, 6)]
     with pytest.raises(ValueError, match="max_attempts"):
         matrix.run()
+    assert counts == [(6, 6), (12, 6)]
     with pytest.raises(ValueError, match="max_attempts"):
         matrix.run()
     # Stop on the first exhausted slot, even if other retries are queued.
