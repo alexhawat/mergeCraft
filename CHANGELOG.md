@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credential file and redaction tables track the rules used by the CLI.
 
 - The test honesty checker flags additional vacuous assertions and unchecked collections.
-  Renaming a rule no longer grants a fresh baseline.
+  It catches always-true literal comparisons and one-line guards that skip the first
+  assertion based on the result under test. Renaming a rule no longer grants a fresh baseline.
 
 - Every summary of a review names the analyzers that did not finish and why: the review
   body, the step summary, the check runs, the combined review of a split run (names only),
@@ -270,6 +271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Detection campaigns now reject resolver placeholders such as `TBD!`,
   `not applicable` and `unassigned` when freezing or loading label receipts.
+- CI checks both paths of a rename so moving code into documentation cannot
+  skip code checks. Filenames retain whitespace and embedded newlines.
 
 - The local pipeline editor offers draft recovery after files change, asks for
   confirmation before replacing newer edits and refuses saves during a run.

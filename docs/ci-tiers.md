@@ -160,7 +160,7 @@ stays green. It is not a required check. An operator checks the bypass lists wit
 token cannot read them, or reads one ruleset with
 `gh api repos/<owner>/<repo>/rulesets/<id>`.
 
-## Job inventory: `ci.yml`
+## Job inventory: `ci.yml` and `ci-test.yml`
 
 The workflow job IDs and display names below are generated before matrix expansion.
 
@@ -231,6 +231,10 @@ in the workflow so that changes can be checked against this inventory.
 
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
+| `merge-source.yml` | `merge-source` | 1 | Require promotions to come from this repository's test branch |
+| `dependabot-approve.yml` | `candidates`, `approve` | 2 | Find and approve eligible Dependabot pull requests |
+| `deps-lowest.yml` | `lowest` | 3 | Audit and test the minimum dependency versions on Python 3.11 |
+| `test-nightly.yml` | `resolve`, `verify`, `record` | 3 | Resolve the test commit, run advisory checks and record success for that commit |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
 | `ci-test.yml` | `changes`, `changed-tests`, `static`, `verify` | 1 | Python 3.14 selected tests and static checks feed the test tier aggregate |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
@@ -247,11 +251,13 @@ in the workflow so that changes can be checked against this inventory.
 | `codeql.yml` | `changes` | 1 | Select CodeQL jobs |
 | `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
 | `mergecraft.yml` | `changes` | 1 | Identify changes for review |
+| `mergecraft.yml` | `split-plan`, `split-part`, `split-integration`, `split-verdict` | 2 | Plan split reviews, review each part and combine the results |
 | `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
 | `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Start on `CI` completion for a push to `main` or wait for it on another branch push; verify and scan images |
 | `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
 | `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
 | `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
+| `agents-sdk-smoke.yml` | `model-access` | Manual evaluation | Check access to model endpoints without inference |
 | `agents-sdk-smoke.yml` | `harvest` | Manual evaluation | Collect public failure candidates under a single $10 allowance |
 | `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
@@ -262,6 +268,7 @@ in the workflow so that changes can be checked against this inventory.
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
 | `catalog-pins.yml` | `catalog-pins` | 3 | Check the catalog's generated copies of locked tool versions on `main` |
 | `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
+| `quickstart-smoke.yml` | `keyless` | 4 | Install the local wheel and verify setup without credentials |
 | `quickstart-smoke.yml` | `smoke` | 4 | Validate the source or published install against a real scratch PR |
 
 ## Baseline before enabling a merge queue
