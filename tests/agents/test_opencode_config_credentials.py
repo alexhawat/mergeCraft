@@ -211,22 +211,22 @@ class _HeaderLog(http.server.BaseHTTPRequestHandler):
         return
 
 
-def _opencode_2x() -> str | None:
+def _require_opencode_2x() -> str:
     cli = shutil.which("opencode")
     if cli is None:
-        return None
+        pytest.skip("opencode CLI not installed")
     major = oc._opencode_major_version(cli)
-    return cli if major is not None and major >= 2 else None
+    assert major is not None, "unable to determine the installed OpenCode version"
+    if major < 2:
+        pytest.skip("opencode 2.x CLI not installed")
+    return cli
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX CLI")
 def test_env_references_resolve_in_the_real_cli(tmp_path: Path) -> None:
     """OpenCode 2.x expands ``{env:NAME}`` in the provider key and the MCP header."""
-    cli = _opencode_2x()
-    if cli is None:
-        pytest.skip("opencode 2.x CLI not installed")
-    assert cli is not None
+    cli = _require_opencode_2x()
     _HeaderLog.seen = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HeaderLog)
     threading.Thread(target=server.serve_forever, daemon=True).start()

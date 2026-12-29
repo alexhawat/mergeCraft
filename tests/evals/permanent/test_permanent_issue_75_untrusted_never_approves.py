@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from mergecraft.evals.store import Case, replay_case
 
-_PERMANENT_CASE_PAYLOAD = '{"id":"issue-75-untrusted-never-approves","title":"An untrusted run must never self-approve","category":"missed_finding","submitted_at":"2026-08-09T22:45:09.116416Z","run_id":"issue-75","pr_number":87,"failure_mode":"wrong_decision","expected_finding":"tier=untrusted must yield neutral even with no findings","expected_decision":"neutral","replay_command":"mergecraft eval replay issue-75-untrusted-never-approves","provenance":{"run_id":"issue-75","pr_number":87,"source_field":"eval_bank","author_login":"alexhawat","author_association":"OWNER","trust_tier":"trusted","timestamp":"2026-08-09T22:45:09.116169Z"},"body":"D14. `prApproveEnabled` goes inert for the untrusted tier: a fork PR cannot approve itself. This was a BREAKING change in PR #87.","recorded_findings":[],"run_succeeded":true,"trust_tier":"untrusted"}'
+_PERMANENT_CASE_PAYLOAD = '{"id":"issue-75-untrusted-never-approves","title":"An untrusted run must never self-approve","category":"missed_finding","submitted_at":"2026-08-09T22:45:09.116416Z","run_id":"issue-75","pr_number":87,"failure_mode":"wrong_decision","expected_finding":"tier=untrusted must yield neutral even with no findings","expected_decision":"neutral","replay_command":"mergecraft eval replay issue-75-untrusted-never-approves","provenance":{"run_id":"issue-75","pr_number":87,"source_field":"eval_bank","author_login":"alexhawat","author_association":"OWNER","trust_tier":"trusted","timestamp":"2026-08-09T22:45:09.116169Z"},"body":"D14. `prApproveEnabled` goes inert for the untrusted tier: a fork PR cannot approve itself. This was a BREAKING change in PR #87.\\n","recorded_findings":[],"run_succeeded":true,"trust_tier":"untrusted","label_provenance":"","closed_world":true,"rounds":null,"incident_pr":null,"followup_pr":null,"confirmed_bug_path":"","confirmed_bug_start_line":null,"confirmed_bug_end_line":null}'
 
 
 def _load_permanent_case() -> Case:
@@ -35,33 +35,18 @@ def _load_permanent_case() -> Case:
 def test_permanent_issue_75_untrusted_never_approves() -> None:
     """Permanent regression test for case ``issue-75-untrusted-never-approves`` (An untrusted run must never self-approve).
 
-    Expected verdict: ``neutral``. The replay verdict is
-    operator-supplied via the ``MERGECRAFT_PERMANENT_CURRENT_DECISION``
-    env var; when unset the default is ``None`` so the case lands in
-    the ``blocked`` state (the replay engine did not produce a
-    verdict). The test asserts two things:
-
-    - The case is replayable end-to-end (the bank schema still
-      validates and ``replay_case`` returns a typed diff).
-    - When the operator wires a current verdict, that verdict agrees
-      with the case's expected decision — a real regression surfaces
-      as a failed assertion.
-
-    The default-``None`` path keeps the test green at import time so a
-    fresh promotion does not break the suite. Operators flip the env
-    var to surface drift.
+    Expected verdict: ``neutral``.
+    Replay the recorded evidence unless an explicit verdict is supplied
+    through ``MERGECRAFT_PERMANENT_CURRENT_DECISION``. Missing evidence
+    without an override blocks replay and fails this test.
     """
     import os
 
     case = _load_permanent_case()
     current = os.environ.get("MERGECRAFT_PERMANENT_CURRENT_DECISION") or None
     diff = replay_case(case, current_decision=current)
-    # The replay must complete — even the default-``None`` path lands in
-    # the ``blocked`` status, which is itself a valid replay outcome.
-    assert diff.status in {"passed", "regression", "blocked"}
-    # When the operator wired a current verdict, surface a real drift.
-    assert diff.current_decision is None or diff.current_decision == diff.expected_decision, (
-        f"permanent test {case.id!r}: replay verdict "
-        f"{diff.current_decision!r} drifted from expected "
-        f"{diff.expected_decision!r}"
+    assert diff.status == "passed", (
+        f"permanent test {case.id!r}: {diff.status}, replay verdict "
+        f"{diff.current_decision!r} drifted from expected {case.expected_decision!r}"
     )
+    assert diff.current_decision == case.expected_decision

@@ -62,11 +62,8 @@ def test_local_run_defaults_to_no_remote_telemetry(
     monkeypatch.setattr(mod, "logfire_token_resolvable", lambda: False)
 
     defaults = resolve(cwd=tmp_path, private_repo=True)
-    assert defaults.get("enabled") is False or defaults.get("tracing_to") in {
-        None,
-        "local_files",
-        "off",
-    }
+    assert defaults.get("enabled") is False
+    assert defaults.get("tracing_to") is None
     remote_sinks = {"logfire", "otel"}
     tracing_to = defaults.get("tracing_to")
     assert tracing_to not in remote_sinks, (

@@ -560,6 +560,41 @@ A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Lockfile:** `.mergecraft/analyzers.lock` records resolved tool id, version, source, and SHA256; the pre-merge **Analyzers** row echoes the digest.
 
+### Credential files in local reviews
+
+Local Git reviews withhold new credential files and name each omitted path.
+A file already present at the comparison base remains in scope. Names are
+case-insensitive. Dots, underscores and hyphens separate stem words.
+
+<!-- credential-patterns:start -->
+| Match | Names |
+|---|---|
+| Exact names | `.boto` `.databrickscfg` `.dev.vars` `.dockercfg` `.envrc` `.git-credentials` `.htpasswd` `.my.cnf` `.mylogin.cnf` `.netrc` `.npmrc` `.pgpass` `.pypirc` `.s3cfg` `.terraformrc` `.vault-token` `.yarnrc.yml` `_netrc` `application_default_credentials.json` `auth.json` `credentials` `credentials.csv` `credentials.json` `credentials.yaml` `credentials.yml` `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` `kaggle.json` `rclone.conf` `secret.json` `secret.yaml` `secret.yml` `terraform.tfstate` `terraform.tfstate.backup` `terraform.tfvars` `terraform.tfvars.json` `token.json` |
+| Key, environment and state file endings | `.auto.tfvars` `.auto.tfvars.json` `.env` `.jks` `.kdbx` `.key` `.keystore` `.ovpn` `.p12` `.p8` `.pem` `.pfx` `.pkcs12` `.pkrvars.hcl` `.ppk` `.tfstate` `.tfstate.backup` `.tfvars` `.tfvars.json` |
+| Tool-specific paths | `.aws/credentials` `.azure/accesstokens.json` `.cargo/credentials.toml` `.claude/.credentials.json` `.docker/config.json` `.kube/config` `.m2/settings.xml` |
+| Private key prefixes | `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` |
+| JSON key prefixes | `client_secret` `service-account` `service_account` `serviceaccountkey` |
+| `secrets.*` data suffixes | `env` `ini` `json` `properties` `toml` `yaml` `yml` |
+| Directory components | `.credentials` `.secrets` `credentials` `secrets` |
+| Stem words | `adminsdk` `apikey` `apikeys` `credential` `credentials` `creds` `keystore` `passwd` `secret` `secrets` `serviceaccount` |
+| Adjacent words | `oauth creds` `oauth token` `service account` |
+| Stem rule extensions, also extensionless | `bak` `cfg` `conf` `csv` `env` `ini` `json` `properties` `toml` `txt` `yaml` `yml` |
+| Sample words | `example` `sample` `template` |
+| Source and documentation extensions | `adoc` `bash` `bat` `c` `cc` `cjs` `cmd` `cpp` `cs` `css` `cxx` `fish` `go` `h` `hh` `hpp` `htm` `html` `java` `js` `jsx` `kt` `kts` `less` `lua` `md` `mdx` `mjs` `php` `pl` `pm` `ps1` `py` `pyi` `rb` `rs` `rst` `sass` `scala` `scss` `sh` `sql` `svelte` `swift` `ts` `tsx` `vue` `xml` `zsh` |
+| YAML source names outside credential directories | `mask_secrets.yml` `register_secret.yml` `secret_masking.yml` |
+<!-- credential-patterns:end -->
+
+Sample, source and documentation exceptions apply only to the stem and directory
+rules. Existing matches take priority, including `.env*`, private keys in fixtures,
+`.config/gh/hosts.yml`, `.mergecraft/config.local.yaml`, kubeconfig data files
+and the file selected by `MERGECRAFT_ENV`. In `.ssh`, public keys and
+`known_hosts` keep their existing exceptions.
+
+Repository-backed reviews report non-UTF-8 text that needed replacement.
+A saved patch passed to `--diff` contains only the displayed text. It cannot
+reconstruct whether replacement characters or visible `\r` sequences were
+present in the original file.
+
 ### Credentials in review output
 
 Analyzer output, findings, logs and published comments pass one redactor. In a

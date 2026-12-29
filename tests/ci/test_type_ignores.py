@@ -99,7 +99,7 @@ def test_type_ignore_reason_rule(tmp_path: Path, line: str, ok: bool) -> None:
     assert inventory.ignore_count == 1
     assert inventory.cast_count == 0
     assert (inventory.allowed_count == 0) is ok
-    assert ok or inventory.allowed_violations[0].kind == "ignore"
+    assert [item.kind for item in inventory.allowed_violations] == ([] if ok else ["ignore"])
 
 
 @pytest.mark.parametrize(
@@ -121,10 +121,8 @@ def test_cast_reason_rule(tmp_path: Path, text: str, ok: bool, cast_sites: int) 
     inventory = module.scan_tree(tmp_path)
     assert inventory.cast_count == cast_sites
     assert (inventory.allowed_count == 0) is ok
-    assert ok or (
-        inventory.allowed_violations[0].kind == "cast"
-        and inventory.allowed_violations[0].detail == "missing # reason"
-    )
+    details = [(item.kind, item.detail) for item in inventory.allowed_violations]
+    assert details == ([] if ok else [("cast", "missing # reason")])
 
 
 def test_d6_file_without_reason_is_excluded_from_fail(tmp_path: Path) -> None:

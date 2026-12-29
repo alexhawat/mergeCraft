@@ -100,7 +100,6 @@ NEAR_MISSES = [
     "config.json",
     "aws/credentials.py",
     "kube/config",
-    "service-account.yaml",
     "netrc.py",
     "npmrc.md",
     "src/keys.py",
@@ -283,7 +282,7 @@ def test_nested_stores(tmp_path: Path) -> None:
         assert is_credential_file("nested/" + name.upper(), root=tmp_path), name
         for suffix in (".sample", ".pub", ".example", ".template"):
             assert not is_credential_file(name + suffix, root=tmp_path)
-    for name in ("settings.xml", "hosts.yml", "credentials.toml", "secrets.py"):
+    for name in ("settings.xml", "hosts.yml", "secrets.py"):
         assert not is_credential_file(name, root=tmp_path)
 
 
@@ -329,15 +328,11 @@ def test_examples_of_stored_credentials_stay_source(tmp_path: Path, suffix: str)
     "rel",
     [
         "service_account.py",
-        "service_account.yaml",
         "serviceAccountKey.ts",
         "credentials.py",
         "credentials.go",
-        "credentials_test.json",
         "secret.go",
         "secret.py",
-        "secret_store.json",
-        ".credentials.json",
         "rclone.md",
         "rclone.conf.go",
         "mylogin.cnf",

@@ -692,7 +692,8 @@ def test_a_generated_sibling_does_not_mask_a_source_change(
     assert reasons["source.changed"].lane == "medium"
     assert _gates(result)["source"] is False
     assert _gates(result)["tests"] is has_tests
-    assert has_tests or reasons["tests.missing"].lane == "medium"
+    missing = [item.lane for code, item in reasons.items() if code == "tests.missing"]
+    assert missing == ([] if has_tests else ["medium"])
 
 
 @pytest.mark.parametrize(

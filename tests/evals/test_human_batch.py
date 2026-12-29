@@ -192,7 +192,8 @@ def test_review_sheet_marks_only_pending_rows_unanswered() -> None:
         line = lines_by_id[row.case_id]
         is_pending = row.decision == "pending"
         assert ("UNANSWERED" in line) == is_pending
-        assert is_pending or f"{row.decision} by {row.decided_by}" in line
+        credit = "UNANSWERED" if is_pending else f"{row.decision} by {row.decided_by}"
+        assert credit in line
     assert "Severity" not in sheet
 
 

@@ -309,13 +309,14 @@ def test_pipeline_never_reads_the_head_config_when_settings_are_pinned(
     monkeypatch.setattr(pipeline, "load_repo_settings", _boom, raising=False)
     monkeypatch.setattr(pipeline, "detect_enabled", lambda **_: [])
 
-    pipeline.run_analyzer_pipeline(
+    state = pipeline.run_analyzer_pipeline(
         repo_root=repo,
         changed_files=["a.py"],
         tier="trusted",
         shell="restricted",
         analyzers_settings=AnalyzersSettings(),
     )
+    assert not state.findings
 
 
 def test_antislop_takes_rules_and_ignore_from_the_pinned_settings(tmp_path: Path) -> None:

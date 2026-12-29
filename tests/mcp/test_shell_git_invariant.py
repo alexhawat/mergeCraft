@@ -73,11 +73,7 @@ def test_git_exec_path_and_git_core_binaries_are_masked(
     assert "/usr/lib/git-core/git" in joined
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="live namespace mounts require Linux")
-def test_git_core_binary_is_unavailable_in_live_namespace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Debian action images expose git via ``/usr/lib/git-core`` outside PATH."""
+def _require_live_namespace() -> None:
     from mergecraft.analyzers import sandbox as sandbox_mod
     from mergecraft.mcp import shell as shell_mod
 
@@ -88,6 +84,15 @@ def test_git_core_binary_is_unavailable_in_live_namespace(
         pytest.skip("PID namespace isolation unavailable on this host")
     if not shell_mod.network_namespace_available():
         pytest.skip("network namespace isolation unavailable on this host")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="live namespace mounts require Linux")
+def test_git_core_binary_is_unavailable_in_live_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Debian action images expose git via ``/usr/lib/git-core`` outside PATH."""
+    _require_live_namespace()
+    from mergecraft.mcp import shell as shell_mod
 
     captured: list[str] = []
     real_popen = subprocess.Popen

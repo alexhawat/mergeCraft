@@ -49,7 +49,7 @@ _DOCS_TEST_MODULES = tuple(
 @pytest.mark.parametrize("module_name", _DOCS_TEST_MODULES)
 def test_docs_contract_modules_still_collect(module_name: str) -> None:
     """Every ``tests/docs/test_*.py`` module imports cleanly before the W12 refactor."""
-    importlib.import_module(module_name)
+    assert importlib.import_module(module_name).__name__ == module_name
 
 
 def test_support_module_is_importable() -> None:

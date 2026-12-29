@@ -91,7 +91,7 @@ def test_same_repo_event_with_every_auth_kind_is_permitted() -> None:
         "LLM_PROVIDER_3_AWS_ACCESS_KEY_ID": "AKIA-INDEXED",
     }
 
-    validate(event=_SAME_REPO, env=env)
+    assert validate(event=_SAME_REPO, env=env) is None
 
 
 def test_untrusted_tier_filtering_does_not_reintroduce_the_credential() -> None:

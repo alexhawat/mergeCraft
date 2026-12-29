@@ -204,13 +204,13 @@ def test_load_stub_findings_precedence_and_filtering(tmp_path: Path) -> None:
 
 def test_maybe_configure_logfire_without_token(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.delenv("LOGFIRE_TOKEN", raising=False)
-    maybe_configure_logfire()  # must not raise
+    assert maybe_configure_logfire() is None  # must not raise
 
 
 def test_maybe_configure_logfire_without_logfire_installed(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("LOGFIRE_TOKEN", "test-token")
     monkeypatch.setitem(sys.modules, "logfire", None)  # forces ImportError on import
-    maybe_configure_logfire()  # must not raise
+    assert maybe_configure_logfire() is None  # must not raise
 
 
 # --- split / compare guards ---------------------------------------------------
