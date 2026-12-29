@@ -24,12 +24,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
-from mergecraft.diff.sections import (
-    diff_lines,
-    read_patch,
-    render_review_patch,
-    replace_undecodable,
-)
+from mergecraft.diff.sections import diff_lines, read_patch, render_review_patch
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -1886,8 +1881,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
-        diff, encoding_notices = replace_undecodable(diff)
         pointers = head_pointers(diff)
+        from mergecraft.diff.sections import replace_undecodable
+
+        diff, encoding_notices = replace_undecodable(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         diff, notices = render_review_patch(diff)
         notices = encoding_notices + notices
