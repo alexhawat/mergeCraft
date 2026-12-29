@@ -50,6 +50,7 @@ from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
     flat_credential_env_keys,
     iter_mergecraft_action_steps,
+    read_workflow_text,
     secret_name_to_provider_label,
 )
 from mergecraft.workflow.auth_manifest import (
@@ -182,7 +183,7 @@ def wire_registry_provider_to_workflow(
     workflow = _resolve_workflow_path(_workflow_option(), repo_root)
     if not workflow.is_file():
         return
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     base_url = _registry_entry_base_url(entry)
     label = str(entry.get("label", ""))
     try:
@@ -259,12 +260,12 @@ def wire_authenticated_provider(repo_root: Path, entry: Mapping[str, Any]) -> No
             "then [cyan]mergecraft workflow sync --apply[/cyan] so CI reads the stored secret"
         )
         return
-    before = workflow.read_text(encoding="utf-8")
+    before = read_workflow_text(workflow)
     wire_registry_provider_to_workflow(repo_root, entry, force=True)
     p0_slug = reviewer_p0_slug(_load_config_dict(_config_path(repo_root)))
     if p0_slug is not None:
         wire_primary_workflow_model(repo_root, p0_slug, force=True)
-    after = workflow.read_text(encoding="utf-8")
+    after = read_workflow_text(workflow)
     shown = workflow.relative_to(repo_root) if workflow.is_relative_to(repo_root) else workflow
     if after == before:
         console.print(f"[dim]{shown} already passes the {label} secret to mergeCraft[/dim]")
@@ -277,7 +278,7 @@ def wire_authenticated_provider(repo_root: Path, entry: Mapping[str, Any]) -> No
 
 def build_harness_provider_env_canonical(entry: dict[str, Any]) -> list[tuple[str, str]]:
     """Return workflow ``env:`` pairs for a harness provider with no custom base URL."""
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     label = str(entry.get("label", "")).strip().lower()
     auth_kind = _entry_auth_kind(entry)
     canonical: list[tuple[str, str]] = [(f"LLM_PROVIDER_{env_index}", label)]
@@ -395,7 +396,7 @@ def primary_secret_name(entry: dict[str, Any]) -> str:
     for key in keys:
         if key.endswith("_API_KEY"):
             return key
-    return keys[0] if keys else f"LLM_PROVIDER_{int(entry['envIndex'])}_API_KEY"
+    return keys[0] if keys else f"LLM_PROVIDER_{registry_env_index(entry)}_API_KEY"
 
 
 def _print_missing_secret_guidance(entry: dict[str, Any]) -> None:
@@ -441,7 +442,7 @@ def apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange 
     if not unwired:
         return None
 
-    original = workflow_path.read_text(encoding="utf-8")
+    original = read_workflow_text(workflow_path)
     scratch = workflow_path.parent / f".{workflow_path.name}.sync.tmp"
     scratch.write_text(original, encoding="utf-8")
     try:
@@ -463,7 +464,7 @@ def apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange 
             if base_url:
                 provider_change = apply_provider_env_wiring(
                     workflow_path=scratch,
-                    env_index=int(entry["envIndex"]),
+                    env_index=registry_env_index(entry),
                     label=str(entry.get("label", provider_label)),
                     base_url=base_url,
                     secret_name=primary_secret_name(entry),
@@ -471,7 +472,7 @@ def apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange 
                     force=False,
                 )
             else:
-                env_index = int(entry["envIndex"])
+                env_index = registry_env_index(entry)
                 provider_change = apply_harness_provider_env_wiring(
                     workflow_path=scratch,
                     env_canonical=build_harness_provider_env_canonical(entry),
@@ -665,7 +666,7 @@ def provider_add_cmd(
                 force=force,
             )
         else:
-            env_index = int(entry["envIndex"])
+            env_index = registry_env_index(entry)
             change = apply_harness_provider_env_wiring(
                 workflow_path=workflow,
                 env_canonical=build_harness_provider_env_canonical(entry),
@@ -680,7 +681,7 @@ def provider_add_cmd(
         cli_bail(str(exc))
 
     _print_missing_secret_guidance(entry)
-    workflow_before = workflow.read_text(encoding="utf-8") if workflow.is_file() else None
+    workflow_before = read_workflow_text(workflow) if workflow.is_file() else None
     _emit_workflow_change(workflow, change, apply=apply)
     # Only now is the workflow on disk. Persisting earlier would strand config
     # on the new endpoint while Actions still ran the old one. Neither file can

@@ -155,6 +155,13 @@ class _HeaderLog(http.server.BaseHTTPRequestHandler):
         return
 
 
+def _require_claude() -> str:
+    cli = shutil.which("claude")
+    if cli is None:
+        pytest.skip("claude CLI not installed")
+    return cli
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX CLI")
 def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
@@ -163,9 +170,7 @@ def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
     The model endpoint points at the same local server, so no request leaves
     the machine.
     """
-    cli = shutil.which("claude")
-    if cli is None:
-        pytest.skip("claude CLI not installed")
+    cli = _require_claude()
     _HeaderLog.seen = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HeaderLog)
     threading.Thread(target=server.serve_forever, daemon=True).start()

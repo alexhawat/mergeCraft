@@ -396,7 +396,9 @@ def test_detection_half_is_skipped_when_both_sides_do_not_carry_it(tmp_path: Pat
     report = eval_gate(candidate=candidate, baseline=baseline)
 
     assert report.passed is True
-    assert all(not item.metric.startswith("detection.") for item in report.deltas)
+    checked_items = list(report.deltas)
+    assert checked_items
+    assert all(not item.metric.startswith("detection.") for item in checked_items)
 
 
 def test_require_halves_fails_a_candidate_missing_the_baseline_detection_half(

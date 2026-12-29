@@ -233,8 +233,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "${BASE_REF:-main}"
-          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}" || echo tests)
+          if ! git fetch --no-tags origin "${BASE_REF:-main}" ||
+             ! nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}"); then
+            nodes=tests
+            echo "Test selection failed. Using the full suite." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
       - name: Selection not narrowed
         if: steps.pr_tests.outputs.nodes == 'tests'
@@ -384,8 +387,13 @@ jobs:
           mkdir -p "${run_dir}"
           for group in 1 2 3; do
             dest="${run_dir}/group-${group}"
-            rm -rf "${dest}"
-            gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"
+            for attempt in 1 2; do
+              rm -rf "${dest}"
+              if timeout 40s gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"; then
+                break
+              fi
+              if [ "$attempt" = 2 ]; then exit 1; fi
+            done
           done
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'

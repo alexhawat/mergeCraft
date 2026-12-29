@@ -44,12 +44,29 @@ async def test_sonnet_1821_reads_66_hunks_without_tracing(
     assert record.publish_calls[-1]["packet"].coverage.hunks_covered == 66
 
 
+def _source_context(tmp_path: Path, *, driver: str):
+    """Provide the actual reviewed file, or a local uncommitted scope for display-only Gemini."""
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from tests.evidence.test_revision_read_credit import _git
+
+    ctx = _opencode_ctx(tmp_path)
+    _set_delivered_diff(ctx, unified_diff(_GEMINI_PATH, start=135, count=36))
+    repo = primary_repo_state(ctx.tool_state)
+    source = tmp_path / _GEMINI_PATH
+    source.parent.mkdir()
+    source.write_text("".join(f"added {i}\n" for i in range(1, 1423)))
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", _GEMINI_PATH)
+    _git(tmp_path, "commit", "-qm", "fixture")
+    repo.checkout_sha = None if driver == "gemini" else _git(tmp_path, "rev-parse", "HEAD")
+    return ctx
+
+
 @pytest.mark.parametrize("driver", ["claude", "gemini"])
 @pytest.mark.parametrize("status", ["ok", "error", "truncated", "missing", "search"])
 def test_only_completed_ranges_count(tmp_path: Path, driver: str, status: str) -> None:
-    ctx = _opencode_ctx(tmp_path)
-    path = "scripts/capture_external_shapes.py"
-    _set_delivered_diff(ctx, unified_diff(path, start=135, count=36))
+    ctx = _source_context(tmp_path, driver=driver)
+    path = _GEMINI_PATH
     if driver == "claude":
         tool = "Grep" if status == "search" else "Read"
         events = [_claude_tool_use("r", tool, {"file_path": path, "limit": 999})]
@@ -125,8 +142,7 @@ def test_gemini_display_text_is_read_as_the_cli_writes_it(
 ) -> None:
     from mergecraft.mcp.tool_state import primary_repo_state
 
-    ctx = _opencode_ctx(tmp_path)
-    _set_delivered_diff(ctx, unified_diff(_GEMINI_PATH, start=135, count=36))
+    ctx = _source_context(tmp_path, driver="gemini")
     root = primary_repo_state(ctx.tool_state).dir
     requested = f"{root}/{_GEMINI_PATH}" if absolute else _GEMINI_PATH
     handle, close = _gemini_stream_event_handler(
@@ -161,9 +177,8 @@ def test_other_transports_cover_the_same_returned_lines(
     from mergecraft.evidence.trajectory import record_driver_exec, record_tool_call
     from tests.review.test_coverage_gate_finalize import _native_read
 
-    ctx = _opencode_ctx(tmp_path)
-    path = "scripts/capture_external_shapes.py"
-    _set_delivered_diff(ctx, unified_diff(path, start=135, count=36))
+    ctx = _source_context(tmp_path, driver=transport)
+    path = _GEMINI_PATH
     command = f"sed -n '135,{end}p' {path}"
     state = ctx.tool_state
     if transport == "codex-exec":
@@ -174,9 +189,15 @@ def test_other_transports_cover_the_same_returned_lines(
             output="\n".join(f"added {i}" for i in range(135, end + 1)),
         )
     elif transport == "opencode":
-        record_opencode_part(state, _native_read(path, start=135, end=end)["part"])
+        record_opencode_part(state, _native_read(str(tmp_path / path), start=135, end=end)["part"])
     else:
-        record_tool_call(state, tool="shell", arguments={"command": command}, ok=True)
+        record_tool_call(
+            state,
+            tool="shell",
+            arguments={"command": command},
+            ok=True,
+            output="\n".join(f"added {i}" for i in range(135, end + 1)),
+        )
     section = coverage_section_for_state(state)
     assert section is not None
     assert section.complete is (end == 170)

@@ -31,6 +31,7 @@ DIFF = (
     " context four\n"
 )
 
+_POST_IMAGE = "context one\nnew two\nnew three\ncontext four\n"
 _ADDED_START = 2
 _ADDED_END = 3
 
@@ -83,7 +84,9 @@ def _diff_file(tmp_path: Path, diff_text: str) -> Path:
 def _record_reviewed_commit(state: ToolState, repo: Path) -> None:
     """Commit *repo* and record its head as the reviewed commit, as a checkout does."""
     identity = ("-c", "user.name=T", "-c", "user.email=t@example.invalid")
-    for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "head")):
+    (repo / "src").mkdir()
+    (repo / "src/auth.py").write_text(_POST_IMAGE)
+    for args in (("init", "-q"), ("add", "src/auth.py"), ("commit", "-q", "-m", "head")):
         subprocess.run(["git", *identity, *args], cwd=repo, check=True, capture_output=True)
     done = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
@@ -209,6 +212,7 @@ def test_a_git_show_of_the_file_covers_it(tmp_path: Path) -> None:
         tool="git",
         arguments={"command": "show", "args": ["HEAD:src/auth.py"]},
         ok=True,
+        output=_POST_IMAGE,
     )
 
     section = coverage_section_for_state(state)
@@ -260,6 +264,7 @@ def test_a_git_show_spelling_tolerated_by_the_tool_covers(tmp_path: Path, comman
         tool="git",
         arguments={"command": command, "args": ["HEAD:src/auth.py"]},
         ok=True,
+        output=_POST_IMAGE,
     )
 
     section = coverage_section_for_state(state)

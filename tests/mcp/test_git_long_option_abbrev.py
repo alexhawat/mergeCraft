@@ -183,7 +183,7 @@ def test_path_confinement_holds_after_real_and_swallowed_double_dash(
     ],
 )
 def test_neighbouring_options_are_forwarded(verb: str, args: list[str], tmp_path: Path) -> None:
-    _validate(verb, args, tmp_path)
+    assert _validate(verb, args, tmp_path) is None
 
 
 # --- real checkout ----------------------------------------------------------

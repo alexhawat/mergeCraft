@@ -171,7 +171,9 @@ async def test_parallel_reviewers_cannot_claim_each_others_unattributed_findings
     assert "reviewer2" in summary.hard_error
     assert "reviewer3" in summary.hard_error
     assert summary.dispatched_agent_ids == ("reviewer4",)
-    assert all(not run.findings for run in state.reviewer_dispatch_runs)
+    checked_runs = list(state.reviewer_dispatch_runs)
+    assert checked_runs
+    assert all(not run.findings for run in checked_runs)
     assert len(state.agent_findings) == 2, "unattributed findings must still reach the packet"
 
 

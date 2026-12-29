@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from loguru import logger
 
+from mergecraft.diff.sections import read_patch
 from mergecraft.scm.artifact_provenance import (
     declared_artifact_archive,
     provenanced_runs,
@@ -152,7 +153,7 @@ def _diff_changed_paths(ctx: Any) -> tuple[str, ...]:
         msg = "the review has no diff yet, so no acceptance criterion can be mapped against it"
         raise _Absent(msg)
     try:
-        text = Path(diff_path).read_text(encoding="utf-8")
+        text = read_patch(Path(diff_path))
     except (OSError, UnicodeDecodeError) as exc:
         msg = f"the diff could not be read, so no acceptance criterion was mapped: {exc}"
         raise _Absent(msg) from exc

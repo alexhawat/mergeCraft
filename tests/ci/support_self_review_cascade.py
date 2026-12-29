@@ -14,14 +14,12 @@ from tests.ci.workflow_support import REPO_ROOT, self_review_steps
 
 _SCRIPT_BY_STEP_ID = {
     "fallback": "scripts/decide_codex_fallback.sh",
-    "claude_fallback": "scripts/decide_claude_fallback.sh",
 }
 # The scripts the trusted-copy step must stage, preserving layout so a copy
 # resolves its shared library from ``$(dirname "$0")/..`` exactly as the
 # workspace copy does.
 TRUSTED_SCRIPTS = (
     "scripts/decide_codex_fallback.sh",
-    "scripts/decide_claude_fallback.sh",
     "scripts/lib/provider_verdict_guard.sh",
     # Runs on the runner host after the Codex rung; the workspace holds the
     # reviewed branch by then, so it too must come from the trusted copy.
@@ -149,7 +147,7 @@ def write_gh_mock(
 
 
 def stage_trusted_copy(tmp_path: Path, *, run_id: str = RUN_ID) -> Path:
-    """Stage the three decide scripts under a runner-home trusted root.
+    """Stage the trusted scripts under a runner-home trusted root.
 
     Mirrors the layout the self-workflow's trusted-copy step produces before
     any mergeCraft step runs: ``<root>/scripts/...`` with the shared library in
@@ -210,22 +208,3 @@ def run_decide_script(
         f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
     )
     return parse_github_output(output), completed
-
-
-def claude_step_if_expression() -> str:
-    """Return the ``if:`` expression for the Claude decide step."""
-    step = step_by_id("claude_fallback")
-    expr = step.get("if")
-    assert isinstance(expr, str), "claude_fallback missing if:"
-    assert expr.strip(), "claude_fallback if: is empty"
-    return expr
-
-
-def claude_review_if_expression() -> str:
-    """Return the ``if:`` expression for the Claude review step."""
-    step = next((s for s in self_review_steps() if s.get("id") == "mergecraft_claude"), None)
-    assert step is not None, "mergecraft_claude step missing"
-    expr = step.get("if")
-    assert isinstance(expr, str), "mergecraft_claude missing if:"
-    assert expr.strip(), "mergecraft_claude if: is empty"
-    return expr

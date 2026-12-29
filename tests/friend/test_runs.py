@@ -182,7 +182,9 @@ def test_review_child_gets_no_config_override(
         _events(client, auth, run.json()["id"])
     child = _record(record)
     assert "MERGECRAFT_CONFIG" not in child["env"]
-    assert not any("config" in argument for argument in child["argv"])
+    checked_arguments = list(child["argv"])
+    assert checked_arguments
+    assert not any("config" in argument for argument in checked_arguments)
 
 
 def test_child_environment_adds_only_no_color_and_columns(
@@ -524,3 +526,32 @@ def test_dry_run_sends_the_page_document_with_an_overlay_present(
         assert _events(client, auth, run.json()["id"])[-1] == {"exit": 0}
         named = Path(_record(record)["env"]["MERGECRAFT_CONFIG"])
         assert yaml.safe_load(named.read_text(encoding="utf-8")) == document
+
+
+@pytest.mark.parametrize(("method", "path"), [("PUT", "pipeline"), ("POST", "save")])
+def test_save_during_run(
+    friend_repo: Path,
+    auth: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    method: str,
+    path: str,
+) -> None:
+    support_child.install_spec(monkeypatch, tmp_path, sleep=30)
+    workspace = _workspace(friend_repo)
+    with _client(friend_repo) as client:
+        loaded = client.get("/api/workspaces/local/pipeline", headers=auth).json()
+        first = _start(client, auth, workspace.id, _dry_run_body(loaded["document"]))
+        before = workspace.config_path.read_bytes()
+        body = {"document": loaded["document"], "hashes": loaded["hashes"]}
+        if method == "POST":
+            body["target"] = "clone"
+        try:
+            response = client.request(
+                method, f"/api/workspaces/local/{path}", headers=auth, json=body
+            )
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "busy"
+            assert workspace.config_path.read_bytes() == before
+        finally:
+            client.delete("/api/runs/" + first.json()["id"], headers=auth)

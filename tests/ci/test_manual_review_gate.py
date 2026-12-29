@@ -133,7 +133,6 @@ def test_the_recorder_exposes_the_reviewed_commit(tmp_path: Path, head: str | No
     result = _run(
         _step("review-backstop", _RECORD).get("run"),
         {
-            "CLAUDE_PACKET_FILE": str(tmp_path / "absent-claude.json"),
             "CODEX_PACKET_FILE": str(packet),
             "OPENCODE_GO_PACKET_FILE": str(tmp_path / "absent-go.json"),
             "GITHUB_OUTPUT": str(output),

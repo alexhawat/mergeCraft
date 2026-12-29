@@ -100,7 +100,9 @@ def test_prepare_publish_dev_and_next_release_keep_consumer_versions_coherent(
     )
     assert post.returncode == 0, post.stderr
     assert 'version = "9.9.9a10.dev0"' in (root / "pyproject.toml").read_text()
-    assert all(path.read_bytes() == content for path, content in before.items())
+    checked_items = list(before.items())
+    assert checked_items
+    assert all(path.read_bytes() == content for path, content in checked_items)
     assert plan_pin_updates(root, "9.9.9a10.dev0") == {}
     _assert_consumers(root, "9.9.9a9", monkeypatch)
 

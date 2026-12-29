@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 
-from tests.ci.workflow_support import REPO_ROOT, read_text
+from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, load_workflow, read_text
 
 _EXPECTATION = REPO_ROOT / ".github" / "rulesets.expected.json"
 
@@ -114,3 +114,21 @@ def test_self_review_does_not_claim_an_approval_that_is_bypassed() -> None:
     assert "no approving review" in lowered
     assert "thread" in lowered
     assert "bypass" in lowered
+
+
+def test_other_workflow_inventory_lists_every_job_once() -> None:
+    """ci.yml has its own generated inventory in the preceding section."""
+    inventory = _section(read_text("docs/ci-tiers.md"), "## Other workflow jobs")
+    listed = [
+        (workflow, job_id)
+        for workflow, ids in re.findall(r"^\| `([^`]+)` \| ([^|]+)\|", inventory, re.MULTILINE)
+        for job_id in re.findall(r"`([^`]+)`", ids)
+    ]
+    declared = [
+        (path.name, job_id)
+        for path in WORKFLOWS.iterdir()
+        if path.suffix in {".yml", ".yaml"} and path.name != "ci.yml"
+        for job_id in load_workflow(path.name)["jobs"]
+    ]
+    assert declared
+    assert sorted(listed) == sorted(declared)

@@ -386,7 +386,8 @@ async def test_an_operator_owned_snapshot_wins_over_the_base_commit(
     assert [item.source for key, item in evidence.present.items() if key == "health_check"] == (
         ["declared-check-run"] if expected_present else []
     )
-    assert expected_present or _reason(evidence, "health_check") == _not_declared("health_check")
+    absent = [reason for key, reason in evidence.absent.items() if key == "health_check"]
+    assert absent == ([] if expected_present else [_not_declared("health_check")])
 
 
 # ---------------------------------------------------------------------------

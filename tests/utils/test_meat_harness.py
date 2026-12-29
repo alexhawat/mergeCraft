@@ -722,6 +722,15 @@ def test_module_collects_with_zero_errors() -> None:
 # ── W2.10 — integration-marked real-invocation smoke test ────────────────────
 
 
+def _require_meat() -> str:
+    import shutil
+
+    binary = shutil.which("meat")
+    if binary is None:
+        pytest.skip("meat binary not on PATH; install via `go install meat.dev/cmd/meat@latest`")
+    return binary
+
+
 @pytest.mark.integration
 def test_real_meat_invocation_smoke() -> None:
     """Integration-only smoke test (excluded from ``make test`` via ``-m "not integration"``).
@@ -739,11 +748,8 @@ def test_real_meat_invocation_smoke() -> None:
         uv run pytest -m integration tests/utils/test_meat_harness.py
     """
     import os
-    import shutil  # local import — kept out of the module namespace
 
-    binary = shutil.which("meat")
-    if binary is None:
-        pytest.skip("meat binary not on PATH; install via `go install meat.dev/cmd/meat@latest`")
+    binary = _require_meat()
 
     diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
     result = run_meat_harness(

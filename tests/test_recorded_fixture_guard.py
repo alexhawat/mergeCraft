@@ -397,7 +397,9 @@ def test_allow_list_only_shrinks() -> None:
         "a new inline external shape was allow-listed instead of using the loader: "
         f"{sorted(set(ALLOW_LIST) - set(FROZEN_ALLOW_LIST))}"
     )
-    assert all(reason.strip() for reason in ALLOW_LIST.values())
+    checked_reasons = list(ALLOW_LIST.values())
+    assert checked_reasons
+    assert all(reason.strip() for reason in checked_reasons)
 
 
 def test_allow_list_reasons_are_justified() -> None:  # honesty: allow text-only guard metadata

@@ -88,5 +88,8 @@ def test_request_history_is_recorded_redacted_and_bounded(provider_harness) -> N
 
 
 def test_committed_fixtures_exist() -> None:
-    load_fixture_file(_FIXTURES_DIR / "no-findings.json")
-    load_fixture_file(_FIXTURES_DIR / "blocking-correctness.json")
+    assert load_fixture_file(_FIXTURES_DIR / "no-findings.json").name == "no-findings"
+    assert (
+        load_fixture_file(_FIXTURES_DIR / "blocking-correctness.json").name
+        == "blocking-correctness"
+    )

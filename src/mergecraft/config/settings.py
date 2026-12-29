@@ -503,7 +503,9 @@ class AgentBindingOverride(BaseModel):
     @classmethod
     def _normalize_role(cls, value: object) -> object:
         if isinstance(value, str):
-            return value.lower()
+            from mergecraft.config.agent_roster import validate_role
+
+            return validate_role(value)
         return value
 
     @model_validator(mode="after")

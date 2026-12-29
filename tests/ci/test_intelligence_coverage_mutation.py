@@ -221,6 +221,4 @@ async def test_run_ci_intelligence_incomplete_check_run_listing_blocks_ingest(
     await run_ci_intelligence(ctx, check_suite_id=9)
 
     assert github.download_calls == 0
-    assert not any(
-        item.rule_id.startswith("crap-") for item in ci_evidence_findings(ctx.tool_state)
-    )
+    assert list(ci_evidence_findings(ctx.tool_state)) == []

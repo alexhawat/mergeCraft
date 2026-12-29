@@ -121,7 +121,8 @@ async def test_offline_model_fallback_policy(
     )
     result = await run(dispatch, tmp_path)
     assert result.success is (retryable and allow and not pin)
-    assert allow or result.outcome == RunOutcome.configuration_error
+    expected_outcome = RunOutcome.failed if allow else RunOutcome.configuration_error
+    assert result.outcome == (RunOutcome.passed if result.success else expected_outcome)
     backup = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
     expected = [primary, primary] if pin else [primary]
     assert dispatch["models"] == ([primary, backup] if result.success else expected)
@@ -387,7 +388,7 @@ async def test_offline_fallback_budget_is_cumulative(
     is_cost = kind == "cost"
     assert result.outcome is (RunOutcome.inconclusive if is_cost else RunOutcome.passed)
     assert ("cost budget" in (result.error or "").lower()) is is_cost
-    assert is_cost or tracker.over_target is True
+    assert tracker.over_target is True
 
 
 async def test_offline_fallback_charge_is_not_reduced_by_the_failed_stream(

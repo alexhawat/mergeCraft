@@ -6,5 +6,5 @@ import time
 
 
 def test_polling_backoff() -> None:
-    time.sleep(0.01)  # honesty: allow bounded spin until subprocess exits
-    assert True
+    result = time.sleep(0.01)  # honesty: allow bounded spin until subprocess exits
+    assert result is None

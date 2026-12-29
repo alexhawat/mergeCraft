@@ -697,7 +697,9 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     row = record["sizing"]["row"]
     assert record["sizing"]["resolved"] is True
     assert row in table["rows"]
-    assert all(row[field] == value for field, value in record["binding"].items())
+    checked_items = list(record["binding"].items())
+    assert checked_items
+    assert all(row[field] == value for field, value in checked_items)
     ledger = REPO_ROOT / "evals/labeled_pr_accuracy/split_sizing_2026-12-24.csv"
     with ledger.open(encoding="utf-8") as handle:
         parts = list(csv.DictReader(handle))

@@ -121,4 +121,4 @@ def test_verify_clean_refuses_a_large_numeric_account_id(residue: str) -> None:
 def test_verify_clean_accepts_small_placeholder_ids() -> None:
     module = _sanitiser()
 
-    module.verify_clean(json.dumps({"id": 3, "user": {"id": 5}, "number": 7}))
+    assert module.verify_clean(json.dumps({"id": 3, "user": {"id": 5}, "number": 7})) is None

@@ -66,10 +66,14 @@ async def test_failed_attempt_secondary_finding_is_not_published(tmp_path: Path)
 
     submission = state.terminal_submission
     assert submission is not None
-    assert all(FAILED_ATTEMPT_MARKER not in str(item) for item in submission.findings)
+    checked_items = list(submission.findings)
+    assert checked_items
+    assert all(FAILED_ATTEMPT_MARKER not in str(item) for item in checked_items)
     payload = github.review_payloads[-1]
     assert FAILED_ATTEMPT_MARKER not in payload["body"]
-    assert all(FAILED_ATTEMPT_MARKER not in c["body"] for c in payload.get("comments") or [])
+    checked_items = list(payload.get("comments") or [])
+    assert checked_items
+    assert all(FAILED_ATTEMPT_MARKER not in c["body"] for c in checked_items)
 
 
 def test_required_reviewer_that_ran_only_in_a_failed_attempt_has_not_run(

@@ -66,7 +66,9 @@ def test_agentsec_findings_are_security_category(adapter_fixture_repo: Path) -> 
     path = C5_AGENTSEC_TARGETS["skill-injection"]
     result = _run_agentsec(adapter_fixture_repo, [path])
     assert result.findings
-    assert all(f.category == "Security & Privacy" for f in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(f.category == "Security & Privacy" for f in checked_items)
 
 
 def test_scan_runs_in_process_without_spawning_external_scanners(

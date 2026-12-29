@@ -358,7 +358,9 @@ def test_concurrent_launches_serialize_on_real_transactions(tmp_path: Path, keys
     with ThreadPoolExecutor(max_workers=6) as pool:
         outcomes = list(pool.map(launch, range(6)))
     assert len([row for row in outcomes if "error" not in row]) == 1
-    assert all(row.get("error") == "ceiling_exceeded" for row in outcomes if "error" in row)
+    checks = [row.get("error") == "ceiling_exceeded" for row in outcomes if "error" in row]
+    assert checks
+    assert all(checks)
     conn = store._connect()
     try:
         assert store._used(conn, _REPO, _CHANGE, _HEAD) == 3
