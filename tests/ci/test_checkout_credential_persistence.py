@@ -174,42 +174,11 @@ def _readme_workflow_examples() -> list[str]:
     return [block for block in blocks if "alexhawat/mergeCraft@" in block]
 
 
-def test_readme_examples_honour_a_dispatch_prompt_they_declare() -> None:
-    """An example that advertises `workflow_dispatch` must actually use it.
-
-    Ported from `pre-0.0.1` #682 (commit 7274cad2), where it never reached
-    `main`.
-
-    The port is deliberately stricter than the `pre-0.0.1` guard: there, the
-    README example already declared a required `prompt` input and hardcoded
-    the text passed to the action, so the guard only had to catch the
-    hardcoding. `main`'s example declares no input at all, which makes the
-    verbatim guard vacuous — it would pass green while the advertised
-    `workflow_dispatch` path ignores any prompt. So this pins the contract the
-    `pre-0.0.1` example (and `mergecraft init`) satisfies: declare the prompt
-    input, and honour it.
-    """
+def test_readme_action_examples_do_not_advertise_manual_dispatch() -> None:
+    """Adding dispatch requires declaring and forwarding its prompt as init does."""
     examples = _readme_workflow_examples()
     assert examples, "no action example found in README"
-    assert all(
-        "inputs:" in block
-        and "prompt" in block
-        and ("github.event.inputs.prompt" in block or "inputs.prompt" in block)
-        for block in examples
-        if "workflow_dispatch" in block
-    ), (
-        "README example advertises workflow_dispatch but does not declare and honour a "
-        "prompt input; the event-aware example `mergecraft init` generates does"
-    )
-
-
-# ── the minimal surfaces consumers copy request read-only contents ─────────
-
-
-_MINIMAL_SURFACES = (
-    "examples/workflows/mergecraft.yml",
-    "src/mergecraft/data/example_workflows/minimal.yml.tpl",
-)
+    assert [block for block in examples if "workflow_dispatch" in block] == []
 
 
 @pytest.mark.parametrize("relative", _MINIMAL_SURFACES)

@@ -784,9 +784,10 @@ def test_reported_cost_is_recorded_on_receipts_and_totalled(tmp_path: Path) -> N
     assert all(r is not None and r.cost_known and r.cost_usd == 0.25 for r in receipts)
     assert metrics.total_cost_usd == 0.75
     assert metrics.latency is not None
+    checked_rows = list(metrics.case_results)
+    assert checked_rows
     assert all(
-        row.quality is not None and row.quality.cost_per_review == 0.25
-        for row in metrics.case_results
+        row.quality is not None and row.quality.cost_per_review == 0.25 for row in checked_rows
     )
 
 
@@ -802,9 +803,11 @@ def test_unreported_cost_stays_unknown_not_zero(tmp_path: Path) -> None:
     )
 
     assert metrics.total_cost_usd is None
+    checked_items = list(metrics.case_results)
+    assert checked_items
     assert all(
         r.execution_receipt is not None and not r.execution_receipt.cost_known
-        for r in metrics.case_results
+        for r in checked_items
     )
 
 

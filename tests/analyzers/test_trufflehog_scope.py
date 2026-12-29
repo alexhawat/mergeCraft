@@ -60,7 +60,9 @@ def test_trufflehog_exclude_paths_do_not_blanket_skip_tests(tmp_path: Path) -> N
     text = path.read_text(encoding="utf-8")
     for forbidden in ("^tests/", "tests/**", r"tests/\*\*"):
         assert forbidden not in text.splitlines()
-    assert not any(line.strip() in {"tests/", "tests/**"} for line in text.splitlines())
+    checked_lines = list(text.splitlines())
+    assert checked_lines
+    assert not any(line.strip() in {"tests/", "tests/**"} for line in checked_lines)
 
 
 def test_trufflehog_named_fixture_suppressions_cover_each_intentional_fixture() -> None:

@@ -200,7 +200,9 @@ async def test_declared_failed_check_emits_finding_never_substitution(tmp_path: 
         check_runs=[check_run],
     )
     assert result.findings
-    assert all(item.source == "ci" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "ci" for item in checked_items)
     assert result.substitutions == []
     assert github.download_calls == 0
 

@@ -85,9 +85,10 @@ def test_verification_section_does_not_claim_the_inline_budget_caps_it() -> None
     # that names `analyzers.inlineBudget` (in any markdown shape, incl. the split
     # `analyzers` `inlineBudget` workaround) must also decouple it from
     # verification: it is the placement control, not the cap (PD-D5 / P-8).
+    checked_sentences = list(_inline_budget_sentences(lowered))
+    assert checked_sentences
     assert all(
-        any(term in sentence for term in _DECOUPLING_TERMS)
-        for sentence in _inline_budget_sentences(lowered)
+        any(term in sentence for term in _DECOUPLING_TERMS) for sentence in checked_sentences
     ), (
         "the doctrine may name `analyzers.inlineBudget` only to say it is not the "
         "verification cap; the sentence naming it must also decouple it from the "

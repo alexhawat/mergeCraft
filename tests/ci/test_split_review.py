@@ -327,7 +327,9 @@ def test_a_hunk_that_removes_lines_is_never_cut() -> None:
 def test_every_part_reading_its_own_lines_is_an_approval() -> None:
     plan = _plan()
     records = _records(plan)
-    assert all(not record["packet"]["coverage"]["complete"] for record in records.values())
+    checked_records = list(records.values())
+    assert checked_records
+    assert all(not record["packet"]["coverage"]["complete"] for record in checked_records)
     assert _verdict(plan, records) == ("success", "")
 
 
@@ -1677,7 +1679,9 @@ def test_an_oversized_multi_hunk_file_is_split_only_between_hunks() -> None:
     parts = split_review.plan_parts(diff, 3)
     assert [part["part"] for part in parts] == [1, 2, 3]
     header_lines = set(split_review._diff_hunk_lines(diff))
-    assert all(part["first_line"] in header_lines for part in parts[1:])
+    checked_parts = list(parts[1:])
+    assert checked_parts
+    assert all(part["first_line"] in header_lines for part in checked_parts)
     hunks = coverage_universe(diff)
     owner_lists = [
         [
@@ -1814,7 +1818,9 @@ def test_plan_coverage_problems_check_union_disjointness_rename_and_ignored_path
     monkeypatch.chdir(tmp_path)
     plan = split_review.build_plan(base="base", head="HEAD", parts=2)
     assert plan["ignored_paths"] == ["ignored.py"]
-    assert all(row[0] != "ignored.py" for part in plan["parts"] for row in part["rows"])
+    checks = [row[0] != "ignored.py" for part in plan["parts"] for row in part["rows"]]
+    assert checks
+    assert all(checks)
     checker = getattr(split_review, "plan_coverage_problems", None)
     assert callable(checker), "plan_coverage_problems is not implemented"
     filtered = split_review._reviewed_diff(
@@ -2293,7 +2299,9 @@ def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> Non
     assert "integration.json" in upload["with"]["path"]
     assert "split-integration" in job(doc, "split-verdict")["needs"]
     assert "!inputs.split_only" in job(doc, "split-integration")["if"]
-    assert all("${{" not in str(step.get("run", "")) for step in integration["steps"]), (
+    checked_steps = list(integration["steps"])
+    assert checked_steps
+    assert all("${{" not in str(step.get("run", "")) for step in checked_steps), (
         "untrusted expressions must stay out of run"
     )
     combine = _step("split-verdict", name="Combine the parts and publish one review")
@@ -2762,12 +2770,14 @@ def test_published_review_lists_coverage_carry_edges_answers_runs_and_cost(
     assert "approval_verdict=failure" in output
     body = posted[0]["body"]
     assert "**Coverage by part**" in body
-    assert all(f"Part {part['part']}:" in body for part in plan["parts"])
+    checked_parts = list(plan["parts"])
+    assert checked_parts
+    assert all(f"Part {part['part']}:" in body for part in checked_parts)
     assert "**1 of 5 files were not reviewed again.**" in body
     assert "**Crossing checks**" in body
-    assert all(
-        edge["id"] in body and edge["question"] in body for edge in plan["manifest"]["edges"]
-    )
+    checked_edges = list(plan["manifest"]["edges"])
+    assert checked_edges
+    assert all(edge["id"] in body and edge["question"] in body for edge in checked_edges)
     assert "ok" in body
     assert "problem" in body
     expected_cost = round(0.1 * len(plan["parts"]) + 0.05, 2)

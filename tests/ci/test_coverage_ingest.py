@@ -240,7 +240,9 @@ def test_watch_and_above_emit_changed_function_finding(band: str) -> None:
 def test_ingested_coverage_findings_are_ci_source() -> None:
     result = _watch_findings()
     assert result.findings
-    assert all(item.source == "ci" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "ci" for item in checked_items)
 
 
 @pytest.mark.parametrize(
@@ -331,7 +333,9 @@ async def test_declared_successful_coverage_artifact_gate_action_and_reaches_by_
         ],
     )
     assert any(item.rule_id == "crap-watch" and item.source == "ci" for item in result.findings)
-    assert all(item.scope == expected_scope for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.scope == expected_scope for item in checked_items)
     assert result.reaches_has_blockers is reaches
     assert result.substitutions == []
     assert NOTE_COVERAGE_UNDECLARED not in result.run_notes
@@ -357,9 +361,13 @@ async def test_declared_failed_coverage_check_emits_finding_never_substitution(
         check_runs=[check_run],
     )
     assert result.findings
-    assert all(item.source == "ci" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "ci" for item in checked_items)
     assert result.substitutions == []
-    assert not any(getattr(item, "status", None) == "satisfied-by-ci" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert not any(getattr(item, "status", None) == "satisfied-by-ci" for item in checked_items)
 
 
 @pytest.mark.asyncio
@@ -386,7 +394,9 @@ async def test_concurrent_same_token_coverage_ingest(tmp_path: Path) -> None:
     )
     assert first.findings
     assert second.findings
-    assert all(item.source == "ci" for item in [*first.findings, *second.findings])
+    checked_items = list([*first.findings, *second.findings])
+    assert checked_items
+    assert all(item.source == "ci" for item in checked_items)
 
 
 def test_cobertura_does_not_copy_class_complexity_onto_method() -> None:
@@ -437,7 +447,9 @@ async def test_mismatched_failed_job_name_does_not_download_coverage(
     )
     assert github.download_calls == 0
     assert result.findings
-    assert all(item.rule_id == "check-run/failure" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.rule_id == "check-run/failure" for item in checked_items)
     assert result.substitutions == []
 
 
