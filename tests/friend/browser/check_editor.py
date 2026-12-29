@@ -174,7 +174,8 @@ def test_save_refuses_link_after_preview(editor: Any, wired: bool) -> None:
     with page.expect_response("**/local/save") as result:
         page.get_by_role("button", name=SAVE).click()
     assert result.value.status == 409
-    assert not any(url.endswith("/pipeline/preview") for url in after_navigation)
+    assert ORIGIN + "/api/workspaces/local/save" in after_navigation
+    assert ORIGIN + "/api/workspaces/local/pipeline/preview" not in after_navigation
     assert "mergecraft.yml" in page.locator("section > .error").inner_text()
     assert "security" in page.locator(".save-diff").inner_text()
     assert outside.read_text() == WORKFLOW_YAML
