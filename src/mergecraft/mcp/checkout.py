@@ -1202,9 +1202,14 @@ def _git_review_diff(
     The reviewed tree's ``.gitattributes`` can make Git print a changed file without
     its lines, so every section Git calls binary is rendered again as text.
     """
-    text, unreadable = review_diff(
-        args, lambda command: _run_git(command, cwd=cwd, preserve_bytes=preserve_bytes)
-    )
+
+    def run(command: list[str]) -> str:
+        # Keep undecodable bytes in the original patch until notices are
+        # recorded. As on the CLI, a forced text preview uses replacement
+        # characters so the readability check rejects an incomplete render.
+        return _run_git(command, cwd=cwd, preserve_bytes=preserve_bytes and "--text" not in command)
+
+    text, unreadable = review_diff(args, run)
     return text, list(unreadable)
 
 
