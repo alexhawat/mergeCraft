@@ -1,6 +1,6 @@
 # The scheduler runs on main. The matrix always tests one resolved test SHA.
 name: Nightly integration branch
-on:
+"on":
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:

@@ -33,7 +33,7 @@ def test_shards_retry_in_clean_destinations() -> None:
 def test_nightly_uses_one_pinned_checkout_without_promotion_reuse() -> None:
     assert (WORKFLOWS / "test-nightly.yml").is_file()
     doc = load_workflow("test-nightly.yml")
-    assert set(doc.get("on", doc.get(True))) == {"schedule", "workflow_dispatch"}
+    assert set(doc["on"]) == {"schedule", "workflow_dispatch"}
     assert doc["permissions"] == {"contents": "read"}
     verify = job(doc, "verify")
     assert verify["strategy"]["matrix"]["lane"] == ["unit", "coverage", "mutation"]
