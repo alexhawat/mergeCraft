@@ -800,8 +800,6 @@ def test_a_failed_tool_result_is_traced_as_a_failed_call() -> None:
     checked_spans = list(by_id.values())
     assert checked_spans
     assert all(span.status == "ok" for span in checked_spans)
-    checked_spans = list(by_id.values())
-    assert checked_spans
     assert all(span.attrs["tool.exit_code"] == "ok" for span in checked_spans)
     assert acc.stream_error is None
 

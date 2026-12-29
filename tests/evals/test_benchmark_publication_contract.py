@@ -416,20 +416,10 @@ def test_keyless_publication_recomputes_each_provider_and_keeps_unknown_cost_nul
     checked_providers = list(summary.providers)
     assert checked_providers
     assert all(provider.recall == 1.0 for provider in checked_providers)
-    checked_providers = list(summary.providers)
-    assert checked_providers
     assert all(provider.corpus_confirmed_f1 == 1.0 for provider in checked_providers)
-    checked_providers = list(summary.providers)
-    assert checked_providers
     assert all(provider.cost_known is False for provider in checked_providers)
-    checked_providers = list(summary.providers)
-    assert checked_providers
     assert all(provider.cost_usd is None for provider in checked_providers)
-    checked_providers = list(summary.providers)
-    assert checked_providers
     assert all(provider.unadjudicated == 0 for provider in checked_providers)
-    checked_providers = list(summary.providers)
-    assert checked_providers
     assert all(provider.false_positives == 0 for provider in checked_providers)
     assert summary.conservative_reserved_spend_usd == 2.0
 
