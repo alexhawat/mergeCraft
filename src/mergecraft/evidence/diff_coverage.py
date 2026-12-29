@@ -663,7 +663,10 @@ def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None
     if read is None or len(read.operands) != 1:
         return None
     if read.tool in {"cat", "bat", "less", "more"}:
-        plain = all(name in _LINE_KEEPING_OPTIONS for name, _ in read.options)
+        allowed = _LINE_KEEPING_OPTIONS
+        if read.tool == "cat":
+            allowed = allowed | {"-b", "--number-nonblank"}
+        plain = all(name in allowed for name, _ in read.options)
         return (1, None) if plain else None
     if len(read.values("-e", "--expression")) > 1:
         return None

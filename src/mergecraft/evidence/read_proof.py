@@ -73,6 +73,7 @@ def verified_span(
     commit: str,
     diff: bool = False,
     git_preview: bool = False,
+    numbering: str | None = None,
 ) -> tuple[int, int]:
     """Prove the contiguous prefix of a receipt against the version being reviewed."""
     from mergecraft.evidence.trajectory import UNKNOWN_READ_SPAN
@@ -94,8 +95,18 @@ def verified_span(
         return UNKNOWN_READ_SPAN
     # The Git preview strips one trailing CR per row and keeps embedded CR.
     reference = diff_lines(text, strip_cr=git_preview)
+    # Match the label as well as the text. A nonblank-only label is an
+    # ordinal among nonempty rows, not a physical file line number.
     matched = 0
+    label = start
+    if numbering in {"cat", "nl"}:
+        label = 1 + sum(bool(line) for line in reference[: start - 1])
     for actual, expected in zip(returned, reference[start - 1 : end], strict=False):
+        if numbering and (expected or numbering == "all"):
+            expected = f"{label:6}\t{expected}"
+            label += 1
+        elif numbering == "nl":
+            expected = " " * 7
         if actual != expected:
             break
         matched += 1
@@ -123,21 +134,29 @@ def certify_read(
     if not repo.checkout_sha or (not row.paths and not row.diff_read_path and not command):
         return row
     path = row.diff_read_path or (row.paths[0] if len(row.paths) == 1 else "")
+    # Derive spans before command redaction can obscure a long option.
+    read = parse_file_read(command) if row.tool == "shell" else None
     if row.diff_read_path:
         span = None if row.diff_read == (0, 0) else row.diff_read
+    elif read is not None and row.diff_read is None:
+        span = read.span
     else:
         span = source_read_span(row)
     if row.tool not in {"shell", "git", "read_diff", DRIVER_READ_TOOL} or span == (0, 0):
         span = UNKNOWN_READ_SPAN
+    numbering = None
     if row.tool == "shell":
-        read = parse_file_read(command)
         if read is None or len(read.operands) != 1:
             span = UNKNOWN_READ_SPAN
-        elif isinstance(output, str) and (
-            read.tool == "nl"
-            or (read.tool == "cat" and any(name in {"-n", "--number"} for name, _ in read.options))
-        ):
-            returned = numbered_lines(output, start=shown[0] if shown else 1)
+        elif read.tool == "nl":
+            modes = read.values("-b", "--body-numbering")
+            numbering = "all" if modes and modes[-1] == "a" else "nl"
+        elif read.tool == "cat":
+            flags = {name for name, _ in read.options}
+            if flags & {"-b", "--number-nonblank"}:
+                numbering = "cat"
+            elif flags & {"-n", "--number"}:
+                numbering = "all"
     if isinstance(output, str) and returned is None:
         returned = output.removesuffix("\n").split("\n") if output else []
         if shown and row.tool == "shell" and shown[1] >= shown[0]:
@@ -150,6 +169,7 @@ def certify_read(
         span=span,
         returned=returned,
         commit=repo.checkout_sha,
+        numbering=numbering,
         diff=bool(row.diff_read_path),
         git_preview=row.tool == "git" and not any(k in arguments for k in ("offset", "limit")),
     )
