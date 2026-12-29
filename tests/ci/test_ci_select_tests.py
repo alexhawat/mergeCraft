@@ -173,3 +173,49 @@ def test_the_selection_reaches_pytest_as_data_through_make_test() -> None:
     )
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "$(PYTEST) $${MERGECRAFT_TEST_NODES:-tests} " in makefile
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+@pytest.mark.parametrize(
+    "changed",
+    ["scripts/new.sh", "tests/conftest.py", "tests/fixtures/f.json", "src/mergecraft/new.py"],
+)
+def test_unmapped_path_forces_full_run_and_explains_why(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    changed: str,
+) -> None:
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    selected = _select(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        changed=["tests/test_a.py", changed],
+        present=["tests/test_a.py"],
+    )
+    assert selected == "tests"
+    assert changed in summary.read_text()
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_transitive_imports_are_selected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    for name, source in {
+        "src/mergecraft/core.py": "raise AssertionError",
+        "src/mergecraft/use.py": "from . import core",
+        "tests/test_reader.py": "from mergecraft.use import example",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    selected = _select(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        changed=["src/mergecraft/core.py"],
+        present=["tests/test_unrelated.py"],
+    )
+    assert selected == "tests/test_reader.py"
