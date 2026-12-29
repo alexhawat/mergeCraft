@@ -965,6 +965,13 @@ class _CommandRule(NamedTuple):
 # ``--password`` is covered for every command by ``_CLI_PASSWORD_FLAG_PATTERN``.
 # The PostgreSQL clients have no row because their ``-p`` is the port.
 _COMMAND_RULES: tuple[_CommandRule, ...] = (
+    _CommandRule(r"(?:mycli|cqlsh|twine|7z(?:a|z)?|rabbitmqadmin)(?![\w-])", (), ("-p",), True),
+    _CommandRule(r"(?:cosign|cf)(?![\w-])", ("login",), ("-p",), True),
+    _CommandRule(r"(?:sqlcmd|zip|unzip)(?![\w-])", (), ("-P",), True),
+    _CommandRule(r"ldapsearch(?![\w-])", (), ("-w",), True),
+    _CommandRule(r"influx(?![\w-])", (), ("-password",), True),
+    _CommandRule(r"openssl(?![\w-])", (), ("-passin", "-passout", "-pass", "-k"), True),
+    _CommandRule(r"keytool(?![\w-])", (), ("-storepass", "-keypass"), True),
     _CommandRule(r"mysql|mariadb", (), ("-p",), False),
     _CommandRule(r"mongo", (), ("-p",), True),
     _CommandRule(r"(?:redis|valkey)-cli", (), ("-a", "--pass"), True),
@@ -986,7 +993,7 @@ _COMMAND_SUFFIX = r"(?:[\w-]|\.(?=\d))*(?:\.exe)?"
 _COMMAND_NAME_RES: tuple[Pattern[str], ...] = tuple(
     re.compile(rf"(?:{rule.name}){_COMMAND_SUFFIX}") for rule in _COMMAND_RULES
 )
-_ANY_COMMAND_NAME = "|".join(["curl", *(rule.name for rule in _COMMAND_RULES)])
+_ANY_COMMAND_NAME = "|".join(["curl", "htpasswd", "vault", *(rule.name for rule in _COMMAND_RULES)])
 _ANY_COMMAND_NAME_RE: Pattern[str] = re.compile(rf"(?:{_ANY_COMMAND_NAME}){_COMMAND_SUFFIX}")
 _COMMAND_MENTION_RE: Pattern[str] = re.compile(rf"(?<![\w.-])(?:{_ANY_COMMAND_NAME})")
 
@@ -1027,6 +1034,11 @@ def _shell_tokens(line: str) -> list[_ShellToken]:
             tokens.append(("op", char, index, index + 1))
             in_code_span = not in_code_span
             index += 1
+            continue
+        if line.startswith(REDACTION_SENTINEL, index):
+            stop = index + len(REDACTION_SENTINEL)
+            tokens.append(("word", REDACTION_SENTINEL, index, stop))
+            index = stop
             continue
         if char in ";&|()<>":
             start = index
@@ -1275,12 +1287,60 @@ def _has_subcommand(texts: list[str], required: tuple[str, ...]) -> bool:
     )
 
 
+_SENSITIVE_OPTION = re.compile(
+    r"password|passwd|passphrase|secret|token|api[-_]?key|creds|credentials|storepass|keypass",
+    re.I,
+)
+_STDIN_CLIENTS = frozenset(
+    {"docker", "podman", "buildah", "skopeo", "nerdctl", "finch", "oras", "helm", "crane", "cosign"}
+)
+
+
+def _literal_edits(line: _CommandWords, edits: list[tuple[int, int, str]]) -> None:
+    """Match credential options independently of the executable's name."""
+    stdin_login = "login" in line.names and not _STDIN_CLIENTS.isdisjoint(line.names)
+    for i, word in enumerate(line.spellings):
+        if not word.startswith("--"):
+            continue
+        name, sep, _ = word.partition("=")
+        if not _SENSITIVE_OPTION.search(name):
+            continue
+        if sep:
+            _add_password_suffix(line.words[i], len(name) + 1, edits)
+        elif (
+            not (stdin_login and name == "--password-stdin")
+            and i + 1 < len(line.words)
+            and i + 1 not in line.after_backtick
+        ):
+            _add_password_suffix(line.words[i + 1], 0, edits)
+
+    for i in line.commands:
+        command = line.names[i].removesuffix(".exe")
+        if command == "vault" and line.spellings[i + 1 : i + 2] == ["login"]:
+            for index in range(i + 2, len(line.words)):
+                if not line.spellings[index].startswith("-"):
+                    _add_password_suffix(line.words[index], 0, edits)
+                    break
+        if command == "htpasswd":
+            # Batch mode places the password after [file] user. -n omits file.
+            flags = ""
+            for index in range(i + 1, len(line.words)):
+                option = line.spellings[index]
+                if not option.startswith("-"):
+                    target = index + (1 if "n" in flags else 2)
+                    if "b" in flags and target < len(line.words):
+                        _add_password_suffix(line.words[target], 0, edits)
+                    break
+                flags += option[1:]
+
+
 def _command_segment_edits(
     tokens: list[_ShellToken],
     edits: list[tuple[int, int, str]],
 ) -> bool:
     """Collect one command's password edits; True when it reads one from stdin."""
     line = _command_words(tokens)
+    _literal_edits(line, edits)
     if not line.commands:
         return False
     if "curl" in line.names:
@@ -1328,7 +1388,7 @@ def _command_line_edits(line: str, depth: int = 0) -> list[tuple[int, int, str]]
             for _kind, text, start, end in segment_tokens:
                 if (
                     not any(char.isspace() for char in text)
-                    or _COMMAND_MENTION_RE.search(text) is None
+                    or ("--" not in text and _COMMAND_MENTION_RE.search(text) is None)
                     or any(position in edited for position in range(start, end))
                 ):
                     continue
@@ -1374,7 +1434,7 @@ def _redact_command_line(line: str) -> str:
 def _redact_argument_list(match: re.Match[str]) -> str:
     """Redact the password argument in a quoted argument list."""
     text = match.group(0)
-    if "--password" not in text and _COMMAND_MENTION_RE.search(text) is None:
+    if "--" not in text and _COMMAND_MENTION_RE.search(text) is None:
         return text
     arguments: list[_ShellToken] = [
         ("word", item.group(0)[1:-1], item.start() + 1, item.end() - 1)
@@ -1382,14 +1442,7 @@ def _redact_argument_list(match: re.Match[str]) -> str:
     ]
     edits: list[tuple[int, int, str]] = []
     _command_segment_edits(arguments, edits)
-    # Quoted argv elements have commas between them, unlike shell words.
-    for index, (_, word, start, end) in enumerate(arguments):
-        if word == "--password" and index + 1 < len(arguments):
-            _, _, left, right = arguments[index + 1]
-            edits.append((left, right, REDACTION_SENTINEL))
-        elif word.startswith("--password="):
-            edits.append((start + len("--password="), end, REDACTION_SENTINEL))
-    for start, end, replacement in sorted(edits, reverse=True):
+    for start, end, replacement in sorted(set(edits), reverse=True):
         text = text[:start] + replacement + text[end:]
     return text
 
@@ -1410,8 +1463,10 @@ def _redact_command_credentials(text: str) -> str:
     text = _ARGUMENT_LIST_RE.sub(_redact_argument_list, text)
     parts: list[str] = []
     for line in _logical_lines(text):
-        if _COMMAND_MENTION_RE.search(line) is None and not (
-            "-" in line and ("'" in line or '"' in line or "\\" in line)
+        if (
+            "--" not in line
+            and _COMMAND_MENTION_RE.search(line) is None
+            and not ("-" in line and ("'" in line or '"' in line or "\\" in line))
         ):
             parts.append(line)
             continue
@@ -1488,12 +1543,53 @@ def redact_known_secret_patterns(text: str) -> str:
     return _pattern_redact(text) if text else text
 
 
+def _redact_argv(argv: list[str]) -> list[str]:
+    """Apply command rules to whole arguments without splitting values on spaces."""
+    words: list[_ShellToken] = []
+    items: dict[int, int] = {}
+    start = 0
+    for i, arg in enumerate(argv):
+        # Escape shell syntax in an already decoded argument. Offsets in the
+        # edited token are converted back through the same shell decoder.
+        raw = re.sub(r"""(['"\\])""", r"\\\1", arg)
+        end = start + len(raw)
+        words.append(("word", raw, start, end))
+        items[end] = i
+        start = end + 1
+    edits: list[tuple[int, int, str]] = []
+    _command_segment_edits(words, edits)
+    result = argv.copy()
+    for left, right, replacement in sorted(edits, reverse=True):
+        index = items[right]
+        _, raw, start, _ = words[index]
+        result[index] = _shell_spelling(raw[: left - start]) + replacement
+    return [
+        item
+        if re.fullmatch(r"--[a-z][a-z_-]*", item) and _SENSITIVE_OPTION.search(item)
+        else _redact_plain(item)
+        for item in result
+    ]
+
+
+def _redact_plain(text: str) -> str:
+    redacted = _entropy_redact_outside_exempt_spans(_pattern_redact(text))
+    return _maybe_redact_entire_string(text, redacted)
+
+
 def redact_secrets(text: str) -> str:
     """Redact secret-like values from arbitrary text by pattern and entropy."""
     if not text:
         return text
-    redacted = _entropy_redact_outside_exempt_spans(_pattern_redact(text))
-    return _maybe_redact_entire_string(text, redacted)
+    if text.lstrip().startswith("[") and text.rstrip().endswith("]"):
+        try:
+            values = json.loads(text)
+        except _JSON_DECODE_ERRORS:
+            pass
+        else:
+            if isinstance(values, list) and all(isinstance(item, str) for item in values):
+                cleaned = _redact_argv(values)
+                return text if cleaned == values else json.dumps(cleaned, ensure_ascii=False)
+    return _redact_plain(text)
 
 
 _UNTRUSTED_URL_RE = re.compile(r"https?://[^\s'\"]+")
@@ -1528,7 +1624,7 @@ def redacted_diagnostic_text(text: str, *, limit: int, first_line_only: bool = F
 
 
 def _redact_json_value(value: Any) -> Any:
-    return redact_structured_value(value, redact_string=redact_secrets)
+    return redact_structured_value(value, redact_string=redact_secrets, redact_argv=_redact_argv)
 
 
 def _json_dumps(value: Any) -> str:

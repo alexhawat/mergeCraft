@@ -42,7 +42,6 @@ _LONG = (
 
 
 @pytest.mark.parametrize("join", ["", " "])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_literal_short_option(join: str) -> None:
     assert [
         prefix for prefix in _COMMANDS if "canary" in redact_secrets(prefix + join + "canary")
@@ -60,14 +59,12 @@ def test_literal_short_option(join: str) -> None:
         *_COMMANDS,
     ],
 )
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_literal_argv(prefix: str) -> None:
-    argv = prefix.split() + ["canary"]
+    argv = [*prefix.split(), "canary"]
     assert redact_secrets(json.dumps(argv)) == json.dumps([*argv[:-1], "<redacted>"])
 
 
 @pytest.mark.parametrize("join", ["=", " "])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_literal_long_option(join: str) -> None:
     assert [
         key for key in _LONG if "canary" in redact_secrets(f"unlisted --{key}{join}canary")
@@ -89,7 +86,38 @@ def test_prompt_and_ports(command: str) -> None:
     assert redact_secrets(command) == command
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_compact_argv() -> None:
     argv = '["docker","run","-p","8080:80"]'
     assert redact_secrets(argv) == argv
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        *_COMMANDS,
+        "vault login",
+        "htpasswd -nb user",
+        "htpasswd -cb file user",
+        *(f"tool --{key}" for key in _LONG),
+    ],
+)
+def test_nested_argv_masks_only_sensitive_items(prefix: str) -> None:
+    from mergecraft.analyzers.redact import redact_analyzer_output
+
+    payload = {"argv": [*prefix.split(), 'canary" with space', "other"]}
+    result = json.loads(redact_analyzer_output(json.dumps(payload), tool_id="demo"))
+    assert result == {"argv": [*prefix.split(), "<redacted>", "other"]}
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "vault login",
+        "htpasswd -b file user",
+        "htpasswd -nb user",
+        "flux --creds",
+        "skopeo copy --src-creds",
+    ],
+)
+def test_positional_and_user_password(prefix: str) -> None:
+    assert redact_secrets(f"{prefix} user:canary") == f"{prefix} <redacted>"

@@ -570,7 +570,11 @@ command line it replaces the password and keeps the rest:
 | `-p<value>` | every client whose name starts with `mysql` or `mariadb` |
 | `-p<value>`, `-p <value>` | every client whose name starts with `mongo`; `docker`, `podman`, `buildah`, `skopeo`, `nerdctl`, `oc`, `oras`, `helm registry`, `crane auth` and `az` logins; `sshpass` |
 | `-a <value>`, `--pass <value>` | `redis-cli` |
-| `--password <value>`, `--password=<value>` | every command |
+| `-p` | `mycli`, `cqlsh`, `7z`, `twine`, `rabbitmqadmin`, `cf login`, `cosign login` |
+| `-P`, `-w`, `-password` | `sqlcmd` and `zip`/`unzip`, `ldapsearch`, `influx` respectively |
+| `-k` or `-pass`; `-storepass` or `-keypass` | `openssl`; `keytool` |
+| Positional passwords and tokens | `htpasswd` batch mode and `vault login` |
+| Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `creds`, `credentials`, `storepass` or `keypass` | every command, with a separate value or `=`, including argument lists. Supported login commands handle `--password-stdin` separately. |
 | `Authorization: Basic <value>`, `Authorization: Bearer <value>` | any header, JSON string or assignment, whatever the value looks like |
 
 A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
