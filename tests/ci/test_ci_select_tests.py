@@ -271,3 +271,37 @@ def test_failed_selector_discards_partial_output(tmp_path: Path, filename: str) 
     )
     assert output.read_text().splitlines() == ["nodes=tests"]
     assert "full suite" in summary.read_text()
+
+
+def test_package_initializers_and_file_loaders_select_indirect_users(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name, source in {
+        "tests/test_import.py": "import mergecraft.review.engine",
+        "tests/support.py": 'module = load_script_module(root / "scripts" / "generate.py")',
+        "tests/test_file.py": "from tests.support import module",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    graph = ci_select_tests.build_graph()
+    assert ci_select_tests.consumers("src/mergecraft/review/__init__.py", graph) == {
+        "tests/test_import.py"
+    }
+    assert ci_select_tests.consumers("scripts/generate.py", graph) == {"tests/test_file.py"}
+
+
+def test_action_contract_is_repository_wide(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert (
+        _select(
+            monkeypatch,
+            capsys,
+            tmp_path,
+            changed=["action.yml"],
+            present=["tests/action/test_action.py", "tests/pins/test_digest.py"],
+        )
+        == "tests"
+    )

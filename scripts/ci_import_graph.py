@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -36,6 +37,14 @@ def imports(path: Path, source: bytes) -> set[str]:
             prefix = ".".join(parts)
             dependencies.add(prefix)
             dependencies.update(f"{prefix}.{item.name}" for item in node.names)
+    # Importing a submodule executes each package initializer.
+    for name in tuple(dependencies):
+        while "." in name:
+            name = name.rsplit(".", 1)[0]
+            dependencies.add(name)
+    # Script loaders and subprocess invocations often use a path literal.
+    for stem in re.findall(rb"\b([a-zA-Z_]\w*)\.py\b", source):
+        dependencies.add("scripts." + stem.decode("ascii"))
     return dependencies
 
 

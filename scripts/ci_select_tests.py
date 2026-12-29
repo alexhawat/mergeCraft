@@ -25,7 +25,7 @@ def _changed_files(base_ref: str) -> list[str]:
 
 
 # A change to these can affect any test, so it is never narrowed.
-_FULL_TREE_PATHS = frozenset({"pyproject.toml", "uv.lock"})
+_FULL_TREE_PATHS = frozenset({"pyproject.toml", "uv.lock", "action.yml"})
 # Always run beside a narrowed selection, so the run is never empty when every
 # selected test is deselected by the unit lane's markers.
 _ANCHOR = "tests/ci/test_ci_select_tests.py"
@@ -33,7 +33,6 @@ _ANCHOR = "tests/ci/test_ci_select_tests.py"
 
 # Inputs consumed as data or loaded through scripts, not import statements.
 _INDIRECT = {
-    "action.yml": {"tests/action", "tests/ci"},
     "scripts/check_ruleset_drift.py": {"tests/ci"},
     "scripts/ci_tree_reuse.py": {"tests/ci"},
     "scripts/check_repo_hygiene.py": {"tests/scripts", "tests/ci"},
