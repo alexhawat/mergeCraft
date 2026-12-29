@@ -23,6 +23,9 @@ from tests.friend.conftest import (
 )
 from tests.friend.test_save_atomicity import WIRE_CONFIG, WIRE_WORKFLOW
 
+from mergecraft.config.io import load_config_dict
+from mergecraft.friend.library import load as load_entry
+
 ORIGIN = f"http://127.0.0.1:{PORT}"
 SAVE = "Write to local clone"
 
@@ -142,7 +145,7 @@ def test_graph_and_workflow(editor: Any, wired: bool) -> None:
         with page.expect_response("**/pipeline/preview"):
             checkbox.set_checked(wired)
     save(page)
-    assert "security" in yaml.safe_load(config.read_text())["agents"]
+    assert "security" in load_config_dict(config)["agents"]
     assert ("LLM_PROVIDER_2" in workflow.read_text()) is wired
     assert (workflow.read_text() != WIRE_WORKFLOW) is wired
 
@@ -184,8 +187,8 @@ def test_library(editor: Any) -> None:
     field.fill("team")
     button.click()
     page.get_by_text("Saved to your library.").wait_for()
-    (saved,) = (config.parents[1] / "library").glob("team.*")
-    assert "security" in saved.read_text()
+    saved = load_entry("team", directory=config.parents[1] / "library")
+    assert "security" in saved["agents"]
     assert config.read_text() == REGISTERED_CONFIG_YAML
 
 
@@ -196,7 +199,7 @@ def test_two_tabs_and_second_change(editor: Any) -> None:
     review(second, "second")
     save(first)
     save(second, 409)
-    assert "first" in yaml.safe_load(config.read_text())["agents"]
+    assert "first" in load_config_dict(config)["agents"]
     assert second.get_by_text("Review latest files").count() == 1
     second.get_by_text("Review latest files").click()
     second.get_by_text("Use my draft").click()
@@ -223,7 +226,7 @@ def test_recover_after_delete(editor: Any) -> None:
     page.get_by_text("Review latest files").click()
     page.get_by_text("Use my draft").click()
     save(page)
-    assert "security" in yaml.safe_load(config.read_text())["agents"]
+    assert "security" in load_config_dict(config)["agents"]
 
 
 @pytest.fixture
