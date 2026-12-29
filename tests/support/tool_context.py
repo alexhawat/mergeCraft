@@ -137,3 +137,14 @@ def give_review_scope(ctx: ToolContext) -> ToolContext:
         diff_path.write_text("diff --git a/x b/x\n", encoding="utf-8")
         primary.diff_path = str(diff_path)
     return ctx
+
+
+def commit_review_checkout(state: ToolState) -> None:
+    """Bind the primary review scope to a clean commit of the fixture files."""
+    from pathlib import Path
+
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from tests.support.policy_fixtures import commit_all, init_git_repo
+
+    primary = primary_repo_state(state)
+    primary.checkout_sha = commit_all(init_git_repo(Path(primary.dir)), "Review fixture")
