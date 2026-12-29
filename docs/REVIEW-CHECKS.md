@@ -621,7 +621,7 @@ command line it replaces the password and keeps the rest:
 | `smbclient` | `-U` | Attached or separate credentials |
 | All commands | Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `api_key`, `creds`, `credentials`, `storepass`, `keypass` | Value after `=` or in the next argument, including in argument lists |
 | All commands | `-u`, `--user`, `--proxy-user` | Password after the username |
-| Login commands for `buildah`, `cosign`, `crane`, `docker`, `finch`, `helm`, `nerdctl`, `oras`, `podman`, `skopeo` | `--password-stdin` | Password from a pipe or here-string |
+| Login commands for `buildah`, `cosign`, `crane`, `docker`, `finch`, `helm`, `nerdctl`, `oc`, `oras`, `podman`, `podman-remote`, `skopeo` | `--password-stdin` | Password from a pipe or here-string |
 | `curl` | `-u`, `-U`, including bundled options | Password after the username |
 | `htpasswd` | Batch mode (`-b`) | Positional password |
 | `vault login` | Positional argument | Login token |
