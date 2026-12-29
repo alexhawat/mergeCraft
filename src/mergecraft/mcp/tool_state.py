@@ -121,6 +121,7 @@ class CoverageRecord:
 
     authoritative_diff: str | None = None
     delivered_diffs: dict[str, str] = field(default_factory=dict)
+    opaque_files: list[str] = field(default_factory=list)
     unreviewable_paths: list[str] = field(default_factory=list)
     diff_truncated: bool = False
     promotion_credit: PromotionCredit | None = None

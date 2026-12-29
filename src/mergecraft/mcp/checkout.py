@@ -23,7 +23,7 @@ from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
-from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
+from mergecraft.diff.hidden_text import head_pointers, is_opaque_path, opaque_files
 from mergecraft.diff.sections import diff_lines, read_patch, render_review_patch
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
@@ -943,11 +943,12 @@ class _FilesApiDiff(str):
     ``truncated``.
     """
 
+    missing_opaque: set[str]
     unreviewable_paths: list[str]
     truncated: bool
 
     comparison_failed: bool
-    __slots__ = ("comparison_failed", "truncated", "unreviewable_paths")
+    __slots__ = ("comparison_failed", "missing_opaque", "truncated", "unreviewable_paths")
 
     def __new__(
         cls,
@@ -958,6 +959,7 @@ class _FilesApiDiff(str):
         comparison_failed: bool = False,
     ) -> _FilesApiDiff:
         obj = super().__new__(cls, text)
+        obj.missing_opaque = set()
         obj.unreviewable_paths = unreviewable_paths
         obj.truncated = truncated
         obj.comparison_failed = comparison_failed
@@ -1047,6 +1049,7 @@ async def _diff_from_pull_files(
     parts: list[str] = []
     unreviewable: list[str] = []
     renames: list[Mapping[str, Any]] = []
+    missing_opaque: set[str] = set()
     truncated = listing.incomplete
     for f in listing.items:
         filename = str(f.get("filename") or "")
@@ -1066,6 +1069,8 @@ async def _diff_from_pull_files(
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
+        elif f.get("status") != "removed" and is_opaque_path(filename):
+            missing_opaque.add(filename)
         elif f.get("status") == "renamed" and not is_opaque_path(filename):
             renames.append(f)
         elif _hides_change(f):
@@ -1080,9 +1085,11 @@ async def _diff_from_pull_files(
     failed = await _compare_renames(ctx, renames, base_sha, head_sha, unreviewable)
     text = "".join(parts)
     unreviewable.extend(head_pointers(text))
-    return _FilesApiDiff(
+    result = _FilesApiDiff(
         text, unreviewable_paths=unreviewable, truncated=truncated, comparison_failed=failed
     )
+    result.missing_opaque = missing_opaque
+    return result
 
 
 def _hides_change(file: Mapping[str, Any]) -> bool:
@@ -1668,6 +1675,12 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 unreviewable=fetch_files_diff.unreviewable_paths,
                 truncated=fetch_truncated,
             )
+            ctx.tool_state.coverage.opaque_files = opaque_files(
+                fetch_diff,
+                root=None,
+                missing=fetch_files_diff.missing_opaque.difference(fetch_ignored),
+                gaps=fetch_unreviewable,
+            )
             fetch_diff, fetch_unreviewable = _apply_diff_budget(
                 ctx, fetch_diff, unreviewable=fetch_unreviewable
             )
@@ -1726,6 +1739,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             }
             if notices:
                 result["coverageLimitations"] = list(notices)
+            if ctx.tool_state.coverage.opaque_files:
+                result["opaqueFiles"] = ctx.tool_state.coverage.opaque_files
             if fetch_unreviewable:
                 result["unreviewablePaths"] = fetch_unreviewable
             if fetch_truncated:
@@ -1838,6 +1853,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         # Write a basic diff file for reviewers. A failed ``git diff`` falls back
         # to the GitHub files API; that fallback is labelled as exactly what it
         # is (TB-D5) and its omissions are recorded on the result (TB-D6).
+        missing_opaque: set[str] = set()
         diff_failure: str | None = None
         unreviewable: list[str] = []
         diff_truncated = False
@@ -1874,6 +1890,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             if files_diff.comparison_failed:
                 diff_failure += "; rename comparison failed"
             diff = files_diff
+            missing_opaque = files_diff.missing_opaque
             unreviewable = files_diff.unreviewable_paths
             diff_truncated = files_diff.truncated
         # The complete change set, recorded before the ignore globs and the
@@ -1882,6 +1899,13 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         pr_changed_paths = _record_full_change_set(ctx, diff, unreviewable=unreviewable)
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
+        )
+        ctx.tool_state.coverage.opaque_files = await run_blocking(
+            opaque_files,
+            diff,
+            root=Path(cwd),
+            missing=missing_opaque.difference(ignored_paths),
+            gaps=unreviewable,
         )
         pointers = head_pointers(diff)
         from mergecraft.diff.sections import replace_undecodable
@@ -1950,6 +1974,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             ) + "content replaced by a large-file pointer"
         if degraded_reason is not None:
             result["degraded"] = degraded_reason
+        if ctx.tool_state.coverage.opaque_files:
+            result["opaqueFiles"] = ctx.tool_state.coverage.opaque_files
         if unreviewable:
             result["unreviewablePaths"] = unreviewable
         if diff_truncated:

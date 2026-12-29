@@ -63,6 +63,7 @@ class OfflineReviewResult:
     cost_usd: float | None = None
     total_tokens: int | None = None
     # Selected analyzers that did not finish. Shown, never blocking.
+    opaque_files: list[str] = field(default_factory=list)
     unfinished_analyzers: list[UnfinishedAnalyzer] = field(default_factory=list)
 
 
