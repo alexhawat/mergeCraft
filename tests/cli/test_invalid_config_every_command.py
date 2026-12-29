@@ -414,7 +414,6 @@ _BAD_AGENTS = f"agents: [{CANARY}]"
 _BAD_ENTRY = f"agents: {{reviewer: {CANARY}}}"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     ("config", "key", "commands"),
     [
@@ -460,7 +459,6 @@ def test_invalid_registry_reads(
         assert (repo / ".mergecraft/config.yaml").read_text(encoding="utf-8") == config
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "command", ["provider status", "workflow list", "tracing logfire wire-workflow"]
 )
@@ -477,7 +475,6 @@ def test_bad_workflow_bytes(isolated: Path, monkeypatch: pytest.MonkeyPatch, com
     assert "Traceback" not in result.output
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_agent_show_without_credentials(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _repo(isolated / "repo", "{}")
     (repo / ".mergecraft/config.yaml").unlink()
