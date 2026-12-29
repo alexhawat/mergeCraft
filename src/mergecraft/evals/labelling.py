@@ -212,7 +212,9 @@ def rater_key(name: str) -> str:
     return re.sub(r"[\s_.-]+", " ", visible.strip().lstrip("@")).strip()
 
 
-_PLACEHOLDERS = frozenset({"n/a", "na", "none", "nobody", "tbd", "todo", "unknown", "anonymous"})
+_PLACEHOLDERS = frozenset(
+    {"na", "none", "nobody", "tbd", "todo", "unknown", "anonymous", "notapplicable", "unassigned"}
+)
 
 
 def _mentions_rater(name: str, rater: str) -> bool:
@@ -233,7 +235,11 @@ def _resolver_names(resolved_by: Any) -> list[str]:
         raise ValueError("the written resolution must name who resolved the disagreements")
     for name in names:
         key = rater_key(name)
-        if sum(char.isalpha() for char in key) < 2 or key.replace(" ", "") in _PLACEHOLDERS:
+        # Ignore punctuation only for whole-placeholder matches, never for identity.
+        compact = "".join(
+            char for char in key if char != " " and not unicodedata.category(char).startswith("P")
+        )
+        if sum(char.isalpha() for char in key) < 2 or compact in _PLACEHOLDERS:
             raise ValueError(
                 "resolved_by must name a person with at least two letters, not a placeholder"
             )
