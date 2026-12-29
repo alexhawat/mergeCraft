@@ -295,14 +295,11 @@ async def test_get_commit_info_invalid_diff_keeps_init_scope(
     ctx.tool_state.review_phase = "INIT"
 
     if not empty_files:
-        original_write_text = Path.write_text
-
-        def _write_text(self: Path, data: str, *args: Any, **kwargs: Any) -> int | None:
-            if self.name.startswith("commit-") and self.suffix == ".diff":
-                data = "not-a-diff"
-            return original_write_text(self, data, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "write_text", _write_text)
+        # Inject invalid content at the renderer boundary. Exercise the real
+        # artifact writer and the independent on-disk validator together.
+        monkeypatch.setattr(
+            "mergecraft.mcp.commit_info.render_review_patch", lambda _: ("not-a-diff", ())
+        )
 
     result = await get_commit_info_tool(ctx).execute({"sha": head_sha})
     text = tool_error_text(result)
