@@ -750,7 +750,8 @@ class _OfflineDiffReviewRun:
         self.opaque_files = opaque_files(
             diff_text,
             root=self.cwd if self.diff_file is None else None,
-            worktree=not (self.spec.staged or self.spec.head or self.spec.commit_range),
+            worktree=self.spec.unstaged
+            or not (self.spec.staged or self.spec.head or self.spec.commit_range),
             gaps=[
                 note.partition(": ")[2]
                 for note in built.coverage_limitations
