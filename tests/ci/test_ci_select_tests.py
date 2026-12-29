@@ -122,7 +122,7 @@ def test_main_runs_everything_when_the_change_cannot_be_narrowed(
     assert selected == "tests"
 
 
-def test_main_drops_selected_nodes_that_do_not_exist(
+def test_main_runs_all_for_deleted_nodes(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     selected = _select(
@@ -132,7 +132,7 @@ def test_main_drops_selected_nodes_that_do_not_exist(
         changed=["src/mergecraft/review/kept.py", "tests/review/test_deleted.py"],
         present=["tests/review/test_kept.py"],
     )
-    assert selected == "tests/review/test_kept.py"
+    assert selected == "tests"
 
 
 def test_main_runs_everything_when_a_selected_path_has_whitespace(
@@ -175,7 +175,6 @@ def test_the_selection_reaches_pytest_as_data_through_make_test() -> None:
     assert "$(PYTEST) $${MERGECRAFT_TEST_NODES:-tests} " in makefile
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     "changed",
     ["scripts/new.sh", "tests/conftest.py", "tests/fixtures/f.json", "src/mergecraft/new.py"],
@@ -199,7 +198,6 @@ def test_unmapped_path_forces_full_run_and_explains_why(
     assert changed in summary.read_text()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_transitive_imports_are_selected(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -219,3 +217,65 @@ def test_transitive_imports_are_selected(
         present=["tests/test_unrelated.py"],
     )
     assert selected == "tests/test_reader.py"
+
+
+def test_changed_files_preserve_names_and_both_sides_of_renames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selector = _module()
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True)
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    (tmp_path / "before").write_text("content")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/test", "HEAD")
+    git("mv", "before", "after\nname")
+    git("commit", "-qm", "rename")
+    assert set(selector._changed_files("test")) == {"before", "after\nname"}
+
+
+def test_inherited_fixtures_and_cycles_are_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selector = _module()
+    monkeypatch.chdir(tmp_path)
+    for name, source in {
+        "src/mergecraft/a.py": "import mergecraft.b",
+        "src/mergecraft/b.py": "from mergecraft import a",
+        "tests/sub/conftest.py": "if TYPE_CHECKING:\n    import mergecraft.a",
+        "tests/sub/test_feature.py": "",
+        "tests/test_unrelated.py": "",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    graph = selector.build_graph()
+    assert selector.consumers("src/mergecraft/b.py", graph) == {"tests/sub/test_feature.py"}
+
+
+@pytest.mark.parametrize("filename", ["ci.yml", "ci-test.yml"])
+def test_failed_selector_discards_partial_output(tmp_path: Path, filename: str) -> None:
+    import os
+
+    steps = job(load_workflow(filename), "changed-tests")["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "pr_tests")
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    subprocess.run(
+        [
+            "bash",
+            "-ec",
+            "git() { return 0; }\npython3() { echo partial; return 1; }\n" + script,
+        ],
+        env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
+        cwd=tmp_path,
+        check=True,
+    )
+    assert output.read_text().splitlines() == ["nodes=tests"]
+    assert "full suite" in summary.read_text()
