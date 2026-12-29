@@ -45,6 +45,7 @@ from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
     flat_credential_env_keys,
     iter_mergecraft_action_steps,
+    read_workflow_text,
     workflow_secret_bindings,
 )
 
@@ -311,7 +312,7 @@ def _workflow_auth_probe(root: Path) -> ProbeResult:
             name, "ok", f"no {DEFAULT_WORKFLOW_RELATIVE_PATH} (CI review not set up)"
         )
     try:
-        safe_load_unique(workflow.read_text(encoding="utf-8"))
+        safe_load_unique(read_workflow_text(workflow))
         # CI runs with the committed config only, never config.local.yaml.
         raw = load_config_dict(config_path_for_root(root))
         settings = RepoSettings.model_validate(migrate_config(raw)) if raw else None

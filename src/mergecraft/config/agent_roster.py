@@ -73,15 +73,11 @@ def validate_single_orchestrator(agents: Mapping[str, Any]) -> None:
 
 def validate_role(role: str) -> str:
     """Return the lower-case role when it names an ``AgentRole``; raise otherwise."""
-    from mergecraft.agents.registry import AgentRole
-
     role_key = role.strip().lower()
-    try:
-        AgentRole(role_key)
-    except ValueError:
-        known = ", ".join(item.value for item in AgentRole)
-        msg = f"unknown role: {role!r} (expected one of: {known})"
-        raise AgentRosterError(msg) from None
+    if role_key not in _ROSTER_ROLES:
+        known = ", ".join(sorted(_ROSTER_ROLES))
+        msg = f"unknown role (expected one of: {known})"
+        raise AgentRosterError(msg)
     return role_key
 
 
@@ -362,7 +358,7 @@ def load_roster(config: Mapping[str, Any]) -> Roster:
             msg = f"agents.{agent_name} must be a mapping"
             raise AgentRosterError(msg)
         role_value = raw_entry.get(_ROLE_KEY)
-        role = str(role_value).lower() if role_value is not None else None
+        role = validate_role(str(role_value)) if role_value is not None else None
         chain = _model_chain_from_entry(raw_entry)
         _validate_credential_env_entry(agent_name, raw_entry, chain)
         entries.append(

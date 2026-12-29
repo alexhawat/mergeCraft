@@ -25,7 +25,7 @@ from loguru import logger
 from mergecraft.agents.resolution import credentials, runtime
 from mergecraft.agents.shared import UNUSABLE_WINNER_KEY, AgentResult
 from mergecraft.config.env import AgentRuntimeEnv
-from mergecraft.errors import ModelFallbackPolicyError
+from mergecraft.errors import ConfigurationError, ModelFallbackPolicyError
 from mergecraft.models import MAX_FALLBACK_DEPTH, MODEL_ALIASES, ModelAlias
 from mergecraft.run_outcome import is_incremental_review, is_review_mode
 from mergecraft.tracing.genai import (
@@ -347,7 +347,7 @@ def pick_runnable_slug_from_chain(
     if skipped:
         logger.warning("» model chain skipped backups: {}", ", ".join(skipped))
     msg = "no runnable model slug in chain — configure credentials for at least one entry"
-    raise RuntimeError(msg)
+    raise ConfigurationError(msg)
 
 
 def select_runnable_model_slug(*, settings: RepoSettings) -> str:
