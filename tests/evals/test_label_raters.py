@@ -222,3 +222,15 @@ def test_all_resolvers_must_be_named_even_with_a_joint_settlement(tmp_path: Path
     campaign = _settle(tmp_path, [RATER_A, "tbd"], [RATER_A, RATER_B])
     with pytest.raises(ValueError, match="resolved_by"):
         _freeze(campaign)
+
+
+@pytest.mark.parametrize("separator", ["-", "_", ".", " "])
+def test_distinct_resolver_can_share_a_rater_name_prefix(tmp_path: Path, separator: str) -> None:
+    name = f"{RATER_A}{separator}Smith"
+    assert _freeze(_settle(tmp_path, name, [name])) == "independently_adjudicated"
+
+
+@pytest.mark.parametrize("connector", [" and ", " & ", ", ", " + "])
+def test_joint_phrase_matches_the_whole_normalized_name(tmp_path: Path, connector: str) -> None:
+    names = f"{_THIRD}{connector}@{RATER_A.replace('-', '_')}"
+    assert _freeze(_settle(tmp_path, names, [RATER_A, RATER_B])) == "jointly_adjudicated"

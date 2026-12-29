@@ -217,8 +217,13 @@ _PLACEHOLDERS = frozenset({"n/a", "na", "none", "nobody", "tbd", "todo", "unknow
 
 def _mentions_rater(name: str, rater: str) -> bool:
     """Whether ``name`` is ``rater``, or a phrase such as ``a and b`` that names them."""
-    pattern = rf"(?<![a-z0-9_.-]){re.escape(rater_key(rater))}(?![a-z0-9_.-])"
-    return re.search(pattern, rater_key(name)) is not None
+    target = rater_key(rater)
+    key = rater_key(name)
+    if key == target:
+        return True
+    # Compare complete participants. A surname separator is not a list boundary.
+    participants = re.split(r"\s+(?:and|with)\s+|[,;&+/]", key)
+    return any(rater_key(part) == target for part in participants)
 
 
 def _resolver_names(resolved_by: Any) -> list[str]:
