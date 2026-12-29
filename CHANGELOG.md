@@ -489,6 +489,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- This repository's Codex backup review works again. It now uses GPT-6.1 Terra, because
+  Codex no longer accepts GPT-5.6 Terra with a ChatGPT login.
 - Claude no longer reviews this repository's pull requests. DeepSeek V4.1 Flash runs
   first and Codex is the only backup. When neither reaches a verdict, the
   `mergecraft review` check fails closed. The advisory Claude Sonnet 5.5 review of
