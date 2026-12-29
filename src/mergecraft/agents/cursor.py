@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -122,9 +123,7 @@ def _is_known_non_pr_event(event: object) -> bool:
     if not isinstance(event, dict):
         return False
     trigger = event.get("trigger")
-    return trigger == "workflow_dispatch" or (
-        trigger == "unknown" and event.get("authorPermission") == "write"
-    )
+    return trigger == "unknown" and event.get("authorPermission") == "write"
 
 
 def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
@@ -133,7 +132,7 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     The cloud agent starts from the base repository's branch and cannot read
     the local diff or mergeCraft's MCP tools, so it cannot review the change.
     A prompt or a dispatch input that names a pull request counts as one. Runs
-    without a pull request are unchanged; an unknown trust tier or unknown
+    from dispatch lack a trusted branch-only binding. An unknown trust tier or unknown
     pull-request binding fails closed.
     """
     tier = ctx.tool_state.trust_tier
@@ -144,6 +143,12 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     is_pr = payload_event_is_pr(ctx)
     if is_pr is True:
         return "cursor run refused: Cursor Cloud does not review pull requests"
+    # Native repository dispatch may be normalized to "unknown". Neither the
+    # caller's inputs nor a false is_pr establish a trusted branch-only task.
+    dispatch = ("workflow_dispatch", "repository_dispatch")
+    trigger = _payload_field(_payload_field(ctx.payload, "event"), "trigger")
+    if trigger in dispatch or os.environ.get("GITHUB_EVENT_NAME") in dispatch:
+        return "cursor run refused: unverified_dispatch"
     if _names_a_pull_request(ctx):
         return (
             "cursor run refused: the request names a pull request, and Cursor Cloud does not "
