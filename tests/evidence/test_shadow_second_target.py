@@ -272,6 +272,7 @@ def test_recording_never_calls_enforce_action(
         policy_id="default",
         output_path=tmp_path / "shadow.jsonl",
     )
+    assert len((tmp_path / "shadow.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:

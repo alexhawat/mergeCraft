@@ -20,6 +20,7 @@ from mergecraft.analyzers.unfinished import unfinished_line
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 from mergecraft.cli.global_surface import emit_cli_json
+from mergecraft.diff.sections import read_patch
 from mergecraft.findings.hunk_export import (
     count_dropped_file_level_findings,
     export_hunk_comments,
@@ -177,9 +178,7 @@ def dispatch_review_output(
         if hunk_file_findings == "first-changed-line" and result.diff_path:
             diff_path = Path(result.diff_path)
             if diff_path.is_file():
-                first_changed_lines = first_changed_lines_from_diff(
-                    diff_path.read_text(encoding="utf-8")
-                )
+                first_changed_lines = first_changed_lines_from_diff(read_patch(diff_path))
         if hunk_file_findings == "drop":
             dropped = count_dropped_file_level_findings(findings)
             if dropped:

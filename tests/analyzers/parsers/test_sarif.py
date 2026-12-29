@@ -76,6 +76,7 @@ def test_export_round_trips_to_valid_sarif() -> None:
     )
     exported = sarif_mod.export_sarif([sample])
     sarif_mod.validate_sarif_document(exported)
+    assert exported["runs"][0]["results"][0]["ruleId"] == "syntax-check"
 
 
 # --------------------------------------------------------------------------- #

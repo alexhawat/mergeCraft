@@ -1046,7 +1046,7 @@ def test_opencode_read_part_that_showed_nothing_records_nothing(
 def test_opencode_read_recording_tolerates_a_run_with_no_state() -> None:
     from mergecraft.agents import opencode as oc
 
-    oc._record_opencode_part(None, _opencode_read_part("/x/pr.diff"))
+    assert oc._record_opencode_part(None, _opencode_read_part("/x/pr.diff")) is None
 
 
 def test_driver_read_recorder_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:

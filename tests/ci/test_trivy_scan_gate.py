@@ -100,12 +100,7 @@ def test_scan_gate_blocks_every_ref_that_can_publish() -> None:
     """D6 — ``exit_code=1`` unconditional, or the blocking set includes main + pre-0.0.1."""
     script = _scan_gate_script()
     unconditional = "exit_code=1" in script and "exit_code=0" not in script
-    includes_promoting_branches = (
-        "refs/heads/main" in script and "refs/heads/pre-0.0.1" in script and "exit_code=1" in script
-    )
-    assert unconditional or includes_promoting_branches, (
-        "scan gate is still advisory on promoting refs (R-F2):\n" + script
-    )
+    assert unconditional, "scan gate must block every ref:\n" + script
 
 
 def test_trivyignore_exists_with_required_header_schema() -> None:

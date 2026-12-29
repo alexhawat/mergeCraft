@@ -182,7 +182,7 @@ values = {"example_setting": "value"}
 normalize_env(values)
 assert values == {"EXAMPLE_SETTING": "value"}
 """
-    subprocess.run(
+    result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=tmp_path,
         env={"PATH": os.defpath, "HOME": str(tmp_path)},
@@ -191,6 +191,7 @@ assert values == {"EXAMPLE_SETTING": "value"}
         check=True,
         timeout=30,
     )
+    assert result.returncode == 0
 
 
 @pytest.mark.parametrize("command", ["init", "review"], ids=["init", "review"])

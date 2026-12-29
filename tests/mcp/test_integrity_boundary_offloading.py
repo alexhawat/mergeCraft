@@ -197,7 +197,8 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
     assert ctx.repo_settings_snapshot.settings is prior_settings.settings
     assert ctx.repo_settings_snapshot.operator_owned
     is_clean = integrity_state == "clean"
-    assert is_clean or (baseline.broken and baseline.digest == original_digest)
+    assert baseline.broken is not is_clean
+    assert (baseline.digest == original_digest) is not is_clean
     if is_clean:
         baseline.verify()
     else:

@@ -121,6 +121,7 @@ def test_newly_introduced_cve_reported_with_fix_and_transitive_status(
         ["requirements.txt"],
         tier="trusted",
     )
+    assert bool(result.skip_reason) is result.skipped, tool_id
     egress_skip = _userspace_egress_skip_reason(result)
     if egress_skip is not None:
         # The runner cannot apply userspace filtered egress. That is an

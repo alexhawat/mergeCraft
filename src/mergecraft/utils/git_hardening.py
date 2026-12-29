@@ -536,20 +536,15 @@ def _hardened_run_text(
     config_pairs: Sequence[tuple[str, str]] = (),
     errors: str = "strict",
 ) -> subprocess.CompletedProcess[str]:
-    argv, env = hardened_git_command(args, config_pairs=config_pairs)
-    result = subprocess.run(
-        argv,
-        cwd=cwd,
-        env=env,
-        check=False,
-        capture_output=True,
-        encoding="utf-8",
-        errors=errors,
-        timeout=_git_timeout(timeout_s),
+    # Supplying encoding to subprocess.run enables universal newlines. Git
+    # patches can carry arbitrary carriage returns inside a single hunk line.
+    result = _hardened_run_bytes(args, cwd=cwd, timeout_s=timeout_s, config_pairs=config_pairs)
+    return subprocess.CompletedProcess(
+        result.args,
+        result.returncode,
+        result.stdout.decode("utf-8", errors),
+        result.stderr.decode("utf-8", errors),
     )
-    if result.returncode != 0:
-        _raise_if_ownership_refused(result.stderr or "", cwd=cwd)
-    return result
 
 
 def _hardened_run_bytes(

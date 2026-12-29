@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # The promotion gates for pull requests into `test`: changed-path unit tests on
-# the Python floor, plus lint, type check, bandit, the workflow lint, evals-check
+# Python 3.14, plus lint, type check, bandit, the workflow lint, evals-check
 # and the new-test type gate. `Verify (test tier)` is the aggregate required
 # context; the work jobs run in parallel. A workflow of its own, so ci.yml's
 # job names (required contexts on `main`) cannot change with it.
@@ -50,8 +50,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "${BASE_REF:-test}"
-          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}" || echo tests)
+          if ! git fetch --no-tags origin "${BASE_REF:-test}" ||
+             ! nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}"); then
+            nodes=tests
+            echo "Test selection failed. Using the full suite." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
       - name: Changed tests
         if: needs.changes.outputs.code == 'true'

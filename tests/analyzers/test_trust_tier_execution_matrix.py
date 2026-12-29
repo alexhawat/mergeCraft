@@ -261,11 +261,13 @@ def test_analyzer_binary_source_and_isolation_follow_the_resolved_tier(
     assert ("--net" in analyzer.argv) is untrusted
     assert isinstance(analyzer.preexec_fn, run_mod._SandboxLimits) is untrusted
     probe, run = spawns[0], spawns[-1]
-    assert untrusted or probe.argv == [str(planted), "--version"]
+    assert [spawn.argv for spawn in spawns[:-1]] == (
+        [] if untrusted else [[str(planted), "--version"]]
+    )
     # A trusted version probe must not run from the reviewed tree.
     assert probe.cwd is not None
     assert (repo in (probe.cwd, *probe.cwd.parents)) is untrusted, probe.cwd
-    assert untrusted or run.argv[0] == str(planted)
+    assert run.argv[0] == ("unshare" if untrusted else str(planted))
     assert ("unshare" in run.argv) is untrusted
     # Orchestrator-side files never land in the reviewed tree.
     assert not (repo / ".mergecraft").exists()

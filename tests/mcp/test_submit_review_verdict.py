@@ -436,7 +436,7 @@ async def test_model_chain_resets_terminal_submission_on_fallback(
             outcome = AgentResult(success=True, output="review complete")
         assert submitted_error is (False if primary else None)
         assert ctx.tool_state.fallback_index == (0 if primary else 1)
-        assert primary or ctx.tool_state.fallback_index == 1
+
         if primary:
             return outcome
         assert ctx.tool_state.terminal_submission is None

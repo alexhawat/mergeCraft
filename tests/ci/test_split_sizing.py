@@ -1168,7 +1168,12 @@ def test_shipped_sizing_table_is_valid(tmp_path: Path, monkeypatch: pytest.Monke
     resolution = _resolve_row(base)
     matching = any(all(row[field] == _BINDING[field] for field in _BINDING) for row in data["rows"])
     assert (resolution.result is not None) == matching
-    assert matching or (bool(resolution.reason) and "sizing" in str(resolution.reason).lower())
+    expected_reason = (
+        None
+        if matching
+        else "no sizing row matches the exact reviewer binding in .mergecraft/split-sizing.json"
+    )
+    assert resolution.reason == expected_reason
 
 
 def test_sizing_docs_regeneration_and_recovery() -> None:  # honesty: allow text-only docs contract

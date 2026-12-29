@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from mergecraft.friend.document import EditorDocument  # noqa: TC001 - Pydantic resolves the request type at runtime.
 from mergecraft.friend.runs import (
     DIFF_WORKTREE,
     DiffSelection,
@@ -31,7 +32,7 @@ class RunBody(BaseModel):
 
     mode: str = "dry-run"
     confirm: bool = False
-    document: dict[str, Any] = Field(default_factory=dict)
+    document: EditorDocument = Field(default_factory=dict)
     diff: dict[str, Any] = Field(default_factory=lambda: {"kind": DIFF_WORKTREE})
 
 

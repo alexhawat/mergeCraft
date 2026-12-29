@@ -25,6 +25,7 @@ from typing import Any
 import yaml
 
 from mergecraft.config.yaml_unique import safe_load_bounded
+from mergecraft.workflow.auth_manifest import read_workflow_text
 
 _MERGECFAFT_IMAGE_HINT = "alexhawat/mergecraft"
 
@@ -61,7 +62,7 @@ def _find_workflow_file(workspace: str | None = None) -> tuple[Path | None, str]
 def _has_mergecraft_step(workflow_path: Path) -> bool:
     """True when the workflow has a step using the mergeCraft action."""
     try:
-        data = safe_load_bounded(workflow_path.read_text(encoding="utf-8"))
+        data = safe_load_bounded(read_workflow_text(workflow_path))
     except (yaml.YAMLError, OSError):  # fmt: skip
         return False
     return _find_mergecraft_inputs(data) is not None
@@ -123,7 +124,7 @@ def detect_github_action_tracing(
         }
 
     try:
-        data = safe_load_bounded(path.read_text(encoding="utf-8"))
+        data = safe_load_bounded(read_workflow_text(path))
     except (yaml.YAMLError, OSError) as exc:  # fmt: skip
         return {
             "github_action_tracing": False,
