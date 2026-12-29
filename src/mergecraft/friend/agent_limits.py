@@ -28,7 +28,7 @@ def field_problem(field: str, value: Any) -> str | None:
         if not whole or not 1 <= value <= MAX_TIMEOUT_S:
             return f"timeoutS must be an integer between 1 and {MAX_TIMEOUT_S}"
     elif field == "lens" and str(value) not in load_lens_catalog().all_lens_ids:
-        return f"unknown lens {str(value)!r}"
+        return "unknown lens, choose a lens from the catalog"
     return None
 
 
