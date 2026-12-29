@@ -156,9 +156,17 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("flags", [[], ["--verbose"]], ids=["plain", "verbose"])
+@pytest.mark.parametrize(
+    ("flags", "bad_config", "bad_key"),
+    [
+        ([], _UNKNOWN_KEY, "apiKeyy"),
+        (["--verbose"], _UNKNOWN_KEY, "apiKeyy"),
+        (["--verbose"], f"agents: {{reviewer: {{role: {CANARY}}}}}", "role"),
+    ],
+    ids=["plain", "verbose", "known-field"],
+)
 def test_no_command_prints_a_rejected_value_or_a_traceback(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], bad_config: str, bad_key: str
 ) -> None:
     """A command that rejects the config exits 30 and names the file and the key."""
     rejected: list[ValidationError] = []
@@ -176,7 +184,7 @@ def test_no_command_prints_a_rejected_value_or_a_traceback(
     readers: set[tuple[str, ...]] = set()
     problems: list[str] = []
     for index, (path, command) in enumerate(list(_leaves(root, _click.Context(root)))):
-        repo = _repo(isolated / f"repo{index}", _UNKNOWN_KEY)
+        repo = _repo(isolated / f"repo{index}", bad_config)
         monkeypatch.chdir(repo)
         rejected.clear()
         arguments = _required_arguments(command, repo / "sample.json")
@@ -184,7 +192,7 @@ def test_no_command_prints_a_rejected_value_or_a_traceback(
         result = CliRunner().invoke(app, [*flags, *path, *arguments])
 
         name, output = " ".join(path), result.stdout + result.stderr
-        if CANARY in _shown(output):
+        if CANARY.lower() in _shown(output).lower():
             problems.append(f"{name}: printed the value")
         raised = _raised(result)
         if raised is not None:
@@ -197,7 +205,7 @@ def test_no_command_prints_a_rejected_value_or_a_traceback(
         readers.add(path)
         if result.exit_code != CLI_CONFIGURATION_EXIT_CODE:
             problems.append(f"{name}: exit {result.exit_code}")
-        if "apiKeyy" not in _shown(output) or "config.yaml" not in _shown(output):
+        if bad_key not in _shown(output) or "config.yaml" not in _shown(output):
             problems.append(f"{name}: does not name the file and the key")
     assert problems == []
     assert readers >= _READS_CONFIG
@@ -421,7 +429,6 @@ _BAD_ENTRY = f"agents: {{reviewer: {CANARY}}}"
             _BAD_ROSTER,
             "role",
             [
-                "config validate",
                 "agents list",
                 "agent list",
                 "agent-local list",
@@ -486,10 +493,10 @@ def test_agent_show_without_credentials(isolated: Path, monkeypatch: pytest.Monk
     assert "Traceback" not in result.output
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
+@pytest.mark.parametrize("boundary", ["setup", "publication"])
 @pytest.mark.parametrize("config", [_BAD_ROSTER, _BAD_AGENTS, _BAD_ENTRY, _BAD_INDEX, _BAD_MODEL])
 def test_action_registry_failure(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch, config: str
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, config: str, boundary: str
 ) -> None:
     from mergecraft import main as action
 
@@ -501,6 +508,8 @@ def test_action_registry_failure(
         try:
             load_repo_settings(root=repo)
         except ValidationError as error:
+            if boundary == "setup":
+                raise
             return await action._action_failure_result(
                 action.RunContext(settings=RepoSettings()), error
             )

@@ -182,10 +182,16 @@ def gha_root(ctx: typer.Context) -> None:
     """Run ``main()`` (default when invoked as the action entrypoint)."""
     if ctx.invoked_subcommand is not None:
         return
+    from pydantic import ValidationError
+
+    from mergecraft.config.validation_errors import config_error_text
+
     try:
         asyncio.run(_run_main())
     except typer.Exit:
         raise
+    except ValidationError as error:
+        _set_failed(config_error_text(error))
     except Exception as error:
         _set_failed(str(error))
 

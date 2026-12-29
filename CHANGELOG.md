@@ -256,6 +256,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CLI and Action report invalid agent roles and registry indices by field without
+  printing the rejected value. Unreadable workflow text and unavailable models in
+  `agent show` now produce configuration errors.
+
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read
   with fixed limits: at most 64 levels of nesting and a bounded size once aliases
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
