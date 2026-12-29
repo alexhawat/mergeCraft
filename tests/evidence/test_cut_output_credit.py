@@ -251,7 +251,15 @@ def test_a_failed_harness_read_earns_nothing(tmp_path: Path) -> None:
 def test_a_file_that_mentions_the_cut_marker_keeps_its_credit(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
 
-    _claude(ctx.tool_state, 'text = "... [1500 lines truncated] ..."\n')
+    repo = tmp_path / "repo"
+    text = 'text = "... [1500 lines truncated] ..."\n'
+    body = (repo / "big.py").read_text().replace("line 0001\n", text)
+    _commit_body(repo, body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(repo)
+    diff = ctx.tool_state.coverage.authoritative_diff
+    assert diff is not None
+    ctx.tool_state.coverage.authoritative_diff = diff.replace("line 0001\n", text)
+    _claude(ctx.tool_state, body)
 
     assert _unread(ctx) == []
 
@@ -264,6 +272,19 @@ def test_a_harness_that_returned_the_whole_file_keeps_its_credit(
 ) -> None:
     ctx = _ctx(tmp_path)
 
-    record(ctx.tool_state, "x" * 20_000)
+    body = (tmp_path / "repo/big.py").read_text()
+    assert len(body) == 20_000
+    record(ctx.tool_state, body)
 
     assert _unread(ctx) == []
+
+
+async def test_shell_read_preserves_indentation_and_trailing_spaces(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    repo = tmp_path / "repo"
+    body = "first\n    second\n\tthird  \n" + "more\n" * (_LINES - 3)
+    _commit_body(repo, body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(repo)
+    output = await _shell(ctx, "sed -n '2,3p' big.py")
+    assert json.loads(output)["output"] == "    second\n\tthird  \n"
+    assert _unread(ctx) == [(1, 1), (4, _LINES)]

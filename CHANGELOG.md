@@ -272,6 +272,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Source and diff reads now use the same shell operand rules. Pull request
   reviews verify the checkout before accepting a verdict and report when
   source reads can no longer be trusted.
+- Pull request reviews now match the lines a tool returns against the reviewed
+  commit or stored diff. A shortened line leaves the change incomplete.
 - Campaign receipts reject placeholder resolvers and compare rater names consistently across spelling variants.
 
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read

@@ -281,8 +281,26 @@ async def test_checkout_must_still_match_at_submission(
     state.pr_number = 1
     diff = primary_repo_state(state).diff_path
     assert diff is not None
-    for cmd in ("cat reviewed.py new.py", f"sed -n 1,7p {diff}"):
-        record_tool_call(state, tool="shell", arguments={"command": cmd}, ok=True, outcome_ok=True)
+    from pathlib import Path
+
+    for name in ("reviewed.py", "new.py"):
+        record_tool_call(
+            state,
+            tool="shell",
+            arguments={"command": f"cat {name}"},
+            ok=True,
+            outcome_ok=True,
+            output=await asyncio.to_thread((repo / name).read_text),
+        )
+    patch = await asyncio.to_thread(Path(diff).read_text)
+    record_tool_call(
+        state,
+        tool="shell",
+        arguments={"command": f"sed -n 1,7p {diff}"},
+        ok=True,
+        outcome_ok=True,
+        output="".join(patch.splitlines(keepends=True)[:7]),
+    )
     before = coverage_section_for_state(state)
     assert before is not None
     assert before.added_lines_read == 2
@@ -337,13 +355,15 @@ async def test_clean_checkout_and_untracked_artifact_allow_submission(tmp_path: 
     result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
     assert not result.is_error, result.content
     await asyncio.to_thread((repo / "artifact").write_text, "scratch", encoding="utf-8")
-    record_tool_call(
-        ctx.tool_state,
-        tool="shell",
-        arguments={"command": "cat reviewed.py new.py"},
-        ok=True,
-        outcome_ok=True,
-    )
+    for name in ("reviewed.py", "new.py"):
+        record_tool_call(
+            ctx.tool_state,
+            tool="shell",
+            arguments={"command": f"cat {name}"},
+            ok=True,
+            outcome_ok=True,
+            output=await asyncio.to_thread((repo / name).read_text),
+        )
     result = await submit_review_verdict_tool(ctx).execute(
         {"verdict": "approve", "summary": "Reviewed", "findings": []}
     )

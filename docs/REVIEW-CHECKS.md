@@ -184,7 +184,10 @@ For a checked-out pull request, mergeCraft checks the commit and tracked files
 after checkout and before accepting a verdict. If the commit changed, the index
 or tracked files are dirty, or Git cannot verify them, the review is incomplete.
 Only reads of the stored diff retain credit. A clean checkout is needed to retry.
-These checks cannot detect a change reverted between the two observations.
+A pull request read earns credit only for complete lines whose returned text
+matches the same path and line numbers in the reviewed commit or the stored
+diff, even if an edit is reverted before the verdict. Missing text, including
+a native tool's display-only receipt, proves no line.
 
 `git show REV:<path>` counts only when `REV` is the reviewed
 commit; a read of the base version covers no added line. A local review records no

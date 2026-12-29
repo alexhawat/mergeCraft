@@ -266,3 +266,16 @@ def test_reader_options_use_the_same_parser_for_both_paths(tmp_path: Path, reade
 def test_other_operands_never_cover_either_path(tmp_path: Path, command: str) -> None:
     assert _covered(tmp_path, command.format("big.py")) == 0
     assert _covered(tmp_path, command.format("DIFF")) == 0
+
+
+@pytest.mark.parametrize(
+    "reader", ["head", "head -c 50", "head --bytes=50", "sed 1,200p", "sed -n 1q"]
+)
+def test_a_partial_reader_still_audits_the_file_without_line_credit(
+    tmp_path: Path, reader: str
+) -> None:
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    command = f"{reader} big.py # ignored.py"
+    call = record_tool_call(state, tool="shell", arguments={"command": command}, ok=True)
+    assert call.paths == ["big.py"]
+    assert _covered(tmp_path, command) == 0

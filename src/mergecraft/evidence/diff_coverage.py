@@ -593,14 +593,29 @@ def parse_file_read(command: str) -> FileRead | None:
     argv = read_command_argv(command)
     if argv is None:
         return None
+    read = reader_operands(argv)
+    if read is None or (read.tool == "head" and read.values("-c", "--bytes")):
+        return None
+    if read.tool in _WHOLE_FILE_READERS:
+        return read
+    if read.tool == "head":
+        span = _head_span(read)
+    else:
+        span = _sed_span(read, read.values("-e", "--expression"))
+    return None if span == _UNKNOWN_SPAN else replace(read, span=span)
+
+
+def reader_operands(argv: list[str]) -> FileRead | None:
+    """Identify files for auditing even if the command cannot prove a line span."""
     tool, args = argv[0].rsplit("/", maxsplit=1)[-1], argv[1:]
     if tool not in _PLAIN_FLAGS or argv[0] not in {tool, f"/bin/{tool}", f"/usr/bin/{tool}"}:
         return None
     if tool == "head":
         args = [_HEAD_COUNT_RE.sub(r"-n\g<count>", token) for token in args]
-    parsed = _parse_options(
-        args, flags=_PLAIN_FLAGS[tool], takes_value=_PLAIN_VALUE_OPTIONS.get(tool, frozenset())
-    )
+    values = _PLAIN_VALUE_OPTIONS.get(tool, frozenset())
+    if tool == "head":
+        values = values | {"-c", "--bytes"}
+    parsed = _parse_options(args, flags=_PLAIN_FLAGS[tool], takes_value=values)
     if parsed is None:
         return None
     options, operands = parsed
@@ -608,17 +623,13 @@ def parse_file_read(command: str) -> FileRead | None:
         # A start command, not a file.
         return None
     read = FileRead(tool, tuple(options), tuple(operands), None)
-    if tool in _WHOLE_FILE_READERS:
-        return read
-    if tool == "head":
-        span = _head_span(read)
-    else:
-        expressions = read.values("-e", "--expression")
-        if not expressions:
-            expressions, operands = operands[:1], operands[1:]
-            read = replace(read, operands=tuple(operands))
-        span = _sed_span(read, expressions)
-    return None if span == _UNKNOWN_SPAN else replace(read, span=span)
+    if tool == "sed" and not read.values("-e", "--expression"):
+        if not operands:
+            return None
+        read = replace(
+            read, operands=tuple(operands[1:]), options=(*read.options, ("-e", operands[0]))
+        )
+    return read
 
 
 def command_line_span(command: str | None) -> tuple[int, int] | None:
@@ -652,7 +663,10 @@ def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None
     if read is None or len(read.operands) != 1:
         return None
     if read.tool in {"cat", "bat", "less", "more"}:
-        plain = all(name in _LINE_KEEPING_OPTIONS for name, _ in read.options)
+        allowed = _LINE_KEEPING_OPTIONS
+        if read.tool == "cat":
+            allowed = allowed | {"-b", "--number-nonblank"}
+        plain = all(name in allowed for name, _ in read.options)
         return (1, None) if plain else None
     if len(read.values("-e", "--expression")) > 1:
         return None
@@ -709,7 +723,7 @@ def _diff_read_range(
     return LineRange(start, min(end, max(total_diff_lines, 1)))
 
 
-def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
+def source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
     """Return the span a call read of its ``paths``: a native read's own, else its command's.
 
     The dedicated ``git`` tool passes its subcommand as ``command``: only the
@@ -867,14 +881,14 @@ def compute_diff_coverage(
                 covered_by_file[entry.path].extend(
                     _diff_covered_ranges(entry, diff_range=diff_range)
                 )
-        if not allow_source_reads or not call.paths:
+        if not allow_source_reads or not call.paths or call.diff_read_path is not None:
             continue
         for path in call.paths:
             matched_entry = entry_by_path.get(path)
             if matched_entry is None:
                 continue
             read_files.add(path)
-            covered_by_file[path].extend(_source_ranges(path, _source_read_span(call), entries))
+            covered_by_file[path].extend(_source_ranges(path, source_read_span(call), entries))
 
     files: list[FileDiffCoverage] = []
     for entry in entries:
@@ -1153,4 +1167,6 @@ __all__ = [
     "parse_diff_toc",
     "parse_file_read",
     "part_preflight",
+    "reader_operands",
+    "source_read_span",
 ]
