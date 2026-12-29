@@ -37,17 +37,22 @@ def workspace_tools(ctx: AgentRunContext, *, primary: bool) -> list[FunctionTool
         def excerpt() -> tuple[list[str], bool]:
             from itertools import islice
 
-            with Path(path).open(encoding="utf-8", errors="replace") as handle:
+            with Path(path).open(encoding="utf-8", errors="replace", newline="\n") as handle:
                 rows = list(islice(handle, first_line - 1, first_line - 1 + lines))
-            return [line[:2000] for line in rows], any(len(line) > 2000 for line in rows)
+            return [line[:2000].removesuffix("\n") for line in rows], any(
+                len(line) > 2000 for line in rows
+            )
 
         rows, truncated = await asyncio.to_thread(excerpt)
         # A specialist reading the patch cannot fulfill the primary reviewer's coverage.
         if primary and rows and not truncated:
             record_driver_read(
-                ctx.tool_state, path=path, span=(first_line, first_line + len(rows) - 1)
+                ctx.tool_state,
+                path=path,
+                span=(first_line, first_line + len(rows) - 1),
+                returned=rows,
             )
-        return "".join(f"{n}: {row.rstrip()}\n" for n, row in enumerate(rows, first_line))
+        return "".join(f"{n}: {row}\n" for n, row in enumerate(rows, first_line))
 
     @function_tool
     async def run_workspace_check(command: str) -> str:

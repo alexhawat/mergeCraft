@@ -501,7 +501,7 @@ async def validate_review_scope_evidence(
 
 async def reject_diff_that_does_not_match_the_pr(
     ctx: ToolContext, *, diff_path: str, pull_number: int
-) -> None:
+) -> str:
     """Bind a caller-supplied diff to the PR GitHub actually reports (D4).
 
     The caller supplies ``diff_path`` and can read the real ``head_sha`` from the
@@ -554,6 +554,7 @@ async def reject_diff_that_does_not_match_the_pr(
             detail.append(f"names {len(unexpected)} file(s) the PR does not: {unexpected[:5]}")
         msg = f"diff_path does not match the pull request — {'; '.join(detail)}"
         raise ValueError(msg)
+    return text
 
 
 async def check_terminal_scope(tool_state: ToolState, tool_name: str) -> None:
@@ -1747,10 +1748,11 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
         # there — re-checking it would demand a single commit cover every file in
         # the PR, which a commit diff legitimately does not.
         pull_number = ctx.tool_state.pr_number or primary_repo_state(ctx.tool_state).issue_number
-        if pull_number is not None:
-            await reject_diff_that_does_not_match_the_pr(
-                ctx, diff_path=diff_path, pull_number=int(pull_number)
-            )
+        if pull_number is None:
+            raise ValueError("establish_review_scope requires a PR number on this run")
+        checked = await reject_diff_that_does_not_match_the_pr(
+            ctx, diff_path=diff_path, pull_number=int(pull_number)
+        )
         # Bind the head this route proved. A binding is valid for one head only:
         # proving a different head after an earlier binding is refused (naming
         # both short SHAs), and the earlier binding is cleared so publication
@@ -1767,6 +1769,7 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             raise ValueError(msg)
         if not earlier:
             primary.checkout_sha = api_head
+        ctx.tool_state.coverage.delivered_diffs = {diff_path: checked}
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
             "diffPath": diff_path,

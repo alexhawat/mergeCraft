@@ -1334,6 +1334,7 @@ def _record_delivered_diff(
     """
     record = ctx.tool_state.coverage
     record.authoritative_diff = str(diff_text)
+    record.delivered_diffs.clear()
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
     record.promotion_credit = None
@@ -1696,6 +1697,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             _record_delivered_diff(
                 ctx, fetch_diff, unreviewable=fetch_unreviewable, truncated=fetch_truncated
             )
+            ctx.tool_state.coverage.delivered_diffs[diff_path] = fetch_diff
             state.issue_number = pull_number
             state.checkout_sha = head_sha
             from mergecraft.mcp.review_context import hydrate_review_context
@@ -1914,6 +1916,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         notices = encoding_notices + notices
         Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
+        ctx.tool_state.coverage.delivered_diffs[diff_path] = diff
         promotion_credit: dict[str, Any] | None = None
         if diff_failure is None and base_fetch_failure is None:
             # Credit is a claim about this exact range, so a stale base or a
@@ -2044,6 +2047,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                     result["unreviewablePaths"] = unreviewable
                 state.last_reviewed_sha = prior_sha
                 state.incremental_diff_path = incremental.path
+                ctx.tool_state.coverage.delivered_diffs[incremental.path] = incremental_text
                 state.incremental_changed_paths = list(incremental.changed_paths)
                 result["incrementalDiffPath"] = incremental.path
                 logger.info(

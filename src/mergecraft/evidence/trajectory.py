@@ -732,7 +732,12 @@ def _option_positionals(
 
 
 def _audit_operands(argv: list[str]) -> list[str] | None:
-    """Non-crediting searches and listings still belong in the file-level audit."""
+    """Reads without a known span, searches and listings still belong in the audit."""
+    from mergecraft.evidence.diff_coverage import reader_operands
+
+    read = reader_operands(argv)
+    if read is not None:
+        return list(read.operands)
     tool = argv[0]
     if tool not in _SHELL_NO_VALUE_OPTIONS:
         return None
@@ -1259,14 +1264,16 @@ def record_tool_call(
     duration_ms: int | None = None,
     failure_class: FailureClass | None = None,
     shown_lines: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
+    output: object = None,
 ) -> ToolCallRecord:
     """Append one mediated tool call to the run's trajectory (D8).
 
     Called from ``mcp/server.py``'s ``tools/call`` handler — the one door
     every agent tool call goes through — so the record is populated on every
     run without configuration. Mutates ``state`` and returns the row it
-    appended. Its only I/O resolves the revision of a ``git show REV:path``, and a
-    revision that cannot be resolved covers no line instead of failing the call.
+    appended. The returned text is checked against the reviewed version before
+    recording a span. It never enters the trajectory.
 
     Command text and error text are redacted through
     :func:`mergecraft.analyzers.redact.redact_secrets` and truncated before
@@ -1326,6 +1333,18 @@ def record_tool_call(
     elif shown_lines is not None and row.intent == "read":
         span = _shown_read_span(row, command_raw or "", shown_lines)
         row = row.model_copy(update={"diff_read": span})
+    if row.intent == "read" and ok and outcome_ok is not False:
+        from mergecraft.evidence.read_proof import certify_read
+
+        row = certify_read(
+            state,
+            row,
+            command=command_raw or "",
+            returned=returned,
+            output=output,
+            shown=shown_lines,
+            arguments=arguments or {},
+        )
     state.tool_calls.append(row)
     return row
 
@@ -1335,6 +1354,7 @@ def record_driver_read(
     *,
     path: object,
     span: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
 ) -> ToolCallRecord | None:
     """Record one driver-native file read on the run's trajectory.
 
@@ -1352,6 +1372,7 @@ def record_driver_read(
         return record_tool_call(
             state,
             tool=DRIVER_READ_TOOL,
+            returned=returned,
             arguments={"path": _driver_read_operand(state, path), "span": span},
             ok=True,
             outcome_ok=True,
@@ -1553,6 +1574,7 @@ def record_driver_exec(
             failure_class=failure_class,
             # A read that failed may have printed only its error.
             shown_lines=(1, 0) if output_cut or exit_code else None,
+            output=output,
         )
     except Exception as exc:  # an audit trail never breaks a tool call
         logger.debug("trajectory: failed to record driver exec — {}", exc)

@@ -233,16 +233,14 @@ def _shown_lines(printed: str) -> tuple[int, int] | None:
     """Return the 1-based lines of ``printed`` that :func:`_cap_output` returns whole.
 
     ``None`` when nothing is cut. ``(1, 0)`` when no complete line survives. Lines
-    are counted before the output is stripped, so they match the command's own.
+    retain all whitespace, including leading indentation and trailing blanks.
     """
-    output = printed.strip()
-    if len(output) <= MAX_OUTPUT_CHARS:
+    if len(printed) <= MAX_OUTPUT_CHARS:
         return None
-    lead = printed[: len(printed) - len(printed.lstrip())].count("\n")
-    last = lead + output.count("\n") + 1
-    tail = output[-MAX_OUTPUT_CHARS:]
-    cut_at_line_start = output[-MAX_OUTPUT_CHARS - 1] == "\n"
-    whole = tail.count("\n") + (1 if cut_at_line_start else 0)
+    last = printed.removesuffix("\n").count("\n") + 1
+    tail = printed[-MAX_OUTPUT_CHARS:]
+    cut_at_line_start = printed[-MAX_OUTPUT_CHARS - 1] == "\n"
+    whole = tail.removesuffix("\n").count("\n") + int(cut_at_line_start)
     return (last - whole + 1, last) if whole else (1, 0)
 
 
@@ -590,8 +588,8 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
         printed = f"{stdout}\n{stderr}" if stderr else stdout
-        output = printed.strip()
-        shown_lines = _shown_lines(printed)
+        output = printed.strip() if timed_out else printed
+        shown_lines = _shown_lines(output)
         if timed_out:
             output = (
                 f"{output}\n[timed out after {timeout_ms}ms]"
