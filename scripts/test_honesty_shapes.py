@@ -358,3 +358,147 @@ def guarded_fail_only(function: Function) -> ast.If | None:
         ):
             return node
     return None
+
+
+def _trivial(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+        return False
+    left, right, op = node.left, node.comparators[0], node.ops[0]
+    if isinstance(op, ast.Eq) and isinstance(left, ast.Name):
+        return isinstance(right, ast.Name) and left.id == right.id
+    return (
+        _called_name(left) == "len"
+        and isinstance(op, ast.GtE)
+        and isinstance(right, ast.Constant)
+        and right.value == 0
+    )
+
+
+def _absence_operand(node: ast.expr) -> bool:
+    if isinstance(node, (ast.Name, ast.NamedExpr)) or _called_name(node) == "isinstance":
+        return True
+    if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+        return False
+    right, op = node.comparators[0], node.ops[0]
+    if isinstance(right, (ast.List, ast.Tuple)) and not right.elts:
+        return isinstance(op, ast.Eq)
+    if not isinstance(right, ast.Constant):
+        return False
+    if right.value is False and isinstance(op, (ast.Is, ast.Eq)):
+        return True
+    return _called_name(node.left) == "len" and (
+        (right.value == 0 and isinstance(op, (ast.Eq, ast.LtE)))
+        or (right.value == 1 and isinstance(op, ast.Lt))
+    )
+
+
+def weak_assertion(test: ast.expr) -> bool:
+    """Catch vacuous successes without interpreting calls or evaluating source."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+        return _absence_operand(test.values[0]) or any(_trivial(v) for v in test.values)
+    return _trivial(test)
+
+
+def unchecked_collection(test: ast.expr) -> bool:
+    """Calls, filters and attributes need their own evidence of non-emptiness."""
+    node, negated = _strip_negation(test)
+    if not isinstance(node, ast.Call) or len(node.args) != 1:
+        return False
+    if _called_name(node) != ("any" if negated else "all"):
+        return False
+    items = node.args[0]
+    if isinstance(items, _COMPREHENSIONS):
+        if len(items.generators) > 1 or items.generators[0].ifs:
+            return True
+        items = items.generators[0].iter
+    return not isinstance(items, ast.Name) and not _is_filled(items)
+
+
+def ineffective_checks(function: Function) -> Iterator[ast.stmt]:
+    """Report controls that can discard the only test result."""
+    nodes = list(own_nodes(function))
+    first = min((n.lineno for n in nodes if isinstance(n, ast.Assert)), default=None)
+    for node in nodes:
+        if (
+            isinstance(node, ast.ExceptHandler)
+            and isinstance(node.type, ast.Name)
+            and node.type.id == "AssertionError"
+        ) and not any(
+            isinstance(n, ast.Raise) or _is_pytest_call(n, frozenset({"fail"}))
+            for n in ast.walk(node)
+        ):
+            yield node.body[0]
+        if isinstance(node, ast.With) and any(
+            _is_pytest_call(i.context_expr, frozenset({"raises"})) for i in node.items
+        ):
+            for pos, stmt in enumerate(node.body):
+                if isinstance(stmt, ast.Assert) and any(
+                    isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+                    for s in node.body[:pos]
+                ):
+                    yield stmt
+        if (
+            isinstance(node, ast.Expr)
+            and _is_pytest_call(node.value, frozenset({"skip"}))
+            and first
+            and node.lineno < first
+        ):
+            # Capability checks on the host are independent of the value under test.
+            assigned = {
+                name
+                for n in nodes
+                if isinstance(n, ast.Assign) and n.lineno < node.lineno
+                for name in _stored_names(n)
+            }
+            if any(
+                isinstance(n, ast.If)
+                and n.lineno < node.lineno <= (n.end_lineno or n.lineno)
+                and any(
+                    isinstance(ref, ast.Name) and ref.id in assigned for ref in ast.walk(n.test)
+                )
+                for n in nodes
+            ):
+                yield node
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Name)
+            and any(
+                isinstance(n, _FUNCTIONS) and n.name == node.value.id and _holds_assert(n.body)
+                for n in nodes
+            )
+        ):
+            yield node
+
+
+def has_check(function: Function, helpers: set[str]) -> bool:
+    """Recognise helper calls as well as native pytest checks."""
+    for node in own_nodes(function):
+        if _is_check(node) or _is_pytest_call(node, frozenset({"fail", "skip", "xfail"})):
+            return True
+        if isinstance(node, ast.Call) and _called_name(node) in helpers:
+            return True
+        if isinstance(node, _FUNCTIONS) and _holds_assert(node.body):
+            return True  # checked separately by uncalled_helpers
+    return False
+
+
+def exercised_flags(function: Function) -> set[str]:
+    """Only exempt a direct boolean parameter demonstrably run both ways."""
+    flags: set[str] = set()
+    for decorator in function.decorator_list:
+        if not isinstance(decorator, ast.Call) or len(decorator.args) < 2:
+            continue
+        if not isinstance(decorator.func, ast.Attribute) or decorator.func.attr != "parametrize":
+            continue
+        key, values = decorator.args[:2]
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            continue
+        if isinstance(values, (ast.List, ast.Tuple)) and {
+            v.value
+            for v in values.elts
+            if isinstance(v, ast.Constant) and isinstance(v.value, bool)
+        } == {True, False}:
+            flags.add(key.value)
+    return flags
