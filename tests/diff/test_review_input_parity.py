@@ -48,7 +48,21 @@ cases: dict[str, tuple[dict[str, bytes], dict[str, bytes]]] = {
     ),
     "base-attr": ({"a.py": b"abc\n"}, {".gitattributes": b"*.py -diff\n"}),
     "nested-attr": ({"pkg/f.txt": b"abc\n", "pkg/.gitattributes": b"*.txt -diff\n"}, {}),
-    "custom-attr": ({"script.py": b"print(1)\n", ".gitattributes": b"*.py diff=custom\n"}, {}),
+    "custom-attr": (
+        {
+            "script.py": b"print(1)\n",
+            "lines.txt": b"two\r\nlines\r\n",
+            "encoded.wide": "wide text\n".encode("utf-16"),
+            "unchanged.raw": b"keep\r\n",
+            "a.filtered": b"hello\n",
+            "forced.data": b"text\x00line\n",
+            ".gitattributes": (
+                b"*.py diff=custom\n*.txt text eol=lf\n*.wide working-tree-encoding=UTF-16\n"
+                b"*.raw -text\n*.filtered filter=custom\n*.data diff\n"
+            ),
+        },
+        {},
+    ),
     "utf8": ({"x.txt": "text with � already present\n".encode()}, {}),
     "head-attr": ({"a.py": b"abc\n", ".gitattributes": b"*.py binary\n"}, {}),
     "rename": (
