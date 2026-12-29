@@ -770,7 +770,7 @@ def test_auth_logfire_subcommand_emits_no_syntax_warning(tmp_path: Path) -> None
             # order. Restore both.
             import mergecraft.cli
 
-            vars(mergecraft.cli)["auth_cmd"] = saved
+            setattr(mergecraft.cli, saved.__name__.rsplit(".", 1)[-1], saved)
 
     bad = [w for w in captured if "invalid escape sequence" in str(w.message)]
     assert not bad, f"auth_logfire module emits SyntaxWarning(s): {[str(w.message) for w in bad]}"
