@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import re
 import sys
+import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -28,6 +30,8 @@ RULE_EARLY_RETURN = "early_return"
 RULE_UNREACHABLE = "unreachable_assert"
 RULE_UNCALLED = "uncalled_assert"
 RULE_EMPTY_COLLECTION = "empty_collection_assert"
+RULE_WEAK = "ineffective_check"
+RULE_COLLECTION = "unchecked_collection"
 RULE_FAIL_ONLY = "fail_only_check"
 
 # The marker below accepts one assert, so it covers only the rules that flag one.
@@ -76,6 +80,8 @@ _RULE_MESSAGES: dict[str, str] = {
     RULE_UNREACHABLE: "move the assert out of the block that raises",
     RULE_UNCALLED: "call the helper, or delete it",
     RULE_EMPTY_COLLECTION: "assert first that the collection holds items",
+    RULE_WEAK: "require an effective check on each tested outcome",
+    RULE_COLLECTION: "materialize the collection and verify its contents",
     RULE_FAIL_ONLY: "assert the condition instead of calling pytest.fail() under it",
 }
 
@@ -262,6 +268,9 @@ class _HonestyVisitor(ast.NodeVisitor):
         self._pytest_modules = pytest_modules or {"pytest"}
         self._raises_names = raises_names or {"raises"}
         self._filled_names = filled_names
+        self._flags: set[str] = set()
+        self.no_raise_lines: set[int] = set()
+        self.checked_helpers: set[str] = set()
         self._function_depth = 0
         self.accepted_lines: set[int] = set()
 
@@ -302,6 +311,19 @@ class _HonestyVisitor(ast.NodeVisitor):
                 detail="part of the assertion may never be evaluated",
                 code=node.test,
             )
+        elif (
+            not known
+            and shapes.weak_assertion(node.test)
+            and not (
+                isinstance(node.test, ast.BoolOp)
+                and isinstance(node.test.values[0], ast.Name)
+                and node.test.values[0].id in self._flags
+                and not any(
+                    isinstance(v, ast.Constant) and v.value is True for v in node.test.values
+                )
+            )
+        ):
+            self._add_shape(node, rule=RULE_WEAK, detail=_RULE_MESSAGES[RULE_WEAK], code=node.test)
         self.generic_visit(node)
 
     def _visit_test_shapes(self, node: shapes.Function) -> None:
@@ -327,7 +349,26 @@ class _HonestyVisitor(ast.NodeVisitor):
                 detail=f"{helper.name}() holds an assertion and is never used",
                 code=helper,
             )
-        for check in shapes.unproven_item_checks(node, filled=self._filled_names):
+        unproven = shapes.unproven_item_checks(node, filled=self._filled_names)
+        for stmt in shapes.own_nodes(node):
+            if (
+                isinstance(stmt, ast.Assert)
+                and stmt not in unproven
+                and shapes.unchecked_collection(stmt.test)
+            ):
+                self._add_shape(
+                    stmt,
+                    rule=RULE_COLLECTION,
+                    detail=_RULE_MESSAGES[RULE_COLLECTION],
+                    code=stmt.test,
+                )
+        for stmt in shapes.ineffective_checks(node):
+            self._add_shape(stmt, rule=RULE_WEAK, detail=_RULE_MESSAGES[RULE_WEAK], code=stmt)
+        if not shapes.has_check(node, self.checked_helpers) and not any(
+            node.lineno <= line <= (node.end_lineno or node.lineno) for line in self.no_raise_lines
+        ):
+            self._add_shape(node, rule=RULE_WEAK, detail="test has no check", code=node.body[0])
+        for check in unproven:
             self._add_shape(
                 check,
                 rule=RULE_EMPTY_COLLECTION,
@@ -458,6 +499,8 @@ class _HonestyVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _visit_function(self, node: shapes.Function) -> None:
+        old_flags = self._flags
+        self._flags = shapes.exercised_flags(node)
         prev = self._current_func
         self._current_func = node.name
         for dec in node.decorator_list:
@@ -470,6 +513,7 @@ class _HonestyVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self._function_depth -= 1
         self._current_func = prev
+        self._flags = old_flags
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_function(node)
@@ -759,6 +803,19 @@ def scan_file(path: Path, *, repo: Path) -> HonestyScanResult:
         raises_names=raises_names,
         filled_names=shapes.filled_module_names(tree),
     )
+    if "# honesty: no-raise" in source:
+        visitor.no_raise_lines = {
+            token.start[0]
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT and token.string.strip() == "# honesty: no-raise"
+        }
+    visitor.checked_helpers = {
+        n.name
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and not n.name.startswith("test")
+        and shapes.has_check(n, set())
+    }
     visitor.visit(tree)
     return HonestyScanResult(
         findings=visitor.findings, accepted_asserts=len(visitor.accepted_lines)
