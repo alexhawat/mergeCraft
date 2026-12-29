@@ -112,9 +112,15 @@ def _approved_ctx(tmp_path: Path, github: _CheckRecordingGitHub) -> ToolContext:
         encoding="utf-8",
     )
     primary.diff_path = str(diff_path)
+    text = diff_path.read_text(encoding="utf-8")
+    ctx.tool_state.coverage.delivered_diffs[str(diff_path)] = text
     record_tool_call(ctx.tool_state, tool="shell", arguments={"command": "cat src/app.py"}, ok=True)
     record_tool_call(
-        ctx.tool_state, tool="shell", arguments={"command": f"cat {diff_path}"}, ok=True
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {diff_path}"},
+        ok=True,
+        output=text,
     )
     ctx.tool_state.analyzer_run = None
     return ctx

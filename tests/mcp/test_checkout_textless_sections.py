@@ -84,7 +84,14 @@ async def _run(repo: Path, tmp_path: Path) -> tuple[Any, dict[str, Any], str]:
 
 
 def _read(ctx: Any, command: str) -> None:
-    record_tool_call(ctx.tool_state, tool="shell", arguments={"command": command}, ok=True)
+    path = Path(primary_repo_state(ctx.tool_state).dir) / command.removeprefix("cat ")
+    record_tool_call(
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": command},
+        ok=True,
+        output=path.read_text(encoding="utf-8"),
+    )
 
 
 @pytest.mark.parametrize("rule", ["*.py -diff", "*.py binary"])
