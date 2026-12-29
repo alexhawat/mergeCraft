@@ -10,7 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
-from mergecraft.friend.document import DocumentWriteFailed, NoWorkflowFile, check, preview
+from mergecraft.friend.document import (
+    DocumentWriteFailed,
+    EditorDocument,
+    NoWorkflowFile,
+    check,
+    preview,
+)
 from mergecraft.friend.safe_files import PipelineWriteFailed
 from mergecraft.friend.targets import TARGETS, Target, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
@@ -33,7 +39,7 @@ class SaveTargetRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    document: dict[str, Any]
+    document: EditorDocument
     hashes: dict[str, str] = Field(default_factory=dict)
     wire_workflow: bool = Field(default=False, alias="wireWorkflow")
     target: str
