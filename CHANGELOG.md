@@ -260,6 +260,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The local pipeline editor offers draft recovery after files change, asks for
   confirmation before replacing newer edits and refuses saves during a run.
+- Source and diff reads now use the same shell operand rules. Pull request
+  reviews verify the checkout before accepting a verdict and report when
+  source reads can no longer be trusted.
 - Campaign receipts reject placeholder resolvers and compare rater names consistently across spelling variants.
 
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read
@@ -267,6 +270,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
   date or an oversized integer, is a configuration error (exit `30`) that names the
   file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- Local and hosted reviews now preserve Git line boundaries when reading and saving
+  patches. The review shows inline carriage returns as `\r` and names the affected
+  files. Windows line endings stay intact.
 - The CLI and Action report invalid agent roles and registry indices by field without
   printing the rejected value. Unreadable workflow text and unavailable models in
   `agent show` now produce configuration errors.

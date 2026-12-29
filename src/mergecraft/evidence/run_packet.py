@@ -38,6 +38,7 @@ from mergecraft.classify import ChangeSet, classify_blast_radius
 from mergecraft.classify.blast_radius import FixProofStatus, RuleSet
 from mergecraft.classify.risk import jev_skip_reasons
 from mergecraft.diff import diff_lines
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.build import build_packet
 from mergecraft.evidence.coverage import coverage_section_for_state
 from mergecraft.evidence.emit import write_packet
@@ -136,7 +137,7 @@ def _read_diff_text(state: RepoToolState) -> str:
         path = Path(raw)
         if path.is_file():
             try:
-                return path.read_text(encoding="utf-8")
+                return read_patch(path)
             except OSError as err:
                 logger.debug("evidence packet: cannot read {} — {}", path, err)
     return ""
@@ -157,7 +158,7 @@ def _read_coverage_scope(state: RepoToolState) -> tuple[str, str | None]:
         if not path.is_file():
             continue
         try:
-            return path.read_text(encoding="utf-8"), str(path)
+            return read_patch(path), str(path)
         except OSError as err:
             logger.debug("evidence packet: cannot read coverage scope {} — {}", path, err)
     return "", None

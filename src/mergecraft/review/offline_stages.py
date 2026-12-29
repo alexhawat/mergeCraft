@@ -12,6 +12,7 @@ from mergecraft.analyzers.budget import resolve_inline_budget
 from mergecraft.analyzers.pipeline import run_analyzer_pipeline
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff
+from mergecraft.diff.sections import read_patch
 from mergecraft.mcp.tool_state import AnalyzerRunState, AnalyzerStatusRow, analyzer_run_key
 
 if TYPE_CHECKING:
@@ -56,7 +57,7 @@ async def run_offline_analyze(
     require_sandbox_for_enabled_shell(shell=shell)
     if not analyzers_enabled or materialization.empty:
         return None
-    diff_text = materialization.path.read_text(encoding="utf-8")
+    diff_text = read_patch(materialization.path)
     changed_files = changed_paths_in_diff(diff_text)
     tier = _as_trust_tier(trust_tier)
     pipeline = partial(

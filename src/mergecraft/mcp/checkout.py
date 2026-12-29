@@ -24,6 +24,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
+from mergecraft.diff.sections import diff_lines, read_patch, render_review_patch
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -312,8 +313,8 @@ def _author_patch_identity(head: str, *, cwd: str, base_sha: str) -> _AuthorPatc
         return _AuthorPatch("", head, head)  # Missing history or oversized patch.
     if "\ufffd" in patch or "GIT binary patch" in patch:
         return _AuthorPatch("", head, head)
-    content = (line for line in patch.split("\n") if not line.startswith("index "))
-    normalized = "\n".join("@@" if line.startswith("@@ ") else line for line in content)
+    content = (line for line in diff_lines(patch, keepends=True) if not line.startswith("index "))
+    normalized = "".join("@@\n" if line.startswith("@@ ") else line for line in content)
     return _AuthorPatch(
         ancestor,
         hashlib.sha256(patch.encode()).hexdigest(),
@@ -1269,7 +1270,7 @@ def _write_incremental_diff(
                 ),
             )
     path = str(Path(temp) / f"pr-{pull_number}-incremental.diff")
-    Path(path).write_text(diff, encoding="utf-8")
+    Path(path).write_bytes(diff.encode("utf-8"))
     return IncrementalDiffResult(
         status="ok",
         prior_sha=prior_sha,
@@ -1463,6 +1464,23 @@ def _annotate_ignored(result: dict[str, Any], ignored: list[str]) -> None:
         result["ignoredPathsNote"] = _IGNORED_PATHS_NOTE
 
 
+CHECKOUT_CHANGED = "the checkout changed during the review"
+
+
+def checkout_matches(cwd: str, expected: str | None) -> bool:
+    """Require the reviewed commit and a clean index and tracked worktree."""
+    if not expected:
+        return False
+    try:
+        head = _run_git(["rev-parse", "--verify", "HEAD"], cwd=cwd).strip()
+        tracked = _run_git(["status", "--porcelain=v1", "-z", "--untracked-files=no"], cwd=cwd)
+    except Exception as error:
+        # A failed inspection is not evidence that the workspace is still clean.
+        logger.warning("checkout verification failed ({})", type(error).__name__)
+        return False
+    return head.lower() == expected.lower() and tracked == ""
+
+
 def get_git_status(cwd: str) -> str:
     """Return porcelain status for *cwd* (monkeypatch hook for tests and callers)."""
     return _run_git(["status", "--porcelain"], cwd=cwd).strip()
@@ -1651,7 +1669,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             if head_pointers(fetch_diff):
                 fetch_degraded += "; content replaced by a large-file pointer"
             warning(fetch_degraded)
-            Path(diff_path).write_text(fetch_diff, encoding="utf-8")
+            fetch_diff, notices = render_review_patch(fetch_diff)
+            Path(diff_path).write_bytes(fetch_diff.encode("utf-8"))
             _record_delivered_diff(
                 ctx, fetch_diff, unreviewable=fetch_unreviewable, truncated=fetch_truncated
             )
@@ -1694,6 +1713,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                     "range can be computed in api-only scope"
                 ),
             }
+            if notices:
+                result["coverageLimitations"] = list(notices)
             if fetch_unreviewable:
                 result["unreviewablePaths"] = fetch_unreviewable
             if fetch_truncated:
@@ -1787,6 +1808,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
 
         state.issue_number = pull_number
         state.checkout_sha = checkout_sha
+        if not await run_blocking(checkout_matches, cwd, state.checkout_sha):
+            raise RuntimeError(CHECKOUT_CHANGED)
         state.push_dest = StoredPushDest(
             remote_name="origin",
             remote_branch=head_ref,
@@ -1849,7 +1872,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         )
         pointers = head_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
-        Path(diff_path).write_text(diff, encoding="utf-8")
+        diff, notices = render_review_patch(diff)
+        Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
         promotion_credit: dict[str, Any] | None = None
         if diff_failure is None and base_fetch_failure is None:
@@ -1900,6 +1924,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             "title": pr.get("title"),
             "url": pr.get("html_url"),
         }
+        if notices:
+            result["coverageLimitations"] = list(notices)
         if pointers:
             degraded_reason = (
                 f"{degraded_reason}; " if degraded_reason else ""
@@ -1961,11 +1987,16 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             result["lastReviewedSha"] = prior_sha
             result["incrementalDiffStatus"] = incremental.status
             if incremental.status == "ok" and incremental.path is not None:
-                incremental_text = Path(incremental.path).read_text(encoding="utf-8")
+                incremental_text = read_patch(Path(incremental.path))
                 incremental_text, incremental_omitted = _apply_diff_budget(
                     ctx, incremental_text, unreviewable=[]
                 )
-                Path(incremental.path).write_text(incremental_text, encoding="utf-8")
+                incremental_text, incremental_notices = render_review_patch(incremental_text)
+                if incremental_notices:
+                    result["coverageLimitations"] = list(
+                        dict.fromkeys(notices + incremental_notices)
+                    )
+                Path(incremental.path).write_bytes(incremental_text.encode("utf-8"))
                 if incremental_omitted:
                     unreviewable = list(dict.fromkeys([*unreviewable, *incremental_omitted]))
                     ctx.tool_state.coverage.unreviewable_paths = unreviewable
