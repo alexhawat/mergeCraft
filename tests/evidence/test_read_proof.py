@@ -235,3 +235,42 @@ def test_gate_uses_the_delivered_diff_even_if_its_file_changes(tmp_path: Path) -
     report = gate_read_breakdown(state)
     assert report is not None
     assert [(span.start, span.end) for span in report.files[0].covered] == [(3, 3)]
+
+
+@pytest.mark.parametrize("command", ["cat -n", "nl -ba", "nl", "cat -b"])
+def test_capped_numbered_shell_read_proves_the_complete_tail(tmp_path: Path, command: str) -> None:
+    from mergecraft.mcp.shell import _cap_output, _shown_lines
+
+    ctx = _ctx(tmp_path, lines=600)
+    command += " big.py"
+    printed = subprocess.check_output(command.split(), cwd=_repo(ctx), text=True)
+    visible = _cap_output(printed, str(tmp_path))
+    shown = _shown_lines(printed)
+    assert shown is not None
+    record_trajectory(
+        ctx,
+        "shell",
+        {"command": command},
+        ok=True,
+        result={"output": visible, "shownLines": list(shown)},
+    )
+    # Each row has a six-column label, a tab, nine characters and a newline.
+    assert _credit(ctx) == set(range(601 - 5000 // 17, 601))
+
+
+@pytest.mark.parametrize("command", ["nl", "nl -bt", "cat -b", "cat --number-nonblank"])
+def test_shell_labels_skip_blank_lines_without_losing_their_positions(
+    tmp_path: Path, command: str
+) -> None:
+    ctx = _ctx(tmp_path, lines=5)
+    repo = _repo(ctx)
+    (repo / "big.py").write_text("one\n\n  three\n\nfive\n")
+    _git(repo, "commit", "-qam", "include blank lines")
+    primary_repo_state(ctx.tool_state).checkout_sha = _git(repo, "rev-parse", "HEAD")
+    ctx.tool_state.coverage.authoritative_diff = _git(repo, "diff", "old-tag", "HEAD") + "\n"
+    command += " big.py"
+    output = subprocess.check_output(
+        command.replace("--number-nonblank", "-b").split(), cwd=repo, text=True
+    )
+    record_driver_exec(ctx.tool_state, command=command, exit_code=0, output=output)
+    assert _credit(ctx) == {1, 2, 3, 4, 5}
