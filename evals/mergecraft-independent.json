@@ -1,0 +1,177 @@
+{
+  "id": "mergecraft-independent",
+  "version": 1,
+  "schema": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "pull_url",
+        "base",
+        "head",
+        "licence"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "maxLength": 150,
+          "pattern": "^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"
+        },
+        "pull_url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://github\\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/pull/[1-9][0-9]*$"
+        },
+        "base": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "head": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "licence": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9.-]+$"
+        }
+      }
+    },
+    "answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "class",
+            "locations"
+          ],
+          "properties": {
+            "class": {
+              "const": "clean"
+            },
+            "locations": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "class",
+            "locations"
+          ],
+          "properties": {
+            "class": {
+              "const": "defective"
+            },
+            "locations": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
+                "not": {
+                  "pattern": "(^|/)\\.{1,2}(/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "decision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "final",
+            "discussion"
+          ],
+          "properties": {
+            "final": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "class",
+                    "locations"
+                  ],
+                  "properties": {
+                    "class": {
+                      "const": "clean"
+                    },
+                    "locations": {
+                      "type": "array",
+                      "maxItems": 0
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "class",
+                    "locations"
+                  ],
+                  "properties": {
+                    "class": {
+                      "const": "defective"
+                    },
+                    "locations": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 256,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "pattern": "^[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
+                        "not": {
+                          "pattern": "(^|/)\\.{1,2}(/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "discussion": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "exclude_reason"
+          ],
+          "properties": {
+            "exclude_reason": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "^(unavailable|not-a-pull-request|duplicate|labelling-impossible)(: .+)?$"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "link": [
+    "pull_url",
+    "repo"
+  ]
+}

@@ -220,6 +220,45 @@ Pin the printed receipt hash in the manifest. A receipt with one rater, a label
 file written after the first campaign run, or a resolution that disagrees with
 the frozen baseline is refused.
 
+### Independent review through HITL
+
+Before a draw, approve either the file handoff above or a dedicated HITL run.
+Use a private campaign root outside the checkout. Verify two distinct GitHub
+subjects and publication aliases. If the operator is a reviewer, someone else
+must control the coordinator token and private storage. Rehearse on a disposable
+HITL instance with synthetic data before using real cases. Require the exact
+[workflow](mergecraft-independent.json) digest, blind review v1 and settlement
+revisions. Older servers must wait for an upgrade.
+
+The coordinator supplies a run-scoped blind credential through
+`HITL_BLIND_TOKEN` and an approved HTTPS origin (HTTP only on loopback).
+`CampaignHitl.check()` tests the authenticated capability before drawing.
+After verifying the frozen patches, pass the approved sheet SHA-256, campaign
+root and pinned line slack to `CampaignHitl.advance()` under the campaign
+lock. It checks capabilities again and transfers just the 84 blank rows,
+their IDs and routing. A retry uses the same body and idempotency key.
+Never switch delivery mode or create a replacement batch on a timeout.
+Use `poll_seconds` for a bounded wait, up to 60 seconds. Polling reports
+counts and locks, with one alert after 24 hours of unchanged progress.
+
+**Reviewer guide.** Use the assigned account and independent review screen.
+Work alone without AI assistance. Inspect only the change between the listed
+base and head. Avoid comments, subsequent fixes and tool output. Keep notes
+private and local. Save clean with no locations, or defective with every
+distinct added-line location as `path:line`. Defer uncertain items and return
+before finishing. Finish locks the whole submission. After both locks,
+review only the disputed pairs. Choose one original answer and explain why,
+or give a permitted exclusion reason. Both reviewers must confirm the same
+revision. Editing clears the earlier confirmations.
+
+The private `hitl/` directory holds both read-only originals, hashes, comparison
+and agreement before discussion, and the confirmed settlement. Keep it out of
+publication. For exclusions, inspect `hitl/exclusions.json` and authorize its
+exact SHA-256 before continuing. The adapter applies the existing limits to
+staged copies and preserves the original draw. Freeze the resulting
+`inputs/labels/reviewer-a.json`, `inputs/labels/reviewer-b.json` and
+`inputs/resolution.json` with the standard receipt validator.
+
 ## Scoring
 
 Score a run's findings against a baseline:
