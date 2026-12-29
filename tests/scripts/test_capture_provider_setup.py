@@ -186,7 +186,9 @@ def test_codex_gets_each_scenarios_key_through_an_isolated_auth_json(
     keys = [call["key"] for call in _calls(log)]
     # ok, auth_error, rate_limit, then error_exit0 (the ok stream carried no error).
     assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
-    assert all(call["mode"] == 0o600 for call in _calls(log))
+    checked_calls = list(_calls(log))
+    assert checked_calls
+    assert all(call["mode"] == 0o600 for call in checked_calls)
     assert "401" in (_capture(out, "codex", "auth_error") / "stream.ndjson").read_text(
         encoding="utf-8"
     )
@@ -636,5 +638,7 @@ def test_the_opencode_model_is_passed_and_recorded_except_for_the_unknown_model(
     assert code == 0
     models = [call["argv"][call["argv"].index("--model") + 1] for call in _calls(log)]
     assert models == ["opencode-go/some-model", module.ERROR_EXIT0_MODEL]
-    assert all(call["argv"].count("--model") == 1 for call in _calls(log))
+    checked_calls = list(_calls(log))
+    assert checked_calls
+    assert all(call["argv"].count("--model") == 1 for call in checked_calls)
     assert "--model opencode-go/some-model" in " ".join(_manifest(out, "opencode", "ok")["command"])

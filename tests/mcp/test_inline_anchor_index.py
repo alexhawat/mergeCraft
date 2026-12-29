@@ -199,4 +199,6 @@ def test_header_after_a_completed_hunk_is_not_anchored_as_content() -> None:
     assert index.hunk_ranges == {"one.txt": {"LEFT": [(1, 2), (1, 2)], "RIGHT": [(1, 2), (1, 2)]}}
     assert ("one.txt", 3, "LEFT") not in index.anchors
     assert ("one.txt", 3, "RIGHT") not in index.anchors
-    assert all(path == "one.txt" for path, _line, _side in index.anchors)
+    checked_items = list(index.anchors)
+    assert checked_items
+    assert all(path == "one.txt" for path, _line, _side in checked_items)

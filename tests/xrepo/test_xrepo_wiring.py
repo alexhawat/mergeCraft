@@ -153,7 +153,7 @@ def test_mismatched_head_is_not_reported_as_pinned_sha(tmp_path: Path) -> None:
         ],
     )
     review = review_linked_repos(repo_root=primary, producer="acme/api-contracts")
-    assert all(finding.impact.changed_contract.commit != pin for finding in review.findings)
+    assert list(review.findings) == []
 
 
 def test_mismatched_consumer_head_is_not_scanned(tmp_path: Path) -> None:
@@ -180,7 +180,7 @@ def test_mismatched_consumer_head_is_not_scanned(tmp_path: Path) -> None:
         ],
     )
     review = review_linked_repos(repo_root=primary, producer="acme/api-contracts")
-    assert all("web-client" not in finding.impact.repo for finding in review.findings)
+    assert list(review.findings) == []
 
 
 def test_manifest_name_cannot_escape_sibling_parent(tmp_path: Path) -> None:
@@ -267,7 +267,7 @@ def test_dirty_consumer_worktree_is_not_scanned(tmp_path: Path) -> None:
         ],
     )
     review = review_linked_repos(repo_root=primary, producer="acme/api-contracts")
-    assert all("web-client" not in finding.impact.repo for finding in review.findings)
+    assert list(review.findings) == []
 
 
 def test_ignored_worktree_file_is_not_indexed_as_pinned_sha(tmp_path: Path) -> None:
@@ -300,8 +300,10 @@ def test_ignored_worktree_file_is_not_indexed_as_pinned_sha(tmp_path: Path) -> N
         ],
     )
     review = review_linked_repos(repo_root=primary, producer="acme/api-contracts")
+    checked_findings = list(review.findings)
+    assert checked_findings
     assert all(
-        finding.impact.changed_contract.operation_id != "sneakyOp" for finding in review.findings
+        finding.impact.changed_contract.operation_id != "sneakyOp" for finding in checked_findings
     )
 
 
