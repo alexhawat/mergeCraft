@@ -274,3 +274,31 @@ def test_shell_labels_skip_blank_lines_without_losing_their_positions(
     )
     record_driver_exec(ctx.tool_state, command=command, exit_code=0, output=output)
     assert _credit(ctx) == {1, 2, 3, 4, 5}
+
+
+@pytest.mark.parametrize(
+    ("blank", "credit"),
+    [
+        (" " * 7, {1, 2, 3}),
+        (" " * 6 + "\t", {1, 2, 3}),
+        (" " * 6, {1}),
+        (" " * 6 + "\t ", {1}),
+        ("     2\t", {1}),
+    ],
+)
+def test_nl_requires_exact_blank_row_and_keeps_nonempty_rows_numbered(
+    tmp_path: Path, blank: str, credit: set[int]
+) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    repo = _repo(ctx)
+    (repo / "big.py").write_text("one\n\nthree\n")
+    _git(repo, "commit", "-qam", "include blank line")
+    primary_repo_state(ctx.tool_state).checkout_sha = _git(repo, "rev-parse", "HEAD")
+    ctx.tool_state.coverage.authoritative_diff = _git(repo, "diff", "old-tag", "HEAD") + "\n"
+    record_driver_exec(
+        ctx.tool_state,
+        command="nl big.py",
+        exit_code=0,
+        output=f"     1\tone\n{blank}\n     2\tthree\n",
+    )
+    assert _credit(ctx) == credit
