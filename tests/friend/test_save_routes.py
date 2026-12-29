@@ -10,11 +10,10 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from tests.friend.conftest import add_clone, git_repo_with_origin
+from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT, WORKFLOW_PATH, WORKFLOW_TEXT
 
 if TYPE_CHECKING:
     import pytest
-
-from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT, WORKFLOW_PATH, WORKFLOW_TEXT
 
 TITLE = "chore(mergecraft): update review pipeline"
 
@@ -591,3 +590,16 @@ def test_a_reused_branch_returns_the_existing_pull_request(
     assert len(repo.pulls) == 1
     assert repo.commits_on() == commits_after_first
     assert len(_branch_refs(github)) == 1
+
+
+def test_empty_read_versions_cannot_authorize_local_write(
+    client: Any, auth: dict[str, str], friend_repo: Path
+) -> None:
+    path = friend_repo / ".mergecraft/config.yaml"
+    before = path.read_bytes()
+    document = client.get("/api/workspaces/local/pipeline", headers=auth).json()["document"]
+    document["agents"]["reviewer"]["required"] = False
+    response = _save(client, auth, "local", document, "clone", hashes={})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "stale"
+    assert path.read_bytes() == before
