@@ -213,7 +213,6 @@ def test_replay_without_evidence_is_blocked() -> None:
     assert result.current_decision is None
 
 
-@pytest.mark.xfail(strict=True, reason="promotion must require a computed verdict")
 def test_promoted_replay_without_evidence_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

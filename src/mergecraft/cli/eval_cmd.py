@@ -508,10 +508,8 @@ def promote(
     The promoted test re-runs the case against the current code via
     ``mergecraft.evals.store.replay_case`` and fails when the replay
     verdict drifts from the case's recorded expected decision. The
-    default replay verdict is ``None`` so a fresh promotion does not
-    break the suite; operators wire the running code's verdict via
-    the ``MERGECRAFT_PERMANENT_CURRENT_DECISION`` env var to surface
-    drift.
+    verdict is recomputed from recorded evidence unless overridden via
+    ``MERGECRAFT_PERMANENT_CURRENT_DECISION``. A blocked replay fails the test.
     """
     bank_dir = _bank_dir(bank)
     case_path = _case_path(bank_dir, case_id)
