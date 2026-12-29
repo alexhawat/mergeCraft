@@ -77,7 +77,7 @@ def _run_payload(tmp_path: Path, script: str, *, env: dict[str, str] | None = No
         argv=("bash", "-c", script),
         cwd=tmp_path,
         env=env if env is not None else {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
-        mode="native",
+        mode="repo-native",
     )
     argv, preexec = _sandboxed_argv(plan, context)
     result = _run_subprocess(
@@ -140,7 +140,7 @@ def _egress_plan(tmp_path: Path) -> Any:
         argv=("id", "-u"),
         cwd=tmp_path,
         env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
-        mode="native",
+        mode="repo-native",
     )
 
 
