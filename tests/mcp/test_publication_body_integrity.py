@@ -13,7 +13,7 @@ from tests.publication_attribution.support import (
     bind_terminal_submission,
     publication_ctx,
 )
-from tests.support.tool_context import github_client_from_ctx
+from tests.support.tool_context import commit_review_checkout, github_client_from_ctx
 
 from mergecraft.mcp.review import (
     _publish_github_review,
@@ -158,6 +158,7 @@ async def test_572_race_replay_produces_one_review_with_real_findings(tmp_path: 
     """D5 — inline 422 racing a body-only probe must leave one review carrying findings."""
     github = RaceGitHub()
     ctx = publication_ctx(tmp_path, github=github, checkout_sha="e656debc")
+    commit_review_checkout(ctx.tool_state)
     bind_terminal_submission(ctx, summary=_REAL_SUMMARY, verdict="request_changes")
     register_review_scope(
         ctx.tool_state,
