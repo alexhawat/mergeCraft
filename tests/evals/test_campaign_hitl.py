@@ -136,11 +136,9 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[CampaignHitl, 
     return CampaignHitl(config, transport=httpx.MockTransport(server)), server, draw(tmp_path)
 
 
-def test_transcript(
+def test_transcript(  # honesty: allow text-only drives two releases through the HTTP transport and verifies files
     tmp_path: Path, run: tuple[CampaignHitl, Server, str]
-) -> (
-    None
-):  # honesty: allow text-only drives two releases through the HTTP transport and verifies files
+) -> None:
     client, server, digest = run
     server.fail_once = True
 
@@ -190,9 +188,9 @@ def test_transcript(
         ("MIT", "[hint]"),
     ],
 )
-def test_bad_sheet(
+def test_bad_sheet(  # honesty: allow text-only exercises the sheet parser with malformed inputs
     tmp_path: Path, old: str, new: str
-) -> None:  # honesty: allow text-only exercises the sheet parser with malformed inputs
+) -> None:
     draw(tmp_path)
     sheet = (tmp_path / "inputs/sheet.md").read_text()
     with pytest.raises(ValueError, match="sheet"):
@@ -371,9 +369,9 @@ def test_exclusion_limit(run: tuple[CampaignHitl, Server, str], tmp_path: Path) 
     assert not (tmp_path / "inputs/resolution.json").exists()
 
 
-def test_approved_exclusion(
+def test_approved_exclusion(  # honesty: allow text-only checks the applied exclusion in the resulting case file
     run: tuple[CampaignHitl, Server, str], tmp_path: Path
-) -> None:  # honesty: allow text-only checks the applied exclusion in the resulting case file
+) -> None:
     approve = _exclusion(run, tmp_path, 1)
     assert approve()["state"] == "complete"
     assert approve()["state"] == "complete"
@@ -382,9 +380,9 @@ def test_approved_exclusion(
     assert len(json.loads((tmp_path / "hitl/reviewer-a.json").read_bytes())["cases"]) == 84
 
 
-def test_stall_and_restart(
+def test_stall_and_restart(  # honesty: allow text-only resumes the HTTP adapter from saved receipts
     run: tuple[CampaignHitl, Server, str], tmp_path: Path
-) -> None:  # honesty: allow text-only resumes the HTTP adapter from saved receipts
+) -> None:
     client, server, digest = run
     assert client.advance(tmp_path, sheet_sha256=digest, slack=3)["state"] == "collecting"
     progress = tmp_path / "hitl/progress.json"
