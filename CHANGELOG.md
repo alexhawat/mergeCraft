@@ -258,6 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pull request reviews now match the lines a tool returns against the reviewed
+  commit or stored diff. A shortened line leaves the change incomplete.
 - Source and diff reads now use the same shell operand rules. Pull request
   reviews verify the checkout before accepting a verdict and report when
   source reads can no longer be trusted.
