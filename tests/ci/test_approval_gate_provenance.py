@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from tests.ci.support_self_review_cascade import (
     RUN_ATTEMPT,
@@ -71,7 +71,7 @@ _FAIL_OPEN_WHEN_CHECK_ABSENT = {_HARDENED.name, _DOGFOOD.name}
 
 
 def _gate_doc(target: GateTarget) -> dict[str, Any]:
-    loaded = yaml.safe_load((REPO_ROOT / target.relative).read_text(encoding="utf-8"))
+    loaded = load_workflow_file(REPO_ROOT / target.relative)
     assert isinstance(loaded, dict), f"{target.relative} did not parse as a mapping"
     return loaded
 

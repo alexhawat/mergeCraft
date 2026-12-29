@@ -1,5 +1,5 @@
 {
-  "total": 453,
+  "total": 375,
   "files": {
     "tests/action/test_risk_and_same_head_gates.py": 2,
     "tests/agents/test_agent_roster_registry.py": 7,
@@ -36,8 +36,6 @@
     "tests/analyzers/test_cluster.py": 3,
     "tests/analyzers/test_cov_provision_paths.py": 2,
     "tests/analyzers/test_finding.py": 1,
-    "tests/analyzers/test_finding_collateral.py": 37,
-    "tests/analyzers/test_finding_lens_field.py": 37,
     "tests/analyzers/test_impact.py": 11,
     "tests/analyzers/test_review_gate.py": 4,
     "tests/analyzers/test_run_env.py": 2,
@@ -48,7 +46,6 @@
     "tests/analyzers/test_sandbox_skip_visibility.py": 1,
     "tests/analyzers/test_scope.py": 16,
     "tests/ci/test_evidence_seams.py": 2,
-    "tests/ci/test_integration_job_ran.py": 3,
     "tests/ci/test_pipeline.py": 1,
     "tests/ci/test_red_green_run_start.py": 1,
     "tests/ci/test_red_green_settings.py": 4,
@@ -79,7 +76,6 @@
     "tests/evals/test_incident_cases.py": 1,
     "tests/evals/test_lens_capability_json.py": 1,
     "tests/evals/test_trajectory_protocol.py": 1,
-    "tests/evidence/test_diff_coverage_nudge.py": 1,
     "tests/evidence/test_run_metrics.py": 7,
     "tests/evidence/test_verdict_shadow.py": 1,
     "tests/findings/test_ledger.py": 7,
