@@ -165,22 +165,26 @@ def test_save_refuses_link_after_preview(editor: Any, wired: bool) -> None:
     workflow = config.parents[1] / ".github/workflows/mergecraft.yml"
     outside = config.parents[2] / "outside"
     outside.write_bytes(workflow.read_bytes())
-    workflow.unlink()
-    workflow.symlink_to(outside)
-    after_navigation = []
-    page.on("request", lambda request: after_navigation.append(request.url))
-    page.clock.fast_forward(500)
-    page.context.expect_refusal("/api/workspaces/local/save", 409)
-    with page.expect_response("**/local/save") as result:
-        page.get_by_role("button", name=SAVE).click()
-    assert result.value.status == 409
-    assert ORIGIN + "/api/workspaces/local/save" in after_navigation
-    assert ORIGIN + "/api/workspaces/local/pipeline/preview" not in after_navigation
-    assert "mergecraft.yml" in page.locator("section > .error").inner_text()
-    assert "security" in page.locator(".save-diff").inner_text()
-    assert outside.read_text() == WORKFLOW_YAML
-    assert config.read_text() == REGISTERED_CONFIG_YAML
-    outside.unlink()
+    try:
+        workflow.unlink()
+        workflow.symlink_to(outside)
+        after_navigation = []
+        page.on("request", lambda request: after_navigation.append(request.url))
+        page.clock.fast_forward(500)
+        page.context.expect_refusal("/api/workspaces/local/save", 409)
+        with page.expect_response("**/local/save") as result:
+            page.get_by_role("button", name=SAVE).click()
+        assert result.value.status == 409
+        # Response headers can arrive before the save handler has rendered the error.
+        page.locator("section > .error").filter(has_text="mergecraft.yml").wait_for()
+        assert ORIGIN + "/api/workspaces/local/save" in after_navigation
+        assert ORIGIN + "/api/workspaces/local/pipeline/preview" not in after_navigation
+        assert "mergecraft.yml" in page.locator("section > .error").inner_text()
+        assert "security" in page.locator(".save-diff").inner_text()
+        assert outside.read_text() == WORKFLOW_YAML
+        assert config.read_text() == REGISTERED_CONFIG_YAML
+    finally:
+        outside.unlink()
 
 
 def test_library(editor: Any) -> None:
