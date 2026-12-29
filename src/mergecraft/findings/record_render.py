@@ -595,11 +595,6 @@ def render_deterministic_review_block(
     else:
         pre_merge_lines.append("- **Analyzers:** not recorded on packet")
 
-    if opaque_files:
-        from mergecraft.diff.hidden_text import opaque_notice
-
-        pre_merge_lines.extend(["", opaque_notice(opaque_files), ""])
-
     if deterministic_checks:
         check_bits = [
             f"{check.name} ({check.status})"
@@ -633,6 +628,11 @@ def render_deterministic_review_block(
             stripped = line.strip()
             if stripped:
                 pre_merge_lines.append(f"- **Credential gap:** {stripped}")
+
+    if opaque_files:
+        from mergecraft.diff.hidden_text import opaque_notice
+
+        pre_merge_lines.extend(["", opaque_notice(opaque_files), ""])
 
     draft_notes = _draft_notes(packet)
     finding_lines = ["", "<details>", "<summary>Change-scoped findings</summary>", ""]

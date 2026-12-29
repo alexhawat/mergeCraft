@@ -365,7 +365,9 @@ def test_opaque_notice_reaches_record_step_summary_and_cli() -> None:
     )
     notes = ["`x.exe` (21 bytes, can carry code)"]
     expected = "### Not readable as text, not reviewed\n\n- " + notes[0]
-    assert expected in render_deterministic_review_block(packet=packet, opaque_files=notes)
+    body = render_deterministic_review_block(packet=packet, opaque_files=notes)
+    assert expected in body
+    assert body.index("### Pre-merge checks") < body.index("**Trust tier:**") < body.index(expected)
     assert expected in render_step_summary(
         packet=packet, outcome_label="success", opaque_files=notes
     )

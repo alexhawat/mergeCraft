@@ -145,3 +145,29 @@ def test_embedded_list_preserves_argument_boundaries() -> None:
     args = ["tool", "--token", 'foo"canary', "other"]
     expected = ["tool", "--token", "<redacted>", "other"]
     assert redact_secrets(f"run {json.dumps(args)}") == f"run {json.dumps(expected)}"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        'failed ["--token=canary"]',
+        'failed ["tool", "--token=canary"].',
+        '{"argv":["tool", "--token=canary"]}',
+        '["--token=canary", 1]',
+        '[1, "--passphrase=canary"]',
+        'subprocess.run(["docker", "login", "--token=canary"])',
+        "command = ['--token=canary', None]",
+    ],
+)
+def test_embedded_option_preserves_list_syntax(message: str) -> None:
+    assert redact_secrets(message) == message.replace("canary", "<redacted>")
+
+
+@pytest.mark.parametrize("client", ["podman-remote", "oc"])
+def test_login_stdin_keeps_registry(client: str) -> None:
+    message = f"{client} login --password-stdin registry"
+    assert redact_secrets(message) == message
+
+
+def test_quoted_value_ending_in_comma_is_still_secret() -> None:
+    assert redact_secrets('tool "--token=canary,"') == 'tool "--token=<redacted>"'

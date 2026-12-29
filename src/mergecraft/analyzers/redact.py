@@ -619,7 +619,7 @@ def _is_benign_uri_without_password(token: str) -> bool:
 
 def _is_exempt_public_token(token: str) -> bool:
     """Public build metadata kept verbatim: paths, remotes, emails, URIs, images and versions."""
-    if _looks_like_repo_path_token(token):
+    if token == "--password-stdin" or _looks_like_repo_path_token(token):
         return True
     if (
         _is_benign_scp_remote(token)
@@ -1010,7 +1010,7 @@ _HOST_OPTIONS: frozenset[str] = frozenset({"-h", "--host", "--hostname"})
 # A quoted argument list: ``["docker", "login", "-p", "…"]``.
 _QUOTED_ARGUMENT = r"""(?:"(?:\\[^\n]|[^"\\\n])*+"|'(?:\\[^\n]|[^'\\\n])*+')"""
 _ARGUMENT_LIST_RE: Pattern[str] = re.compile(
-    rf"(?<!\\){_QUOTED_ARGUMENT}(?:\s*+,\s*+{_QUOTED_ARGUMENT})++"
+    rf"(?<!\\){_QUOTED_ARGUMENT}(?:(?:\s*+,\s*+{_QUOTED_ARGUMENT})++|(?=\s*+[,\]]))"
 )
 _QUOTED_ARGUMENT_RE: Pattern[str] = re.compile(_QUOTED_ARGUMENT)
 # ``sh -c "…"`` inside a quoted string inside a quoted string.
@@ -1292,7 +1292,20 @@ _SENSITIVE_OPTION = re.compile(
     re.I,
 )
 _STDIN_CLIENTS = frozenset(
-    {"docker", "podman", "buildah", "skopeo", "nerdctl", "finch", "oras", "helm", "crane", "cosign"}
+    {
+        "docker",
+        "podman",
+        "buildah",
+        "skopeo",
+        "nerdctl",
+        "finch",
+        "oras",
+        "helm",
+        "crane",
+        "cosign",
+        "podman-remote",
+        "oc",
+    }
 )
 
 
@@ -1302,7 +1315,9 @@ def _literal_edits(line: _CommandWords, edits: list[tuple[int, int, str]]) -> No
     for i, word in enumerate(line.spellings):
         # A quoted argv entry was already handled as a list. A second shell
         # edit here would also remove its closing bracket or the next comma.
-        if word.endswith(",") and line.words[i][1].startswith(("'", '"')):
+        raw = line.words[i][1]
+        entry = _QUOTED_ARGUMENT_RE.match(raw)
+        if entry and raw[entry.end() : entry.end() + 1] in (",", "]"):
             continue
         if not word.startswith("--"):
             continue
