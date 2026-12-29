@@ -29,7 +29,6 @@ _CONTENT = (
 _NOTICE = "contains carriage returns inside lines: a.py"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("mode", ["default", "base", "staged", "unstaged", "range", "refs", "file"])
 def test_review_shows_the_whole_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
@@ -85,7 +84,6 @@ def test_windows_source_keeps_crlf(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert built.coverage_limitations == ()
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_checkout_reports_rendering_changes(tmp_path: Path) -> None:
     repo, _ = _repo(tmp_path, {"a.py": _CONTENT})
     _, result, text = await _run(repo, tmp_path)
