@@ -301,7 +301,7 @@ class TestReadFullDiff:
 
 @pytest.mark.parametrize("name", [_RESOLVE_STEP, _COMPOSE_STEP])
 def test_required_review_steps_exist(name: str) -> None:
-    _step(name)
+    assert _step(name)["name"] == name
 
 
 _HOSTILE_REFS: tuple[str, ...] = (

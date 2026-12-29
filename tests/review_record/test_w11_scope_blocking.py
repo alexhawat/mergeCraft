@@ -38,7 +38,9 @@ def test_existing_analyzer_row_loads_unchanged_without_scope_in_payload() -> Non
 
 
 def test_trajectory_source_validates() -> None:
-    make_finding(**base_finding_kwargs(source="trajectory", path=""))
+    finding = make_finding(**base_finding_kwargs(source="trajectory", path=""))
+    assert finding.source == "trajectory"
+    assert finding.path == ""
 
 
 def test_unknown_source_still_raises() -> None:

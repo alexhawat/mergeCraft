@@ -136,7 +136,7 @@ def test_emit_faithfulness_alerts_null_tracer_is_a_noop() -> None:
         contradicts_rate=1.0,
         quote_verification_failures=3,
     )
-    module.emit_faithfulness_alerts(signals, tracer=None)
+    assert module.emit_faithfulness_alerts(signals, tracer=None) is None
 
 
 def test_faithfulness_signal_names_match_the_locked_set() -> None:

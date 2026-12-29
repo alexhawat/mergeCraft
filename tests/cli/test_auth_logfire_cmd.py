@@ -694,7 +694,9 @@ def test_cli_env_loader_does_not_override_real_env(
             os.environ["MERGECRAFT_LOGFIRE_TOKEN"] = saved_token
 
 
-def test_cli_env_loader_is_silent_when_env_absent(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+def test_cli_env_loader_is_silent_when_env_absent(
+    tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Loader is a no-op when ``.env`` does not exist (CI sandboxes).
 
     The loader must not raise when the operator has not initialized a .env
@@ -706,6 +708,8 @@ def test_cli_env_loader_is_silent_when_env_absent(tmp_path: Path, monkeypatch: M
     monkeypatch.setenv("MERGECRAFT_ENV", str(tmp_path / "missing.env"))
     # Loader must not raise.
     cli_app._load_local_env()
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
 
 
 # ── ``auth logfire`` help text: ``[tracing]`` must render as literal text ────
