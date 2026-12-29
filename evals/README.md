@@ -193,8 +193,9 @@ disagreement and settle it together in writing: every disagreement needs a
 discussion summary, a final label, who agreed and the date. `agreed_by` is a
 JSON list with one name per entry, `["reviewer-a", "reviewer-b"]`; a sentence,
 a name that is not one of the people involved and a repeated name are refused.
-Letter case and surrounding spaces do not matter in names: `Reviewer-A` is
-`reviewer-a`. When `resolved_by` is one of the raters (or names both),
+Names compare without case, invisible formatting or a leading `@`.
+Spaces, dots, underscores and hyphens count as the same separator.
+Each resolver must have at least two letters. Placeholders such as `TBD` and `n/a` are refused. When `resolved_by` is one of the raters (or names both),
 `agreed_by` must list both raters; one rater deciding alone is refused. A third
 person may settle a disagreement instead — set `resolved_by` to that person and
 list them, or both raters, in `agreed_by`.
