@@ -219,3 +219,19 @@ def test_session_uses_the_same_credit_check_for_every_transport(
     for kind in ("head", "claude", "opencode", "gemini", "cat big.py", "cut", "diff"):
         _exercise(ctx, kind, blob)
     assert calls == ["big.py"] * 6 + [primary_repo_state(ctx.tool_state).diff_path]
+
+
+def test_gate_uses_the_delivered_diff_even_if_its_file_changes(tmp_path: Path) -> None:
+    from mergecraft.evidence.coverage import gate_read_breakdown
+
+    ctx = _ctx(tmp_path, lines=3)
+    state = ctx.tool_state
+    path = primary_repo_state(state).diff_path
+    assert path is not None
+    diff = Path(path).read_text()
+    state.coverage.delivered_diffs[path] = diff
+    _exercise(ctx, "diff", (_repo(ctx) / "big.py").read_text().splitlines())
+    Path(path).write_text("")
+    report = gate_read_breakdown(state)
+    assert report is not None
+    assert [(span.start, span.end) for span in report.files[0].covered] == [(3, 3)]

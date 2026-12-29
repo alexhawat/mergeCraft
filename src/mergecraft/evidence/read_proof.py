@@ -113,7 +113,7 @@ def certify_read(
     arguments: dict[str, Any],
 ) -> ToolCallRecord:
     """Bind the candidate span from any tool to the reviewed checkout at receipt time."""
-    from mergecraft.evidence.diff_coverage import _source_read_span, parse_file_read
+    from mergecraft.evidence.diff_coverage import parse_file_read, source_read_span
     from mergecraft.evidence.trajectory import DRIVER_READ_TOOL, UNKNOWN_READ_SPAN
     from mergecraft.mcp.tool_state import primary_repo_state
 
@@ -126,7 +126,7 @@ def certify_read(
     if row.diff_read_path:
         span = None if row.diff_read == (0, 0) else row.diff_read
     else:
-        span = _source_read_span(row)
+        span = source_read_span(row)
     if row.tool not in {"shell", "git", "read_diff", DRIVER_READ_TOOL} or span == (0, 0):
         span = UNKNOWN_READ_SPAN
     if row.tool == "shell":

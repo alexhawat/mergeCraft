@@ -720,7 +720,7 @@ def _diff_read_range(
     return LineRange(start, min(end, max(total_diff_lines, 1)))
 
 
-def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
+def source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
     """Return the span a call read of its ``paths``: a native read's own, else its command's.
 
     The dedicated ``git`` tool passes its subcommand as ``command``: only the
@@ -885,7 +885,7 @@ def compute_diff_coverage(
             if matched_entry is None:
                 continue
             read_files.add(path)
-            covered_by_file[path].extend(_source_ranges(path, _source_read_span(call), entries))
+            covered_by_file[path].extend(_source_ranges(path, source_read_span(call), entries))
 
     files: list[FileDiffCoverage] = []
     for entry in entries:
@@ -1164,4 +1164,6 @@ __all__ = [
     "parse_diff_toc",
     "parse_file_read",
     "part_preflight",
+    "reader_operands",
+    "source_read_span",
 ]
