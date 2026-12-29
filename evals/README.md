@@ -603,3 +603,50 @@ See the [1.0 exit criteria](release-criteria.md) for the publication bar and
 the rules the gate checks, and the
 [operator runbook](../docs/live-captures-and-campaign.md) for the exact
 commands.
+
+## Private six-language campaign preflight
+
+Use a private directory outside the checkout with mode 0700. Keep it under
+independent custody when the operator also reviews. Prepare `$ROOT/preflight.json`
+with the actual candidate and exposure records. This small example deliberately
+falls short of a full cohort.
+
+```json
+{
+  "campaign_id": "example-01",
+  "repositories": ["example/project"],
+  "merged_from": "2024-01-01",
+  "merged_to": "2024-03-31",
+  "clear": ["example/project"],
+  "reviewed": [],
+  "excluded": [],
+  "discover": true
+}
+```
+
+With a GitHub CLI login that can read public repositories, issues and pull requests,
+run `make -C evals campaign-preflight ROOT="$ROOT"`. This reads GitHub and creates
+bare clones. It never runs project code or draws cases. Optional `discover` adds
+up to ten recently updated public projects per language to the seed list. Check
+the private `preflight/proposal.json` for names awaiting exposure review. Record
+independent clearance in `clear`. Prior reviews and exclusions always take precedence.
+An unknown licence or unknown exposure keeps the project out. Retry after resolving
+permissions, incomplete searches or missing history. Successful probes are cached
+by project, revision, window, context limit and language policy.
+
+The window must close at least 180 days ago. Only Python, JavaScript, TypeScript,
+Rust, Java and Go qualify. The entire change is checked before repository caps,
+including tests, deleted files and both sides of renames. Unknown file types are
+skipped conservatively. Mixed changes count once by most changed source lines,
+then alphabetical order. The proposal minimizes cohort size within 10–14 projects,
+then maximizes coverage, then prefers alphabetical names. It requires four candidate
+languages and 72 clean and 96 defective candidates after caps of eight and eleven
+per project. These sampling signals never establish a human answer.
+
+Only the coordinator should pass the approved proposal digest to the draw after
+G1. It selects 36 and 48 cases once. Resume with the same root after interruption.
+Keep `preflight/`, including the journal, clones and `coverage.json`, private.
+Only `inputs/sheet.md` supplies case data for blind handoff. Verify the frozen
+patches and contexts again before transfer and publication. Keep the language
+breakdown private until both reviewers finish, even if fewer than four languages
+appear in the draw. Never redraw to change representation.

@@ -254,6 +254,15 @@ def build_campaign(
                 max_context_bytes=rules.max_context_bytes,
             )
         )
+    return write_draw(rules, selections, out, clones)
+
+
+def write_draw(
+    rules: SelectionRules, selections: list[RepositorySelection], out: Path, clones: Path
+) -> int:
+    """Materialize one draw from already selected, capped populations."""
+    if out.exists():
+        raise ValueError("a campaign is drawn once")
     populations = _populations(rules, selections)
     samples = {
         name: CampaignSample(
