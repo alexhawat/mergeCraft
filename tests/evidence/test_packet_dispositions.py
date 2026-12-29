@@ -125,7 +125,9 @@ def test_packet_persists_the_ledger_counts_entries_and_audit_rows(tmp_path: Path
         hit_id_for(kept[0]),
         hit_id_for(dropped),
     }
-    assert all(entry.reason.strip() for entry in section.entries)
+    checked_entries = list(section.entries)
+    assert checked_entries
+    assert all(entry.reason.strip() for entry in checked_entries)
     assert [row.decision for row in section.suppression_audit] == ["suppressed"]
     assert section.orphaned_hit_ids == []
 

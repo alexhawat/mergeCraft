@@ -567,7 +567,9 @@ def test_a_commit_save_updates_the_workspace_document(
         json={"document": refreshed},
     ).json()
     files = {entry["path"]: entry for entry in preview["files"]}
-    assert all(entry["before"] == entry["after"] for entry in files.values())
+    checked_entries = list(files.values())
+    assert checked_entries
+    assert all(entry["before"] == entry["after"] for entry in checked_entries)
 
 
 def test_a_reused_branch_returns_the_existing_pull_request(

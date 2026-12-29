@@ -78,7 +78,9 @@ def test_published_deferred_and_dropped_findings_all_enter_the_ledger() -> None:
     assert states[_DEFERRED_FP] == "deferred"
     assert states[_DROPPED_FP] == "withdrawn"
     assert len(states) == 3
-    assert all(isinstance(record, lifecycle.LifecycleRecord) for record in book.records())
+    checked_records = list(book.records())
+    assert checked_records
+    assert all(isinstance(record, lifecycle.LifecycleRecord) for record in checked_records)
 
 
 def test_ledger_key_is_the_review_taxonomy_fingerprint() -> None:

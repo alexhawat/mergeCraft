@@ -513,5 +513,7 @@ def test_the_collection_loop_closes_its_github_transport(tmp_path: Path, in_loop
 
     assert _row(rows).severity == _engine_severity(document, available={"health_check": "ok"})
     assert github.transports, "the check-run read must have opened a transport"
-    assert all(transport.is_closed for transport in github.transports)
+    checked_transports = list(github.transports)
+    assert checked_transports
+    assert all(transport.is_closed for transport in checked_transports)
     assert github._clients == {}, "no transport may stay bound to a finished loop"

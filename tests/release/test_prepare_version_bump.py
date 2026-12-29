@@ -265,7 +265,9 @@ def test_prepare_bump_runs_without_the_project_environment(tmp_path: Path) -> No
     root = _prepare_tree(tmp_path)
     env = _env_without_project_environment()
     assert "VIRTUAL_ENV" not in env
-    assert not any(".venv" in entry for entry in env["PATH"].split(os.pathsep))
+    checked_entries = list(env["PATH"].split(os.pathsep))
+    assert checked_entries
+    assert not any(".venv" in entry for entry in checked_entries)
     completed = _run_bump(root, _OLD_VERSION, _NEW_VERSION, env=env)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     _assert_bumped(root, _NEW_VERSION)

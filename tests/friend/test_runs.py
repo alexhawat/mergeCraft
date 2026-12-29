@@ -182,7 +182,9 @@ def test_review_child_gets_no_config_override(
         _events(client, auth, run.json()["id"])
     child = _record(record)
     assert "MERGECRAFT_CONFIG" not in child["env"]
-    assert not any("config" in argument for argument in child["argv"])
+    checked_arguments = list(child["argv"])
+    assert checked_arguments
+    assert not any("config" in argument for argument in checked_arguments)
 
 
 def test_child_environment_adds_only_no_color_and_columns(

@@ -109,8 +109,12 @@ def test_a_draft_labels_nothing() -> None:
     assert draft is not None
     assert draft["schema"] == harvest.DRAFT_SCHEMA
     assert [label["rule_id"] for label in draft["labels"]] == list(harvest.AUDITOR_CHECKS)
-    assert all(label["truth"] is None for label in draft["labels"])
-    assert all(label["expected_paths"] == [] for label in draft["labels"])
+    checked_labels = list(draft["labels"])
+    assert checked_labels
+    assert all(label["truth"] is None for label in checked_labels)
+    checked_labels = list(draft["labels"])
+    assert checked_labels
+    assert all(label["expected_paths"] == [] for label in checked_labels)
     assert draft["source"]["commit"] == _COMMIT
     assert draft["secret_scan"]["clean"] is True
     assert isinstance(draft["secret_scan"]["entropy_flagged"], bool)
@@ -193,7 +197,9 @@ def test_execute_writes_a_null_label_draft_per_clean_packet(
     written = sorted(tmp_path.glob("*.json"))
     assert [path.name for path in written] == [f"harvest-environment-{_COMMIT.ljust(12, '0')}.json"]
     draft = json.loads(written[0].read_text(encoding="utf-8"))
-    assert all(label["truth"] is None for label in draft["labels"])
+    checked_labels = list(draft["labels"])
+    assert checked_labels
+    assert all(label["truth"] is None for label in checked_labels)
     assert "1 draft(s) written, 1 dropped" in capsys.readouterr().out
 
 

@@ -1374,7 +1374,9 @@ def test_real_pinned_codex_cli_roundtrips_encrypted_content_through_broker(
     assert upstream.validated_reasoning_items >= 3
     assert upstream.request_count >= 3
     assert upstream.request_methods == ["POST"] * upstream.request_count
-    assert all(path.rstrip("/").endswith("/responses") for path in upstream.request_paths)
+    checked_paths = list(upstream.request_paths)
+    assert checked_paths
+    assert all(path.rstrip("/").endswith("/responses") for path in checked_paths)
     assert any("custom_tool_call" in item_types for item_types in upstream.request_item_types)
     assert any(
         "custom_tool_call_output" in item_types for item_types in upstream.request_item_types

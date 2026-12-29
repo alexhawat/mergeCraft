@@ -791,7 +791,9 @@ async def test_a_failed_group_keeps_every_other_groups_findings(
         fingerprints = [row.get("fingerprint") for row in runs[_group_agent_id(group_id)].findings]
         assert fingerprints == [_fingerprint_for(group_id)]
     # The run-health row never lands inside a reviewer run's findings.
-    assert all(row.get("scope") != "run" for run in runs.values() for row in run.findings)
+    checks = [row.get("scope") != "run" for run in runs.values() for row in run.findings]
+    assert checks
+    assert all(checks)
     assert len(summary.results) == 2
 
 
@@ -947,7 +949,9 @@ async def test_missing_binding_is_a_recorded_error_not_an_exception(
         if agent_id.startswith(_GROUP_PREFIX)
     }
     assert group_errors
-    assert all("ghost-reviewer" in reason for reason in group_errors.values())
+    checked_reasons = list(group_errors.values())
+    assert checked_reasons
+    assert all("ghost-reviewer" in reason for reason in checked_reasons)
     assert _run_scoped_rows(env.tool_state)
 
 
@@ -1343,7 +1347,7 @@ async def test_group_findings_reach_the_packet_naming_their_group_in_production_
         row = by_message[_raised_body(group_id)]
         assert _reviewer_evidence(row) == [_group_evidence(group_id, model)]
     primary = by_message["from primary"]
-    assert not any("file-group/" in entry for entry in primary.evidence)
+    assert list(primary.evidence) == []
 
 
 @pytest.mark.parametrize(
@@ -1718,7 +1722,9 @@ async def test_fanout_fractional_share_caps_all_groups(
     assert len(reasons) == 6
     assert all(reason in errors[_group_agent_id(group_id)] for group_id, reason in reasons)
     assert len(env.tool_state.agent_findings) == 6
-    assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
+    checked_rows = list(env.tool_state.agent_findings)
+    assert checked_rows
+    assert all(row["scope"] == "run" for row in checked_rows)
 
 
 @pytest.mark.parametrize("remaining", [0.0, -1.0])
@@ -1740,9 +1746,13 @@ async def test_exhausted_fanout_budget_never_dispatches(
 
     assert agent.calls == []
     assert _failed_group_ids(summary) == set(groups)
-    assert all("budget exhausted before dispatch" in reason for _, reason in summary.failures)
+    checked_items = list(summary.failures)
+    assert checked_items
+    assert all("budget exhausted before dispatch" in reason for _, reason in checked_items)
     assert len(env.tool_state.agent_findings) == 6
-    assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
+    checked_rows = list(env.tool_state.agent_findings)
+    assert checked_rows
+    assert all(row["scope"] == "run" for row in checked_rows)
 
 
 class _SlowGroupsSlowSecondaryAgent:

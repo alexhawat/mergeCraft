@@ -342,7 +342,9 @@ def test_render_contains_verdict_checks_counts_grouped_findings_and_long_tail() 
     positions = [document.index(f'id="{heading}"') for heading in headings[:3]]
     assert positions == sorted(positions)
     assert 'id="severity-trivial"' not in document
-    assert all(f'id="finding-{index}"' in document for index in range(1, 5))
+    checked_indices = list(range(1, 5))
+    assert checked_indices
+    assert all(f'id="finding-{index}"' in document for index in checked_indices)
     assert "src/app.py:12-14" in document
     assert "command injection" in document
     assert "subprocess.run(user_input, shell=True)" in document

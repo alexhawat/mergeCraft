@@ -365,7 +365,9 @@ def test_an_id_key_matches_in_any_letter_case() -> None:
     body = _body({"ID": 2345678901, "Id": 3456789012, "Repository_ID": 4567890123})
 
     assert {type(value) for value in body.values()} == {int}
-    assert all(0 < value < 1000 for value in body.values())
+    checked_values = list(body.values())
+    assert checked_values
+    assert all(0 < value < 1000 for value in checked_values)
 
 
 def test_an_integral_float_under_an_id_key_stays_a_float() -> None:

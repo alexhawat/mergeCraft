@@ -432,9 +432,9 @@ def test_add_on_off_404_marks_nothing(friend_repo: Path, github: Any) -> None:
     client = laptop_client(state)
     meta = client.get("/api/my-ci", headers=auth()).json()
     assert meta["state"] == "not-found"
-    assert all(
-        "myCi" not in row for row in client.get("/api/repos", headers=auth()).json()["repos"]
-    )
+    checked_rows = list(client.get("/api/repos", headers=auth()).json()["repos"])
+    assert checked_rows
+    assert all("myCi" not in row for row in checked_rows)
 
 
 def test_unreachable_my_ci_leaves_the_editor_working(friend_repo: Path, github: Any) -> None:
@@ -524,7 +524,9 @@ def test_a_stalled_my_ci_is_asked_once_per_page(friend_repo: Path, github: Any) 
     response = client.get("/api/repos", headers=auth())
     assert response.status_code == 200
     assert calls["repos"] == 1
-    assert all("myCi" not in row for row in response.json()["repos"])
+    checked_rows = list(response.json()["repos"])
+    assert checked_rows
+    assert all("myCi" not in row for row in checked_rows)
 
     response = client.get("/api/my-ci/repos/o/r", headers=auth())
     assert response.status_code == 502

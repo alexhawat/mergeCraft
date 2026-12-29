@@ -157,7 +157,9 @@ def test_the_dry_run_of_a_github_only_run_names_no_provider(
     printed = capsys.readouterr().out
     assert code == 0
     assert printed.strip()
-    assert all(line.startswith("github-rest/") for line in printed.splitlines())
+    checked_lines = list(printed.splitlines())
+    assert checked_lines
+    assert all(line.startswith("github-rest/") for line in checked_lines)
 
 
 def test_a_partial_provider_run_replaces_only_what_it_attempted(
@@ -269,7 +271,9 @@ def test_a_codex_home_still_written_to_is_removed_on_a_later_try(
     assert code == 0
     assert _index(out)[("codex", "ok")]["status"] == "captured"
     assert "could not be removed" not in capsys.readouterr().err
-    assert not any(pathlib.Path(call["home"]).exists() for call in _calls(log))
+    checked_calls = list(_calls(log))
+    assert checked_calls
+    assert not any(pathlib.Path(call["home"]).exists() for call in checked_calls)
 
 
 # --- a failed re-attempt keeps a good earlier capture ----------------------------------

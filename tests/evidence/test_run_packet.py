@@ -1059,7 +1059,9 @@ def test_fix_brief_keeps_current_actionable_and_deferred_findings(tmp_path: Path
         overflow.fingerprint: "deferred",
     }
     assert rows[overflow.fingerprint]["evidence"] == ["proof"]
-    assert all("autofix" not in row for row in brief["findings"])
+    checked_rows = list(brief["findings"])
+    assert checked_rows
+    assert all("autofix" not in row for row in checked_rows)
 
 
 def test_fix_brief_is_unavailable_without_a_reviewed_head(tmp_path: Path) -> None:

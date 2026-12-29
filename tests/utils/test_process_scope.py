@@ -167,10 +167,12 @@ def test_analyzer_reap_is_bounded(
     # ``UnreapableChild.wait`` asserts that no wait is unbounded.
     waits = child.waits
     assert child.communicates == []
+    limits = [5, 1] if late_cancel else [2, 5, 1]
     assert waits[-2:] == [5, 1]
-    assert waits
-    assert all(timeout is not None and 0 < timeout <= 5 for timeout in waits)
-    assert all(timeout is not None and timeout <= 2 for timeout in waits[:-2])
+    assert len(waits) == len(limits)
+    for timeout, limit in zip(waits, limits, strict=True):
+        assert timeout is not None
+        assert 0 < timeout <= limit
     assert child.killed
     assert child.pid in signals
     assert child.pid not in process_group.active_process_groups()

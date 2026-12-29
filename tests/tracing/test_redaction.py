@@ -40,7 +40,9 @@ def test_redaction_happens_once_before_fan_out() -> None:
     sink = sink_factory(config)
     assert isinstance(sink, RedactingSink)
     assert isinstance(sink.inner, MultiSink)
-    assert all(not isinstance(child, RedactingSink) for child in sink.inner.sinks)
+    checked_children = list(sink.inner.sinks)
+    assert checked_children
+    assert all(not isinstance(child, RedactingSink) for child in checked_children)
 
 
 @pytest.mark.parametrize("secret_value", ["ghp_abcdefghijklmnopqrstuvwxyz123456", "sk-secretvalue"])
