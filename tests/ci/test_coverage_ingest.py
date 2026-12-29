@@ -365,8 +365,6 @@ async def test_declared_failed_coverage_check_emits_finding_never_substitution(
     assert checked_items
     assert all(item.source == "ci" for item in checked_items)
     assert result.substitutions == []
-    checked_items = list(result.findings)
-    assert checked_items
     assert not any(getattr(item, "status", None) == "satisfied-by-ci" for item in checked_items)
 
 
@@ -394,7 +392,7 @@ async def test_concurrent_same_token_coverage_ingest(tmp_path: Path) -> None:
     )
     assert first.findings
     assert second.findings
-    checked_items = list([*first.findings, *second.findings])
+    checked_items = [*first.findings, *second.findings]
     assert checked_items
     assert all(item.source == "ci" for item in checked_items)
 

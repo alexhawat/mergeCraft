@@ -606,12 +606,12 @@ def test_removal_strips_four_keys_from_each_step(tmp_path: Path) -> None:
     new = unwire.new_text
     assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
-        checked_lines = list(new.splitlines())
+        checked_lines = new.splitlines()
         assert checked_lines
         assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
     assert OWNED_ENV_KEYS
     for key in OWNED_ENV_KEYS:
-        checked_lines = list(new.splitlines())
+        checked_lines = new.splitlines()
         assert checked_lines
         assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
 
@@ -768,7 +768,7 @@ def test_cli_unwire_workflow_applies_symmetrically(tmp_path: Path) -> None:
     assert result.exit_code == 0
     body = workflow.read_text(encoding="utf-8")
     for key in ("tracing", "tracing-to", "logfire-token", "MERGECRAFT_TRACING_PROJECT"):
-        checked_lines = list(body.splitlines())
+        checked_lines = body.splitlines()
         assert checked_lines
         assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
 
