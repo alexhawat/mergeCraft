@@ -595,7 +595,7 @@ An unknown licence or unknown exposure keeps the project out. Retry after resolv
 permissions, incomplete searches or missing history. Successful probes are cached
 by project, revision, window, context limit and language policy.
 
-The window must close at least 180 days ago. Only Python, JavaScript, TypeScript,
+Allow 180 full UTC days after the window closes. Only Python, JavaScript, TypeScript,
 Rust, Java and Go qualify. The entire change is checked before repository caps,
 including tests, deleted files and both sides of renames. Unknown file types are
 skipped conservatively. Mixed changes count once by most changed source lines,

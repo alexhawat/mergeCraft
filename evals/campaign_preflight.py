@@ -12,6 +12,7 @@ import fcntl
 import json
 import re
 import sys
+import tempfile
 from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -137,7 +138,15 @@ def _digest(payload: Any) -> str:
 
 @contextmanager
 def _lock(root: Path) -> Iterator[Path]:
+    checkout = Path(__file__).resolve().parents[1]
+    root = root.resolve()
+    if root.is_relative_to(checkout) or checkout.is_relative_to(root):
+        raise ValueError("choose a separate campaign directory")
+    if not root.is_dir() or root.stat().st_mode & 0o077:
+        raise ValueError("campaign root must be an existing private directory")
     private = root / "preflight"
+    if private.is_symlink() or (private / "lock").is_symlink():
+        raise ValueError("invalid private storage")
     private.mkdir(mode=0o700, exist_ok=True)
     with (private / "lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -263,7 +272,7 @@ def probe(
         if (private / "journal.json").exists() or (root / "inputs").exists():
             raise ValueError("campaign already started")
         config = Preflight.model_validate_json((root / "preflight.json").read_bytes())
-        if config.merged_to + timedelta(days=REPAIR_DAYS) > datetime.now(UTC).date():
+        if config.merged_to + timedelta(days=REPAIR_DAYS) >= datetime.now(UTC).date():
             raise ValueError("incomplete repair window")
         clear = {n.casefold() for n in config.clear}
         deny = _CONTAMINATED | {n.casefold() for n in config.excluded + config.reviewed}
@@ -371,9 +380,11 @@ def _seal(staging: Path, proposal: dict[str, Any], private: Path) -> dict[str, A
         for c in _SELECTION.validate_python(row).candidates
     }
     hashes = {}
-    for entry in cases["cases"]:
+    for number, entry in enumerate(cases["cases"], start=1):
         item = entry["provenance"]
         case_id = entry["case_id"]
+        if case_id != f"case-{number:03d}" or item["pull_url"] not in candidates:
+            raise ValueError("unexpected staged case")
         candidate = candidates[item["pull_url"]]
         hashes[case_id] = _case_hash(staging / "cases" / case_id, candidate.language)
         if hashes[case_id]["patch"] != _sha256(
@@ -458,6 +469,8 @@ def draw(root: Path, approved_digest: str) -> str:
         path = private / "journal.json"
         staging = private / "staged"
         inputs = root / "inputs"
+        if staging.is_symlink() or inputs.is_symlink():
+            raise ValueError("invalid draw directory")
         if path.exists():
             journal = _read_json(path)
             if journal["approval"] != approved_digest:
@@ -470,15 +483,29 @@ def draw(root: Path, approved_digest: str) -> str:
         if journal["phase"] == "building":
             if inputs.exists():
                 raise ValueError("unexpected draw directory")
-            if not staging.exists():
-                write_draw(
-                    SelectionRules.model_validate(proposal["rules"]),
-                    [_SELECTION.validate_python(row) for row in proposal["selections"]],
-                    staging,
-                    private / "clones",
-                )
-            frozen = _seal(staging, proposal, private)
-            journal.update(phase="sealed", frozen=frozen, digest=_digest(frozen))
+            if staging.exists():
+                frozen = _seal(staging, proposal, private)
+                if _digest(frozen) != journal.get("digest"):
+                    raise ValueError("changed or unsealed staged draw")
+            else:
+                # Bind the complete draw before making it available for recovery.
+                # A crash across the rename must never adopt unrelated staged files.
+                with tempfile.TemporaryDirectory(dir=private) as temp:
+                    built = Path(temp) / "draw"
+                    write_draw(
+                        SelectionRules.model_validate(proposal["rules"]),
+                        [_SELECTION.validate_python(row) for row in proposal["selections"]],
+                        built,
+                        private / "clones",
+                    )
+                    frozen = _seal(built, proposal, private)
+                    digest = _digest(frozen)
+                    if "digest" in journal and journal["digest"] != digest:
+                        raise ValueError("changed staged draw")
+                    journal["digest"] = digest
+                    _write_json(path, journal)
+                    built.rename(staging)
+            journal.update(phase="sealed", frozen=frozen)
             _write_json(path, journal)
         if journal["phase"] == "sealed":
             if staging.exists():
