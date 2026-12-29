@@ -131,7 +131,9 @@ def test_summary_of_an_invalid_document_does_not_raise() -> None:
         {"trust": 3, "review": "nope", "analyzers": "x", "gates": [], "prApproveEnabled": "yes"}
     )
     assert set(values) == set(STAGE_IDS)
-    assert all(isinstance(value, str) for value in values.values())
+    checked_values = list(values.values())
+    assert checked_values
+    assert all(isinstance(value, str) for value in checked_values)
 
 
 def test_analyzer_library_matches_packaged_defaults_and_resets_only_enabled() -> None:

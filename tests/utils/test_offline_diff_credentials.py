@@ -205,7 +205,7 @@ def test_gitignored_dotenv_stays_silent(tmp_path: Path) -> None:
 
     result = materialize_diff(cwd=repo, out_dir=tmp_path / "out", base="main")
 
-    assert not any(".env" in item for item in _limitations(result))
+    assert list(_limitations(result)) == []
 
 
 def test_ordinary_untracked_file_still_included(tmp_path: Path) -> None:

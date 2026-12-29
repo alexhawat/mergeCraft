@@ -61,7 +61,9 @@ def test_ingest_returns_stable_ordered_ids_and_kinds() -> None:
         "constraint",
         "compatibility",
     ]
-    assert all(req.source == "local_spec" for req in result.requirements)
+    checked_reqs = list(result.requirements)
+    assert checked_reqs
+    assert all(req.source == "local_spec" for req in checked_reqs)
 
 
 def test_ingest_fences_external_text_with_one_shared_nonce() -> None:
@@ -75,7 +77,9 @@ def test_ingest_fences_external_text_with_one_shared_nonce() -> None:
     nonce = fenced.split("nonce=", 1)[1].split(" ", 1)[0]
     assert len(nonce) == 16
     assert f"<<<END-UNTRUSTED-MERGECRAFT-CONTENT nonce={nonce}>>>" in fenced
-    assert all(req.fenced_source == fenced for req in result.requirements)
+    checked_reqs = list(result.requirements)
+    assert checked_reqs
+    assert all(req.fenced_source == fenced for req in checked_reqs)
 
 
 def test_only_bullets_inside_the_acceptance_section_are_ingested() -> None:

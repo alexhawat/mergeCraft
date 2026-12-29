@@ -132,9 +132,10 @@ def test_diff_argv_has_end_of_options(tmp_path: Path, monkeypatch: MonkeyPatch) 
     assert len(diffs) == 3
     revisions = ("main", "main...HEAD", "main..HEAD")
     assert all("--end-of-options" in args for args in diffs)
+    checked_items = list(zip(diffs, revisions, strict=True))
+    assert checked_items
     assert all(
-        args.index("--end-of-options") < args.index(revision)
-        for args, revision in zip(diffs, revisions, strict=True)
+        args.index("--end-of-options") < args.index(revision) for args, revision in checked_items
     )
 
 
