@@ -407,6 +407,63 @@ def render_exits() -> dict[str, str]:
     return {"general-exits": "\n".join(general) + "\n", "review-exits": "\n".join(review) + "\n"}
 
 
+def _redaction_family_names(pattern: str) -> tuple[str, ...]:
+    """Expand the finite command alternatives. Never publish raw regular expressions."""
+    # The boundary assertion separates exact commands from command prefixes.
+    literal = pattern.replace(r"(?![\w-])", "").replace("7z(?:a|z)?", "7z|7za|7zz")
+    literal = re.sub(
+        r"\(\?:([a-z0-9|-]+)\)([a-z0-9-]*)",
+        lambda m: "|".join(base + m[2] for base in m[1].split("|")),
+        literal,
+    )
+    if not re.fullmatch(r"[a-z0-9-]+(?:\|[a-z0-9-]+)*", literal):
+        raise ValueError(f"Unrecognized command family in the redaction table: {pattern}")
+    return tuple(literal.split("|"))
+
+
+def redaction_families_markdown() -> str:
+    """List command families and protected argument kinds without example values."""
+    from mergecraft.analyzers import redact as rules
+
+    lines = [
+        "| Command family | Option or argument | What is masked |",
+        "|---|---|---|",
+    ]
+    for rule in rules._COMMAND_RULES:
+        commands = ", ".join(
+            f"`{' '.join((name, *rule.subcommand))}`" for name in _redaction_family_names(rule.name)
+        )
+        flags = ", ".join(f"`{flag}`" for flag in rule.flags)
+        form = "Attached or separate" if rule.separate else "Attached"
+        kind = "credentials" if rule.flags == ("-U",) else "password"
+        lines.append(f"| {commands} | {flags} | {form} {kind} |")
+
+    long_names = rules._SENSITIVE_OPTION.pattern.replace("api[-_]?key", "apikey|api-key|api_key")
+    if not re.fullmatch(r"[a-z_-]+(?:\|[a-z_-]+)*", long_names):
+        raise ValueError("Unrecognized credential option pattern")
+    terms = ", ".join(f"`{name}`" for name in long_names.split("|"))
+    clients = ", ".join(f"`{client}`" for client in sorted(rules._STDIN_CLIENTS))
+    user_flags = ", ".join(
+        f"`{flag}`"
+        for flag in re.findall(
+            r"(?<![\w-])--?[a-z][a-z-]*",
+            rules._CLI_USERINFO_PASSWORD_PATTERN.pattern.partition("(?P<value>")[0],
+        )
+    )
+    lines.extend(
+        (
+            f"| All commands | Long options containing {terms} | Value after `=` or in the next argument, including in argument lists |",
+            f"| All commands | {user_flags} | Password after the username |",
+            f"| Login commands for {clients} | `--password-stdin` | Password from a pipe or here-string |",
+            "| `curl` | `-u`, `-U`, including bundled options | Password after the username |",
+            "| `htpasswd` | Batch mode (`-b`) | Positional password |",
+            "| `vault login` | Positional argument | Login token |",
+            "| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |",
+        )
+    )
+    return "\n".join(lines)
+
+
 def render_ci_jobs(directory: Path) -> str:
     """List job IDs with their display names before matrix expansion."""
     rows = ["| Workflow | Job ID | Name |", "|---|---|---|"]
@@ -597,6 +654,23 @@ def main(argv: list[str] | None = None) -> int:
             content, f"<!-- BEGIN:{marker} -->", f"<!-- END:{marker} -->", table, doc_path=exit_page
         )
     pages[exit_page] = content
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    review_page = REPO_ROOT / "docs/REVIEW-CHECKS.md"
+    content = _splice(
+        review_page.read_text(encoding="utf-8"),
+        "<!-- credential-patterns:start -->",
+        "<!-- credential-patterns:end -->",
+        credential_patterns_markdown() + "\n",
+        doc_path=review_page,
+    )
+    pages[review_page] = _splice(
+        content,
+        "<!-- BEGIN:redaction-options -->",
+        "<!-- END:redaction-options -->",
+        redaction_families_markdown() + "\n",
+        doc_path=review_page,
+    )
     jobs = render_ci_jobs(REPO_ROOT / ".github/workflows")
     for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
         page = REPO_ROOT / relative

@@ -600,17 +600,33 @@ present in the original file.
 Analyzer output, findings, logs and published comments pass one redactor. In a
 command line it replaces the password and keeps the rest:
 
-| Form | Covered commands |
-|---|---|
-| `-p<value>` | every client whose name starts with `mysql` or `mariadb` |
-| `-p<value>`, `-p <value>` | every client whose name starts with `mongo`; `docker`, `podman`, `buildah`, `skopeo`, `nerdctl`, `oc`, `oras`, `helm registry`, `crane auth` and `az` logins; `sshpass` |
-| `-a <value>`, `--pass <value>` | `redis-cli` |
-| `-p` | `mycli`, `cqlsh`, `7z`, `twine`, `rabbitmqadmin`, `cf login`, `cosign login` |
-| `-P`, `-w`, `-password` | `sqlcmd` and `zip`/`unzip`, `ldapsearch`, `influx` respectively |
-| `-k` or `-pass`; `-storepass` or `-keypass` | `openssl`; `keytool` |
-| Positional passwords and tokens | `htpasswd` batch mode and `vault login` |
-| Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `creds`, `credentials`, `storepass` or `keypass` | every command, with a separate value or `=`, including argument lists. Supported login commands handle `--password-stdin` separately. |
-| `Authorization: Basic <value>`, `Authorization: Bearer <value>` | any header, JSON string or assignment, whatever the value looks like |
+<!-- BEGIN:redaction-options -->
+| Command family | Option or argument | What is masked |
+|---|---|---|
+| `mycli`, `cqlsh`, `twine`, `7z`, `7za`, `7zz`, `rabbitmqadmin` | `-p` | Attached or separate password |
+| `cosign login`, `cf login` | `-p` | Attached or separate password |
+| `sqlcmd`, `zip`, `unzip` | `-P` | Attached or separate password |
+| `ldapsearch` | `-w` | Attached or separate password |
+| `influx` | `-password` | Attached or separate password |
+| `openssl` | `-passin`, `-passout`, `-pass`, `-k` | Attached or separate password |
+| `keytool` | `-storepass`, `-keypass` | Attached or separate password |
+| `mysql`, `mariadb` | `-p` | Attached password |
+| `mongo` | `-p` | Attached or separate password |
+| `redis-cli`, `valkey-cli` | `-a`, `--pass` | Attached or separate password |
+| `docker login`, `podman login`, `buildah login`, `skopeo login`, `nerdctl login`, `finch login`, `oras login`, `oc login`, `podman-remote login` | `-p` | Attached or separate password |
+| `helm registry login`, `regctl registry login` | `-p` | Attached or separate password |
+| `crane auth login` | `-p` | Attached or separate password |
+| `az login` | `-p` | Attached or separate password |
+| `sshpass` | `-p` | Attached or separate password |
+| `smbclient` | `-U` | Attached or separate credentials |
+| All commands | Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `api_key`, `creds`, `credentials`, `storepass`, `keypass` | Value after `=` or in the next argument, including in argument lists |
+| All commands | `-u`, `--user`, `--proxy-user` | Password after the username |
+| Login commands for `buildah`, `cosign`, `crane`, `docker`, `finch`, `helm`, `nerdctl`, `oras`, `podman`, `skopeo` | `--password-stdin` | Password from a pipe or here-string |
+| `curl` | `-u`, `-U`, including bundled options | Password after the username |
+| `htpasswd` | Batch mode (`-b`) | Positional password |
+| `vault login` | Positional argument | Login token |
+| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |
+<!-- END:redaction-options -->
 
 A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
 `psql -p 5432`, `mkdir -p src`.

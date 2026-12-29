@@ -261,6 +261,11 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
         "<!-- BEGIN:review-exits -->\n<!-- END:review-exits -->\n",
         encoding="utf-8",
     )
+    (cli_doc.parent / "REVIEW-CHECKS.md").write_text(
+        "<!-- credential-patterns:start -->\n<!-- credential-patterns:end -->\n"
+        "<!-- BEGIN:redaction-options -->\n<!-- END:redaction-options -->\n",
+        encoding="utf-8",
+    )
     module.REPO_ROOT = tmp_path
     (tmp_path / ".github/workflows").mkdir(parents=True)
     for filename in ("ci-test.yml", "ci.yml"):
@@ -569,3 +574,29 @@ def test_exit_reference_is_regenerated_from_live_constants(
     table = render_exits()["general-exits"]
     assert "`99` | `CLI_USAGE_EXIT_CODE`" in table
     assert table in (tmp_path / "docs/EXIT-CODES.md").read_text()
+
+
+def test_review_tables_follow_code_and_reject_hand_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.analyzers import redact
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    page = tmp_path / "docs/REVIEW-CHECKS.md"
+    text = page.read_text()
+    assert credential_patterns_markdown() in text
+    assert "`mysql`" in text
+    page.write_text(text.replace(credential_patterns_markdown(), "manual edit"))
+    assert module.main(["--check"]) == 1
+    page.write_text(text)
+    monkeypatch.setattr(
+        redact,
+        "_COMMAND_RULES",
+        (*redact._COMMAND_RULES, redact._CommandRule("exampleclient", (), ("-p",), False)),
+    )
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    assert "`exampleclient` | `-p` | Attached password" in page.read_text()
