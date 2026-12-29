@@ -82,10 +82,13 @@ jobs:
       - name: Last nightly integration check
         run: |
           api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/test-nightly.yml/runs"
-          status=$(curl -fsS --max-time 10 "$api?branch=main&status=completed&per_page=1" | \
-            jq -r '.workflow_runs[0] | select(.id != null) | "\(.conclusion) \(.id)"' || true)
-          if [[ "$status" =~ ^([a-z_]+)\ ([0-9]+)$ ]]; then
-            echo "Last scheduled full run on test: ${BASH_REMATCH[1]} — $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[2]}" >> "$GITHUB_STEP_SUMMARY"
+          failure=$(curl -fsS --max-time 10 "$api?branch=main&status=completed&per_page=30" | \
+            jq -er '.workflow_runs | if length == 0 then empty else
+              ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][0].id // "none") end' || true)
+          if [[ "$failure" =~ ^[0-9]+$ ]]; then
+            echo "Last failed integration run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$failure" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$failure" == none ]]; then
+            echo "No failure reported in the last 30 completed integration runs." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Nightly integration status unavailable." >> "$GITHUB_STEP_SUMMARY"
           fi

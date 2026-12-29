@@ -81,3 +81,39 @@ gh() {
         check=True,
     )
     assert output.read_text().splitlines() == [f"sha={sha}", f"run={expected}"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ("{}", "status unavailable"),
+        ('{"workflow_runs":[]}', "status unavailable"),
+        ('{"workflow_runs":[{"conclusion":"success"}]}', "No failure reported"),
+        (
+            '{"workflow_runs":[{"conclusion":"cancelled","id":9},'
+            '{"conclusion":"failure","id":8},{"conclusion":"failure","id":7}]}',
+            "https://github.com/example/repo/actions/runs/8",
+        ),
+    ],
+)
+def test_summary_links_the_latest_substantive_failure(
+    tmp_path: Path, payload: str, message: str
+) -> None:
+    steps = job(load_workflow("ci-test.yml"), "static")["steps"]
+    script = next(
+        step["run"] for step in steps if step.get("name") == "Last nightly integration check"
+    )
+    summary = tmp_path / "summary"
+    subprocess.run(
+        ["bash", "-ec", 'curl() { echo "$PAYLOAD"; }\n' + script],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PAYLOAD": payload,
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "example/repo",
+            "GITHUB_STEP_SUMMARY": str(summary),
+        },
+        check=True,
+    )
+    assert message in summary.read_text()

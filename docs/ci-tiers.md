@@ -100,7 +100,8 @@ column says where it runs today.
   at 02:17 UTC or on demand from main. It pins the current test commit, runs
   3.11 units, 3.14 units under coverage and approval-gate mutations. Only a
   successful previous run for the same commit permits a skip. Failures retry
-  on the next run. The test tier summary links the latest result when available.
+  on the next run. The test tier summary links the latest failure or
+  timeout among the last 30 completed runs when the API is available.
   Nightly checks are advisory and cannot replace promotion results.
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
