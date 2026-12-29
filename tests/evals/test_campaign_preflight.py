@@ -180,7 +180,7 @@ def test_probe_shortfalls_and_incomplete_search_block_approval(
     assert not (tmp_path / "inputs").exists()
 
 
-def test_single_draw_recovers_after_rename_and_checks_replay(
+def test_single_draw_recovers_after_rename_and_checks_replay(  # honesty: allow text-only runs draw and verifies its on-disk recovery receipt
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _config(tmp_path, [f"org/{n}" for n in range(12)])
@@ -227,7 +227,7 @@ def test_single_draw_recovers_after_rename_and_checks_replay(
         cp.verify_draw(tmp_path)
 
 
-def test_discovery_does_not_infer_clearance_from_repo_language(
+def test_discovery_does_not_infer_clearance_from_repo_language(  # honesty: allow text-only exercises the probe with a simulated GitHub client
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _config(tmp_path, ["org/0"])
@@ -246,7 +246,9 @@ def test_discovery_does_not_infer_clearance_from_repo_language(
     assert len(proposal["probes"]) == 1
 
 
-def test_incomplete_last_day_never_probed(tmp_path: Path) -> None:
+def test_incomplete_last_day_never_probed(
+    tmp_path: Path,
+) -> None:  # honesty: allow text-only runs preflight and verifies no proposal was written
     _config(tmp_path, ["org/0"])
     config = tmp_path / "preflight.json"
     today = datetime.now(UTC).date()
