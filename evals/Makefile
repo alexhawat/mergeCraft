@@ -74,3 +74,8 @@ quality-report:
 
 quality-report-check:
 	@cd .. && $(UV) run --no-sync python -m evals.quality_report check "$(SUMMARY)" "$(CASES)" "$(REPORT)"
+
+.PHONY: campaign-advance campaign-status
+campaign-advance campaign-status:
+	@test -n "$(ROOT)" || { echo "Set ROOT to a private directory outside the checkout" >&2; exit 2; }
+	cd .. && $(UV) run --no-sync python -m evals.campaign_coordinator $(patsubst campaign-%,%,$@) "$(ROOT)" $(if $(filter 1,$(LIVE)),--live,)
