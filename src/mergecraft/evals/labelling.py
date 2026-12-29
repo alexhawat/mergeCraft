@@ -193,7 +193,7 @@ class DetectionLabelReceipt(BaseModel):
         if self.raters is None or len(self.raters) != 2:
             raise ValueError("label receipt 1.1.0 requires exactly two raters")
         if len({rater_key(rater) for rater in self.raters}) != 2 or any(
-            not rater.strip() for rater in self.raters
+            not rater_key(rater) for rater in self.raters
         ):
             raise ValueError("label receipt requires two distinct raters")
         if self.label_sets is None or set(self.label_sets) != set(self.raters):
@@ -204,11 +204,15 @@ class DetectionLabelReceipt(BaseModel):
 
 
 def rater_key(name: str) -> str:
-    """Return ``name`` as names are compared: trimmed and without letter case.
+    """Compare campaign names consistently across receipts and agreements."""
+    text = unicodedata.normalize("NFKC", name).casefold()
+    visible = "".join(
+        char for char in text if char.isspace() or unicodedata.category(char) not in {"Cc", "Cf"}
+    )
+    return re.sub(r"[\s_.-]+", " ", visible.strip().lstrip("@")).strip()
 
-    Two names with the same key are the same person.
-    """
-    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
+
+_PLACEHOLDERS = frozenset({"n/a", "na", "none", "nobody", "tbd", "todo", "unknown", "anonymous"})
 
 
 def _mentions_rater(name: str, rater: str) -> bool:
@@ -222,6 +226,12 @@ def _resolver_names(resolved_by: Any) -> list[str]:
     names = resolved_by if isinstance(resolved_by, list) else [resolved_by]
     if not names or any(not isinstance(name, str) or not name.strip() for name in names):
         raise ValueError("the written resolution must name who resolved the disagreements")
+    for name in names:
+        key = rater_key(name)
+        if sum(char.isalpha() for char in key) < 2 or key.replace(" ", "") in _PLACEHOLDERS:
+            raise ValueError(
+                "resolved_by must name a person with at least two letters, not a placeholder"
+            )
     return names
 
 

@@ -169,7 +169,6 @@ def test_a_receipt_of_one_rater_in_two_letter_cases_is_refused(tmp_path: Path) -
         DetectionLabelReceipt.model_validate(payload)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "name",
     [
@@ -197,7 +196,6 @@ def test_resolver_requires_a_person(tmp_path: Path, name: str) -> None:
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "alias",
     [
@@ -214,14 +212,12 @@ def test_rater_alias_cannot_supply_a_second_label_set(tmp_path: Path, alias: str
         _freeze(campaign)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_resolver_and_agreement_use_the_same_name_key(tmp_path: Path) -> None:
     assert (
         _freeze(_settle(tmp_path, "@Third.Person", ["third_person"])) == "independently_adjudicated"
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_all_resolvers_must_be_named_even_with_a_joint_settlement(tmp_path: Path) -> None:
     campaign = _settle(tmp_path, [RATER_A, "tbd"], [RATER_A, RATER_B])
     with pytest.raises(ValueError, match="resolved_by"):
