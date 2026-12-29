@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
+from mergecraft.cli.eval_cli_output import read_json_or_jsonl
 from mergecraft.config.settings import AdjudicationSettings, RepoSettings
 from mergecraft.evals.adjudication import (
     AdjudicationRecord,
@@ -479,6 +480,7 @@ class TestAdjudicateCommand:
         assert result.exit_code == 0, result.output
         row = self._rows(baseline)[0]
         record = row["adjudication"]
+        assert isinstance(record, dict)
         assert record["adjudicated_by"] == "llm"
         assert record["model"] == "judge-2"
         assert record["produced_by"] == "judge-1"
@@ -912,6 +914,23 @@ class TestFailedCaseStillCounts:
         assert metrics.calibration.eligible is False
 
 
+def _adjudicate_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, body: str, row_id: str
+) -> Path:
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        app, ["eval", "adjudicate", str(path), "--id", row_id, "--by", "human"]
+    )
+    assert result.exit_code == 0, result.output
+    decoded = read_json_or_jsonl(path)
+    if isinstance(decoded, dict):
+        decoded = decoded.get("issues", [decoded])
+    assert [row["id"] for row in decoded if row.get("provenance") == "human"] == [row_id]
+    return path
+
+
 class TestBaselineInputShapes:
     """Every shape `read_json_or_jsonl` can hand back must round-trip.
 
@@ -921,37 +940,24 @@ class TestBaselineInputShapes:
     a JSONL row.
     """
 
-    @staticmethod
-    def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, body: str, row_id: str):
-        path = tmp_path / name
-        path.write_text(body, encoding="utf-8")
-        monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(
-            app, ["eval", "adjudicate", str(path), "--id", row_id, "--by", "human"]
-        )
-        return result, path
-
     def test_envelope_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         body = json.dumps({"closed_world": False, "issues": [{"id": "1", "path": "a.py"}]})
-        result, path = self._run(tmp_path, monkeypatch, "b.json", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "b.json", body, "1")
         payload = json.loads(path.read_text())
         assert payload["issues"][0]["provenance"] == "human"
         assert payload["closed_world"] is False
 
     def test_bare_list_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        result, path = self._run(
+        path = _adjudicate_baseline(
             tmp_path, monkeypatch, "b.json", json.dumps([{"id": "1", "path": "a.py"}]), "1"
         )
-        assert result.exit_code == 0, result.output
         assert json.loads(path.read_text())[0]["provenance"] == "human"
 
     def test_one_row_jsonl_stays_one_line(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         body = json.dumps({"id": "1", "path": "a.py"}) + "\n"
-        result, path = self._run(tmp_path, monkeypatch, "b.jsonl", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "b.jsonl", body, "1")
         lines = [line for line in path.read_text().splitlines() if line.strip()]
         assert len(lines) == 1, "a JSONL input must not be rewritten as indented JSON"
         assert json.loads(lines[0])["provenance"] == "human"
@@ -965,8 +971,7 @@ class TestBaselineInputShapes:
             + json.dumps({"id": "2", "path": "b.py"})
             + "\n"
         )
-        result, path = self._run(tmp_path, monkeypatch, "b.jsonl", body, "2")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "b.jsonl", body, "2")
         lines = [line for line in path.read_text().splitlines() if line.strip()]
         assert len(lines) == 2
         assert json.loads(lines[0]).get("provenance") is None
@@ -985,8 +990,7 @@ class TestBaselineInputShapes:
             + json.dumps({"id": "2", "path": "b.py"})
             + "\n"
         )
-        result, path = self._run(tmp_path, monkeypatch, "c.jsonl", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "c.jsonl", body, "1")
         lines = path.read_text().splitlines()
         assert lines[0] == "// corpus notes: seeded 2026-01"
         assert lines[2] == ""
@@ -998,8 +1002,7 @@ class TestBaselineInputShapes:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         body = "".join(json.dumps({"id": str(n), "path": f"{n}.py"}) + "\n" for n in range(1, 4))
-        result, path = self._run(tmp_path, monkeypatch, "c.jsonl", body, "2")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "c.jsonl", body, "2")
         ids = [json.loads(line)["id"] for line in path.read_text().splitlines() if line.strip()]
         assert ids == ["1", "2", "3"]
 
@@ -1007,16 +1010,14 @@ class TestBaselineInputShapes:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         body = json.dumps([{"id": "1", "path": "a.py"}], indent=2) + "\n"
-        result, path = self._run(tmp_path, monkeypatch, "b.json", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "b.json", body, "1")
         assert json.loads(path.read_text())[0]["provenance"] == "human"
 
     def test_single_object_row_document(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         body = json.dumps({"id": "1", "path": "a.py"}, indent=2) + "\n"
-        result, path = self._run(tmp_path, monkeypatch, "b.json", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "b.json", body, "1")
         decoded = json.loads(path.read_text())
         assert isinstance(decoded, dict)
         assert decoded["provenance"] == "human"
@@ -1032,8 +1033,7 @@ class TestBaselineInputShapes:
                 "category": "correctness",
             }
         )
-        result, path = self._run(tmp_path, monkeypatch, "baseline.json", body, "1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "baseline.json", body, "1")
         decoded = json.loads(path.read_text(encoding="utf-8"))
         assert isinstance(decoded, dict)
         assert decoded["provenance"] == "human"
@@ -1050,8 +1050,7 @@ class TestBaselineInputShapes:
                 "path": "a.py",
             }
         )
-        result, path = self._run(tmp_path, monkeypatch, "golden.json", body, "golden-1")
-        assert result.exit_code == 0, result.output
+        path = _adjudicate_baseline(tmp_path, monkeypatch, "golden.json", body, "golden-1")
         decoded = json.loads(path.read_text(encoding="utf-8"))
         assert isinstance(decoded, dict)
         assert CorpusCase.model_validate(decoded).provenance == "human"

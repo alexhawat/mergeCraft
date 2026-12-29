@@ -751,6 +751,7 @@ def _run_git(
     remote_url: str | None = None,
     input_text: str | None = None,
     local_review: bool | None = None,
+    preserve_bytes: bool = False,
 ) -> str:
     # Every spawn runs on the hardened tier: no system/global config, inert
     # helper programs, and the registered checkouts restated as safe.directory.
@@ -794,6 +795,7 @@ def _run_git(
         output_limit=MAX_GIT_OUTPUT_BYTES,
         timeout=600,
         input_text=input_text,
+        preserve_bytes=preserve_bytes,
     )
     if result.returncode != 0:
         raise _GitCommandError(args, result)
