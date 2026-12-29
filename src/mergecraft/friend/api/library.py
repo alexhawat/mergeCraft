@@ -12,7 +12,8 @@ from typing import Any
 import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.api.session import workspace_payload
@@ -21,6 +22,7 @@ from mergecraft.friend.library import (
     LibraryError,
     apply,
     delete,
+    entry_version,
     list_entries,
     load,
     missing_providers,
@@ -41,6 +43,7 @@ class LibraryRequest(BaseModel):
 
     document: EditorDocument
     overwrite: bool = False
+    hashes: dict[str, str] = Field(default_factory=dict)
 
 
 class ApplySource(BaseModel):
@@ -151,12 +154,16 @@ def open_library(request: Request, name: str) -> Any:
     """Open one saved pipeline as a ``library`` workspace."""
     state = _state(request)
     try:
+        version = entry_version(name, directory=state.library_dir)
         document = load(name, directory=state.library_dir)
+        if version != entry_version(name, directory=state.library_dir):
+            return _error(409, "stale-library", "The saved pipeline changed while reading it.")
         workspace = open_library_workspace(state, name)
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     return {
         "workspace": workspace_payload(workspace),
+        "hashes": {"library": version},
         "document": document,
         "view": view(workspace, document),
         "issues": check(workspace, document),
@@ -164,7 +171,15 @@ def open_library(request: Request, name: str) -> Any:
 
 
 @router.put("/library/{name:path}")
-def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
+async def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
+    """Hold the run manager's save slot throughout validation and writing."""
+    async with request.app.state.friend.runs.save_slot() as available:
+        if not available:
+            return _error(409, "busy", "Wait for the active run to finish before saving.")
+        return await run_in_threadpool(_put_library, request, name, body)
+
+
+def _put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     """Store a document's roster keys under *name*."""
     state = _state(request)
     if not valid_name(name):
@@ -173,7 +188,13 @@ def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     if (path.is_file() or path.is_symlink()) and not body.overwrite:
         return _error(409, "exists", f"a saved pipeline named {name!r} already exists")
     try:
-        save(name, body.document, directory=state.library_dir)
+        save(
+            name,
+            body.document,
+            directory=state.library_dir,
+            expected_version=body.hashes.get("library") if body.overwrite else "",
+            conditional=True,
+        )
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     return {"name": name}

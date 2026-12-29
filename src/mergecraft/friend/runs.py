@@ -227,6 +227,12 @@ class RunManager:
         self._sequence = 0
         self._lock = asyncio.Lock()
 
+    @contextlib.asynccontextmanager
+    async def save_slot(self) -> AsyncIterator[bool]:
+        """Serialize editor saves with each other and with starting a run."""
+        async with self._lock:
+            yield self._active is None or self._active.finished
+
     def has_run(self, run_id: str) -> bool:
         """Return whether *run_id* names a run this manager kept."""
         return run_id in self._runs
