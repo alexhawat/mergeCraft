@@ -83,7 +83,7 @@ def test_comment_on_pr_with_credentials_is_refused() -> None:
 def test_comment_on_pr_without_credentials_is_allowed() -> None:
     """Guard — the floor refuses only a credentialed run."""
     validate = import_action_symbol("validate_fork_credential_invariant")
-    validate(event=_comment_on_pr_event(), env={})
+    assert validate(event=_comment_on_pr_event(), env={}) is None
 
 
 def test_bound_fork_refusal_message_names_the_fork() -> None:

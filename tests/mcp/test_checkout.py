@@ -70,7 +70,9 @@ def test_ensure_local_base_branch_alias_noop_when_base_already_resolves(tmp_path
 
 def test_ensure_local_base_branch_alias_noop_on_empty_ref(tmp_path: Path) -> None:
     repo = _init_origin_with_base(tmp_path)
+    refs = subprocess.check_output(["git", "show-ref"], cwd=repo)
     ensure_local_base_branch_alias(cwd=str(repo), base_ref="")
+    assert subprocess.check_output(["git", "show-ref"], cwd=repo) == refs
 
 
 # ── incremental diff (C4) ─────────────────────────────────────────────────────

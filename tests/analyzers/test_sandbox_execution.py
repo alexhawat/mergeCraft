@@ -75,14 +75,11 @@ def _assert_setpriv_prefix(joined: str) -> None:
     assert all(flag in prefix for flag in flags), joined
     assert ("--reuid=" in prefix) is is_root, joined
     assert ("--regid=" in prefix) is is_root, joined
-    assert (
-        is_root
-        or (
-            "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
-            "--no-new-privs -- /bin/bash --noprofile --norc"
-        )
-        in joined
-    ), joined
+    plain_prefix = (
+        "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
+        "--no-new-privs -- /bin/bash --noprofile --norc"
+    )
+    assert (plain_prefix in joined) is not is_root, joined
 
 
 def test_sandboxed_argv_wires_net_ro_bind_and_tmpfs(
@@ -134,13 +131,7 @@ def test_untrusted_sudo_backend_refuses_private_fd_loss(
         _sandboxed_argv(plan, _sandbox_context(tmp_path))
 
 
-@pytest.mark.skipif(
-    sys.platform != "linux" and not _privileged_lane(),
-    reason="namespace mounts require Linux",
-)
-def test_sandboxed_execution_blocks_repo_write_and_network(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _require_direct_unshare() -> sandbox_mod.SandboxCapabilities:
     if sys.platform != "linux":
         pytest.fail("MERGECRAFT_PRIVILEGED_LANE=1 requires Linux namespace mounts")
     caps = sandbox_mod.probe_capabilities()
@@ -149,7 +140,17 @@ def test_sandboxed_execution_blocks_repo_write_and_network(
         if _privileged_lane():
             pytest.fail(f"MERGECRAFT_PRIVILEGED_LANE=1 but the sandbox lane cannot run: {message}")
         pytest.skip(message)
+    return caps
 
+
+@pytest.mark.skipif(
+    sys.platform != "linux" and not _privileged_lane(),
+    reason="namespace mounts require Linux",
+)
+def test_sandboxed_execution_blocks_repo_write_and_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caps = _require_direct_unshare()
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     context = build_sandbox_context(

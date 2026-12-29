@@ -16,8 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-import yaml
-
+from mergecraft.config.yaml_unique import safe_load_unique
 from tests.ci.workflow_support import REPO_ROOT, as_list, load_workflow, workflow_on
 
 STAGING: Final = "dep_test"
@@ -39,7 +38,7 @@ _KNOWN_ENTRY_COUNT: Final = 4
 
 
 def _updates() -> list[dict[str, Any]]:
-    config = yaml.safe_load(_DEPENDABOT.read_text(encoding="utf-8"))
+    config = safe_load_unique(_DEPENDABOT.read_text(encoding="utf-8"))
     assert isinstance(config, dict), "dependabot.yml did not parse as a mapping"
     updates = config.get("updates")
     assert isinstance(updates, list), "dependabot.yml has no updates list"

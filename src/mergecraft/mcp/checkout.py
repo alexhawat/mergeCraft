@@ -1189,13 +1189,22 @@ def _fetch_head_with_retry(
     return False, last_err
 
 
-def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
+def _git_review_diff(
+    args: list[str], *, cwd: str, preserve_bytes: bool = False
+) -> tuple[str, list[str]]:
     """Return the diff of ``args`` with hidden text restored, and what stays unreadable.
 
     The reviewed tree's ``.gitattributes`` can make Git print a changed file without
     its lines, so every section Git calls binary is rendered again as text.
     """
-    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
+
+    def run(command: list[str]) -> str:
+        # Keep undecodable bytes in the original patch until notices are
+        # recorded. As on the CLI, a forced text preview uses replacement
+        # characters so the readability check rejects an incomplete render.
+        return _run_git(command, cwd=cwd, preserve_bytes=preserve_bytes and "--text" not in command)
+
+    text, unreadable = review_diff(args, run)
     return text, list(unreadable)
 
 
@@ -1852,7 +1861,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 if state.reviewed_merge_base
                 else ["--merge-base", f"origin/{base_ref}", "HEAD"]
             )
-            diff, unreviewable = await run_blocking(_git_review_diff, diff_args, cwd=cwd)
+            diff, unreviewable = await run_blocking(
+                _git_review_diff, diff_args, cwd=cwd, preserve_bytes=True
+            )
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"
@@ -1873,8 +1884,12 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
         pointers = head_pointers(diff)
+        from mergecraft.diff.sections import replace_undecodable
+
+        diff, encoding_notices = replace_undecodable(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         diff, notices = render_review_patch(diff)
+        notices = encoding_notices + notices
         Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
         ctx.tool_state.coverage.delivered_diffs[diff_path] = diff

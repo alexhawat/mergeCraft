@@ -67,7 +67,7 @@ async def test_action_risk_grade_passes_resolved_trust_to_jev(
     diff_state = transport.state["diff"]
     untrusted = trust_tier == "untrusted"
     assert APP_DIFF in diff_state
-    assert untrusted or diff_state == APP_DIFF
+    assert (diff_state == APP_DIFF) is not untrusted
     assert (
         all(
             token in diff_state

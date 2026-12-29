@@ -76,6 +76,7 @@ def test_trust_must_be_known_tier(trust: str) -> None:
     raw = (MANIFEST_FIXTURES / "valid-actionlint.yaml").read_text(encoding="utf-8")
     manifest = manifest_mod.load_manifest_yaml(raw.replace("trust: untrusted", f"trust: {trust}"))
     manifest_mod.validate_manifest(manifest)
+    assert manifest.trust == trust
 
 
 def test_unknown_trust_tier_rejected() -> None:
