@@ -307,6 +307,10 @@ def _materialize(
             except OSError:
                 original.rename(inputs)
                 raise
+        elif exclusions and not inputs.exists():
+            # An interruption after archiving the draw leaves no destination.
+            # Rebuild from the original and the verified retained receipt.
+            stage.rename(inputs)
         elif not exclusions:
             folder = inputs / "labels"
             folder.mkdir(exist_ok=True)
