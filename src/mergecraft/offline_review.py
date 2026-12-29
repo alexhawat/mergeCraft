@@ -715,6 +715,7 @@ class _OfflineDiffReviewRun:
     shell: ShellPermission = "disabled"
     with_coverage: bool = False
     with_mutation: bool = False
+    opaque_files: list[str] = field(default_factory=list)
     local_findings: list[Finding] = field(default_factory=list)
     materialization: DiffMaterialization | None = None
     scope_reduction: ScopeReduction | None = None
@@ -744,6 +745,11 @@ class _OfflineDiffReviewRun:
                     coverage_limitations=built.coverage_limitations,
                 )
         diff_text = read_patch(built.path)
+        from mergecraft.diff.hidden_text import opaque_files
+
+        self.opaque_files = opaque_files(
+            diff_text, root=self.cwd if self.diff_file is None else None
+        )
         reduced_text, self.scope_reduction = apply_diff_line_budget(
             diff_text,
             max_lines=self.run_bounds.max_diff_lines,
@@ -973,6 +979,7 @@ class _OfflineDiffReviewRun:
 
     def _name_unfinished_analyzers(self, result: OfflineReviewResult) -> None:
         """Put this run's unfinished analyzers on ``result``, a cached one included."""
+        result.opaque_files = self.opaque_files
         if self.analyzer_run is not None:
             result.unfinished_analyzers = unfinished_analyzers(self.analyzer_run.analyzers)
 

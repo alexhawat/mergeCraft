@@ -310,7 +310,6 @@ async def test_the_files_api_fallback_names_every_file_sent_without_lines(
     assert result.get("unreviewablePaths") == ["Gemfile", "deploy"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_opaque_files_listed_separately_from_coverage(tmp_path: Path) -> None:
     code = [
         "so",
@@ -333,7 +332,7 @@ async def test_opaque_files_listed_separately_from_coverage(tmp_path: Path) -> N
     repo, _ = _repo(
         tmp_path,
         {**dict.fromkeys(names, _PNG), "text.png": b"readable\n"},
-        base={"lib.so": _PNG + b"x", "old.png": _PNG},
+        base={"lib.so": _PNG + b"x", "old.png": _PNG + b"deleted"},
         removed="old.png",
     )
     ctx, result, _ = await _run(repo, tmp_path)
@@ -346,3 +345,28 @@ async def test_opaque_files_listed_separately_from_coverage(tmp_path: Path) -> N
     ]
     assert result.get("opaqueFiles") == expected
     assert ctx.tool_state.coverage.opaque_files == expected
+
+
+def test_opaque_notice_reaches_record_step_summary_and_cli() -> None:
+    from mergecraft.cli.review_output import review_text
+    from mergecraft.evidence.build import build_packet
+    from mergecraft.findings.record_render import render_deterministic_review_block
+    from mergecraft.review.offline_result import OfflineReviewResult
+    from mergecraft.utils.step_summary import render_step_summary
+
+    packet = build_packet(
+        change_id="a/b#1",
+        agent_id="claude",
+        agent_version="1.0",
+        model="model",
+        files_changed=["x.exe"],
+        findings=[],
+        deterministic_checks=[],
+    )
+    notes = ["`x.exe` (21 bytes, can carry code)"]
+    expected = "### Not readable as text, not reviewed\n\n- " + notes[0]
+    assert expected in render_deterministic_review_block(packet=packet, opaque_files=notes)
+    assert expected in render_step_summary(
+        packet=packet, outcome_label="success", opaque_files=notes
+    )
+    assert expected in review_text(OfflineReviewResult(success=True, opaque_files=notes))

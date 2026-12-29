@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 from loguru import logger
@@ -100,6 +100,66 @@ def _opaque_suffix(path: str) -> str | None:
     name = PurePosixPath(path).name.lower()
     suffix = ".so" if _VERSIONED_LIBRARY_RE.search(name) else PurePosixPath(name).suffix
     return suffix if suffix in _OPAQUE_SUFFIXES else None
+
+
+def _blob_sizes(objects: dict[str, str], root: Path | None) -> dict[str, str]:
+    """Read only Git metadata, even for staged changes and historical ranges."""
+    if not objects or root is None:
+        return {}
+    from mergecraft.utils.git_hardening import run_offline_git_bytes
+
+    try:
+        process = run_offline_git_bytes(
+            ["cat-file", "--batch-check=%(objecttype) %(objectsize)"],
+            cwd=root,
+            input_bytes="".join(f"{oid}\n" for oid in objects.values()).encode("ascii"),
+            timeout_s=10,
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return {}
+    rows = process.stdout.decode("ascii", "replace").split("\n")
+    return {
+        path: row[5:] + " bytes"
+        for path, row in zip(objects, rows, strict=False)
+        if re.fullmatch(r"blob [0-9]+", row)
+    }
+
+
+def opaque_files(
+    diff: str, *, root: Path | None, missing: Iterable[str] = (), gaps: Iterable[str] = ()
+) -> list[str]:
+    """Describe textless post-images separately from gaps that affect approval."""
+    paths = set(missing)
+    objects: dict[str, str] = {}
+    if "Binary files " in diff or "GIT binary patch" in diff:
+        for section in parse_diff(diff).files:
+            path = section.new_path
+            if not section.binary or path is None or not is_opaque_path(path):
+                continue
+            paths.add(path)
+            match = re.search(r"^index [0-9a-f]+\.\.([0-9a-f]{4,64})(?: |$)", section.text, re.M)
+            if match:
+                objects[path] = match[1]
+    sizes = _blob_sizes(objects, root)
+    notes = []
+    for path in sorted(paths.difference(gaps)):
+        suffix = _opaque_suffix(path)
+        code = suffix in _ARCHIVE_SUFFIXES or suffix in _COMPILED_SUFFIXES
+        size = sizes.get(path, "size unavailable")
+        safe = "".join(
+            c if c.isprintable() and c not in "`@<>" else f"\\u{ord(c):04x}" for c in path
+        )
+        notes.append(f"`{safe}` ({size}{', can carry code' if code else ''})")
+    return notes
+
+
+def opaque_notice(notes: Sequence[str]) -> str:
+    """Render the same disclosure on all review surfaces."""
+    return (
+        "\n".join(["### Not readable as text, not reviewed", "", *(f"- {note}" for note in notes)])
+        if notes
+        else ""
+    )
 
 
 def is_opaque_path(path: str) -> bool:

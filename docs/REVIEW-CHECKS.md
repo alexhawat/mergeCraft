@@ -532,6 +532,12 @@ diff source. Only these opaque types are left out, because they hold no text to 
 | Compiled code | `.class` `.dll` `.dylib` `.exe` `.o` `.obj` `.onnx` `.pyc` `.pyd` `.so` (also `.so.1.2`) `.tflite` `.wasm` |
 | Lock databases | `.lockb` |
 
+The review, step summary and CLI list added or changed opaque files without readable
+text under **Not readable as text, not reviewed**. They show Git blob sizes where
+available and mark archives and compiled files that can carry code. A supplied
+patch or a files API response can omit size information. These notices do not
+change coverage or approval.
+
 A pickle, a database, a PDF or a compiled program without a suffix is not on the list
 and is reported. The name alone is not trusted either: readable text under an opaque
 name is shown, and a script or a mostly readable file under one is reported.

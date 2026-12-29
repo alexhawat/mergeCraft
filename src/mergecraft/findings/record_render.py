@@ -334,6 +334,7 @@ def render_deterministic_review_block(
     run_url: str | None = None,
     run_outcome: Any | None = None,
     verdict_diagnostic: Any | None = None,
+    opaque_files: Sequence[str] = (),
     analyzer_summary: str | None = None,
     agent_summary: str | None = None,
     trust_tier: str | None = None,
@@ -593,6 +594,11 @@ def render_deterministic_review_block(
         pre_merge_lines.append(f"- **Analyzers:** dispatched lenses: {lens_ids}")
     else:
         pre_merge_lines.append("- **Analyzers:** not recorded on packet")
+
+    if opaque_files:
+        from mergecraft.diff.hidden_text import opaque_notice
+
+        pre_merge_lines.extend(["", opaque_notice(opaque_files), ""])
 
     if deterministic_checks:
         check_bits = [
