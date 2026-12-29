@@ -144,6 +144,7 @@ export async function render({ api, session, workspaceId, reload }) {
 
   let reviewing = false;
   let libraryVersion = null;
+  let libraryRequest = 0;
   function setPrimaryState() {
     const label = baseLabel();
     const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
@@ -224,24 +225,24 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   nameInput.addEventListener("input", () => {
+    ++libraryRequest;
     libraryVersion = null;
     overwriteInput.checked = false;
     syncLibraryFields();
   });
   overwriteInput.addEventListener("change", async () => {
+    const request = ++libraryRequest;
     const name = currentName();
     libraryVersion = null;
     setPrimaryState();
     if (!overwriteInput.checked || !validName(name)) return;
     try {
-      if (workspace.kind === "library" && name === workspace.label) {
-        libraryVersion = hashes.config;
-      } else {
-        const opened = await api(`/api/library/${encodeURIComponent(name)}`);
-        if (name !== currentName() || !overwriteInput.checked) return;
-        libraryVersion = opened.hashes.library;
-      }
+      const opened = await api(`/api/library/${encodeURIComponent(name)}`);
+      if (request !== libraryRequest) return;
+      libraryVersion = opened.hashes.library;
+      error.textContent = "";
     } catch (failure) {
+      if (request !== libraryRequest) return;
       error.textContent = failure.message;
     }
     setPrimaryState();
@@ -382,11 +383,18 @@ export async function render({ api, session, workspaceId, reload }) {
       } else if (answer.path) {
         result.appendChild(element("p", "muted", answer.path));
       }
-      if (answer.target === "library" && workspace.kind !== "library") {
-        setPrimaryState();
-        return;
+      if (answer.target === "library") {
+        if (body.name === currentName() && overwriteInput.checked) {
+          libraryVersion = answer.hashes?.library ?? null;
+        }
+        if (workspace.kind !== "library" || body.name !== workspace.label) {
+          setPrimaryState();
+          return;
+        }
+        hashes = { ...hashes, config: answer.hashes.library };
+      } else {
+        hashes = answer.hashes || hashes;
       }
-      hashes = answer.hashes || hashes;
       rememberHashes(workspaceId, hashes);
       if (store) {
         store.saved(document);

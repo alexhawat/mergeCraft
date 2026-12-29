@@ -187,6 +187,25 @@ def save(
     conditional: bool = False,
 ) -> Path:
     """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
+    path, _ = save_with_version(
+        name,
+        document,
+        directory=directory,
+        expected_version=expected_version,
+        conditional=conditional,
+    )
+    return path
+
+
+def save_with_version(
+    name: str,
+    document: Mapping[str, Any],
+    *,
+    directory: Path,
+    expected_version: str | None,
+    conditional: bool,
+) -> tuple[Path, str]:
+    """Return the version actually written, even if another editor writes immediately."""
     path = _entry_path(directory, name, must_exist=False)
     for entry in _agent_entries(document):
         problems = entry_problems(entry)
@@ -201,7 +220,7 @@ def save(
     if conditional and expected_version != entry_version(name, directory=directory):
         raise LibraryError(409, "stale-library", "The saved pipeline changed. Review it again.")
     _write_atomically(path, payload)
-    return path
+    return path, hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -211,7 +230,7 @@ def _write_atomically(path: Path, text: str) -> None:
     )
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -317,5 +336,6 @@ __all__ = [
     "missing_providers",
     "pipeline_keys",
     "save",
+    "save_with_version",
     "valid_name",
 ]

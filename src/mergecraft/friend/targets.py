@@ -477,8 +477,7 @@ def save_library(
 ) -> SaveOutcome:
     """Store the document's roster keys under a name in the library directory."""
     del workspace
-    from mergecraft.friend.library import LibraryError, valid_name
-    from mergecraft.friend.library import save as save_entry
+    from mergecraft.friend.library import LibraryError, save_with_version, valid_name
 
     name = options.name
     if not name:
@@ -491,7 +490,7 @@ def save_library(
         raise TargetError(409, "exists", f"a saved pipeline named {name!r} already exists")
     document = options.document if options.document is not None else _document_from(files)
     try:
-        written = save_entry(
+        written, version = save_with_version(
             name,
             document,
             directory=directory,
@@ -500,7 +499,7 @@ def save_library(
         )
     except LibraryError as exc:
         raise TargetError(exc.status, exc.code, exc.message) from None
-    return SaveOutcome(target="library", path=str(written))
+    return SaveOutcome(target="library", path=str(written), hashes={"library": version})
 
 
 def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
