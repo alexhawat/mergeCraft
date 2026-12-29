@@ -887,7 +887,6 @@ def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> Non
         "review",
         "review-codex",
         "review-backstop",
-        "review-sonnet",
         "split-plan",
         "split-part",
         "split-integration",
@@ -987,7 +986,7 @@ def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts(
     upload = next(step for step in steps if step.get("id") == "auto_upload")
     assert "admissions" not in json.dumps(upload)
     assert upload["with"]["path"].endswith("split-plan/split-plan.json")
-    for name in ("review-codex", "review-backstop", "review-sonnet"):
+    for name in ("review-codex", "review-backstop"):
         condition = " ".join(str(job(doc, name).get("if", "")).split())
         assert "needs.review.outputs.split_selected != 'true'" in condition
     auto_steps = [
@@ -1262,13 +1261,6 @@ def test_permissions_match_the_base_workflow_exactly() -> None:
             "id-token": "write",
         },
         "review-backstop": {"contents": "read", "actions": "read"},
-        "review-sonnet": {
-            "contents": "read",
-            "actions": "read",
-            "pull-requests": "write",
-            "issues": "write",
-            "id-token": "write",
-        },
         "split-plan": {
             "contents": "read",
             "actions": "read",
