@@ -52,7 +52,6 @@ def test_review_shows_the_whole_change(
     assert built.coverage_limitations == (_NOTICE,)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_raw_patch_preserves_git_line_endings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -60,7 +59,7 @@ def test_raw_patch_preserves_git_line_endings(
     repo = _init_repo(tmp_path)
     rng = random.Random(4809)
     rows = [
-        rng.randbytes(20).replace(b"\x00", b"A").replace(b"\n", b"B")
+        rng.randbytes(20).replace(b"\x1b", b"C").replace(b"\x00", b"A").replace(b"\n", b"B")
         + separator.encode()
         + b"tail\r\n"
         for separator in ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
@@ -77,7 +76,6 @@ def test_raw_patch_preserves_git_line_endings(
     assert read_diff_file(patch) == action
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_windows_source_keeps_crlf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _isolate_home(tmp_path, monkeypatch)
     repo = _init_repo(tmp_path)
@@ -95,7 +93,6 @@ async def test_checkout_reports_rendering_changes(tmp_path: Path) -> None:
     assert result["coverageLimitations"] == [_NOTICE]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_raw_saved_scope_uses_git_boundaries(tmp_path: Path) -> None:
     repo, _ = _repo(tmp_path, {"a.py": _CONTENT})
     ctx, result, _ = await _run(repo, tmp_path)
@@ -108,7 +105,6 @@ async def test_raw_saved_scope_uses_git_boundaries(tmp_path: Path) -> None:
     assert scope[0].total_lines == 3
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_verdict_accepts_markers_only_at_line_starts() -> None:
     assert not _looks_like_unified_diff("plain\rdiff --git a/x b/x")
     assert _looks_like_unified_diff("header\ndiff --git a/x b/x")
@@ -133,18 +129,17 @@ _PATCH_IO = {
     "mcp/analyzers": "_load_diff_text _state_diff_text",
     "mcp/verification": "_run_lane _run",
     "jev/gha_advisory": "_read_diff_text",
-    "mcp/checkout": "_write_incremental_diff _checkout",
+    "mcp/checkout": "_write_incremental_diff _checkout _author_patch_identity",
     "mcp/verdict": "_scope_read_breakdown validate_review_scope_evidence reject_diff_that_does_not_match_the_pr",
     "ci/coverage": "coverage_inputs_from_context",
     "scm/artifact_provenance": "require_workflow_untouched",
     "evidence/run_packet": "_read_diff_text _read_coverage_scope",
     "evidence/coverage": "_delivered_diff",
     "utils/git_hardening": "_hardened_run_text",
-    "diff/sections": "parse_diff diff_lines",
+    "diff/sections": "parse_diff diff_lines read_patch",
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_patch_io_never_uses_universal_newlines() -> None:
     root = Path(__file__).resolve().parents[2] / "src/mergecraft"
     violations = []
@@ -174,6 +169,7 @@ def test_patch_io_never_uses_universal_newlines() -> None:
                     continue
                 if (
                     call.endswith((".read_text", ".write_text", ".splitlines"))
+                    or (call.endswith(".split") and fn.name != "diff_lines")
                     or (
                         call.endswith("open") and not any(k.arg == "newline" for k in node.keywords)
                     )
