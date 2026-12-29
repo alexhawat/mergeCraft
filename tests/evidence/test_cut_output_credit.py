@@ -277,3 +277,14 @@ def test_a_harness_that_returned_the_whole_file_keeps_its_credit(
     record(ctx.tool_state, body)
 
     assert _unread(ctx) == []
+
+
+async def test_shell_read_preserves_indentation_and_trailing_spaces(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    repo = tmp_path / "repo"
+    body = "first\n    second\n\tthird  \n" + "more\n" * (_LINES - 3)
+    _commit_body(repo, body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(repo)
+    output = await _shell(ctx, "sed -n '2,3p' big.py")
+    assert json.loads(output)["output"] == "    second\n\tthird  \n"
+    assert _unread(ctx) == [(1, 1), (4, _LINES)]
