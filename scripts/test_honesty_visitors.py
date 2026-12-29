@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import re
 import sys
+import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -267,6 +269,7 @@ class _HonestyVisitor(ast.NodeVisitor):
         self._raises_names = raises_names or {"raises"}
         self._filled_names = filled_names
         self._flags: set[str] = set()
+        self.no_raise_lines: set[int] = set()
         self.checked_helpers: set[str] = set()
         self._function_depth = 0
         self.accepted_lines: set[int] = set()
@@ -362,7 +365,7 @@ class _HonestyVisitor(ast.NodeVisitor):
         for stmt in shapes.ineffective_checks(node):
             self._add_shape(stmt, rule=RULE_WEAK, detail=_RULE_MESSAGES[RULE_WEAK], code=stmt)
         if not shapes.has_check(node, self.checked_helpers) and not any(
-            "# honesty: no-raise" in line for line in self.lines[node.lineno - 1 : node.end_lineno]
+            node.lineno <= line <= (node.end_lineno or node.lineno) for line in self.no_raise_lines
         ):
             self._add_shape(node, rule=RULE_WEAK, detail="test has no check", code=node.body[0])
         for check in unproven:
@@ -800,6 +803,12 @@ def scan_file(path: Path, *, repo: Path) -> HonestyScanResult:
         raises_names=raises_names,
         filled_names=shapes.filled_module_names(tree),
     )
+    if "# honesty: no-raise" in source:
+        visitor.no_raise_lines = {
+            token.start[0]
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT and token.string.strip() == "# honesty: no-raise"
+        }
     visitor.checked_helpers = {
         n.name
         for n in tree.body
