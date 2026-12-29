@@ -30,6 +30,7 @@ from mergecraft.analyzers.trust import (
 from mergecraft.analyzers.unfinished import unfinished_analyzers
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff, diff_lines
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.merge import merge_findings
 from mergecraft.jev.client import AsyncJevClient
 from mergecraft.review.offline_agent import run_offline_agent_review
@@ -143,7 +144,7 @@ def build_offline_review_prompt(
     json_mode: bool = False,
 ) -> str:
     """Build the user prompt for an offline Review-mode run."""
-    summary = summarize_diff(diff_path.read_text(encoding="utf-8"))
+    summary = summarize_diff(read_patch(diff_path))
     base_line = f"Base ref: `{base_ref}`\n" if base_ref else "Base ref: (provided diff file)\n"
     extra_block = (
         "\n## Additional instructions\n\n" + _render_offline_extra_block(extra) + "\n"
@@ -647,7 +648,7 @@ async def _run_shadow_jev_review(
     materialization = driver.materialization
     if materialization is None or materialization.empty:
         return
-    diff_text = materialization.path.read_text(encoding="utf-8")
+    diff_text = read_patch(materialization.path)
     findings = _findings_for_shadow_judge(driver, review_out)
     change_id = f"local/{driver.cwd.name}"
     packet = MergeEvidencePacket(
@@ -729,12 +730,12 @@ class _OfflineDiffReviewRun:
             diff_file=self.diff_file,
         )
         if self.trust_tier == "untrusted":
-            diff_text = built.path.read_text(encoding="utf-8")
+            diff_text = read_patch(built.path)
             paths = changed_paths_in_diff(diff_text)
             kept = filter_confined_paths(self.cwd, paths)
             if kept != paths:
                 filtered = _filter_diff_to_paths(diff_text, kept)
-                built.path.write_text(filtered, encoding="utf-8")
+                built.path.write_bytes(filtered.encode("utf-8"))
                 built = DiffMaterialization(
                     path=built.path,
                     base_ref=built.base_ref,
@@ -742,13 +743,13 @@ class _OfflineDiffReviewRun:
                     empty=not filtered.strip(),
                     coverage_limitations=built.coverage_limitations,
                 )
-        diff_text = built.path.read_text(encoding="utf-8")
+        diff_text = read_patch(built.path)
         reduced_text, self.scope_reduction = apply_diff_line_budget(
             diff_text,
             max_lines=self.run_bounds.max_diff_lines,
         )
         if self.scope_reduction is not None:
-            built.path.write_text(reduced_text, encoding="utf-8")
+            built.path.write_bytes(reduced_text.encode("utf-8"))
             built = DiffMaterialization(
                 path=built.path,
                 base_ref=built.base_ref,
@@ -789,7 +790,7 @@ class _OfflineDiffReviewRun:
         settings = load_repo_settings(root=self.cwd, load_learnings_files=False)
         backend = detect_sandbox_method()
         try:
-            diff = self.materialization.path.read_text(encoding="utf-8")
+            diff = read_patch(self.materialization.path)
         except OSError as exc:
             logger.warning("local evidence: failed to read diff: {}", exc)
             return

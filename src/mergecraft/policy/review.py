@@ -53,6 +53,7 @@ from loguru import logger
 
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.classify.path_globs import path_full_matches_glob
+from mergecraft.diff.sections import read_patch
 from mergecraft.policy.enforcement import evaluate_enforcement
 from mergecraft.policy.evidence import evaluate_rule_evidence
 from mergecraft.policy.evidence_producers import PolicyEvidence, collect_policy_evidence
@@ -1275,7 +1276,7 @@ def _run_policy_snapshot(ctx: Any, repo_root: Path) -> PolicySnapshot:
 def _changed_paths(diff_path: str) -> list[str]:
     from mergecraft.utils.diff_paths import changed_paths_from_diff
 
-    return changed_paths_from_diff(Path(diff_path).read_text(encoding="utf-8"))
+    return changed_paths_from_diff(read_patch(Path(diff_path)))
 
 
 def _policy_source_says_fail_closed(

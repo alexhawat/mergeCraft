@@ -29,6 +29,7 @@ from mergecraft.agents.shared import AgentResult
 from mergecraft.analyzers.trust import allow_repo_command_overrides
 from mergecraft.config import load_repo_settings
 from mergecraft.config.settings import RepoInfo, apply_trust_tier_to_repo_settings
+from mergecraft.diff.sections import read_patch
 from mergecraft.errors import ConfigurationError, ModelFallbackPolicyError
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.endpoints import mcp_role_url
@@ -384,7 +385,7 @@ async def _build_offline_run_context(
     await asyncio.to_thread(install_bundled_skills, home=skills_home)
 
     try:
-        changed_paths = changed_paths_from_diff(materialization.path.read_text(encoding="utf-8"))
+        changed_paths = changed_paths_from_diff(read_patch(materialization.path))
     except (OSError, ValueError):
         logger.debug("Offline diff paths unavailable for instruction ranking")
         changed_paths = []

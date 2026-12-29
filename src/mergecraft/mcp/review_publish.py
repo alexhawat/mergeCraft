@@ -36,6 +36,7 @@ import httpx
 from loguru import logger
 
 from mergecraft.analyzers.finding import try_resolve_finding_short_ids
+from mergecraft.diff.sections import read_patch
 from mergecraft.mcp.comment import add_footer
 from mergecraft.mcp.convergence_runtime import (
     collateral_by_fingerprint,
@@ -546,7 +547,7 @@ def _load_inline_anchor_index(primary: Any) -> InlineAnchorIndex | None:
     path = Path(str(diff_path))
     if not path.is_file():
         return None
-    return _inline_anchor_index_for_diff(path.read_text(encoding="utf-8"))
+    return _inline_anchor_index_for_diff(read_patch(path))
 
 
 def _inline_anchor_index_for_diff(diff_text: str) -> InlineAnchorIndex | None:
@@ -1630,7 +1631,7 @@ async def publish_github_review(
         if incremental_path:
             from pathlib import Path
 
-            incremental_diff_text = Path(incremental_path).read_text(encoding="utf-8")
+            incremental_diff_text = read_patch(Path(incremental_path))
 
     collateral_map = collateral_by_fingerprint(ctx)
     finding_rows = _finding_rows_for_provenance(ctx)

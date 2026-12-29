@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.diff import diff_lines
 from mergecraft.mcp.git_guards import (
     _BAD_REF_CHARS,
     _BRANCH_FLAGS_TAKING_VALUE,
@@ -407,7 +408,7 @@ def _bounded_preview(
     the whole text. A cut preview ends by naming that file and the line count,
     so the agent reads the rest with one native read instead of re-querying.
     """
-    lines = text.splitlines()
+    lines = diff_lines(text, strip_cr=True)
     shown: list[str] = []
     used = 0
     clipped = False
@@ -438,10 +439,10 @@ def _bounded_preview(
 
 def _shown_whole_lines(text: str, preview_lines: int) -> int:
     """Count the leading lines of ``text``, as Git counts them, the preview holds whole."""
-    pieces = text.splitlines(keepends=True)[:preview_lines]
+    pieces = diff_lines(text, keepends=True)[:preview_lines]
     whole = 0
     for piece in pieces:
-        if len(piece.rstrip("\r\n")) > _GIT_SHOW_PREVIEW_CHARS:
+        if len(piece.removesuffix("\n").removesuffix("\r")) > _GIT_SHOW_PREVIEW_CHARS:
             break
         whole += piece.count("\n")
     return whole
@@ -1130,14 +1131,14 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
             raise RuntimeError(redact_secrets(str(err))) from err
         if show_target is not None:
             path = _git_show_output_path(_export_dir(ctx), cache_key or uuid.uuid4().hex)
-            Path(path).write_text(output, encoding="utf-8")
+            Path(path).write_bytes(output.encode("utf-8"))
             if cache_key is not None:
                 ctx.tool_state.git_show_cache[cache_key] = path
             return _git_show_result(path)
         result: dict[str, Any] = {"output": output}
         if len(output) > 50_000:
             path = str(_export_dir(ctx) / f"git-{command}-{uuid.uuid4().hex[:8]}.txt")
-            Path(path).write_text(output, encoding="utf-8")
+            Path(path).write_bytes(output.encode("utf-8"))
             preview, total, _ = _bounded_preview(
                 output, max_lines=_GIT_OUTPUT_PREVIEW_LINES, saved_to=path
             )

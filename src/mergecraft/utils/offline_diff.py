@@ -13,6 +13,7 @@ from loguru import logger
 from mergecraft.diff import DiffFile, diff_lines, parse_diff, reveal_hidden_text
 from mergecraft.diff.hidden_text import pointer_limitations, textless_limitations
 from mergecraft.diff.quoting import unquote_git_path_bytes
+from mergecraft.diff.sections import read_patch, render_review_patch
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
@@ -303,7 +304,7 @@ def _undecodable_section_notice(section: DiffFile) -> str:
     if section.new_path is not None:
         # Unquoted (``core.quotePath=false``): the bytes are in the path itself.
         return _undecodable_notice(section.new_path.encode("utf-8", "surrogateescape"))
-    header = section.text.split("\n", 1)[0].rstrip("\r")
+    header = section.text.partition("\n")[0].rstrip("\r")
     body = header.removeprefix("diff --git ")
     start = body.rfind(' "')
     raw = unquote_git_path_bytes(body[start + 1 :]) if start >= 0 else None
@@ -697,7 +698,7 @@ def read_diff_file(path: Path) -> str:
         OSError: When the file cannot be read.
         ValueError: As :func:`refuse_non_diff_text` raises it.
     """
-    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    text = read_patch(path, errors="surrogateescape")
     refuse_non_diff_text(text, source=f"--diff file {path}")
     return text
 
@@ -742,7 +743,9 @@ def materialize_diff(
         _, unreadable = reveal_hidden_text(text, lambda _specs: "")
         coverage_limitations += textless_limitations(unreadable)
     coverage_limitations += pointer_limitations(text)
-    path.write_text(text, encoding="utf-8")
+    text, notices = render_review_patch(text)
+    coverage_limitations += notices
+    path.write_bytes(text.encode("utf-8"))
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(
