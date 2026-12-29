@@ -467,8 +467,9 @@ reviewer output. `adjudication-compare` prints the agreement before discussion
 raters discuss each disagreement and record the discussion, the final label,
 both raters in `agreed_by` and the date; a decision by one rater alone is
 refused. `agreed_by` is a JSON list with one name per entry, such as
-`["rater-a", "rater-b"]`, never a sentence. Names are compared without regard to
-letter case or surrounding spaces. `resolved_by` names the resolver: when it is
+`["rater-a", "rater-b"]`, never a sentence. Names compare without case, invisible formatting or a leading `@`.
+Spaces, dots, underscores and hyphens count as the same separator.
+Each resolver must have at least two letters. Placeholders such as `TBD` and `n/a` are refused. `resolved_by` names the resolver: when it is
 a rater (or names both), both raters must be in `agreed_by` and
 `adjudication-freeze` records `label_status: jointly_adjudicated`; any other
 resolver is a third person, is listed in `agreed_by` (or both raters are) and

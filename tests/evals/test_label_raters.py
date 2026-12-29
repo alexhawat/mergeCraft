@@ -167,3 +167,70 @@ def test_a_receipt_of_one_rater_in_two_letter_cases_is_refused(tmp_path: Path) -
     payload["label_sets"][_A_UPPER] = payload["label_sets"].pop(RATER_B)
     with pytest.raises(ValueError, match="two distinct raters"):
         DetectionLabelReceipt.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "n/a",
+        "@NA",
+        "None",
+        "nobody",
+        "TBD",
+        "t\u200bbd",
+        "todo",
+        "unknown",
+        "anonymous",
+        "-",
+        "?",
+        "x",
+        "123",
+        "a7",
+        "\u200b",
+        "@-",
+    ],
+)
+def test_resolver_requires_a_person(tmp_path: Path, name: str) -> None:
+    campaign = _settle(tmp_path, name, [name])
+    with pytest.raises(ValueError, match="resolved_by"):
+        _freeze(campaign)
+
+
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "@" + RATER_A,
+        RATER_A.replace("-", "_"),
+        RATER_A.replace("-", ". "),
+        RATER_A[:3] + "\u200d" + RATER_A[3:],
+    ],
+)
+def test_rater_alias_cannot_supply_a_second_label_set(tmp_path: Path, alias: str) -> None:
+    campaign = _settle(tmp_path, _THIRD, [_THIRD])
+    _rename_rater_b(campaign, alias)
+    with pytest.raises(ValueError, match="two distinct raters"):
+        _freeze(campaign)
+
+
+def test_resolver_and_agreement_use_the_same_name_key(tmp_path: Path) -> None:
+    assert (
+        _freeze(_settle(tmp_path, "@Third.Person", ["third_person"])) == "independently_adjudicated"
+    )
+
+
+def test_all_resolvers_must_be_named_even_with_a_joint_settlement(tmp_path: Path) -> None:
+    campaign = _settle(tmp_path, [RATER_A, "tbd"], [RATER_A, RATER_B])
+    with pytest.raises(ValueError, match="resolved_by"):
+        _freeze(campaign)
+
+
+@pytest.mark.parametrize("separator", ["-", "_", ".", " "])
+def test_distinct_resolver_can_share_a_rater_name_prefix(tmp_path: Path, separator: str) -> None:
+    name = f"{RATER_A}{separator}Smith"
+    assert _freeze(_settle(tmp_path, name, [name])) == "independently_adjudicated"
+
+
+@pytest.mark.parametrize("connector", [" and ", " & ", ", ", " + "])
+def test_joint_phrase_matches_the_whole_normalized_name(tmp_path: Path, connector: str) -> None:
+    names = f"{_THIRD}{connector}@{RATER_A.replace('-', '_')}"
+    assert _freeze(_settle(tmp_path, names, [RATER_A, RATER_B])) == "jointly_adjudicated"

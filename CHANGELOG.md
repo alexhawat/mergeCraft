@@ -256,14 +256,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Local and hosted reviews now preserve Git line boundaries when reading and saving
-  patches. The review shows inline carriage returns as `\r` and names the affected
-  files. Windows line endings stay intact.
+- Campaign receipts reject placeholder resolvers and compare rater names consistently across spelling variants.
+
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read
   with fixed limits: at most 64 levels of nesting and a bounded size once aliases
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
   date or an oversized integer, is a configuration error (exit `30`) that names the
   file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- Local and hosted reviews now preserve Git line boundaries when reading and saving
+  patches. The review shows inline carriage returns as `\r` and names the affected
+  files. Windows line endings stay intact.
 - The local editor answers an unreadable YAML document with a `422` and a fixed
   message, lists every saved pipeline and marks the ones it cannot read, never
   overwrites a configuration it cannot parse, and applies the same timeout, lens
