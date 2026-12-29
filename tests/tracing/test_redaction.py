@@ -89,7 +89,7 @@ def test_attrs_payload_capped_with_truncation_marker(
     assert (capped["attrs"].get("truncated") is True) == is_truncated
     assert len(encoded) <= TRACE_ATTRS_JSON_MAX_BYTES
     assert capped["span_id"] == trace_event_data["span_id"]
-    assert is_truncated or capped["attrs"] == trace_event_data["attrs"]
+    assert (capped["attrs"] == trace_event_data["attrs"]) is not is_truncated
 
 
 def test_attrs_cap_counts_utf8_bytes_not_characters(trace_event_data: dict[str, Any]) -> None:

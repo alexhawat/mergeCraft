@@ -373,14 +373,20 @@ def test_registry_config_is_bound_to_immutable_descriptor_hashes(
     assert result == (None if tamper else config)
 
 
-def test_real_gh_accepts_attestation_policy_before_offline_bundle_failure(tmp_path: Path) -> None:
-    """Exercise gh's real argument parser without registry access or mocked execution."""
-    import os
+def _require_gh() -> str:
     import shutil
 
     gh = shutil.which("gh")
     if gh is None:
         pytest.skip("gh CLI required for real attestation argument compatibility")
+    return gh
+
+
+def test_real_gh_accepts_attestation_policy_before_offline_bundle_failure(tmp_path: Path) -> None:
+    """Exercise gh's real argument parser without registry access or mocked execution."""
+    import os
+
+    gh = _require_gh()
     module = _load_module()
     artifact = tmp_path / "artifact"
     artifact.write_text("public parser fixture\n")

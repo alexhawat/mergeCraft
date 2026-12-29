@@ -23,7 +23,6 @@ and could stay in the low lane the gate exists to prevent. Pinned here:
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -261,10 +260,10 @@ class _Scm:
 def _run_ctx(tmp_path: Path, scm: _Scm, *, gh_event: dict[str, Any]) -> Any:
     ctx = main_mod.RunContext()
     ctx.settings = default_settings()
-    ctx.tool_state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
-    ctx.tool_context = SimpleNamespace(
-        repo=SimpleNamespace(owner="acme", name="demo"), scm=scm, tool_state=ctx.tool_state
-    )
+    tools = _tool_context(tmp_path, gh_event=gh_event, read_labels=None, payload_title=None)
+    tools.scm = scm
+    ctx.tool_state = tools.tool_state
+    ctx.tool_context = tools
     ctx.gh_event = gh_event
     ctx.pr_number = 42
     ctx.settings_snapshot_operator_owned = True
@@ -333,7 +332,7 @@ async def test_run_start_takes_the_labels_from_a_comment_event_without_a_read(
 
     assert seen["pull_request_labels"] == ("bug", "docs")
     assert seen["pull_request_title"] == "Handle empty input"
-    assert scm.get_pull_calls == [] or all(c == ("acme", "demo", 42) for c in scm.get_pull_calls)
+    assert scm.get_pull_calls == [("acme", "demo", 42)]
 
 
 @pytest.mark.asyncio

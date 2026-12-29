@@ -848,7 +848,7 @@ async def test_failed_static_check_survives_empty_plan_rerun(
     second = await run_static_checks_tool(ctx).execute({"changed_files": ["README.md"]})
     assert second.is_error is False
     second_payload = json.loads(second.content[0]["text"])
-    assert second_payload.get("ran") is False or second_payload.get("checks") == []
+    assert second_payload.get("ran") is False
 
     verdict = await submit_review_verdict_tool(ctx).execute(_approve_payload())
     assert verdict.is_error is True

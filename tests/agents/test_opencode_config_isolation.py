@@ -27,12 +27,15 @@ pytestmark = pytest.mark.integration
 _PLUGIN_MARKER = "global-plugin-isolation-probe"
 
 
-def _opencode_2x() -> str | None:
+def _require_opencode_2x() -> str:
     cli = shutil.which("opencode")
     if cli is None:
-        return None
+        pytest.skip("opencode CLI not installed")
     major = oc._opencode_major_version(cli)
-    return cli if major is not None and major >= 2 else None
+    assert major is not None, "unable to determine the installed OpenCode version"
+    if major < 2:
+        pytest.skip("opencode 2.x CLI not installed")
+    return cli
 
 
 def _run_with(cli: str, home: Path, workdir: Path, extra_env: dict[str, str]) -> str:
@@ -56,9 +59,7 @@ def _run_with(cli: str, home: Path, workdir: Path, extra_env: dict[str, str]) ->
 
 
 def test_review_env_keeps_global_opencode_plugins_out(tmp_path: Path) -> None:
-    cli = _opencode_2x()
-    if cli is None:
-        pytest.skip("opencode 2.x CLI not installed")
+    cli = _require_opencode_2x()
     home = tmp_path / "home"
     (home / ".config" / "opencode").mkdir(parents=True)
     (home / ".config" / "opencode" / "opencode.json").write_text(
