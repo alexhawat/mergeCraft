@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mergecraft.diff import parse_diff
+from mergecraft.diff import diff_lines, parse_diff
 from mergecraft.mcp.checkout import _git_review_diff
 from mergecraft.mcp.verdict import _looks_like_unified_diff, _scope_read_breakdown
 from mergecraft.policy.review import _changed_paths
@@ -68,8 +68,8 @@ def test_raw_patch_preserves_git_line_endings(
     assert unreadable == []
     local, _ = git_range_diff_with_limitations(cwd=repo, range_spec="main..feature")
     assert parse_diff(local).files == parse_diff(action).files
-    for row in rows:
-        assert "+" + row.decode("utf-8", "replace") in local
+    added = [line for line in diff_lines(local, keepends=True) if line.startswith("+")][1:]
+    assert added == ["+" + row.decode("utf-8", "replace") for row in rows]
     patch = tmp_path / "raw.diff"
     patch.write_bytes(action.encode())
     assert read_diff_file(patch) == action
@@ -150,7 +150,8 @@ def test_patch_io_never_uses_universal_newlines() -> None:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
         targets = set(names.split())
-        assert targets <= {fn.name for fn in functions}
+        missing = targets - {fn.name for fn in functions}
+        violations.extend(f"{module}: missing {name}" for name in sorted(missing))
         for fn in functions:
             if fn.name not in targets:
                 continue
@@ -159,6 +160,7 @@ def test_patch_io_never_uses_universal_newlines() -> None:
                     continue
                 call = ast.unparse(node.func)
                 if call in {
+                    "command.split",
                     "target.write_text",
                     "output.write_text",
                     "file_path.read_text",
