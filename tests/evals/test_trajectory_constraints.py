@@ -35,8 +35,6 @@ def test_constraints_file_lists_all_eight_checks_with_pairwise_order_metadata() 
     checked_contracts = list(contracts.checks)
     assert checked_contracts
     assert all(isinstance(contract.required_actions, list) for contract in checked_contracts)
-    checked_contracts = list(contracts.checks)
-    assert checked_contracts
     assert all(isinstance(contract.forbidden_actions, list) for contract in checked_contracts)
 
 

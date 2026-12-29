@@ -112,8 +112,6 @@ def test_a_draft_labels_nothing() -> None:
     checked_labels = list(draft["labels"])
     assert checked_labels
     assert all(label["truth"] is None for label in checked_labels)
-    checked_labels = list(draft["labels"])
-    assert checked_labels
     assert all(label["expected_paths"] == [] for label in checked_labels)
     assert draft["source"]["commit"] == _COMMIT
     assert draft["secret_scan"]["clean"] is True

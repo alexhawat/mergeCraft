@@ -743,8 +743,6 @@ def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
     checked_items = list(fake.seen)
     assert checked_items
     assert not any(method == "DELETE" for method, _ in checked_items), fake.seen
-    checked_items = list(fake.seen)
-    assert checked_items
     assert not any("/contents/" in path or path.endswith("/pulls") for _, path in checked_items)
     assert not _capture(out, "github-rest", "review_created").exists()
 

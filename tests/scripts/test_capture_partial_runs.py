@@ -157,7 +157,7 @@ def test_the_dry_run_of_a_github_only_run_names_no_provider(
     printed = capsys.readouterr().out
     assert code == 0
     assert printed.strip()
-    checked_lines = list(printed.splitlines())
+    checked_lines = printed.splitlines()
     assert checked_lines
     assert all(line.startswith("github-rest/") for line in checked_lines)
 

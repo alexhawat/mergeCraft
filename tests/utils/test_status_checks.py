@@ -294,8 +294,6 @@ async def test_check_provenance_identifies_exact_run_attempt(
     checked_checks = list(github.check_runs)
     assert checked_checks
     assert all(check["external_id"] == "123:2" for check in checked_checks)
-    checked_checks = list(github.check_runs)
-    assert checked_checks
     assert all(
         check["details_url"] == f"{server.rstrip('/')}/acme/demo/actions/runs/123"
         for check in checked_checks
