@@ -76,7 +76,9 @@ async def test_shadow_run_without_credential_records_honest_skips(tmp_path: Path
     assert outcome.skip_reason is None, "a skipped battery is not a crashed battery"
     assert outcome.predictions == []
     assert outcome.dispatch_skips, "skipped units must not read as a clean screen"
-    assert all(skip.reason == "credential_absent" for skip in outcome.dispatch_skips)
+    checked_skips = list(outcome.dispatch_skips)
+    assert checked_skips
+    assert all(skip.reason == "credential_absent" for skip in checked_skips)
 
 
 @pytest.mark.asyncio

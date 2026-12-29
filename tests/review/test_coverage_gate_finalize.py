@@ -421,7 +421,9 @@ async def test_diff_budget_omissions_withhold_approval_even_with_warn_coverage(
     assert record.outcome is RunOutcome.inconclusive
     assert record.failure_reason == ctx.tool_state.diff_budget_reason
     assert github.review_payloads
-    assert all(payload["event"] != "APPROVE" for payload in github.review_payloads)
+    checked_payloads = list(github.review_payloads)
+    assert checked_payloads
+    assert all(payload["event"] != "APPROVE" for payload in checked_payloads)
 
 
 async def test_incremental_progress_only_cannot_bypass_diff_budget(

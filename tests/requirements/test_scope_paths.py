@@ -95,7 +95,9 @@ def test_a_crlf_body_parses_without_carriage_returns(ingest: Any) -> None:
     declaration = _parse(ingest, body)
 
     assert declaration.globs == _EXPECTED_GLOBS
-    assert all("\r" not in glob for glob in declaration.globs)
+    checked_globs = list(declaration.globs)
+    assert checked_globs
+    assert all("\r" not in glob for glob in checked_globs)
 
 
 def test_a_crlf_fenced_body_parses(ingest: Any) -> None:

@@ -386,6 +386,7 @@ export async function render({ api, session, workspaceId, reload }, recovered = 
     }
     diffTimer = setTimeout(() => {
       diffTimer = null;
+      if (!section.isConnected) return;
       refreshDiff();
     }, DIFF_DEBOUNCE_MS);
   }

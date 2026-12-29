@@ -107,7 +107,9 @@ async def test_non_comments_422_keeps_the_requested_event(tmp_path: Path) -> Non
         "REQUEST_CHANGES",
         "REQUEST_CHANGES",
     ]
-    assert all("comments" not in row for row in github.review_payloads)
+    checked_rows = list(github.review_payloads)
+    assert checked_rows
+    assert all("comments" not in row for row in checked_rows)
     assert ctx.tool_state.review_comment_fallback_applied is True
 
 

@@ -177,7 +177,9 @@ def test_the_result_reports_each_rule_with_a_count() -> None:
     rules = {entry["rule"]: entry["count"] for entry in result.rules}
     assert rules.get("token", 0) >= 1
     assert rules.get("email", 0) >= 1
-    assert all(isinstance(entry["count"], int) for entry in result.rules)
+    checked_entries = list(result.rules)
+    assert checked_entries
+    assert all(isinstance(entry["count"], int) for entry in checked_entries)
 
 
 @pytest.mark.parametrize("shape", ["plain", "json", "url"], ids=["plain", "json", "url"])

@@ -44,7 +44,9 @@ def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
         source: [line for line in lines if line.startswith(f"{source}/error_exit0:")]
         for source in module.PROVIDER_SOURCES
     }
-    assert all(len(matches) == 1 for matches in by_source.values()), by_source
+    checked_matches = list(by_source.values())
+    assert checked_matches
+    assert all(len(matches) == 1 for matches in checked_matches), by_source
     missing = [
         source
         for source, matches in by_source.items()
