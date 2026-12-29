@@ -73,12 +73,18 @@ def _trigger_block(doc: dict[str, Any], event: str) -> dict[str, Any] | None:
     return block if isinstance(block, dict) else {}
 
 
+def _required_workflow(path: Path) -> dict[str, Any]:
+    doc = load_workflow_file(path)
+    assert doc is not None, path
+    assert doc["jobs"], path
+    return doc
+
+
 def _workflows_with(event: str) -> dict[str, dict[str, Any]]:
     """Every workflow under ``.github/workflows`` with an ``on.<event>`` trigger."""
     found: dict[str, dict[str, Any]] = {}
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = load_workflow_file(path)
-        assert doc is not None, path
+        doc = _required_workflow(path)
         block = _trigger_block(doc, event)
         if block is not None:
             found[path.name] = block
@@ -145,8 +151,7 @@ def test_no_workflow_opens_a_pull_request_against_main() -> None:
     offenders: list[str] = []
     openers: list[str] = []
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = load_workflow_file(path)
-        assert doc is not None, path
+        doc = _required_workflow(path)
         for name, body in (doc.get("jobs") or {}).items():
             for step in (body.get("steps") or []) if isinstance(body, dict) else []:
                 run = str(step.get("run", "")) if isinstance(step, dict) else ""
