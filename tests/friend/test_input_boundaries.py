@@ -39,15 +39,7 @@ def _hashes(repo: Path) -> dict[str, str]:
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in files.items()}
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [
-        k
-        if k == "sexagesimal"
-        else pytest.param(k, marks=pytest.mark.xfail(reason="green after W2", strict=True))
-        for k in OVERSIZED_INTEGERS
-    ],
-)
+@pytest.mark.parametrize("kind", OVERSIZED_INTEGERS)
 def test_integer_refusal(browser: TestClient, friend_repo: Path, kind: str) -> None:
     text = f"shell: {OVERSIZED_INTEGERS[kind]}\n"
     write_config(friend_repo, text)
@@ -62,7 +54,6 @@ def test_integer_refusal(browser: TestClient, friend_repo: Path, kind: str) -> N
     assert _hashes(friend_repo) == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("case", ["missing-step", "comments", "roster"])
 def test_wiring_refusal(browser: TestClient, friend_repo: Path, case: str) -> None:
     document = yaml.safe_load(CONFIG_YAML)
@@ -88,7 +79,6 @@ def test_wiring_refusal(browser: TestClient, friend_repo: Path, case: str) -> No
         assert _hashes(friend_repo) == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_router_rejects_deep_bodies(browser: TestClient, friend_repo: Path) -> None:
     before = _hashes(friend_repo)
     params = {

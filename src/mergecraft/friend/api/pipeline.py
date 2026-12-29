@@ -14,6 +14,7 @@ from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.document import (
     DocumentHasErrors,
     DocumentWriteFailed,
+    EditorDocument,
     NoWorkflowFile,
     StaleDocument,
     WorkspaceNotWritable,
@@ -42,7 +43,7 @@ class DocumentRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    document: dict[str, Any]
+    document: EditorDocument
 
 
 class PreviewRequest(DocumentRequest):

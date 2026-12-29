@@ -31,6 +31,11 @@ MAX_EXPANDED_UNITS = 4 * 1024 * 1024
 #: the interpreter's recursion limit.
 MAX_YAML_DEPTH = 64
 
+# Count the entire literal before PyYAML strips separators or converts bases.
+# Even a hexadecimal integer of this length renders in fewer than 640 decimal
+# digits (the smallest nonzero Python decimal conversion limit).
+_MAX_INTEGER_LENGTH = 512
+
 #: The fixed refusal message for an over-limit or self-referencing document (D2).
 YAML_LIMIT_MESSAGE = "the document is too large or references itself"
 #: The fixed refusal message for a document nested past :data:`MAX_YAML_DEPTH`.
@@ -98,6 +103,10 @@ def _check_limits(root: yaml.Node) -> None:
     def measure(node: yaml.Node) -> tuple[int, int]:
         """Return the expanded units of *node* and how many collections it nests."""
         if isinstance(node, yaml.ScalarNode):
+            if node.tag == "tag:yaml.org,2002:int" and len(node.value) > _MAX_INTEGER_LENGTH:
+                mark = node.start_mark
+                position = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+                raise YamlLoadError("integer literal is too long", position)
             try:
                 node.value.encode("utf-8")
             except UnicodeEncodeError as exc:

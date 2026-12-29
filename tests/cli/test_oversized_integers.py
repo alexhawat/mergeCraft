@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("kind", OVERSIZED_INTEGERS)
 def test_validate_refuses_oversized_integer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str

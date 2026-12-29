@@ -12,11 +12,11 @@ import tempfile
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 import yaml
-from pydantic import ValidationError
+from pydantic import AfterValidator, ValidationError
 
 from mergecraft.agents.registry import (
     AgentBinding,
@@ -58,12 +58,37 @@ from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
     parse_auth_manifest,
 )
+from mergecraft.workflow.yaml_edit import LogfireWorkflowError
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import Workspace
 
 _REQUIRED_ROLES = ("reviewer", "verifier")
+
+
+def _validate_shape(document: dict[str, Any]) -> dict[str, Any]:
+    """Refuse malformed stage and roster containers before any route uses them."""
+    for key in (
+        "agents",
+        "trust",
+        "review",
+        "jev",
+        "analyzers",
+        "ciEvidence",
+        "gates",
+        "runBounds",
+    ):
+        if key in document and not isinstance(document[key], Mapping):
+            msg = f"{key} must be a mapping"
+            raise ValueError(msg)
+    if any(not isinstance(entry, Mapping) for entry in document.get("agents", {}).values()):
+        msg = "agent entries must be mappings"
+        raise ValueError(msg)
+    return document
+
+
+EditorDocument = Annotated[dict[str, Any], AfterValidator(_validate_shape)]
 
 
 class WorkspaceNotWritable(Exception):
@@ -159,7 +184,7 @@ def load_document(workspace: Workspace) -> dict[str, Any]:
 
         return load_library(str(workspace.library_name), directory=workspace.root)
     with spool_confined_file(workspace.root, workspace.config_relative_path.as_posix()) as path:
-        return load_config_dict(path)
+        return _validate_shape(load_config_dict(path))
 
 
 def view(
@@ -219,6 +244,9 @@ def preview(
     )
     after_workflow = workspace.overlay.get("workflow_text", before_workflow)
     if wire_workflow:
+        errors = [item for item in issues if item["severity"] == "error"]
+        if errors:
+            raise DocumentHasErrors(errors)
         try:
             after_workflow = _wired_workflow_text(workspace, document)
         except WiringFailure as exc:
@@ -313,19 +341,25 @@ def _wired_workflow_text(workspace: Workspace, document: Mapping[str, Any]) -> s
         config_target.write_bytes(
             read_confined_bytes(workspace.root, workspace.config_relative_path.as_posix()) or b""
         )
-        save_config_dict(config_target, dict(document))
+        try:
+            save_config_dict(config_target, dict(document))
+        except (ValueError, yaml.YAMLError):
+            raise DocumentHasErrors(
+                [issue("error", "writer", "", "the config could not be written")]
+            ) from None
         workflow_target = root / ".github" / "workflows" / "mergecraft.yml"
         workflow_target.parent.mkdir(parents=True, exist_ok=True)
         workflow_target.write_text(start, encoding="utf-8")
         try:
             change = apply_workflow_sync(root, workflow_target)
-        except WorkflowSyncError as exc:
+        except WorkflowSyncError:
             raise WiringFailure(
-                f"provider {exc.provider!r} is not registered — run "
-                f"mergecraft provider add --label {exc.provider} first"
+                "a provider is not registered — run mergecraft provider add first"
             ) from None
-        except (WorkflowAuthManifestError, typer.Exit):
-            raise WiringFailure("the workflow file could not be read") from None
+        except (WorkflowAuthManifestError, LogfireWorkflowError, typer.Exit):
+            raise DocumentHasErrors(
+                [issue("error", "workflow-wiring", "", "the workflow could not be wired")]
+            ) from None
         if change is None:
             return start
         return change.new_text
