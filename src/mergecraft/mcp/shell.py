@@ -588,8 +588,8 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
         printed = f"{stdout}\n{stderr}" if stderr else stdout
-        output = printed
-        shown_lines = _shown_lines(printed)
+        output = printed.strip() if timed_out else printed
+        shown_lines = _shown_lines(output)
         if timed_out:
             output = (
                 f"{output}\n[timed out after {timeout_ms}ms]"
