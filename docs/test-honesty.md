@@ -21,6 +21,8 @@ explicitly to unit tests.
 
 | Rule | What it catches | Fix |
 |------|-----------------|-----|
+| `ineffective_check` | Trivial assertions, guards that can skip checks, swallowed assertions, or a test with no check | Assert the specific outcome. Mark intentional no-raise tests with `# honesty: no-raise` |
+| `unchecked_collection` | An all-items check on a call, attribute or filtered iteration | Materialize the exact items and check that they exist before testing them |
 | `sleep_constant` | `time.sleep(<literal>)` / `asyncio.sleep(<literal>)` in tests or fixtures | Await the event or poll the real signal instead of sleeping |
 | `flake_marker` | `@pytest.mark.flaky` | Fix root instability instead of rerunning |
 | `rerun_config` | `reruns=`, `pytest_rerunfailures` | Same as flaky markers |
@@ -85,7 +87,7 @@ reachable base the check runs its in-tree checks only and says so.
 
 A new rule of the AST checker may find old tests that break it. The change that adds
 the rule names it under `rules` in `scripts/test_honesty_baseline.json` and records those
-hits. Once the base names the rule, its entries only fall, and a rule cannot leave the list.
+hits only for IDs explicitly admitted in the ratchet. Renaming a rule grants no allowance. Once the base names the rule, its entries only fall, and a rule cannot leave the list.
 
 - **Test honesty** — `scripts/test_honesty_baseline.json` holds grandfathered
   AST findings. `broad_raises` is never baselined. Prune stale fingerprints with

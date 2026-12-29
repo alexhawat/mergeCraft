@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The test honesty checker flags additional vacuous assertions and unchecked collections.
+  Renaming a rule no longer grants a fresh baseline.
+
 - Every summary of a review names the analyzers that did not finish and why: the review
   body, the step summary, the check runs, the combined review of a split run (names only),
   and the text and JSON output of `mergecraft review`. The JSON envelope gains
