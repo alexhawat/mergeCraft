@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from scripts.gen_reference_docs import render_ci_jobs
 
 from mergecraft.cli.app import app as root_app
 from mergecraft.cli.auth_cmd import app as auth_app
@@ -529,5 +530,7 @@ def test_job_inventory_tracks_workflow_names(tmp_path: Path) -> None:
     workflow.write_text("jobs:\n  sample:\n    name: Renamed check\n", encoding="utf-8")
     assert module.main(["--check"]) == 1
     assert module.main([]) == 0
+    inventory = render_ci_jobs(workflow.parent)
+    assert "Renamed check" in inventory
     for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
-        assert "Renamed check" in (tmp_path / relative).read_text(encoding="utf-8")
+        assert inventory in (tmp_path / relative).read_text(encoding="utf-8")

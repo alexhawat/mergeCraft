@@ -11,7 +11,10 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from ci_import_graph import build_graph, consumers
+if __package__:
+    from .ci_import_graph import build_graph, consumers
+else:
+    from ci_import_graph import build_graph, consumers
 
 
 def _changed_files(base_ref: str) -> list[str]:

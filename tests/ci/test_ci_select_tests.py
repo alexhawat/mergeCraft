@@ -5,18 +5,11 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
+from scripts import ci_select_tests
 from tests.ci.workflow_support import REPO_ROOT, as_list, job, load_workflow
-
-
-def _module() -> ModuleType:
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    import ci_select_tests as module
-
-    return module
 
 
 def _select(
@@ -28,31 +21,32 @@ def _select(
     present: list[str],
 ) -> str:
     """Run the selector in a scratch tree where only ``present`` paths exist."""
-    module = _module()
     for name in present:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(module, "_changed_files", lambda _base: changed)
+    monkeypatch.setattr(ci_select_tests, "_changed_files", lambda _base: changed)
     monkeypatch.setattr(sys, "argv", ["ci_select_tests.py"])
-    assert module.main() == 0
+    assert ci_select_tests.main() == 0
     return capsys.readouterr().out.strip()
 
 
 def test_tests_for_path_maps_src_tests_and_ci_touchpoints() -> None:
-    module = _module()
-    assert module._tests_for_path("src/mergecraft/review/budget_trend.py") == {
+    assert ci_select_tests._tests_for_path("src/mergecraft/review/budget_trend.py") == {
         "tests/review/test_budget_trend.py"
     }
-    assert module._tests_for_path("tests/review/test_budget_trend.py") == {
+    assert ci_select_tests._tests_for_path("tests/review/test_budget_trend.py") == {
         "tests/review/test_budget_trend.py"
     }
-    assert module._tests_for_path("tests/analyzers/fixtures/native/biome-minimal.json") == set()
-    assert module._tests_for_path("tests/analyzers/support.py") == set()
+    assert (
+        ci_select_tests._tests_for_path("tests/analyzers/fixtures/native/biome-minimal.json")
+        == set()
+    )
+    assert ci_select_tests._tests_for_path("tests/analyzers/support.py") == set()
     for touchpoint in (".github/workflows/ci.yml", "Makefile"):
-        assert module._tests_for_path(touchpoint) == {"tests/ci"}
-    assert module._tests_for_path("README.md") == set()
+        assert ci_select_tests._tests_for_path(touchpoint) == {"tests/ci"}
+    assert ci_select_tests._tests_for_path("README.md") == set()
 
 
 def test_main_falls_back_when_git_diff_unavailable(tmp_path: Path) -> None:
@@ -222,7 +216,6 @@ def test_transitive_imports_are_selected(
 def test_changed_files_preserve_names_and_both_sides_of_renames(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    selector = _module()
     monkeypatch.chdir(tmp_path)
 
     def git(*args: str) -> None:
@@ -237,13 +230,12 @@ def test_changed_files_preserve_names_and_both_sides_of_renames(
     git("update-ref", "refs/remotes/origin/test", "HEAD")
     git("mv", "before", "after\nname")
     git("commit", "-qm", "rename")
-    assert set(selector._changed_files("test")) == {"before", "after\nname"}
+    assert set(ci_select_tests._changed_files("test")) == {"before", "after\nname"}
 
 
 def test_inherited_fixtures_and_cycles_are_followed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    selector = _module()
     monkeypatch.chdir(tmp_path)
     for name, source in {
         "src/mergecraft/a.py": "import mergecraft.b",
@@ -255,8 +247,8 @@ def test_inherited_fixtures_and_cycles_are_followed(
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
-    graph = selector.build_graph()
-    assert selector.consumers("src/mergecraft/b.py", graph) == {"tests/sub/test_feature.py"}
+    graph = ci_select_tests.build_graph()
+    assert ci_select_tests.consumers("src/mergecraft/b.py", graph) == {"tests/sub/test_feature.py"}
 
 
 @pytest.mark.parametrize("filename", ["ci.yml", "ci-test.yml"])
