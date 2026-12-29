@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mergecraft.diff.sections import diff_lines, read_patch
 from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
@@ -145,10 +146,7 @@ def _current_review_phase(tool_state: ToolState) -> ReviewPhase:
 
 
 def _looks_like_unified_diff(text: str) -> bool:
-    stripped = text.strip()
-    if not stripped:
-        return False
-    return any(marker in stripped for marker in _UNIFIED_DIFF_MARKERS)
+    return any(line.startswith(_UNIFIED_DIFF_MARKERS) for line in diff_lines(text))
 
 
 class TerminalSubmissionRejectedError(ToolRefusedError):
@@ -255,7 +253,7 @@ def _scope_read_breakdown(
         if not path.is_file():
             continue
         try:
-            diff_text = path.read_text(encoding="utf-8")
+            diff_text = read_patch(path)
         except OSError:
             continue
         calls: list[ToolCallRecord] = []
@@ -483,7 +481,7 @@ async def validate_review_scope_evidence(
     if not path.is_file():
         msg = f"diff_path does not exist: {diff_path}"
         raise ValueError(msg)
-    text = path.read_text(encoding="utf-8")
+    text = read_patch(path)
     if not _looks_like_unified_diff(text):
         msg = f"diff_path is empty or not a unified diff: {diff_path}"
         raise ValueError(msg)
@@ -520,7 +518,7 @@ async def reject_diff_that_does_not_match_the_pr(
     from mergecraft.diff import changed_paths_in_diff
     from mergecraft.mcp.checkout import pull_request_path_expectations
 
-    text = confine_diff_path(ctx, diff_path).read_text(encoding="utf-8")
+    text = read_patch(confine_diff_path(ctx, diff_path))
     renames: dict[str, str] = {}
     required, allowed = await pull_request_path_expectations(
         ctx, pull_number=pull_number, renames=renames

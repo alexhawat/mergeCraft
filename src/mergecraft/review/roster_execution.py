@@ -40,6 +40,7 @@ from mergecraft.agents.resolution.runtime import (
     resolve_runtime_agent,
 )
 from mergecraft.agents.verifier import verifier_denied_tool_names
+from mergecraft.diff.sections import read_patch
 from mergecraft.mcp.tool_state import (
     record_reviewer_dispatch_error,
     record_reviewer_dispatch_run,
@@ -1381,7 +1382,7 @@ async def run_file_group_reviewers(
     if not diff_path:
         return FanoutSummary()
     try:
-        diff_text = await asyncio.to_thread(Path(diff_path).read_text, encoding="utf-8")
+        diff_text = await asyncio.to_thread(read_patch, Path(diff_path))
     except (OSError, UnicodeDecodeError) as exc:
         logger.warning("file-group fan-out skipped: cannot read diff {}: {}", diff_path, exc)
         return FanoutSummary()

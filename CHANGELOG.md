@@ -152,6 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI reports changed-test selections and falls back to the full unit suite for unmapped inputs.
+
 - A detection campaign's resolution names people exactly. Rater and resolver names are
   compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON
   list with one name per entry: both raters, or the third person who resolved. A sentence,
@@ -266,6 +268,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
   date or an oversized integer, is a configuration error (exit `30`) that names the
   file, line and column. mergeCraft now requires PyYAML 6.0.5 or newer.
+- Local and hosted reviews now preserve Git line boundaries when reading and saving
+  patches. The review shows inline carriage returns as `\r` and names the affected
+  files. Windows line endings stay intact.
+- The CLI and Action report invalid agent roles and registry indices by field without
+  printing the rejected value. Unreadable workflow text and unavailable models in
+  `agent show` now produce configuration errors.
 - The local editor answers an unreadable YAML document with a `422` and a fixed
   message, lists every saved pipeline and marks the ones it cannot read, never
   overwrites a configuration it cannot parse, and applies the same timeout, lens
@@ -460,9 +468,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pytest.fail()` as the only check. 106 such places now check their result in every case.
   The remaining ones are listed in `scripts/test_honesty_baseline.json`, which can only
   shrink. See [Test honesty lint](docs/test-honesty.md).
-- A pull request into `test` also runs bandit, actionlint and zizmor, and the
-  approval gate's mutation run when the change touches the gate or its tests. The
-  required checks keep their names.
+- Pull requests into `test` run bandit, actionlint, zizmor and changed tests
+  on Python 3.14. The approval-gate mutation run is part of promotion.
 - The ruleset drift check says when it could not read a bypass list: a warning on
   the run and a line in its summary. `--require-bypass` makes that exit code 2.
 - Artifact downloads in the workflows have a time limit and one retry, except one

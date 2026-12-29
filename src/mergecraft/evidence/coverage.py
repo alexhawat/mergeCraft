@@ -61,6 +61,7 @@ from loguru import logger
 
 from mergecraft.analyzers.scope import changed_paths_from_scope, parse_diff_scope
 from mergecraft.classify.generated_files import ChangeSet, finding_survives_generated_policy
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.packet import CoverageSection, UncoveredCause, UncoveredRange
 
 if TYPE_CHECKING:
@@ -302,7 +303,7 @@ def _delivered_diff(raw: str) -> str:
     if not path.is_file():
         return ""
     try:
-        return path.read_text(encoding="utf-8")
+        return read_patch(path)
     except OSError as err:
         logger.debug("coverage: cannot read the delivered diff {} — {}", path, err)
         return ""

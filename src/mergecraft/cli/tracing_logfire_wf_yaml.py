@@ -23,6 +23,7 @@ from pathlib import Path
 import yaml
 
 from mergecraft.config.yaml_unique import safe_load_bounded
+from mergecraft.workflow.auth_manifest import read_workflow_text
 from mergecraft.workflow.yaml_edit import (
     ACTION_USES,
     create_env_block,
@@ -356,7 +357,7 @@ def apply_logfire_wiring(
     key alone, preserving the pre-existing wiring shape.
     """
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except FileNotFoundError as exc:
         raise LogfireWorkflowError(f"workflow file not found: {workflow_path}") from exc
     except OSError as exc:
@@ -433,7 +434,7 @@ def remove_logfire_wiring(
 ) -> WiringChange:
     """Strip every owned key from every selected step in ``workflow_path``."""
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except FileNotFoundError as exc:
         raise LogfireWorkflowError(f"workflow file not found: {workflow_path}") from exc
     return _mutate_steps(

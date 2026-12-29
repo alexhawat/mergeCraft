@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from mergecraft.diff.sections import render_review_patch
 from mergecraft.mcp.shared import ToolClass, execute, tool
 from mergecraft.mcp.tool_state import primary_repo_state
 
@@ -29,7 +30,8 @@ def get_commit_info_tool(ctx: ToolContext) -> ToolSpec:
         content = "".join(parts)
         temp = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
         diff_file = str(Path(temp) / f"commit-{sha[:7]}.diff")
-        Path(diff_file).write_text(content, encoding="utf-8")
+        content, notices = render_review_patch(content)
+        Path(diff_file).write_bytes(content.encode("utf-8"))
         logger.debug("wrote commit diff to {} ({} bytes)", diff_file, len(content))
         # N3 / D10 — ``get_commit_info`` is a REPOSITORY_READ. The patch above is
         # an *inspection artifact*: it is written to disk and returned as
@@ -64,6 +66,7 @@ def get_commit_info_tool(ctx: ToolContext) -> ToolSpec:
             },
             "fileCount": len(files),
             "diffFile": diff_file,
+            **({"coverageLimitations": list(notices)} if notices else {}),
         }
 
     return tool(

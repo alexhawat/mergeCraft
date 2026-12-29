@@ -2,9 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic import TypeAdapter, ValidationError
+
+from mergecraft.config.yaml_unique import ConfigParseError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+_MODEL_INDEX = TypeAdapter(int)
+
+
+def model_index_from_row(row: Mapping[str, Any]) -> int:
+    """Parse a model index under the settings model's integer rules."""
+    try:
+        return _MODEL_INDEX.validate_python(row.get("modelIndex"))
+    except ValidationError:
+        msg = "config.yaml: providers.models.modelIndex must be an integer"
+        raise ConfigParseError(msg) from None
 
 
 def allocate_model_index(entries: Sequence[Mapping[str, Any]]) -> int:
@@ -12,11 +29,7 @@ def allocate_model_index(entries: Sequence[Mapping[str, Any]]) -> int:
 
     Gaps are preserved — freed indices are never recycled.
     """
-    indices = [
-        int(entry["modelIndex"])
-        for entry in entries
-        if isinstance(entry, Mapping) and entry.get("modelIndex") is not None
-    ]
+    indices = [model_index_from_row(entry) for entry in entries]
     if not indices:
         return 1
     return max(indices) + 1
@@ -74,6 +87,7 @@ __all__ = [
     "allocate_model_index",
     "effective_model_id",
     "model_env_override_key",
+    "model_index_from_row",
     "normalize_model_id",
     "read_model_env_override",
 ]

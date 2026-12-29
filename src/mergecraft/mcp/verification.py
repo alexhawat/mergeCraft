@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
+from mergecraft.diff.sections import read_patch
 from mergecraft.findings.agent_adapter import (
     agent_finding_to_finding,
     finding_for_publication_validation,
@@ -260,7 +261,7 @@ def _run_lane(ctx: ToolContext) -> str | None:
         if not path.is_file():
             continue
         classification = classify_run_blast_radius(
-            path.read_text(encoding="utf-8"), scope=scope, fix_proof=fix_proof
+            read_patch(path), scope=scope, fix_proof=fix_proof
         )
         if classification is not None:
             return classification.lane
@@ -367,7 +368,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
             from mergecraft.utils.diff_paths import changed_paths_from_diff
 
             try:
-                diff_text = Path(state.diff_path).read_text(encoding="utf-8")
+                diff_text = read_patch(Path(state.diff_path))
                 changed_paths = frozenset(changed_paths_from_diff(diff_text))
             except (OSError, ValueError):
                 return {
