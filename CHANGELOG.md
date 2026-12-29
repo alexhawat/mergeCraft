@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Detection campaigns can collect two independent reviews through a pinned HITL
+  workflow, preserve the original labels and import jointly confirmed decisions.
+  The existing file handoff remains available for separately approved runs.
 - A private campaign preflight checks six-language eligibility, reports population
   shortfalls and resumes a single approved draw after interruption.
 
