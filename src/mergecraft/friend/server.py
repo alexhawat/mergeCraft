@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from mergecraft.config.yaml_unique import YAML_INVALID_MESSAGE, YamlLimitError, YamlLoadError
 from mergecraft.friend.api import ROUTERS
+from mergecraft.friend.document import DocumentHasErrors
 from mergecraft.friend.guard import FriendGuard
 from mergecraft.friend.safe_files import UnsafePath
 
@@ -23,6 +24,15 @@ if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
 
 _STATIC_PACKAGE = "mergecraft.friend"
+
+
+def document_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Refuse a document before workflow preview or save, with the same issues."""
+    assert isinstance(exc, DocumentHasErrors)
+    return JSONResponse(
+        {"error": {"code": "invalid-document", "message": str(exc)}, "issues": exc.issues},
+        status_code=422,
+    )
 
 
 def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
@@ -72,6 +82,7 @@ def create_friend_app(state: FriendState) -> FastAPI:
         (name, router) for name, router in ROUTERS if name != "my-ci" or state.my_ci is not None
     ]
     app.state.features = [name for name, _router in routers]
+    app.add_exception_handler(DocumentHasErrors, document_error)
     app.add_exception_handler(UnsafePath, unsafe_path_response)
     app.add_exception_handler(YamlLoadError, yaml_load_response)
     app.add_exception_handler(UnicodeDecodeError, yaml_load_response)

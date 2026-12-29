@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The test honesty checker flags additional vacuous assertions and unchecked collections.
+  Renaming a rule no longer grants a fresh baseline.
+
 - Every summary of a review names the analyzers that did not finish and why: the review
   body, the step summary, the check runs, the combined review of a split run (names only),
   and the text and JSON output of `mergecraft review`. The JSON envelope gains
@@ -455,6 +458,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Authorization: Basic`) and lone URL userinfo values, whatever the command-line flag order or
   path prefix. Ordinary options such as `mkdir -p`, `docker run -p`, `cp -p`, `ssh -p`, `git@host`
   and `mysql -p` without a value stay readable, as do the `git` and `x-access-token` URL user names.
+- The local editor rejects invalid pipeline shapes and excessively nested requests
+  before writing. It preserves unreadable configurations and keeps rejected lens
+  and dependency values out of errors. YAML integer literals are limited to 512 characters.
 
 ### Internal
 
