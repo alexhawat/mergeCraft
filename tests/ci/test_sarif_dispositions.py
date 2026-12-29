@@ -58,7 +58,9 @@ def test_sarif_hits_that_never_reach_the_evidence_are_orphans(tmp_path: Path) ->
     hit = _sarif_hit(3)
     record_sarif_findings(state, [hit])
 
-    ledger = state.ci_evidence.sarif_dispositions  # type: ignore[union-attr]
+    assert state.ci_evidence is not None
+    ledger = state.ci_evidence.sarif_dispositions
+    assert ledger is not None
     ledger.register_raw([_sarif_hit(77, message="registered but never recorded")])
 
     assert len(ledger.orphans()) == 1

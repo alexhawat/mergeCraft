@@ -181,6 +181,15 @@ def test_readme_action_examples_do_not_advertise_manual_dispatch() -> None:
     assert [block for block in examples if "workflow_dispatch" in block] == []
 
 
+# ── the minimal surfaces consumers copy request read-only contents ─────────
+
+
+_MINIMAL_SURFACES = (
+    "examples/workflows/mergecraft.yml",
+    "src/mergecraft/data/example_workflows/minimal.yml.tpl",
+)
+
+
 @pytest.mark.parametrize("relative", _MINIMAL_SURFACES)
 def test_minimal_surfaces_request_read_only_contents(relative: str) -> None:
     """A review needs no content write, and must not leave its token in .git/config."""
