@@ -126,7 +126,12 @@ def _blob_sizes(objects: dict[str, str], root: Path | None) -> dict[str, str]:
 
 
 def opaque_files(
-    diff: str, *, root: Path | None, missing: Iterable[str] = (), gaps: Iterable[str] = ()
+    diff: str,
+    *,
+    root: Path | None,
+    missing: Iterable[str] = (),
+    gaps: Iterable[str] = (),
+    worktree: bool = False,
 ) -> list[str]:
     """Describe textless post-images separately from gaps that affect approval."""
     paths = set(missing)
@@ -141,6 +146,19 @@ def opaque_files(
             if match:
                 objects[path] = match[1]
     sizes = _blob_sizes(objects, root)
+    if worktree and root is not None:
+        # An unstaged post-image may have no object in the Git database.
+        for path in paths.difference(sizes):
+            target = root / path
+            try:
+                if (
+                    not Path(path).is_absolute()
+                    and target.resolve() == root.resolve() / path
+                    and target.is_file()
+                ):
+                    sizes[path] = f"{target.stat().st_size} bytes"
+            except (OSError, ValueError, RuntimeError):
+                continue
     notes = []
     for path in sorted(paths.difference(gaps)):
         suffix = _opaque_suffix(path)
@@ -356,6 +374,8 @@ def review_diff(args: list[str], run: Callable[[list[str]], str]) -> tuple[str, 
 __all__ = [
     "head_pointers",
     "is_opaque_path",
+    "opaque_files",
+    "opaque_notice",
     "pointer_limitations",
     "reveal_hidden_text",
     "review_diff",

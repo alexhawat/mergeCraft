@@ -370,3 +370,16 @@ def test_opaque_notice_reaches_record_step_summary_and_cli() -> None:
         packet=packet, outcome_label="success", opaque_files=notes
     )
     assert expected in review_text(OfflineReviewResult(success=True, opaque_files=notes))
+
+
+def test_unstaged_opaque_notice_uses_worktree_size_only_for_local_sources(tmp_path: Path) -> None:
+    from mergecraft.diff.hidden_text import opaque_files
+
+    patch = "diff --git a/lib.so b/lib.so\nBinary files a/lib.so and b/lib.so differ\n"
+    (tmp_path / "lib.so").write_bytes(_PNG)
+    assert opaque_files(patch, root=tmp_path, worktree=True) == [
+        f"`lib.so` ({len(_PNG)} bytes, can carry code)"
+    ]
+    assert opaque_files(patch, root=None, worktree=True) == [
+        "`lib.so` (size unavailable, can carry code)"
+    ]

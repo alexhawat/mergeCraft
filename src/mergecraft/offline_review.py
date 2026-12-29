@@ -748,7 +748,14 @@ class _OfflineDiffReviewRun:
         from mergecraft.diff.hidden_text import opaque_files
 
         self.opaque_files = opaque_files(
-            diff_text, root=self.cwd if self.diff_file is None else None
+            diff_text,
+            root=self.cwd if self.diff_file is None else None,
+            worktree=not (self.spec.staged or self.spec.head or self.spec.commit_range),
+            gaps=[
+                note.partition(": ")[2]
+                for note in built.coverage_limitations
+                if note.startswith("file without readable text not reviewed: ")
+            ],
         )
         reduced_text, self.scope_reduction = apply_diff_line_budget(
             diff_text,
