@@ -750,7 +750,7 @@ def materialize_resolved_diff(
     from mergecraft.diff.hidden_text import pointer_limitations
 
     coverage_limitations += pointer_limitations(text)
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode("utf-8"))
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(

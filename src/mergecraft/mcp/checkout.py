@@ -24,6 +24,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
+from mergecraft.diff.sections import diff_lines, read_patch
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -312,8 +313,8 @@ def _author_patch_identity(head: str, *, cwd: str, base_sha: str) -> _AuthorPatc
         return _AuthorPatch("", head, head)  # Missing history or oversized patch.
     if "\ufffd" in patch or "GIT binary patch" in patch:
         return _AuthorPatch("", head, head)
-    content = (line for line in patch.split("\n") if not line.startswith("index "))
-    normalized = "\n".join("@@" if line.startswith("@@ ") else line for line in content)
+    content = (line for line in diff_lines(patch, keepends=True) if not line.startswith("index "))
+    normalized = "".join("@@\n" if line.startswith("@@ ") else line for line in content)
     return _AuthorPatch(
         ancestor,
         hashlib.sha256(patch.encode()).hexdigest(),
@@ -1269,7 +1270,7 @@ def _write_incremental_diff(
                 ),
             )
     path = str(Path(temp) / f"pr-{pull_number}-incremental.diff")
-    Path(path).write_text(diff, encoding="utf-8")
+    Path(path).write_bytes(diff.encode("utf-8"))
     return IncrementalDiffResult(
         status="ok",
         prior_sha=prior_sha,
@@ -1651,7 +1652,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             if head_pointers(fetch_diff):
                 fetch_degraded += "; content replaced by a large-file pointer"
             warning(fetch_degraded)
-            Path(diff_path).write_text(fetch_diff, encoding="utf-8")
+            Path(diff_path).write_bytes(fetch_diff.encode("utf-8"))
             _record_delivered_diff(
                 ctx, fetch_diff, unreviewable=fetch_unreviewable, truncated=fetch_truncated
             )
@@ -1849,7 +1850,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         )
         pointers = head_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
-        Path(diff_path).write_text(diff, encoding="utf-8")
+        Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
         promotion_credit: dict[str, Any] | None = None
         if diff_failure is None and base_fetch_failure is None:
@@ -1961,11 +1962,11 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             result["lastReviewedSha"] = prior_sha
             result["incrementalDiffStatus"] = incremental.status
             if incremental.status == "ok" and incremental.path is not None:
-                incremental_text = Path(incremental.path).read_text(encoding="utf-8")
+                incremental_text = read_patch(Path(incremental.path))
                 incremental_text, incremental_omitted = _apply_diff_budget(
                     ctx, incremental_text, unreviewable=[]
                 )
-                Path(incremental.path).write_text(incremental_text, encoding="utf-8")
+                Path(incremental.path).write_bytes(incremental_text.encode("utf-8"))
                 if incremental_omitted:
                     unreviewable = list(dict.fromkeys([*unreviewable, *incremental_omitted]))
                     ctx.tool_state.coverage.unreviewable_paths = unreviewable

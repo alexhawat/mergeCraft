@@ -24,7 +24,10 @@ Exports:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from mergecraft.diff.quoting import split_diff_git_paths, unquote_git_path
 
@@ -152,6 +155,15 @@ def _build_section(lines: list[str]) -> DiffFile:
     )
 
 
+def read_patch(path: Path, *, errors: str = "strict") -> str:
+    """Decode a patch without performing universal-newline translation.
+
+    The CLI retains undecodable bytes until it can identify the affected file.
+    Materialized patches are always strict UTF-8.
+    """
+    return path.read_bytes().decode("utf-8", errors)
+
+
 def diff_lines(diff_text: str, *, keepends: bool = False, strip_cr: bool = False) -> list[str]:
     """Split ``diff_text`` into lines the way Git writes them: on ``\\n`` only.
 
@@ -260,4 +272,5 @@ __all__ = [
     "changed_paths_in_diff",
     "diff_lines",
     "parse_diff",
+    "read_patch",
 ]
