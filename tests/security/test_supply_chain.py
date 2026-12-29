@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from scripts.check_hook_pins import TRACKED_HOOKS
+from scripts.workflow_yaml import load_workflow_file
+
+from mergecraft.config.yaml_unique import safe_load_unique
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCKERFILES = ["docker/Dockerfile", "docker/Dockerfile.analyzers"]
@@ -94,7 +96,8 @@ def test_agent_clis_come_from_lockfile() -> None:
 
 def test_dependabot_covers_agent_clis() -> None:
     """W7.5 — Dependabot must be able to bump every pinned artifact."""
-    config = yaml.safe_load(_read(_REPO_ROOT / ".github" / "dependabot.yml"))
+    config = safe_load_unique(_read(_REPO_ROOT / ".github" / "dependabot.yml"))
+    assert isinstance(config, dict)
     ecosystems = [
         (entry.get("package-ecosystem"), entry.get("directory"))
         for entry in config.get("updates", [])
@@ -108,7 +111,8 @@ _BOT_GUARD = "github.event.pull_request.user.login != 'dependabot[bot]'"
 
 
 def _dependabot_updates() -> list[dict[str, Any]]:
-    config = yaml.safe_load(_read(_REPO_ROOT / ".github" / "dependabot.yml"))
+    config = safe_load_unique(_read(_REPO_ROOT / ".github" / "dependabot.yml"))
+    assert isinstance(config, dict)
     updates: list[dict[str, Any]] = config.get("updates", [])
     assert updates, "dependabot.yml declares no updates"
     return updates
@@ -299,14 +303,22 @@ def test_bot_exemption_gates_on_pr_author_not_actor(workflow: str) -> None:
 def _workflow(name: str) -> dict[str, Any]:
     path = _WORKFLOWS / name
     assert path.is_file(), f"workflow {name} missing"
-    return yaml.safe_load(_read(path))
+    doc = load_workflow_file(path)
+    assert doc is not None, f"invalid workflow {name}"
+    assert doc["jobs"], name
+    return doc
 
 
 @pytest.mark.parametrize("workflow", ["release.yml", "changelog-preview.yml"])
 def test_reusable_workflows_sha_pinned(workflow: str) -> None:
     """W8.1 — ``getsentry/craft`` reusable workflows must pin a full-length SHA."""
-    content = _read(_WORKFLOWS / workflow)
-    uses_lines = re.findall(r"uses:\s*(\S+@\S+)", content)
+    jobs = _workflow(workflow)["jobs"].values()
+    uses_lines = [
+        item["uses"]
+        for job in jobs
+        for item in [job, *job.get("steps", [])]
+        if "@" in item.get("uses", "")
+    ]
     assert uses_lines, f"{workflow}: no uses: lines"
     tag_refs = [u for u in uses_lines if not re.search(r"@[0-9a-f]{40}$", u)]
     assert not tag_refs, f"{workflow}: mutable refs (must be commit SHAs): {tag_refs}"
@@ -327,22 +339,25 @@ def test_release_pipeline_least_privilege() -> None:
         )
 
 
+def _release_steps() -> list[dict[str, Any]]:
+    jobs = _workflow("ci-cd.yml")["jobs"]
+    return [step for job in jobs.values() for step in job.get("steps", [])]
+
+
 def test_release_pipeline_produces_sbom_and_scan() -> None:
-    """W8.4 — syft SBOM + trivy/grype scan must be part of the release path."""
-    haystack = "\n".join(
-        _read(path) for path in sorted(_WORKFLOWS.glob("*.yml")) if path.name != "mergecraft.yml"
-    )
-    assert re.search(r"\bsyft\b|anchore/sbom-action", haystack), "no SBOM step found"
-    assert re.search(r"\btrivy\b|\bgrype\b", haystack), "no vulnerability scan step found"
+    """W8.4 — syft SBOM + trivy scan must be part of the release path."""
+    actions = {step["uses"].partition("@")[0] for step in _release_steps() if "uses" in step}
+    assert "anchore/sbom-action" in actions
+    assert "aquasecurity/trivy-action" in actions
 
 
 def test_release_pipeline_signs_and_attests() -> None:
     """W8.5 — images are cosign-signed and carry build-provenance attestation."""
-    haystack = "\n".join(
-        _read(path) for path in sorted(_WORKFLOWS.glob("*.yml")) if path.name != "mergecraft.yml"
-    )
-    assert "cosign" in haystack or "sigstore" in haystack, "no signing step found"
-    assert "attest-build-provenance" in haystack, "no provenance attestation step found"
+    steps = _release_steps()
+    actions = {step["uses"].partition("@")[0] for step in steps if "uses" in step}
+    assert "sigstore/cosign-installer" in actions
+    assert "actions/attest-build-provenance" in actions
+    assert any(re.search(r"(?m)^\s*(?:if )?cosign sign ", step.get("run", "")) for step in steps)
 
 
 def test_e2e_workflow_exists_and_builds_the_image() -> None:

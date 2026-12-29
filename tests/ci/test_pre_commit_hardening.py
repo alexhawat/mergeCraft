@@ -13,6 +13,7 @@ import re
 from typing import Any, Final
 
 import yaml
+from scripts.check_hook_pins import _hook_revs
 
 from tests.ci.workflow_support import REPO_ROOT
 from tests.docs.support import load_script_module
@@ -38,6 +39,8 @@ _SHA_REV: Final = re.compile(r"^[0-9a-f]{40}$")
 def _config() -> dict[str, Any]:
     loaded = yaml.safe_load(_PRE_COMMIT.read_text(encoding="utf-8"))
     assert isinstance(loaded, dict), ".pre-commit-config.yaml did not parse as a mapping"
+    revisions = _hook_revs(_PRE_COMMIT.read_text(encoding="utf-8"))
+    assert revisions == {row["repo"]: row["rev"] for row in loaded["repos"] if "rev" in row}
     return loaded
 
 
