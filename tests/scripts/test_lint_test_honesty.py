@@ -147,7 +147,7 @@ def test_scan_flags_contextlib_suppress(visitors) -> None:
 def test_sleep_zero_not_flagged(visitors, tmp_path: Path) -> None:
     path = tmp_path / "test_yield.py"
     path.write_text(
-        "import asyncio\n\nasync def test_yield():\n    await asyncio.sleep(0)\n",
+        "import asyncio\n\nasync def test_yield():\n    assert await asyncio.sleep(0) is None\n",
         encoding="utf-8",
     )
     result = visitors.scan_file(path, repo=tmp_path)
@@ -249,7 +249,8 @@ def fixture_baseline_repo(checker, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "test_old.py").write_text(
-        "import time\n\ndef test_old():\n    time.sleep(0.5)\n", encoding="utf-8"
+        "import time\n\ndef test_old():\n    time.sleep(0.5)\n    assert time.monotonic() > 0\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(checker, "REPO", tmp_path)
     monkeypatch.setattr(checker, "TESTS", tests)
