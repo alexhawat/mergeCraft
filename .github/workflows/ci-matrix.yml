@@ -189,6 +189,14 @@ jobs:
             echo "::error title=Extras skipped::a backend test skipped on a missing import"
             exit 1
           fi
+      - name: Install Playwright and its matching Chromium build
+        run: |
+          uv pip install --python .venv-dev/bin/python 'playwright==1.59.0'
+          .venv-dev/bin/python -m playwright install --with-deps --only-shell chromium
+      - name: Exercise the editor in Chromium
+        timeout-minutes: 5
+        run: |
+          .venv-dev/bin/python -m pytest -q -p no:randomly --tb=short tests/friend/browser/check_editor.py
 
   # macOS has different path, process and sandbox primitives than the Linux jobs
   # that gate merges.
