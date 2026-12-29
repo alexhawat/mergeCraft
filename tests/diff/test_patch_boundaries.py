@@ -124,6 +124,7 @@ _PATCH_IO = {
     "mcp/commit_info": "_run",
     "mcp/convergence_runtime": "prepare_inline_comment_for_publish",
     "mcp/review_threads": "_incremental_changed_lines",
+    "mcp/git": "_bounded_preview _shown_whole_lines _run",
     "mcp/analyzers": "_load_diff_text _state_diff_text",
     "mcp/verification": "_run_lane _run",
     "jev/gha_advisory": "_read_diff_text",
@@ -192,3 +193,13 @@ def test_plain_patch_names_the_affected_file_only(tmp_path: Path) -> None:
     built = materialize_diff(cwd=tmp_path, out_dir=tmp_path / "out", diff_file=supplied)
     assert built.coverage_limitations == (_NOTICE,)
     assert b"+inline\\rtext\n" in built.path.read_bytes()
+
+
+def test_git_preview_uses_git_lines_for_its_window() -> None:
+    from mergecraft.mcp.git import _bounded_preview, _shown_whole_lines
+
+    patch = "+first\rcontinued\u2028still one\n+second\r\n"
+    preview, total, clipped = _bounded_preview(patch, max_lines=2, saved_to="out")
+    assert (total, clipped) == (2, False)
+    assert preview == "+first\rcontinued\u2028still one\n+second"
+    assert _shown_whole_lines(patch, 1) == 1
