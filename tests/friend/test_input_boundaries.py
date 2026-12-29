@@ -89,26 +89,25 @@ def test_router_rejects_deep_bodies(browser: TestClient, friend_repo: Path) -> N
         "stage_id": "trust",
         "run_id": "unused",
     }
-    seen: set[tuple[str, str]] = set()
-    for feature, router in ROUTERS:
-        if feature == "my-ci":
-            continue
-        for route in router.routes:
-            assert isinstance(route, APIRoute)
-            url = "/api" + route.path_format.format(**params)
-            for method in route.methods or ():
-                payload = (
-                    '{"document":{"agents":' + "[" * 500 + '"' + _CANARY + '"' + "]" * 500 + "}}"
-                )
-                result = browser.request(
-                    method, url, content=payload, headers={"Content-Type": "application/json"}
-                )
-                assert result.status_code == 400, (method, url, result.text[:100])
-                assert _CANARY not in result.text
-                assert _hashes(friend_repo) == before
-                seen.add((method, url))
-    assert ("POST", f"{_LOCAL}/pipeline/check") in seen
-    assert ("PUT", "/api/library/one") in seen
+    routes = [
+        (method, "/api" + route.path_format.format(**params))
+        for feature, router in ROUTERS
+        if feature != "my-ci"
+        for route in router.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods or ()
+    ]
+    payload = '{"document":{"agents":' + "[" * 500 + '"' + _CANARY + '"' + "]" * 500 + "}}"
+    assert routes
+    for method, url in routes:
+        result = browser.request(
+            method, url, content=payload, headers={"Content-Type": "application/json"}
+        )
+        assert result.status_code == 400, (method, url, result.text[:100])
+        assert _CANARY not in result.text
+        assert _hashes(friend_repo) == before
+    assert ("POST", f"{_LOCAL}/pipeline/check") in routes
+    assert ("PUT", "/api/library/one") in routes
 
 
 @pytest.mark.parametrize("field", ["lens", "after"])
@@ -186,6 +185,7 @@ def test_every_document_route_refuses_wrong_shapes(
         "source": {"template": "two-reviewers"},
         "op": {"kind": "agent.set", "name": "reviewer", "field": "required", "value": True},
     }
+    assert routes
     for method, url in routes:
         result = browser.request(method, url, json=body)
         assert result.status_code == 422, (method, url, result.text[:100])
