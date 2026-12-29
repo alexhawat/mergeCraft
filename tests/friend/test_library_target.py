@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _save(client: Any, workspace: Any, auth: dict[str, str], document: dict[str, Any], **body: Any):
     return client.post(
@@ -54,3 +56,26 @@ def test_a_save_without_a_name_is_refused(
     response = _save(client, workspace, auth, document)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "name-required"
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+@pytest.mark.parametrize("direct", [True, False])
+def test_library_replacement_is_conditional(
+    client: Any, workspace: Any, auth: dict[str, str], library_dir: Path, direct: bool
+) -> None:
+    from mergecraft.config.io import load_config_dict
+
+    document = load_config_dict(workspace.config_path)
+    assert _save(client, workspace, auth, document, name="team").status_code == 200
+    path = library_dir / "team.yaml"
+    changed = path.read_text() + "# changed\n"
+    path.write_text(changed)
+    body = {"overwrite": True, "hashes": {"library": "previous"}}
+    if direct:
+        response = client.put(
+            "/api/library/team", headers=auth, json={**body, "document": document}
+        )
+    else:
+        response = _save(client, workspace, auth, document, name="team", **body)
+    assert response.status_code == 409
+    assert path.read_text() == changed

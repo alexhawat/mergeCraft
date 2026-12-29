@@ -1,0 +1,373 @@
+"""Opt-in Chromium tests. The extras job installs the browser and names this file."""
+
+from __future__ import annotations
+
+import importlib
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+import yaml
+from tests.friend.conftest import (
+    CONFIG_YAML,
+    PORT,
+    REGISTERED_CONFIG_YAML,
+    TOKEN,
+    build_client,
+    build_state,
+    write_config,
+)
+from tests.friend.test_save_atomicity import WIRE_CONFIG, WIRE_WORKFLOW
+
+ORIGIN = f"http://127.0.0.1:{PORT}"
+SAVE = "Write to local clone"
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Any]:
+    with importlib.import_module("playwright.sync_api").sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("FRIEND_TEST_CHROMIUM"))
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def context(browser: Any) -> Iterator[Any]:
+    session = browser.new_context()
+    session.set_default_timeout(6000)
+    errors: list[str] = []
+    expected: list[tuple[str, int]] = []
+
+    def console(message: Any) -> None:
+        if message.type != "error":
+            return
+        for url, status in expected:
+            if message.location["url"] == url and message.text.startswith(
+                f"Failed to load resource: the server responded with a status of {status} "
+            ):
+                expected.remove((url, status))
+                return
+        errors.append(message.text)
+
+    session.on("console", console)
+    session.on("weberror", lambda error: errors.append(str(error.error)))
+    session.on(
+        "response", lambda response: errors.append(response.url) if response.status >= 500 else None
+    )
+    session.expect_refusal = lambda path, status: expected.append((ORIGIN + path, status))
+    yield session
+    session.close()
+    assert errors == []
+
+
+@pytest.fixture
+def editor(context: Any, friend_repo: Path) -> Iterator[Any]:
+    """Route all browser requests through the real loopback ASGI app in-process."""
+    config = write_config(friend_repo, REGISTERED_CONFIG_YAML)
+    library = friend_repo / "library"
+    state = build_state(friend_repo, library_dir=library)
+    with build_client(state) as client:
+
+        def serve(route: Any) -> None:
+            request = route.request
+            assert request.url.startswith(ORIGIN + "/")
+            response = client.request(
+                request.method,
+                request.url,
+                headers=request.headers,
+                content=request.post_data_buffer,
+            )
+            route.fulfill(
+                status=response.status_code, headers=dict(response.headers), body=response.content
+            )
+
+        context.route("**/*", serve)
+
+        def new_tab() -> Any:
+            page = context.new_page()
+            page.goto(f"{ORIGIN}/#token={TOKEN}#/pipeline/local")
+            page.get_by_text("reviewer3", exact=True).first.wait_for()
+            return page
+
+        yield new_tab, config
+    assert list(friend_repo.parent.iterdir()) == [friend_repo]
+
+
+def rename(page: Any, name: str) -> None:
+    page.get_by_text("reviewer3", exact=True).first.click()
+    page.get_by_label("New agent name").fill(name)
+    page.get_by_role("button", name="Rename", exact=True).click()
+
+
+def review(page: Any, name: str) -> None:
+    rename(page, name)
+    page.get_by_text(name, exact=True).first.wait_for()
+    page.get_by_text("Review and save", exact=True).click()
+    page.get_by_role("button", name=SAVE).wait_for()
+    assert name in page.locator(".save-diff").inner_text()
+
+
+def save(page: Any, status: int = 200) -> None:
+    if status != 200:
+        page.context.expect_refusal("/api/workspaces/local/save", status)
+    with page.expect_response("**/local/save") as result:
+        page.get_by_role("button", name=SAVE).click()
+    assert result.value.status == status, result.value.text()
+    if status == 200:
+        assert "Written to the local clone" in page.locator(".save-done").inner_text()
+    else:
+        page.get_by_text("The files changed on disk").wait_for()
+
+
+@pytest.mark.parametrize("wired", [False, True])
+def test_graph_and_workflow(editor: Any, wired: bool) -> None:
+    tab, config = editor
+    config.write_text(
+        WIRE_CONFIG.replace(
+            "  verifier:",
+            "  reviewer3: {role: reviewer, modelChain: [deepseek/deepseek-chat]}\n  verifier:",
+        )
+    )
+    workflow = config.parents[1] / ".github/workflows/mergecraft.yml"
+    workflow.write_text(WIRE_WORKFLOW)
+    page = tab()
+    page.context.expect_refusal("/api/workspaces/local/pipeline/edit", 422)
+    rename(page, "reviewer2")
+    page.get_by_text("agent 'reviewer2' already exists").wait_for()
+    review(page, "security")
+    checkbox = page.get_by_label("Wire the workflow")
+    if checkbox.is_checked() != wired:
+        with page.expect_response("**/pipeline/preview"):
+            checkbox.set_checked(wired)
+    save(page)
+    assert "security" in yaml.safe_load(config.read_text())["agents"]
+    workflow = config.parents[1] / ".github/workflows/mergecraft.yml"
+    assert (workflow.read_text() != WIRE_WORKFLOW) is wired
+
+
+def test_library(editor: Any) -> None:
+    tab, config = editor
+    page = tab()
+    review(page, "security")
+    page.get_by_text("Save to library", exact=True).first.click()
+    field = page.get_by_label("Saved pipeline name")
+    field.fill("../escape")
+    button = page.get_by_role("button", name="Save to library")
+    assert button.is_disabled()
+    field.fill("team")
+    button.click()
+    page.get_by_text("Saved to your library.").wait_for()
+    (saved,) = (config.parents[1] / "library").glob("team.*")
+    assert "security" in saved.read_text()
+    assert config.read_text() == REGISTERED_CONFIG_YAML
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_two_tabs_and_second_change(editor: Any) -> None:
+    tab, config = editor
+    first, second = tab(), tab()
+    review(first, "first")
+    review(second, "second")
+    save(first)
+    save(second, 409)
+    assert "first" in yaml.safe_load(config.read_text())["agents"]
+    assert second.get_by_text("Review latest files").count() == 1
+    second.get_by_text("Review latest files").click()
+    second.get_by_text("Use my draft").click()
+    changed = config.read_text() + "# external change\n"
+    config.write_text(changed)
+    save(second, 409)
+    assert config.read_text() == changed
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_recover_after_delete(editor: Any) -> None:
+    tab, config = editor
+    page = tab()
+    review(page, "security")
+    config.unlink()
+    page.get_by_role("link", name="Pipeline").click()
+    page.get_by_role("heading", name="Pipeline", exact=True).wait_for()
+    assert page.get_by_text("Recover draft").count() == 1
+    assert page.get_by_text("security", exact=True).count() == 0
+    page.get_by_text("Recover draft").click()
+    page.get_by_text("security", exact=True).first.wait_for()
+    page.get_by_text("Review and save", exact=True).click()
+    save(page, 409)
+    assert not config.exists()
+    page.get_by_text("Review latest files").click()
+    page.get_by_text("Use my draft").click()
+    save(page)
+    assert "security" in yaml.safe_load(config.read_text())["agents"]
+
+
+@pytest.fixture
+def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
+    """Stand in for the embedding host. Use real framing, module loads and compute routes."""
+    import json
+
+    from fastapi.testclient import TestClient
+    from tests.friend.support_my_ci import answer
+
+    from mergecraft.friend.hosted.server import HostedSettings, create_hosted_app
+
+    origin = "https://editor.example"
+    settings = HostedSettings(TOKEN, ORIGIN, friend_repo / "socket", friend_repo / "token")
+    fixture = (
+        Path(__file__).parents[1] / "hosted/contract/compute/view-two-my-ci-reviewers.request.json"
+    )
+    view = json.loads(fixture.read_text())["body"]
+    loaded = answer("repo")["body"]
+    loaded = {k: loaded[k] for k in ("secretNames", "revision", "base")}
+    loaded.update(
+        baseText=(friend_repo / ".mergecraft/config.yaml").read_text(),
+        pipeline=view["pipeline"],
+        settings=view["settings"],
+    )
+    with TestClient(
+        create_hosted_app(settings), headers={"Authorization": "Bearer " + TOKEN}
+    ) as client:
+
+        def serve(route: Any) -> None:
+            url = route.request.url
+            if url == ORIGIN + "/":
+                route.fulfill(
+                    content_type="text/html",
+                    body="""<script>
+                window.messages=[];
+                window.addEventListener("message",async event=>{
+                    const {id,type,payload}=event.data;
+                    messages.push({type,payload});
+                    const result=await host(type,payload);
+                    event.source.postMessage({friend:1,id,...result},event.origin);
+                });
+                </script><iframe width="1160" height="780" src="https://editor.example/hosted.html"></iframe>""",
+                )
+                return
+            assert url.startswith(origin + "/")
+            response = client.get(urlsplit(url).path)
+            route.fulfill(
+                status=response.status_code, headers=dict(response.headers), body=response.content
+            )
+
+        def host(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+            reply: Any = {}
+            if kind == "ready":
+                reply = {"contract": 2, "readOnly": False, "repo": "o/r", "theme": "light"}
+            elif kind == "load":
+                reply = loaded
+            elif kind == "effective":
+                reply = view["effective"]
+                agents = {}
+                for i, item in enumerate(payload["pipeline"]):
+                    if isinstance(item, list):
+                        name = "reviewer" if i == 0 else f"reviewer-{i + 1}"
+                        chain = item
+                    else:
+                        name = item["name"]
+                        chain = item["chain"]
+                    agents[name] = {
+                        "role": "reviewer",
+                        "modelChain": [slot["model"] for slot in chain],
+                    }
+                reply["origins"]["agents"] = {name: "my-ci" for name in agents}
+                reply["config"]["agents"] = agents
+                base = yaml.safe_load(payload["baseText"])
+                if "analyzers" in base:
+                    reply["config"]["analyzers"] = base["analyzers"]
+            elif kind == "compute":
+                path = payload["name"].replace("stage-", "stages/")
+                response = client.post("/api/hosted/" + path, json=payload["body"])
+                assert response.status_code < 500
+                if response.status_code != 200:
+                    raise AssertionError(response.text)
+
+                reply = response.json()
+            elif kind == "preview":
+                if payload["pull"] == 8:
+                    return {
+                        "ok": False,
+                        "error": {"code": "missing", "message": "Pull request closed"},
+                    }
+                reply = {
+                    "pulls": [
+                        {"number": 7, "author": "team", "title": "Test", "labels": []},
+                        {"number": 8, "title": "Closed", "author": "team", "labels": []},
+                    ],
+                    "skip": None,
+                    "pull": {"author": "team", "labels": [], "bot": False}
+                    if payload["pull"]
+                    else None,
+                }
+            return {"ok": True, "payload": reply}
+
+        context.route("**/*", serve)
+        page = context.new_page()
+        page.expose_function("host", host)
+        page.goto(ORIGIN)
+        frame = page.frame_locator("iframe")
+        frame.get_by_text("Templates").wait_for()
+        yield page, frame
+        assert (friend_repo / ".mergecraft/config.yaml").read_text() == CONFIG_YAML
+        assert list(friend_repo.parent.iterdir()) == [friend_repo]
+
+
+def test_guided_template(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Templates").click()
+    frame.get_by_label("Starter template").select_option("single-reviewer")
+    button = frame.get_by_role("button", name="Apply template")
+    credential = frame.get_by_label("Credential for Primary")
+    credential.fill("bad")
+    credential.press("Tab")
+    assert button.is_disabled()
+    credential.fill("TEAM_API_KEY")
+    credential.press("Tab")
+    button.click()
+    frame.get_by_text("key missing: TEAM_API_KEY").wait_for()
+    assert (
+        len(page.evaluate("messages.filter(m=>m.type==='effective').at(-1).payload.pipeline")) == 1
+    )
+
+
+def test_analyzer_search_and_override(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Analyzers", exact=True).click()
+    search = frame.get_by_placeholder("Search analyzers")
+    search.fill("missing-analyzer")
+    frame.get_by_text("0 shown ·", exact=False).first.wait_for()
+    search.fill("bandit")
+    frame.get_by_text("bandit · auto · inherited").click()
+    frame.get_by_role("button", name="bandit On", exact=True).click()
+    page.wait_for_function("messages.filter(m=>m.type==='effective').length===2")
+    draft = page.evaluate("messages.filter(m=>m.type==='effective').at(-1).payload.baseText")
+    assert yaml.safe_load(draft)["analyzers"]["overrides"]["bandit"]["enabled"] is True
+
+
+def test_picker_and_preview(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("reviewer", exact=True).first.click()
+    manual = frame.get_by_label("Other model", exact=True).first
+    manual.fill("invalid")
+    manual.press("Tab")
+    frame.get_by_text("Enter a provider/model ID of at most 180 characters.").first.wait_for()
+    frame.get_by_label("Find provider or model").first.fill("gpt-mini")
+    frame.locator(".model-picker").first.get_by_label("Model", exact=True).select_option(
+        "openai/gpt-mini"
+    )
+    frame.get_by_text("p0 openai/gpt-mini").first.wait_for()
+    frame.get_by_text("Review and save", exact=True).click()
+    select = frame.get_by_label("Pull request", exact=True)
+    select.select_option("7")
+    results = frame.locator(".preview-results")
+    results.get_by_text("reviewer · openai/gpt-mini", exact=False).wait_for()
+    assert "openai/gpt-5" not in results.inner_text()
+    select.select_option("8")
+    results.get_by_text("Preview unavailable. Pull request closed").wait_for()
+    assert results.locator(".plan-levels").count() == 0
+    assert "gpt-mini" in page.evaluate(
+        "JSON.stringify(messages.filter(m=>m.type==='preview').at(-1).payload.pipeline)"
+    )
