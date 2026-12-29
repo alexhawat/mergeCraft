@@ -365,3 +365,154 @@ def test_bad_schema_names_the_committed_file(
     result = CliRunner().invoke(app, argv)
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
     assert "config.yaml" in _shown(result.output)
+
+
+def _bad_fields(
+    schema: dict[str, Any], defs: dict[str, Any]
+) -> typing.Iterator[tuple[tuple[str | int, ...], Any]]:
+    """Build a minimal invalid input for each constrained path, including submodels."""
+    for branch in schema.get("anyOf", [schema]):
+        field = defs[branch["$ref"].split("/")[-1]] if "$ref" in branch else branch
+        for key, child in field.get("properties", {}).items():
+            for path, value in _bad_fields(child, defs):
+                yield (key, *path), {key: value}
+        if field.get("type") == "array":
+            for path, value in _bad_fields(field.get("items", {}), defs):
+                yield (0, *path), [value]
+        elif isinstance(field.get("additionalProperties"), dict):
+            for path, value in _bad_fields(field["additionalProperties"], defs):
+                yield ("reviewer", *path), {"reviewer": value}
+        if field.get("type") in {"object", "integer", "array"} or "enum" in field:
+            yield (), CANARY
+
+
+def test_constrained_settings_reject_values_without_echoing_them() -> None:
+    schema = RepoSettings.model_json_schema()
+    checked: set[tuple[str | int, ...]] = set()
+    for path, payload in _bad_fields(schema, schema["$defs"]):
+        if not path:
+            continue
+        with pytest.raises(ValidationError) as caught:
+            RepoSettings.model_validate(payload)
+        assert path in {e["loc"] for e in caught.value.errors()}
+        assert CANARY.lower() not in config_error_text(caught.value).lower()
+        assert CANARY.lower() not in str(caught.value).lower()
+        checked.add(path)
+    assert {
+        ("providers", 0, "models", 0, "modelIndex"),
+        ("agents", "reviewer", "budget"),
+    } <= checked
+
+
+_BAD_ROSTER = f"agents: {{reviewer: {{role: {CANARY}}}}}"
+_BAD_INDEX = f"providers: [{{label: broken, harness: opencode, envIndex: {CANARY}}}]"
+_BAD_MODEL = (
+    "providers: [{label: broken, harness: opencode, envIndex: 1, "
+    f"models: [{{id: m, modelIndex: {CANARY}}}]}}]"
+)
+_BAD_AGENTS = f"agents: [{CANARY}]"
+_BAD_ENTRY = f"agents: {{reviewer: {CANARY}}}"
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize(
+    ("config", "key", "commands"),
+    [
+        (
+            _BAD_ROSTER,
+            "role",
+            [
+                "config validate",
+                "agents list",
+                "agent list",
+                "agent-local list",
+                "provider status",
+                "agent show reviewer",
+            ],
+        ),
+        (
+            _BAD_INDEX,
+            "envIndex",
+            [
+                "provider status",
+                "provider add --label example --url https://example.invalid/v1 --harness opencode",
+                "model list",
+            ],
+        ),
+        (_BAD_MODEL, "modelIndex", ["model list"]),
+        (_BAD_AGENTS, "agents", ["agent list", "agent-local list"]),
+        (_BAD_ENTRY, "agents.reviewer", ["agent list", "agent-local list"]),
+    ],
+)
+def test_invalid_registry_reads(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, config: str, key: str, commands: list[str]
+) -> None:
+    repo = _repo(isolated / "repo", config)
+    monkeypatch.chdir(repo)
+    for command in ["config validate", *commands]:
+        result = CliRunner().invoke(app, ["--verbose", *command.split()])
+        assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, (command, result.exception)
+        output = _shown(result.stdout + result.stderr)
+        assert key in output
+        assert "config.yaml" in output
+        assert CANARY.lower() not in output.lower()
+        assert "Traceback" not in output
+        assert (repo / ".mergecraft/config.yaml").read_text(encoding="utf-8") == config
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize(
+    "command", ["provider status", "workflow list", "tracing logfire wire-workflow"]
+)
+def test_bad_workflow_bytes(isolated: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    repo = _repo(isolated / "repo", "{}")
+    monkeypatch.chdir(repo)
+    workflow = repo / ".github/workflows/mergecraft.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_bytes(CANARY.encode() + b"\xff")
+    result = CliRunner().invoke(app, command.split())
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert "mergecraft.yml" in _shown(result.output)
+    assert CANARY not in _shown(result.output)
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_agent_show_without_credentials(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(isolated / "repo", "{}")
+    (repo / ".mergecraft/config.yaml").unlink()
+    monkeypatch.chdir(repo)
+    assert CliRunner().invoke(app, ["config", "validate"]).exit_code == 0
+    result = CliRunner().invoke(app, ["agent", "show", "reviewer"])
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert "credentials" in result.output
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+@pytest.mark.parametrize("config", [_BAD_ROSTER, _BAD_AGENTS, _BAD_ENTRY, _BAD_INDEX, _BAD_MODEL])
+def test_action_registry_failure(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, config: str
+) -> None:
+    from mergecraft import main as action
+
+    repo = _repo(isolated / "repo", config)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    async def fail_setup() -> action.MainResult:
+        try:
+            load_repo_settings(root=repo)
+        except ValidationError as error:
+            return await action._action_failure_result(
+                action.RunContext(settings=RepoSettings()), error
+            )
+        pytest.fail("invalid settings accepted")
+
+    monkeypatch.setattr(action, "main", fail_setup)
+    result = CliRunner().invoke(app, ["gha"])
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert "::error::" in result.stdout
+    assert "config.yaml" in _shown(result.output)
+    assert CANARY.lower() not in _shown(result.output).lower()
+    assert "Traceback" not in result.output
