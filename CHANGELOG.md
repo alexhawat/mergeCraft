@@ -266,6 +266,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Local and hosted reviews now preserve Git line boundaries when reading and saving
   patches. The review shows inline carriage returns as `\r` and names the affected
   files. Windows line endings stay intact.
+- The CLI and Action report invalid agent roles and registry indices by field without
+  printing the rejected value. Unreadable workflow text and unavailable models in
+  `agent show` now produce configuration errors.
 - The local editor answers an unreadable YAML document with a `422` and a fixed
   message, lists every saved pipeline and marks the ones it cannot read, never
   overwrites a configuration it cannot parse, and applies the same timeout, lens
