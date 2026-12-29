@@ -381,3 +381,53 @@ def test_the_recorded_number_of_accepted_asserts_only_falls(
 ) -> None:
     errors = _ratchet_errors(lint_repo, monkeypatch, base=base, accepted_asserts=head)
     assert errors == expected
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "assert flag or check()",
+        "assert x == [] or x[0]",
+        "assert len(x) == 0 or x[0]",
+        "assert len(x) < 1 or x[0]",
+        "assert x is False or x[0]",
+        "assert isinstance(x, str) or x[0]",
+        "assert (n := 1) or check()",
+        "assert all(f(x) for x in call())",
+        "assert all(f(x) for x in o.items)",
+        "assert all(f(x) for x in d.values())",
+        "assert all(map(f, xs))",
+        "assert xs\nassert all(f(x) for x in xs if x)",
+        "assert not any(f(x) for x in d.items())",
+        "try:\n    assert x\nexcept AssertionError:\n    print(x)",
+        "with pytest.raises(TypeError):\n    f()\n    assert x",
+        "if x:\n    raise AssertionError",
+        "ok = f()\nif not ok:\n    pytest.skip()\nassert ok",
+        "def helper():\n    assert x\nhelper",
+        "assert True",
+        "assert 'yes'",
+        "assert x or True",
+        "assert x == x",
+        "assert len(x) >= 0",
+        "pass",
+    ],
+)
+def test_near_variants_require_a_deciding_check(tmp_path: Path, body: str) -> None:
+    assert _rules(tmp_path, body)
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_renaming_a_rule_does_not_authorize_new_entries(
+    lint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    renamed = _NEW_ENTRY.replace(HALF_RUN, "copy")
+    errors = _ratchet_errors(
+        lint_repo,
+        monkeypatch,
+        base={"rules": [HALF_RUN]},
+        rules=[HALF_RUN, "copy"],
+        violation_count=1,
+        fingerprints=[renamed],
+    )
+    assert f"{_BASE_REL}: fingerprint not in base: {renamed}" in errors
