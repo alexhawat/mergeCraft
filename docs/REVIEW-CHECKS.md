@@ -177,7 +177,16 @@ reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned. `git show REV:<path>` counts only when `REV` is the reviewed
+the lines it returned. Source and diff reads use the same file operands. In shell
+commands a word beginning with an unquoted, unescaped `#` starts a comment.
+
+For a checked-out pull request, mergeCraft checks the commit and tracked files
+after checkout and before accepting a verdict. If the commit changed, the index
+or tracked files are dirty, or Git cannot verify them, the review is incomplete.
+Only reads of the stored diff retain credit. A clean checkout is needed to retry.
+These checks cannot detect a change reverted between the two observations.
+
+`git show REV:<path>` counts only when `REV` is the reviewed
 commit; a read of the base version covers no added line. A local review records no
 reviewed commit, because its diff may hold uncommitted changes, so there `git show
 REV:<path>` covers nothing and the prompt points to `read_diff` instead. A command that names two line

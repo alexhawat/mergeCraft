@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from mergecraft.diff.sections import read_patch
 from mergecraft.mcp.inline_anchors import build_inline_anchor_index
 from mergecraft.mcp.review_comments import fetch_review_thread_page, resolve_review_thread
 from mergecraft.mcp.tool_state import primary_repo_state
@@ -43,7 +44,7 @@ def _incremental_changed_lines(primary: Any) -> dict[str, list[range]] | None:
     from pathlib import Path
 
     try:
-        diff_text = Path(str(diff_path)).read_text(encoding="utf-8")
+        diff_text = read_patch(Path(str(diff_path)))
     except OSError as err:
         logger.info("finding resolution: incremental diff unreadable, resolving nothing: {}", err)
         return None

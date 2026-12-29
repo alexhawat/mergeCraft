@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.analyzers.finding import Finding, parse_findings_payload
+from mergecraft.diff.sections import read_patch
 from mergecraft.errors import ConfigurationError
 from mergecraft.run_outcome import RunOutcome
 
@@ -153,7 +154,7 @@ def _emit_offline_packet(
         cwd=cwd,
         model=tool_context.resolved_model or tool_context.tool_state.model or "(unresolved)",
         agent_id=tool_context.agent_id,
-        prompt_text=materialization.path.read_text(encoding="utf-8"),
+        prompt_text=read_patch(materialization.path),
     )
     logger.info("» run manifest fingerprints: {}", manifest)
     return str(written) if written else None
