@@ -202,7 +202,7 @@ def test_main_exits_zero_when_justified(tmp_path: Path) -> None:
 def test_scan_tree_skips_d6_from_allowed_on_live_src() -> None:
     module = _load_check_type_ignores()
     inventory = module.scan_tree(REPO_ROOT)
-    assert all(not module.is_d6_src(item.path) for item in inventory.allowed_violations)
+    assert list(inventory.allowed_violations) == []
     assert inventory.ignore_count >= inventory.d6_ignore_count
     assert inventory.cast_count >= inventory.d6_cast_count
 

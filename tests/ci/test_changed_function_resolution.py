@@ -61,7 +61,6 @@ def test_unresolvable_hunk_emits_nothing_never_file_scope() -> None:
     )
     assert result.findings == []
     assert result.skip_reason == SKIP_ENCLOSING_SYMBOL_UNRESOLVED
-    assert all(getattr(item, "start_line", None) is not None for item in result.findings)
 
 
 def test_empty_diff_yields_no_changed_functions() -> None:

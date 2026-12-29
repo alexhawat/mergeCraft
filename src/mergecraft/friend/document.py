@@ -309,10 +309,17 @@ def save(
         if after_workflow != current_workflow:
             files[workflow_relative] = after_workflow
     try:
+        if current != file_hashes(workspace):
+            raise StaleDocument("a file changed while preparing the save")
         write_pipeline_files(workspace.root, files)
     except PipelineWriteFailed as exc:
         raise DocumentWriteFailed(str(exc)) from exc
-    return file_hashes(workspace)
+    # Return the versions written, even if an external editor already changed them.
+    versions = dict(current)
+    for key, relative in (("config", config_relative), ("workflow", workflow_relative)):
+        if relative in files:
+            versions[key] = hashlib.sha256(files[relative].encode("utf-8")).hexdigest()
+    return versions
 
 
 def _render_config(before: str, document: Mapping[str, Any]) -> str:

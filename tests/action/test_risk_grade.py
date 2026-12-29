@@ -76,7 +76,9 @@ async def test_action_risk_grade_passes_resolved_trust_to_jev(
         is untrusted
     )
     assert set(transport.questions) == {"authz", "data_loss", "flag_enabled", "secrets"}
-    assert all(question["type"] == "noul" for question in transport.questions.values())
+    checked_questions = list(transport.questions.values())
+    assert checked_questions
+    assert all(question["type"] == "noul" for question in checked_questions)
     assert packet.blast_radius == ctx.tool_state.risk_classification
     assert packet.blast_radius is not None
     assert packet.blast_radius.lane == "high"

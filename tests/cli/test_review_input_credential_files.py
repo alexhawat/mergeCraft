@@ -187,7 +187,7 @@ def test_credential_file_tracked_at_the_base_is_still_reviewed(
     _review(repo, STAGED_MODES[mode])
 
     assert SENTINEL in captured.text
-    assert not any(".npmrc" in item for item in captured.limitations)
+    assert list(captured.limitations) == []
 
 
 @pytest.mark.parametrize("mode", list(BRANCH_MODES))
@@ -308,7 +308,7 @@ def test_deleted_file_is_still_listed_as_a_deletion(
     _review(repo, BRANCH_MODES[mode])
 
     assert "--- a/old.py" in captured.text
-    assert not any("undecodable" in item for item in captured.limitations)
+    assert list(captured.limitations) == []
 
 
 # --- Terraform and Packer variable and state files (D5, D6) ----------------
@@ -379,7 +379,7 @@ def test_tfvars_example_and_sample_files_are_reviewed(
     _review(repo, WORKING_TREE_MODES["default"])
 
     assert SENTINEL in captured.text
-    assert not any(rel in item for item in captured.limitations)
+    assert list(captured.limitations) == []
 
 
 def test_tfvars_file_present_at_the_base_is_still_reviewed(
@@ -392,4 +392,4 @@ def test_tfvars_file_present_at_the_base_is_still_reviewed(
     _review(repo, WORKING_TREE_MODES["default"])
 
     assert SENTINEL in captured.text
-    assert not any("terraform.tfvars" in item for item in captured.limitations)
+    assert list(captured.limitations) == []

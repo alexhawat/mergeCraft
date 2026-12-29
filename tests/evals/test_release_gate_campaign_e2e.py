@@ -208,7 +208,9 @@ def test_resume_repeats_only_the_failed_reviews_and_passes_the_gate(
     )
 
     assert check.passed, check.reason
-    assert all(path.read_bytes() == content for path, content in records.items())
+    checked_items = list(records.items())
+    assert checked_items
+    assert all(path.read_bytes() == content for path, content in checked_items)
     assert {
         key[2]: outcomes for key, outcomes in _reviewed(campaign).items() if len(outcomes) > 1
     } == {flaky: ["failed", "completed"]}

@@ -131,9 +131,7 @@ def test_eval_gate_pr_job_permissions_are_read_only() -> None:
     if permissions is None:
         permissions = load_workflow("ci.yml").get("permissions") or {}
     assert permissions.get("contents") == "read"
-    assert all(
-        value in ("read", "none", None) for key, value in permissions.items() if key != "contents"
-    ), permissions
+    assert permissions == {"contents": "read"}, permissions
 
 
 def test_makefile_keeps_keyless_eval_targets() -> None:

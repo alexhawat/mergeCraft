@@ -9,6 +9,7 @@ key is refused instead of being silently reduced.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import tempfile
@@ -160,8 +161,51 @@ def _agent_entries(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return list(agents.values())
 
 
-def save(name: str, document: Mapping[str, Any], *, directory: Path) -> Path:
+def entry_version(name: str, *, directory: Path) -> str:
+    """Return the digest for a bounded, confined entry, or the missing-file version."""
+    path = _entry_path(directory, name, must_exist=False)
+    if path.exists() and not path.is_file():
+        raise LibraryError(422, "unreadable", "the pipeline is not a regular file")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_LIBRARY_FILE_BYTES + 1)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        raise LibraryError(422, "unreadable", "the pipeline could not be read") from None
+    if len(data) > MAX_LIBRARY_FILE_BYTES:
+        raise LibraryError(422, "too-large", "the pipeline file is larger than 256 KiB")
+    return hashlib.sha256(data).hexdigest()
+
+
+def save(
+    name: str,
+    document: Mapping[str, Any],
+    *,
+    directory: Path,
+    expected_version: str | None = None,
+    conditional: bool = False,
+) -> Path:
     """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
+    path, _ = save_with_version(
+        name,
+        document,
+        directory=directory,
+        expected_version=expected_version,
+        conditional=conditional,
+    )
+    return path
+
+
+def save_with_version(
+    name: str,
+    document: Mapping[str, Any],
+    *,
+    directory: Path,
+    expected_version: str | None,
+    conditional: bool,
+) -> tuple[Path, str]:
+    """Return the version actually written, even if another editor writes immediately."""
     path = _entry_path(directory, name, must_exist=False)
     for entry in _agent_entries(document):
         problems = entry_problems(entry)
@@ -173,8 +217,10 @@ def save(name: str, document: Mapping[str, Any], *, directory: Path) -> Path:
     if created:
         library_directory.chmod(0o700)
     payload = yaml.safe_dump(pipeline_keys(document), sort_keys=False, default_flow_style=False)
+    if conditional and expected_version != entry_version(name, directory=directory):
+        raise LibraryError(409, "stale-library", "The saved pipeline changed. Review it again.")
     _write_atomically(path, payload)
-    return path
+    return path, hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -184,7 +230,7 @@ def _write_atomically(path: Path, text: str) -> None:
     )
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -290,5 +336,6 @@ __all__ = [
     "missing_providers",
     "pipeline_keys",
     "save",
+    "save_with_version",
     "valid_name",
 ]

@@ -433,9 +433,7 @@ def save_clone(
     if workspace.kind != "local" and not _changed(files):
         raise TargetError(409, "no-changes", "nothing changed since the last save")
     document = _document_from(files)
-    hashes = (
-        dict(options.hashes) if workspace.kind == "local" and options.hashes else file_hashes(clone)
-    )
+    hashes = dict(options.hashes) if workspace.kind == "local" else file_hashes(clone)
     workflow = next(
         (entry for entry in files if str(entry.get("path")) == WORKFLOW_RELATIVE_PATH.as_posix()),
         None,
@@ -444,7 +442,7 @@ def save_clone(
     if workflow is not None and _changed([workflow]):
         workflow_text = str(workflow.get("after") or "")
     try:
-        save(clone, document, hashes, workflow_text=workflow_text)
+        written_versions = save(clone, document, hashes, workflow_text=workflow_text)
     except UnsafePath as exc:
         raise TargetError(409, "unsafe-path", str(exc)) from None
     except (PipelineWriteFailed, DocumentWriteFailed) as exc:
@@ -462,7 +460,7 @@ def save_clone(
     return SaveOutcome(
         target="clone",
         path=str(clone.root),
-        hashes=file_hashes(clone),
+        hashes=written_versions,
     )
 
 
@@ -479,8 +477,7 @@ def save_library(
 ) -> SaveOutcome:
     """Store the document's roster keys under a name in the library directory."""
     del workspace
-    from mergecraft.friend.library import LibraryError, valid_name
-    from mergecraft.friend.library import save as save_entry
+    from mergecraft.friend.library import LibraryError, save_with_version, valid_name
 
     name = options.name
     if not name:
@@ -493,10 +490,16 @@ def save_library(
         raise TargetError(409, "exists", f"a saved pipeline named {name!r} already exists")
     document = options.document if options.document is not None else _document_from(files)
     try:
-        written = save_entry(name, document, directory=directory)
+        written, version = save_with_version(
+            name,
+            document,
+            directory=directory,
+            expected_version=options.hashes.get("library") if options.overwrite else "",
+            conditional=True,
+        )
     except LibraryError as exc:
         raise TargetError(exc.status, exc.code, exc.message) from None
-    return SaveOutcome(target="library", path=str(written))
+    return SaveOutcome(target="library", path=str(written), hashes={"library": version})
 
 
 def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:

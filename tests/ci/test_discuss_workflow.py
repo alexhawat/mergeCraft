@@ -28,6 +28,6 @@ def test_discussion_workflow_is_separate_and_its_default_token_cannot_write() ->
 def test_standard_review_scaffold_does_not_trigger_or_enter_discuss() -> None:
     workflow = yaml.safe_load(read_text("examples/workflows/mergecraft.yml"))
     assert "pull_request_review_comment" not in workflow[True]
-    assert all(
-        "discuss" not in step.get("with", {}) for step in workflow["jobs"]["mergecraft"]["steps"]
-    )
+    checked_steps = list(workflow["jobs"]["mergecraft"]["steps"])
+    assert checked_steps
+    assert all("discuss" not in step.get("with", {}) for step in checked_steps)

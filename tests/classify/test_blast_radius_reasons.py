@@ -274,8 +274,12 @@ def test_a_low_code_alone_passes_every_gate(change: dict[str, Any]) -> None:
 
     assert result.lane == "low"
     assert result.auto_merge_lane == "eligible"
-    assert all(passed is True for passed in _gates(result).values())
-    assert all(reason.lane == "low" for reason in result.reasons)
+    checked_results = list(_gates(result).values())
+    assert checked_results
+    assert all(passed is True for passed in checked_results)
+    checked_reasons = list(result.reasons)
+    assert checked_reasons
+    assert all(reason.lane == "low" for reason in checked_reasons)
 
 
 def test_source_changed_with_tests_is_medium_and_not_every_gate_passes() -> None:
@@ -326,7 +330,9 @@ def test_a_complete_change_measures_every_gate(change: dict[str, Any]) -> None:
     gates = _gates(_classify(change))
 
     assert gates["inputs"] is True
-    assert all(isinstance(passed, bool) for passed in gates.values())
+    checked_results = list(gates.values())
+    assert checked_results
+    assert all(isinstance(passed, bool) for passed in checked_results)
 
 
 # ── invariants over a table of changes ───────────────────────────────────────
@@ -460,7 +466,9 @@ def test_the_small_isolated_carve_out_is_a_reason_and_the_tests_gate_passes() ->
     assert result.lane == "low"
     assert _reasons_by_code(result)["source.small_isolated"].lane == "low"
     assert _gates(result)["tests"] is True
-    assert all(reason.lane == "low" for reason in result.reasons)
+    checked_reasons = list(result.reasons)
+    assert checked_reasons
+    assert all(reason.lane == "low" for reason in checked_reasons)
 
 
 def test_a_source_override_blocks_the_carve_out_and_fails_the_tests_gate() -> None:
@@ -712,7 +720,9 @@ def test_a_change_of_only_generated_paths_stays_low(paths: list[str]) -> None:
     assert result.lane == "low"
     assert result.auto_merge_lane == "eligible"
     assert reasons["paths.generated"].lane == "low"
-    assert all(reason.lane == "low" for reason in result.reasons)
+    checked_reasons = list(result.reasons)
+    assert checked_reasons
+    assert all(reason.lane == "low" for reason in checked_reasons)
 
 
 # ── the carve-out does not apply beside a high reason ────────────────────────
@@ -783,7 +793,9 @@ def test_the_run_record_line_has_no_suffix_when_every_gate_is_measured() -> None
     block, classification = _record_for_change(_c(["migrations/0001_init.sql"]))
     lines = _blast_radius_lines(block, needle="paths.migrations")
 
-    assert all(gate.passed is not None for gate in classification.checklist)
+    checked_gates = list(classification.checklist)
+    assert checked_gates
+    assert all(gate.passed is not None for gate in checked_gates)
     assert len(lines) == 1
     assert "high" in lines[0]
     assert "not measured" not in lines[0]
