@@ -519,11 +519,22 @@ def draw(root: Path, approved_digest: str) -> str:
         return _verify(root, private, journal, proposal)
 
 
-def _main() -> int:
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    args = parser.parse_args()
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument(
+        "--draw", metavar="G1_DIGEST", help="Draw or resume using the approved proposal digest"
+    )
+    action.add_argument(
+        "--verify", action="store_true", help="Verify the sealed draw without probing"
+    )
+    args = parser.parse_args(argv)
     try:
+        if args.draw is not None or args.verify:
+            sheet = verify_draw(args.root) if args.draw is None else draw(args.root, args.draw)
+            sys.stdout.write(json.dumps({"sheet_sha256": sheet}) + "\n")
+            return 0
         report = probe(args.root)
     except (OSError, ValueError):
         sys.stderr.write("Preflight failed. Check private configuration and storage.\n")
