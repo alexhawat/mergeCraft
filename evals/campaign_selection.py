@@ -726,8 +726,6 @@ def select_repository(
             repository, merged_from, merged_to + timedelta(days=REPAIR_DAYS)
         )
     ]
-    if language_policy and not any(pull.bug_reports for pull in pulls):
-        raise SelectionError("no linked bug reports in window")
     owners: dict[bytes, _Pull] = {}
     considered: list[tuple[_Pull, _Landed]] = []
     for pull in pulls:

@@ -278,8 +278,9 @@ def test_root_must_be_private_and_separate(tmp_path: Path) -> None:
     assert not (tmp_path / "preflight").exists()
 
 
+@pytest.mark.parametrize("sealed", [True, False])
 def test_interrupted_staging_cannot_substitute_context(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sealed: bool
 ) -> None:
     _config(tmp_path, [f"org/{n}" for n in range(12)])
     monkeypatch.setattr(cp, "select_repository", _population)
@@ -290,8 +291,10 @@ def test_interrupted_staging_cannot_substitute_context(
     staged = tmp_path / "preflight/staged"
 
     def interrupt(path: Path, target: Path) -> Path:
+        if sealed and path == staged:
+            raise InterruptedError
         result = rename(path, target)
-        if target == staged:
+        if not sealed and target == staged:
             raise InterruptedError
         return result
 
@@ -306,7 +309,16 @@ def test_interrupted_staging_cannot_substitute_context(
         cp.draw(tmp_path, digest)
     assert not (tmp_path / "inputs").exists()
     licence.write_text("MIT")
+    extra = staged / "cases/case-001/unexpected.txt"
+    extra.write_text("unexpected")
+    with pytest.raises(ValueError, match="staged"):
+        cp.draw(tmp_path, digest)
+    assert not (tmp_path / "inputs").exists()
+    extra.unlink()
     assert cp.draw(tmp_path, digest) == cp.verify_draw(tmp_path)
+    (tmp_path / "inputs/cases/case-001/unexpected.json").write_text("{}")
+    with pytest.raises(ValueError, match="staged"):
+        cp.verify_draw(tmp_path)
 
 
 def test_missing_license_does_not_block_eligible_repositories(
@@ -339,8 +351,19 @@ def test_missing_historical_license_excludes_only_that_candidate(tmp_path: Path)
     repo.licences[repo._git("rev-parse", "HEAD")] = ""
     repo.pull({"a.py": repo.body("a")})
     repo.commit({"LICENSE": "changed\n"}, "relicense")
-    good = repo.pull({"b.py": repo.body("b")}, bug_opened=START)
+    good = repo.pull({"b.py": repo.body("b")})
     repo.later()
     result = _select(repo, tmp_path, language_policy=validate_patch)
     assert list(result["clean"]) == [good]
     assert result["skipped"] == {"licence not allowed": 1}
+
+
+def test_reverts_and_clean_changes_need_no_linked_issue(tmp_path: Path) -> None:
+    repo = FakeRepository(tmp_path, "org/repo")
+    good = repo.pull({"good.py": repo.body("good")})
+    reverted = repo.pull({"bad.py": repo.body("bad")})
+    repo.pull({"bad.py": None}, body=f"Reverts #{reverted}")
+    repo.later()
+    result = _select(repo, tmp_path, language_policy=validate_patch)
+    assert set(result["clean"]) == {good}
+    assert set(result["defective"]) == {reverted}

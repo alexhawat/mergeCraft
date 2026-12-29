@@ -308,7 +308,6 @@ def probe(
                 if skipped[name] not in {
                     "requires an active public repository",
                     "unknown or ineligible licence",
-                    "no linked bug reports in window",
                 }:
                     unknown.append(name)
                 continue
@@ -363,7 +362,23 @@ def _proposal(root: Path, private: Path, approved_digest: str) -> dict[str, Any]
     return proposal
 
 
-def _case_hash(case: Path, language: str) -> dict[str, str]:
+def _layout(folder: Path, expected: set[str]) -> None:
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("unsafe staged directory")
+    children = list(folder.iterdir())
+    if any(p.is_symlink() for p in children) or {p.name for p in children} != expected:
+        raise ValueError("unexpected staged entries")
+
+
+def _case_hash(case: Path, language: str, *, manifest: bool = False) -> dict[str, str]:
+    expected = {"task.patch", "repo"}
+    if manifest:
+        expected.add("baseline.json")
+        if not (case / "baseline.json").is_file():
+            raise ValueError("invalid baseline")
+    _layout(case, expected)
+    if not (case / "task.patch").is_file() or not (case / "repo").is_dir():
+        raise ValueError("invalid staged case")
     patch = (case / "task.patch").read_bytes()
     if validate_patch(patch) != language:
         raise ValueError("frozen patch language changed")
@@ -371,6 +386,8 @@ def _case_hash(case: Path, language: str) -> dict[str, str]:
 
 
 def _seal(staging: Path, proposal: dict[str, Any], private: Path) -> dict[str, Any]:
+    _layout(staging, {"cases", "selection.json", "cases.json", "sheet.md"})
+    _layout(staging / "cases", {f"case-{i:03d}" for i in range(1, 85)})
     selection = _read_json(staging / "selection.json")
     cases = _read_json(staging / "cases.json")
     validate_case_list(cases)
@@ -410,6 +427,10 @@ def _verify(root: Path, private: Path, journal: dict[str, Any], proposal: dict[s
     cases = _read_json(inputs / "cases.json")
     validate_case_list(cases)
     selection = _read_json(inputs / "selection.json")
+    _layout(
+        inputs / "cases",
+        {row["case_id"] for row in cases["cases"] if row["provenance"]["excluded_reason"] is None},
+    )
     expected = frozen["selection"]
     drawn = []
     retained = []
@@ -429,7 +450,11 @@ def _verify(root: Path, private: Path, journal: dict[str, Any], proposal: dict[s
             original["provenance"]["excluded_reason"] = reason
         else:
             if (
-                _case_hash(inputs / "cases" / case_id, item["language"])
+                _case_hash(
+                    inputs / "cases" / case_id,
+                    item["language"],
+                    manifest=(inputs / "manifest.json").is_file(),
+                )
                 != frozen["hashes"][case_id]
             ):
                 raise ValueError("frozen case changed")
@@ -508,12 +533,20 @@ def draw(root: Path, approved_digest: str) -> str:
             journal.update(phase="sealed", frozen=frozen)
             _write_json(path, journal)
         if journal["phase"] == "sealed":
+            source = staging if staging.exists() else inputs
+            if (
+                _digest(journal["frozen"]) != journal["digest"]
+                or _digest(_seal(source, proposal, private)) != journal["digest"]
+            ):
+                raise ValueError("changed staged draw")
             if staging.exists():
                 if inputs.exists():
                     raise ValueError("draw directory already exists")
                 staging.rename(inputs)
+            sheet = _verify(root, private, journal, proposal)
             journal["phase"] = "complete"
             _write_json(path, journal)
+            return sheet
         if journal["phase"] != "complete":
             raise ValueError("unknown draw state")
         return _verify(root, private, journal, proposal)
