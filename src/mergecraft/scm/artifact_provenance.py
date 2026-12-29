@@ -30,6 +30,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mergecraft.diff.sections import read_patch
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -159,7 +161,7 @@ def require_workflow_untouched(state: Any, *, workflow: str, label: str, refuse:
     if not diff_path:
         raise refuse(f"{unverified}: the review has no diff")
     try:
-        text = Path(diff_path).read_text(encoding="utf-8")
+        text = read_patch(Path(diff_path))
     except (OSError, UnicodeDecodeError) as exc:
         raise refuse(f"{unverified}: the diff could not be read ({type(exc).__name__})") from exc
     try:
