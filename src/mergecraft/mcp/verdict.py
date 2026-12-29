@@ -556,6 +556,25 @@ async def reject_diff_that_does_not_match_the_pr(
         raise ValueError(msg)
 
 
+async def check_terminal_scope(tool_state: ToolState, tool_name: str) -> None:
+    """Bind both verdict entry points to the worktree that supplied source reads."""
+    from mergecraft.mcp.checkout import CHECKOUT_CHANGED, checkout_matches
+    from mergecraft.utils.blocking import run_blocking
+
+    async with tool_state.checkout_operation_lock:
+        ensure_review_scope_for_terminal(tool_state, tool_name)
+        primary = primary_repo_state(tool_state)
+        # A files-API diff may still have a real checkout. Only a successful
+        # branch switch records push_dest. Offline reviews use a local diff.
+        if tool_state.scope_provenance != "checkout" and primary.push_dest is None:
+            return
+        if tool_state.coverage.checkout_changed or not await run_blocking(
+            checkout_matches, primary.dir, primary.checkout_sha
+        ):
+            tool_state.coverage.checkout_changed = True
+            _raise_terminal_rejection(tool_state, CHECKOUT_CHANGED)
+
+
 def ensure_review_scope_for_terminal(tool_state: ToolState, tool_name: str) -> None:
     """Raise when a Review-mode terminal tool runs before review scope exists (D10).
 
@@ -1522,7 +1541,7 @@ def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> 
 
 def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        ensure_review_scope_for_terminal(ctx.tool_state, "submit_review_verdict")
+        await check_terminal_scope(ctx.tool_state, "submit_review_verdict")
         refuse_unread_verdict(ctx.tool_state)
         dropped = purge_malformed_agent_findings(ctx.tool_state)
         if dropped:
