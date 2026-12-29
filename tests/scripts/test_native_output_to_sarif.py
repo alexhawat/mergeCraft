@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from mergecraft.analyzers.sarif import validate_sarif_document
+
 _ROOT = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(
     "native_output_to_sarif",
@@ -134,6 +136,7 @@ def test_valid_bandit_finding_writes_sarif(tmp_path: Path) -> None:
     )
     assert main(["bandit", str(src), str(dest)]) == 0
     doc = json.loads(dest.read_text(encoding="utf-8"))
+    validate_sarif_document(doc)
     assert doc["runs"][0]["results"][0]["ruleId"] == "B201"
 
 
@@ -271,6 +274,7 @@ def test_trufflehog_info_and_warn_logs_are_still_skipped() -> None:
 def test_trufflehog_fixture_finding_writes_sarif() -> None:
     fixture = _ROOT / "tests" / "analyzers" / "fixtures" / "native" / "trufflehog-minimal.jsonl"
     doc = trufflehog_to_sarif(fixture.read_text(encoding="utf-8"))
+    validate_sarif_document(doc)
     results = doc["runs"][0]["results"]
     assert results
     assert results[0]["ruleId"] == "AWS"
@@ -317,6 +321,7 @@ def test_empty_trufflehog_file_writes_non_empty_sarif(tmp_path: Path) -> None:
     assert dest.is_file()
     assert dest.stat().st_size > 0
     doc = json.loads(dest.read_text(encoding="utf-8"))
+    validate_sarif_document(doc)
     assert doc["runs"][0]["results"] == []
     assert doc["runs"][0]["tool"]["driver"]["name"] == "trufflehog"
 
