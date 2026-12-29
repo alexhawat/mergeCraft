@@ -109,7 +109,9 @@ async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> No
     _, result, _ = await _run(clone, tmp_path)
     saved = Path(result["diffPath"])
     action = read_patch(saved)
-    gaps = set(result.get("unreviewablePaths", [])) - set(head_pointers(action))
+    unavailable = set(result.get("unreviewablePaths", []))
+    assert set(head_pointers(action)) <= unavailable
+    gaps = unavailable - set(head_pointers(action))
     expected = (
         set(result.get("coverageLimitations", []))
         | set(textless_limitations(gaps))
@@ -121,6 +123,17 @@ async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> No
     assert {
         path for section in parse_diff(action).files for path in section.paths
     } == expected_paths
+    # A saved diff cannot recover the original bytes from these two renderings.
+    rendered = {
+        note
+        for note in expected
+        if note.startswith(
+            (
+                "contains carriage returns inside lines: ",
+                "file not in UTF-8, some characters replaced: ",
+            )
+        )
+    }
     observed = {}
     wanted = {}
     for mode, spec in [
@@ -147,10 +160,6 @@ async def test_checkout_and_local_sources_agree(tmp_path: Path, case: str) -> No
         )
         text = read_patch(local.path)
         observed[mode] = (_sections(text), set(local.coverage_limitations))
-        limits = (
-            expected
-            if mode != "file"
-            else expected.difference(result.get("coverageLimitations", []))
-        )
+        limits = expected if mode != "file" else expected.difference(rendered)
         wanted[mode] = (_sections(action), limits)
     assert observed == wanted
