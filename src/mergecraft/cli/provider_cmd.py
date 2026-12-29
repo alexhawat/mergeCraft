@@ -219,7 +219,7 @@ def _env_index_high_water(data: Mapping[str, Any]) -> int:
         return 0
     parsed = _parse_env_index(raw)
     if parsed is None:
-        cli_bail(f"{ENV_INDEX_HIGH_WATER_KEY} must be a non-negative integer, got {raw!r}")
+        cli_bail(f"config.yaml: {ENV_INDEX_HIGH_WATER_KEY} must be a non-negative integer")
     return parsed
 
 
@@ -319,7 +319,7 @@ def register_provider_entry(
     Raises:
         ProviderLabelWriteError: When the label write failed; nothing was written.
     """
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     env_path = _env_path(cwd)
     env_before = env_path.read_bytes() if env_path.is_file() else None
     try:
@@ -583,7 +583,7 @@ def _indexed_key(env_index: int, suffix: str) -> str:
 
 def indexed_credential_keys(entry: Mapping[str, Any]) -> Sequence[str]:
     """Return indexed ``LLM_PROVIDER_<N>_<SUFFIX>`` keys for *entry* (#478)."""
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     auth_kind = str(entry.get("authKind") or AUTH_KIND_API_KEY)
     label = str(entry.get("label", "")).lower()
 
@@ -659,7 +659,7 @@ def _persist_indexed_credentials(
     )
     from mergecraft.cli.roster_seed import seed_reviewer_p0_after_auth
 
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     label = str(entry["label"])
     target = target or _resolve_auth_target(scope, cwd=cwd)
     seed_root = _auth_repo_root(cwd)
@@ -1030,7 +1030,7 @@ def resolve_indexed_credential(
     cwd: Path | None = None,
 ) -> str | None:
     """Resolve the primary API credential for *entry*; registry key wins over legacy (D7)."""
-    env_index = int(entry["envIndex"])
+    env_index = registry_env_index(entry)
     label = str(entry.get("label", "")).lower()
     auth_kind = str(entry.get("authKind") or AUTH_KIND_API_KEY)
 
@@ -1089,7 +1089,7 @@ def _migration_provider_template(label: str, env_index: int) -> dict[str, Any]:
 
 def _next_migration_index(entries: Sequence[Mapping[str, Any]], planned: int) -> int:
     indices = [
-        int(entry["envIndex"])
+        registry_env_index(entry)
         for entry in entries
         if isinstance(entry, Mapping) and entry.get("envIndex") is not None
     ]
@@ -1131,7 +1131,7 @@ def plan_provider_migration(
             continue
         if label in label_to_entry:
             entry = label_to_entry[label]
-            env_index = int(entry["envIndex"])
+            env_index = registry_env_index(entry)
             if _indexed_value(env_map, env_index, suffix):
                 continue
             target = f"LLM_PROVIDER_{env_index}_{suffix}"

@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from mergecraft.diff.sections import read_patch
+
 if TYPE_CHECKING:
     from mergecraft.config.settings import RepoSettings
     from mergecraft.mcp.context import ToolContext
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
 def _read_diff_text(diff_path: str) -> str | None:
     """Read the diff off the event loop; ``None`` means unreadable."""
     try:
-        return Path(diff_path).read_text(encoding="utf-8")
+        return read_patch(Path(diff_path))
     except OSError:
         return None
 
