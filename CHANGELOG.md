@@ -508,6 +508,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Reviews identify opaque files with no readable text while preserving approval
+  and coverage decisions. Cursor Cloud declines workflow and repository dispatch.
+  Diagnostics mask more credential options and preserve unrelated arguments.
 - The Action and analyzer images replace the http-cache-semantics 4.2.0 bundled with npm
   11.19.1 by the fixed 4.3.0, pinned by checksum, which clears CVE-2026-93750 from the image
   scans. npm's own range accepts it, and the replacement goes once the pinned npm bundles the
