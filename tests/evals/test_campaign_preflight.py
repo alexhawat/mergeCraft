@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -237,3 +237,58 @@ def test_discovery_does_not_infer_clearance_from_repo_language(
     proposal = cp.probe(tmp_path, github=Search())
     assert proposal["skipped"]["org/other"] == "unknown prior exposure"
     assert len(proposal["probes"]) == 1
+
+
+def test_incomplete_last_day_never_probed(tmp_path: Path) -> None:
+    _config(tmp_path, ["org/0"])
+    config = tmp_path / "preflight.json"
+    today = datetime.now(UTC).date()
+    config.write_text(
+        json.dumps(
+            json.loads(config.read_bytes())
+            | {"merged_to": str(today - timedelta(days=cp.REPAIR_DAYS))}
+        )
+    )
+    with pytest.raises(ValueError, match="incomplete repair window"):
+        cp.probe(tmp_path, github=Projects())
+    assert not (tmp_path / "preflight/proposal.json").exists()
+
+
+def test_root_must_be_private_and_separate(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="separate"):
+        cp.probe(Path(cp.__file__).resolve().parents[1], github=Projects())
+    tmp_path.chmod(0o755)
+    with pytest.raises(ValueError, match="private"):
+        cp.probe(tmp_path, github=Projects())
+    assert not (tmp_path / "preflight").exists()
+
+
+def test_interrupted_staging_cannot_substitute_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config(tmp_path, [f"org/{n}" for n in range(12)])
+    monkeypatch.setattr(cp, "select_repository", _population)
+    monkeypatch.setattr(Candidate, "patch", _patch)
+    monkeypatch.setattr("evals.campaign_builder.write_context", _context)
+    digest = cp.probe(tmp_path, github=Projects())["digest"]
+    rename = Path.rename
+    staged = tmp_path / "preflight/staged"
+
+    def interrupt(path: Path, target: Path) -> Path:
+        result = rename(path, target)
+        if target == staged:
+            raise InterruptedError
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        with pytest.raises(InterruptedError):
+            cp.draw(tmp_path, digest)
+    monkeypatch.setattr(cp, "write_draw", lambda *a: pytest.fail("redrew"))
+    licence = staged / "cases/case-001/repo/LICENSE"
+    licence.write_text("changed")
+    with pytest.raises(ValueError, match="staged"):
+        cp.draw(tmp_path, digest)
+    assert not (tmp_path / "inputs").exists()
+    licence.write_text("MIT")
+    assert cp.draw(tmp_path, digest) == cp.verify_draw(tmp_path)
