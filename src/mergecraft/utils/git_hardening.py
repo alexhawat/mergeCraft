@@ -817,6 +817,7 @@ def run_offline_git(
 def run_offline_git_bytes(
     args: Sequence[str],
     *,
+    input_bytes: bytes | None = None,
     cwd: Path,
     timeout_s: float | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
@@ -824,6 +825,7 @@ def run_offline_git_bytes(
     return _hardened_run_bytes(
         args,
         cwd=cwd,
+        input_bytes=input_bytes,
         timeout_s=timeout_s,
         config_pairs=_config_pairs_for(args, cwd=cwd),
     )

@@ -90,7 +90,11 @@ def _append_timing_to_text(text: str, timing: dict[str, object] | None) -> str:
 
 def review_text(result: OfflineReviewResult) -> str:
     """Return the review text with the unfinished analyzers and the timing line."""
+    from mergecraft.diff.hidden_text import opaque_notice
+
     text = result.output or ""
+    if notice := opaque_notice(result.opaque_files):
+        text = f"{text.rstrip()}\n\n{notice}\n".lstrip("\n")
     if line := unfinished_line(result.unfinished_analyzers):
         text = f"{text.rstrip()}\n\n{line}\n" if text.strip() else f"{line}\n"
     return _append_timing_to_text(text, result.llm_review_timing)
@@ -98,6 +102,10 @@ def review_text(result: OfflineReviewResult) -> str:
 
 def print_unfinished_analyzers(result: OfflineReviewResult) -> None:
     """Name the unfinished analyzers on stderr, where no output format reads them."""
+    from mergecraft.diff.hidden_text import opaque_notice
+
+    if notice := opaque_notice(result.opaque_files):
+        console.print(notice, markup=False, highlight=False, soft_wrap=True)
     if line := unfinished_line(result.unfinished_analyzers):
         console.print(line, markup=False, highlight=False, soft_wrap=True)
 

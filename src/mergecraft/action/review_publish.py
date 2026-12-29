@@ -400,6 +400,7 @@ async def _publish_learnings_and_status(
             run_url=github_run_url(tool_context),
             run_outcome=effective_outcome,
             verdict_diagnostic=verdict_diagnostic,
+            opaque_files=tool_context.tool_state.coverage.opaque_files,
             analyzer_summary=analyzer_summary(tool_context.tool_state.analyzer_run),
             agent_summary=submission.summary if submission is not None else None,
             trust_tier=tool_context.trust_tier,

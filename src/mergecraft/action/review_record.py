@@ -320,6 +320,7 @@ async def _render_run_record(
         run_url=github_run_url(resolved_ctx),
         run_outcome=run_outcome,
         verdict_diagnostic=verdict_diagnostic,
+        opaque_files=tool_state.coverage.opaque_files,
         analyzer_summary=analyzer_summary(tool_state.analyzer_run),
         # The accepted summary already lives in the formal review body; a lite run
         # has no formal review body, so its single call's summary is the record's.

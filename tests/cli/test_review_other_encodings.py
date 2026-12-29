@@ -179,3 +179,13 @@ def test_git_output_that_is_data_is_still_read_strictly(tmp_path: Path) -> None:
 
     with pytest.raises(UnicodeDecodeError):
         run_offline_git(["config", "--get", "test.name"], cwd=repo)
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_opaque_notice_shows_post_image_size(tmp_path: Path, mode: str) -> None:
+    content = b"\x00\xff" * 50
+    repo = _repo(tmp_path, mode, {"lib.so": content})
+    code, output = _review(repo, *MODES[mode])
+    assert code == 0, output
+    assert "Not readable as text, not reviewed" in output
+    assert f"`lib.so` ({len(content)} bytes, can carry code)" in output
