@@ -361,6 +361,8 @@ def guarded_fail_only(function: Function) -> ast.If | None:
 
 
 def _trivial(node: ast.expr) -> bool:
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+        return _is_filled(node)
     if isinstance(node, ast.Constant):
         return bool(node.value)
     if not isinstance(node, ast.Compare) or len(node.ops) != 1:
