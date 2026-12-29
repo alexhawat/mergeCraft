@@ -252,7 +252,7 @@ in the workflow so that changes can be checked against this inventory.
 | `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
 | `mergecraft.yml` | `changes` | 1 | Identify changes for review |
 | `mergecraft.yml` | `split-plan`, `split-part`, `split-integration`, `split-verdict` | 2 | Plan split reviews, review each part and combine the results |
-| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
+| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `approval-gate` | 2 | Review each PR and enforce its verdict |
 | `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Start on `CI` completion for a push to `main` or wait for it on another branch push; verify and scan images |
 | `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
 | `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
