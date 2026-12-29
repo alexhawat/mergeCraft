@@ -564,3 +564,25 @@ See the [1.0 exit criteria](release-criteria.md) for the publication bar and
 the rules the gate checks, and the
 [operator runbook](../docs/live-captures-and-campaign.md) for the exact
 commands.
+
+### Publication review
+
+After the matrix completes, the coordinator recomputes the summary and report.
+It records the deduplicated finding count and number of clean attempts per
+provider in `results/quality-targets.json`. A provider meets the target when it
+has clean attempts and ten times the finding count is at most the number of
+those attempts. An honest miss can pass the integrity gate.
+
+Review the exact files under `inputs/` and `results/` before G4. Only
+`inputs/cases/*/repo/` is omitted. The automatic screen rejects links,
+unexpected file types, known credential patterns and literal configured tokens.
+Personally check licences, redistribution rights, identifying details and patch
+contents. Stop on any concern and preserve the sealed originals.
+
+After approval, Git and the authenticated GitHub CLI publish the verified pair
+on one `evidence/<digest>` branch into `test`. A lost response triggers a lookup
+by branch. If creation remains uncertain, inspect GitHub and the private request
+marker before recovery. Never retry by changing the digest. The coordinator
+waits for checks, operator merge and promotion. It compares both promoted trees
+with the approved bytes and rechecks the release gate before writing
+`handoff.json` for 0059. It performs no merge or promotion.
