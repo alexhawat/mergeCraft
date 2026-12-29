@@ -192,8 +192,12 @@ def test_ledger_never_files_a_github_issue(monkeypatch: MonkeyPatch) -> None:
     ledger = _ledger_mod()
     created: list[dict[str, Any]] = []
 
-    class _RecordingClient:
-        async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    from mergecraft.utils.github import GitHubClient
+
+    class _RecordingClient(GitHubClient):
+        async def graphql(
+            self, query: str, variables: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
             return {
                 "repository": {
                     "pullRequest": {
@@ -214,10 +218,11 @@ def test_ledger_never_files_a_github_issue(monkeypatch: MonkeyPatch) -> None:
 
     plan = asyncio.run(
         plan_carryover(
-            _RecordingClient(),
+            _RecordingClient(token="test-token"),
             owner="o",
             repo="r",
             pull_number=7,
+            publishers=frozenset({"reviewer[bot]"}),
             ledger_records=book.records(),
         )
     )
@@ -289,10 +294,10 @@ async def test_hydrate_merges_pre_checkout_ledger_records(tmp_path: Path) -> Non
         records=persisted_book.records(),
     )
 
-    class _Scm:
+    class _CommentClient(GitHubClient):
         async def get_issue_comment(
-            self, owner: str, repo: str, comment_id: int
-        ) -> dict[str, object]:
+            self, owner: str, repo: str, comment_id: int, **kwargs: Any
+        ) -> dict[str, Any]:
             assert comment_id == 42
             return {
                 "body": progress_body,
@@ -302,15 +307,14 @@ async def test_hydrate_merges_pre_checkout_ledger_records(tmp_path: Path) -> Non
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     pre_checkout = ledger.ensure_finding_ledger(state)
     pre_checkout.record(memory_fp, "open", source="inline", round_index=1)
-    state.progress_comment = ProgressComment(id=42, type="issue")
+    state.progress_comment = ProgressComment(id="42", type="issue")
     state.finding_ledger_loaded = False
 
     ctx = ToolContext(
         agent_id="claude",
         repo=RepoIdentity(owner="acme", name="demo"),
         payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request")),
-        github=GitHubClient(token="test-token"),
-        scm=_Scm(),
+        github=_CommentClient(token="test-token"),
         github_installation_token="",
         git_token="",
         api_token="",
@@ -360,10 +364,10 @@ async def test_hydrate_collision_prefers_newer_recorded_at(tmp_path: Path) -> No
         records=persisted_book.records(),
     )
 
-    class _Scm:
+    class _CommentClient(GitHubClient):
         async def get_issue_comment(
-            self, owner: str, repo: str, comment_id: int
-        ) -> dict[str, object]:
+            self, owner: str, repo: str, comment_id: int, **kwargs: Any
+        ) -> dict[str, Any]:
             assert comment_id == 42
             return {
                 "body": progress_body,
@@ -379,15 +383,14 @@ async def test_hydrate_collision_prefers_newer_recorded_at(tmp_path: Path) -> No
         round_index=2,
         recorded_at="2026-08-22T12:00:00Z",
     )
-    state.progress_comment = ProgressComment(id=42, type="issue")
+    state.progress_comment = ProgressComment(id="42", type="issue")
     state.finding_ledger_loaded = False
 
     ctx = ToolContext(
         agent_id="claude",
         repo=RepoIdentity(owner="acme", name="demo"),
         payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request")),
-        github=GitHubClient(token="test-token"),
-        scm=_Scm(),
+        github=_CommentClient(token="test-token"),
         github_installation_token="",
         git_token="",
         api_token="",
@@ -428,7 +431,8 @@ async def test_fetch_sticky_progress_comment_body_prefers_ledger_on_later_page()
             *,
             params: dict[str, object] | None = None,
         ) -> list[dict[str, object]]:
-            page = int((params or {}).get("page", 1))
+            page = (params or {}).get("page", 1)
+            assert isinstance(page, int)
             if page == 1:
                 filler = [
                     {
