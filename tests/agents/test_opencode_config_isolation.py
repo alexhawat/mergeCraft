@@ -46,8 +46,19 @@ def _run_with(cli: str, home: Path, workdir: Path, extra_env: dict[str, str]) ->
         "XDG_DATA_HOME": str(home / "data"),
         **extra_env,
     }
+    # Load plugins but never route a prompt to the user's default provider.
     proc = subprocess.run(
-        [cli, "run", "--standalone", "--print-logs", "--log-level", "debug", "x"],
+        [
+            cli,
+            "run",
+            "--standalone",
+            "--print-logs",
+            "--log-level",
+            "debug",
+            "--model",
+            "nope/missing-model",
+            "x",
+        ],
         cwd=workdir,
         env=env,
         capture_output=True,
