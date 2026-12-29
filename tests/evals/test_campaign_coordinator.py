@@ -158,9 +158,9 @@ def test_exhausted_slots_never_repeat_successes(
     assert len(seen) == 18 + 6 + 1
 
 
-def test_live_gates_and_pilot_scope(
+def test_live_gates_and_pilot_scope(  # honesty: allow text-only exercises advance with simulated approvals and billing
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:  # honesty: allow text-only exercises advance with simulated approvals and billing
+) -> None:
     from evals import campaign_hitl, campaign_preflight, campaign_publish
 
     root = tmp_path
@@ -275,9 +275,9 @@ def test_live_gates_and_pilot_scope(
         live()
 
 
-def test_file_draw_to_frozen_protocol(
+def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file handoff and inspects the generated protocol
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:  # honesty: allow text-only runs the file handoff and inspects the generated protocol
+) -> None:
     from tests.evals import test_campaign_preflight as fixture
 
     from evals import campaign_preflight as cp
