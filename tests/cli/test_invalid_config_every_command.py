@@ -397,9 +397,9 @@ def _bad_fields(
 def test_constrained_settings_reject_values_without_echoing_them() -> None:
     schema = RepoSettings.model_json_schema()
     checked: set[tuple[str | int, ...]] = set()
-    for path, payload in _bad_fields(schema, schema["$defs"]):
-        if not path:
-            continue
+    cases = [(path, payload) for path, payload in _bad_fields(schema, schema["$defs"]) if path]
+    assert cases
+    for path, payload in cases:
         with pytest.raises(ValidationError) as caught:
             RepoSettings.model_validate(payload)
         assert path in {e["loc"] for e in caught.value.errors()}
