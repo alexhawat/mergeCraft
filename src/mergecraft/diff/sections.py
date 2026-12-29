@@ -156,6 +156,36 @@ def _build_section(lines: list[str]) -> DiffFile:
     )
 
 
+#: What ``surrogateescape`` turns a byte that is not UTF-8 into.
+_SURROGATE_RE = re.compile("[\udc80-\udcff]")
+
+
+def replace_undecodable(text: str) -> tuple[str, tuple[str, ...]]:
+    """Show bytes that are not UTF-8 as replacement characters, and name their files.
+
+    Args:
+        text (str): A diff decoded with ``surrogateescape``.
+
+    Returns:
+        tuple[str, tuple[str, ...]]: The diff as plain text, and one
+            ``file not in UTF-8, some characters replaced: <path>`` line per file.
+    """
+    if text.isascii() or not _SURROGATE_RE.search(text):
+        return text, ()
+
+    def replaced(part: str) -> str:
+        return part.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+    names = [
+        replaced(section.path or "(unreadable path)")
+        for section in parse_diff(text).files
+        if _SURROGATE_RE.search(section.text)
+    ]
+    return replaced(text), tuple(
+        f"file not in UTF-8, some characters replaced: {name}" for name in dict.fromkeys(names)
+    )
+
+
 def read_patch(path: Path, *, errors: str = "strict") -> str:
     """Decode a patch without performing universal-newline translation.
 

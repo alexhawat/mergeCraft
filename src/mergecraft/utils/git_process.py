@@ -24,6 +24,7 @@ def run_git_process(
     output_limit: int,
     timeout: float,
     input_text: str | None = None,
+    preserve_bytes: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Capture at most ``output_limit`` combined bytes, refusing partial results.
 
@@ -85,6 +86,6 @@ def run_git_process(
         return subprocess.CompletedProcess(
             argv,
             process.returncode,
-            stdout.decode("utf-8", errors="replace"),
+            stdout.decode("utf-8", errors="surrogateescape" if preserve_bytes else "replace"),
             stderr.decode("utf-8", errors="replace"),
         )

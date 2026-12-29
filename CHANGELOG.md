@@ -305,6 +305,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   databases, PDF files and compiled programs without a suffix are reported now. So is
   every large-file (Git LFS) pointer that replaces a file's content, images included,
   and a run with such a file is not complete.
+- Local reviews withhold more newly added credential files and identify each
+  omitted path. Hosted and local reviews now report text encoding replacements
+  consistently.
 - Review rejects ignored input flags, uses the default branch for head comparisons,
   and excludes more new credential files. Dry runs report no verdict outcome and the
   CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid

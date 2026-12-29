@@ -40,15 +40,22 @@ relative to the comparison base (see :mod:`mergecraft.utils.offline_diff`).
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
 
 #: Basenames that are credential stores wherever they live.
 _CREDENTIAL_NAMES: frozenset[str] = frozenset(
     {
+        ".databrickscfg",
+        "kaggle.json",
         ".htpasswd",
         "credentials",
         "application_default_credentials.json",
@@ -220,6 +227,55 @@ def _normalized(part: str) -> str:
     return part.rstrip(" .").lower()
 
 
+_CREDENTIAL_WORDS = frozenset(
+    {
+        "credential",
+        "credentials",
+        "creds",
+        "secret",
+        "secrets",
+        "serviceaccount",
+        "adminsdk",
+        "apikey",
+        "apikeys",
+        "keystore",
+        "passwd",
+    }
+)
+_CREDENTIAL_PAIRS = frozenset({("service", "account"), ("oauth", "creds"), ("oauth", "token")})
+_CREDENTIAL_DIRECTORIES = frozenset({"secrets", ".secrets", "credentials", ".credentials"})
+_DATA_EXTENSIONS = frozenset(
+    {"json", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties", "csv", "txt", "bak"}
+)
+_SAMPLE_WORDS = frozenset({"sample", "example", "template"})
+
+
+# Common YAML source files for filters and playbooks. Only these complete
+# basenames qualify, and never under a credential directory.
+_MASKING_SOURCE_NAMES = frozenset({"mask_secrets.yml", "register_secret.yml", "secret_masking.yml"})
+_SOURCE_EXTENSIONS = _KUBECONFIG_SOURCE_TOKENS - _DATA_EXTENSIONS
+
+
+def _credential_pattern(path: PurePosixPath) -> bool:
+    """Apply new name patterns only after all established store rules."""
+    name = _normalized(path.name).casefold()
+    suffix = PurePosixPath(name).suffix.removeprefix(".")
+    words = [part for part in re.split(r"[._-]+", PurePosixPath(name).stem) if part]
+    if (
+        suffix in _SOURCE_EXTENSIONS
+        or suffix in _SAMPLE_WORDS
+        or not _SAMPLE_WORDS.isdisjoint(words)
+    ):
+        return False
+    if any(_normalized(part).casefold() in _CREDENTIAL_DIRECTORIES for part in path.parts[:-1]):
+        return True
+    if name in _MASKING_SOURCE_NAMES or (suffix and suffix not in _DATA_EXTENSIONS):
+        return False
+    return not _CREDENTIAL_WORDS.isdisjoint(words) or any(
+        pair in _CREDENTIAL_PAIRS for pair in itertools.pairwise(words)
+    )
+
+
 def _named_as_credential_store(path: PurePosixPath) -> bool:
     """Return whether the name alone marks *path* as a credential store."""
     name = _normalized(path.name)
@@ -241,7 +297,11 @@ def _named_as_credential_store(path: PurePosixPath) -> bool:
     if name.startswith(_JSON_KEY_PREFIXES) and name.endswith(".json"):
         return True
     parts = name.split(".")
-    return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES
+    if len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES:
+        return True
+    if name.startswith(_PRIVATE_KEY_PREFIXES) and name.endswith(".pub"):
+        return False
+    return _credential_pattern(path)
 
 
 def is_credential_file(rel: str, *, root: Path) -> bool:
@@ -273,4 +333,31 @@ def is_credential_file(rel: str, *, root: Path) -> bool:
         return False
 
 
-__all__ = ["is_credential_file"]
+def credential_patterns_markdown() -> str:
+    """Render the local credential-name reference for the review guide."""
+
+    def names(values: Iterable[str]) -> str:
+        return " ".join(f"`{value}`" for value in sorted(values))
+
+    return "\n".join(
+        (
+            "| Match | Names |",
+            "|---|---|",
+            f"| Exact names | {names(_CREDENTIAL_NAMES)} |",
+            f"| Key, environment and state file endings | {names(_CREDENTIAL_SUFFIXES)} |",
+            f"| Tool-specific paths | {names(f'{directory}/{file}' for directory, file in _DIRECTORY_FILES)} |",
+            f"| Private key prefixes | {names(_PRIVATE_KEY_PREFIXES)} |",
+            f"| JSON key prefixes | {names(_JSON_KEY_PREFIXES)} |",
+            f"| `secrets.*` data suffixes | {names(_SECRETS_DATA_SUFFIXES)} |",
+            f"| Directory components | {names(_CREDENTIAL_DIRECTORIES)} |",
+            f"| Stem words | {names(_CREDENTIAL_WORDS)} |",
+            f"| Adjacent words | {names(' '.join(pair) for pair in _CREDENTIAL_PAIRS)} |",
+            f"| Stem rule extensions, also extensionless | {names(_DATA_EXTENSIONS)} |",
+            f"| Sample words | {names(_SAMPLE_WORDS)} |",
+            f"| Source and documentation extensions | {names(_SOURCE_EXTENSIONS)} |",
+            f"| YAML source names outside credential directories | {names(_MASKING_SOURCE_NAMES)} |",
+        )
+    )
+
+
+__all__ = ["credential_patterns_markdown", "is_credential_file"]
