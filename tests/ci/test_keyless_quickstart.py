@@ -22,6 +22,8 @@ def test_documented_choices_are_checked_with_help_only() -> None:
 @pytest.mark.parametrize(
     ("before", "after"),
     [
+        ("mergecraft init ", "# skipped "),
+        ("1. **Install the CLI", "~~~bash\nunknown\n~~~\n1. **Install the CLI"),
         ("mergecraft init ", "mergecraft init && echo unsafe "),
         ("mergecraft doctor ", "mergecraft doctor $(id) "),
         ("opencode --scope github", "opencode --scope local"),

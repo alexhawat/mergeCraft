@@ -35,7 +35,7 @@ def check_commands(readme: str, release: str) -> list[list[str]]:
             raise ValueError("unexpected Quickstart block")
         commands = [shlex.split(line, comments=True) for line in body.splitlines()]
         blocks.append([command for command in commands if command])
-    if blocks != expected or section.count("```") != 6:
+    if blocks != expected or section.count("```") != 6 or "~~~" in section:
         raise ValueError("Quickstart commands or release pin have changed")
     return [[*args, "--help"] for args in auth]
 

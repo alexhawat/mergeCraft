@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Quickstart now runs in CI without provider credentials. The exit code,
+  credential file and redaction tables track the rules used by the CLI.
+
 - The test honesty checker flags additional vacuous assertions and unchecked collections.
   Renaming a rule no longer grants a fresh baseline.
 
