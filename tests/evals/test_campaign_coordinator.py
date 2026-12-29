@@ -154,7 +154,8 @@ def test_exhausted_slots_never_repeat_successes(
         matrix.run()
     with pytest.raises(ValueError, match="max_attempts"):
         matrix.run()
-    assert len(seen) == 30
+    # Stop on the first exhausted slot, even if other retries are queued.
+    assert len(seen) == 18 + 6 + 1
 
 
 def test_live_gates_and_pilot_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
