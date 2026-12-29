@@ -9,10 +9,13 @@ removes any ``Access-Control-*`` header a downstream app might set.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 from typing import TYPE_CHECKING
 
 from starlette.datastructures import Headers, MutableHeaders
+
+from mergecraft.config.yaml_unique import MAX_INTEGER_LENGTH, MAX_YAML_DEPTH
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -27,6 +30,16 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 
 _JSON_PREFIX = "application/json"
+
+
+class _IntegerTooLong(Exception):
+    """The JSON integer would make the saved YAML unreadable."""
+
+
+def _parse_integer(text: str) -> int:
+    if len(text) > MAX_INTEGER_LENGTH:
+        raise _IntegerTooLong
+    return int(text)
 
 
 class _BodyTooLarge(Exception):
@@ -95,9 +108,9 @@ class FriendGuard:
                     send, 415, "unsupported-media-type", "request bodies must be JSON"
                 )
                 return None
-            return receive
-
-        if scope["method"] not in {"POST", "PUT", "PATCH"} and "transfer-encoding" not in headers:
+            if length == 0 and "transfer-encoding" not in headers:
+                return receive
+        elif scope["method"] not in {"POST", "PUT", "PATCH"} and "transfer-encoding" not in headers:
             return receive
 
         try:
@@ -107,6 +120,14 @@ class FriendGuard:
             return None
         if body and not self._is_json(headers):
             await self._refuse(send, 415, "unsupported-media-type", "request bodies must be JSON")
+            return None
+        try:
+            valid = not body or _safe_json_body(body)
+        except _IntegerTooLong:
+            await self._refuse(send, 422, "bad-request", "integer literal is too long")
+            return None
+        if not valid:
+            await self._refuse(send, 400, "bad-request", "invalid or deeply nested JSON")
             return None
         return _replay(body)
 
@@ -155,6 +176,32 @@ class FriendGuard:
             await send(message)
 
         return guarded
+
+
+def _safe_json_body(body: bytes) -> bool:
+    """Bound nesting before the framework traverses an arbitrary document."""
+    try:
+        value = json.loads(body.decode("utf-8"), parse_int=_parse_integer)
+    except (ValueError, RecursionError):
+        return False
+
+    def valid(item: object, depth: int) -> bool:
+        if isinstance(item, (dict, list)):
+            if depth >= MAX_YAML_DEPTH:
+                return False
+            if isinstance(item, dict):
+                return all(valid(k, depth + 1) and valid(v, depth + 1) for k, v in item.items())
+            return all(valid(v, depth + 1) for v in item)
+        if isinstance(item, str):
+            item.encode("utf-8")
+        if isinstance(item, float):
+            return math.isfinite(item)
+        return True
+
+    try:
+        return valid(value, 0)
+    except UnicodeEncodeError:
+        return False
 
 
 def _replay(body: bytes) -> Receive:

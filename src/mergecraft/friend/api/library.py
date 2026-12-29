@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.api.session import workspace_payload
-from mergecraft.friend.document import check, issue, load_document, view
+from mergecraft.friend.document import EditorDocument, check, issue, load_document, view
 from mergecraft.friend.library import (
     LibraryError,
     apply,
@@ -39,7 +39,7 @@ class LibraryRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    document: dict[str, Any]
+    document: EditorDocument
     overwrite: bool = False
 
 
@@ -56,7 +56,7 @@ class ApplyRequest(BaseModel):
     """The source an apply reads, and optionally the document the page holds."""
 
     source: ApplySource
-    document: dict[str, Any] | None = None
+    document: EditorDocument | None = None
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:

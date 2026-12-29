@@ -1464,6 +1464,23 @@ def _annotate_ignored(result: dict[str, Any], ignored: list[str]) -> None:
         result["ignoredPathsNote"] = _IGNORED_PATHS_NOTE
 
 
+CHECKOUT_CHANGED = "the checkout changed during the review"
+
+
+def checkout_matches(cwd: str, expected: str | None) -> bool:
+    """Require the reviewed commit and a clean index and tracked worktree."""
+    if not expected:
+        return False
+    try:
+        head = _run_git(["rev-parse", "--verify", "HEAD"], cwd=cwd).strip()
+        tracked = _run_git(["status", "--porcelain=v1", "-z", "--untracked-files=no"], cwd=cwd)
+    except Exception as error:
+        # A failed inspection is not evidence that the workspace is still clean.
+        logger.warning("checkout verification failed ({})", type(error).__name__)
+        return False
+    return head.lower() == expected.lower() and tracked == ""
+
+
 def get_git_status(cwd: str) -> str:
     """Return porcelain status for *cwd* (monkeypatch hook for tests and callers)."""
     return _run_git(["status", "--porcelain"], cwd=cwd).strip()
@@ -1791,6 +1808,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
 
         state.issue_number = pull_number
         state.checkout_sha = checkout_sha
+        if not await run_blocking(checkout_matches, cwd, state.checkout_sha):
+            raise RuntimeError(CHECKOUT_CHANGED)
         state.push_dest = StoredPushDest(
             remote_name="origin",
             remote_branch=head_ref,
