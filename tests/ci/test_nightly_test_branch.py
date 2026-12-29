@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from tests.ci.workflow_support import WORKFLOWS, job, load_workflow
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_floor_collection_uses_a_separate_environment() -> None:
     steps = job(load_workflow("ci-test.yml"), "static")["steps"]
     runs = [step for step in steps if "compileall" in step.get("run", "")]
@@ -19,7 +22,6 @@ def test_floor_collection_uses_a_separate_environment() -> None:
     assert step["env"]["UV_PROJECT_ENVIRONMENT"].endswith("/floor")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_shards_retry_in_clean_destinations() -> None:
     steps = job(load_workflow("ci.yml"), "coverage-gate")["steps"]
     step = next(s for s in steps if s.get("name") == "Download coverage shards")
@@ -28,7 +30,6 @@ def test_shards_retry_in_clean_destinations() -> None:
     assert "exit 1" in step["run"]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_nightly_uses_one_pinned_checkout_without_promotion_reuse() -> None:
     assert (WORKFLOWS / "test-nightly.yml").is_file()
     doc = load_workflow("test-nightly.yml")
@@ -40,3 +41,43 @@ def test_nightly_uses_one_pinned_checkout_without_promotion_reuse() -> None:
     assert step["with"]["ref"] == "${{ needs.resolve.outputs.sha }}"
     assert step["with"]["persist-credentials"] is False
     assert "reuse" not in str(verify)
+
+
+@pytest.mark.parametrize(
+    ("previous", "record", "expected"),
+    [("", "", "true"), ("14", "", "true"), ("14", "b", "true"), ("14", "a", "false")],
+)
+def test_resolve_only_skips_a_success_for_the_current_commit(
+    tmp_path: Path,
+    previous: str,
+    record: str,
+    expected: str,
+) -> None:
+    script = job(load_workflow("test-nightly.yml"), "resolve")["steps"][0]["run"]
+    output = tmp_path / "output"
+    fake = r"""
+gh() {
+  case "$2" in
+    */git/ref/heads/test) echo "$HEAD_SHA" ;;
+    */runs\?*) echo "$PREVIOUS" ;;
+    */jobs) echo "Verified test $RECORD" ;;
+    *) exit 2 ;;
+  esac
+}
+"""
+    sha = "a" * 40
+    subprocess.run(
+        ["bash", "-ec", fake + script],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "HEAD_SHA": sha,
+            "PREVIOUS": previous,
+            "RECORD": record * 40,
+            "GITHUB_REPOSITORY": "example/repo",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        check=True,
+    )
+    assert output.read_text().splitlines() == [f"sha={sha}", f"run={expected}"]

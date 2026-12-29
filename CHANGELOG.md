@@ -153,6 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - CI reports changed-test selections and falls back to the full unit suite for unmapped inputs.
+- Test-branch pull requests also compile and collect on Python 3.11. A nightly workflow
+  checks the integration branch and reports its result separately from promotion gates.
 
 - A detection campaign's resolution names people exactly. Rater and resolver names are
   compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON

@@ -79,6 +79,27 @@ jobs:
       - uses: ./.github/actions/bootstrap
         with:
           python-version: "3.14"
+      - name: Last nightly integration check
+        run: |
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/test-nightly.yml/runs"
+          status=$(curl -fsS --max-time 10 "$api?branch=main&status=completed&per_page=1" | \
+            jq -r '.workflow_runs[0] | select(.id != null) | "\(.conclusion) \(.id)"' || true)
+          if [[ "$status" =~ ^([a-z_]+)\ ([0-9]+)$ ]]; then
+            echo "Last scheduled full run on test: ${BASH_REMATCH[1]} — $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[2]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nightly integration status unavailable." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Compile and collect on the Python floor
+        if: needs.changes.outputs.code == 'true'
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/floor
+        run: |
+          uv sync --locked --python 3.11 --extra dev --extra tracing
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m compileall -q src scripts evals tests
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m pytest --collect-only -q tests > "$RUNNER_TEMP/collection.log" || {
+            tail -100 "$RUNNER_TEMP/collection.log"
+            exit 1
+          }
       - name: Verify generated documentation and docs tests
         run: |
           make docs-check

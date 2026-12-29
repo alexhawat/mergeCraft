@@ -387,8 +387,13 @@ jobs:
           mkdir -p "${run_dir}"
           for group in 1 2 3; do
             dest="${run_dir}/group-${group}"
-            rm -rf "${dest}"
-            gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"
+            for attempt in 1 2; do
+              rm -rf "${dest}"
+              if timeout 40s gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"; then
+                break
+              fi
+              if [ "$attempt" = 2 ]; then exit 1; fi
+            done
           done
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
