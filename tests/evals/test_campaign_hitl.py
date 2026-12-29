@@ -136,7 +136,11 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[CampaignHitl, 
     return CampaignHitl(config, transport=httpx.MockTransport(server)), server, draw(tmp_path)
 
 
-def test_transcript(tmp_path: Path, run: tuple[CampaignHitl, Server, str]) -> None:
+def test_transcript(
+    tmp_path: Path, run: tuple[CampaignHitl, Server, str]
+) -> (
+    None
+):  # honesty: allow text-only drives two releases through the HTTP transport and verifies files
     client, server, digest = run
     server.fail_once = True
 
@@ -186,7 +190,9 @@ def test_transcript(tmp_path: Path, run: tuple[CampaignHitl, Server, str]) -> No
         ("MIT", "[hint]"),
     ],
 )
-def test_bad_sheet(tmp_path: Path, old: str, new: str) -> None:
+def test_bad_sheet(
+    tmp_path: Path, old: str, new: str
+) -> None:  # honesty: allow text-only exercises the sheet parser with malformed inputs
     draw(tmp_path)
     sheet = (tmp_path / "inputs/sheet.md").read_text()
     with pytest.raises(ValueError, match="sheet"):
@@ -315,7 +321,7 @@ def test_reject_incomplete_settlement(
     assert not (tmp_path / "inputs/resolution.json").exists()
 
 
-def test_unanimous_and_changed_archive(
+def test_unanimous_and_changed_archive(  # honesty: allow text-only checks archived bytes against the replayed response
     run: tuple[CampaignHitl, Server, str], tmp_path: Path
 ) -> None:
     client, server, digest = run
@@ -365,7 +371,9 @@ def test_exclusion_limit(run: tuple[CampaignHitl, Server, str], tmp_path: Path) 
     assert not (tmp_path / "inputs/resolution.json").exists()
 
 
-def test_approved_exclusion(run: tuple[CampaignHitl, Server, str], tmp_path: Path) -> None:
+def test_approved_exclusion(
+    run: tuple[CampaignHitl, Server, str], tmp_path: Path
+) -> None:  # honesty: allow text-only checks the applied exclusion in the resulting case file
     approve = _exclusion(run, tmp_path, 1)
     assert approve()["state"] == "complete"
     assert approve()["state"] == "complete"
@@ -374,7 +382,9 @@ def test_approved_exclusion(run: tuple[CampaignHitl, Server, str], tmp_path: Pat
     assert len(json.loads((tmp_path / "hitl/reviewer-a.json").read_bytes())["cases"]) == 84
 
 
-def test_stall_and_restart(run: tuple[CampaignHitl, Server, str], tmp_path: Path) -> None:
+def test_stall_and_restart(
+    run: tuple[CampaignHitl, Server, str], tmp_path: Path
+) -> None:  # honesty: allow text-only resumes the HTTP adapter from saved receipts
     client, server, digest = run
     assert client.advance(tmp_path, sheet_sha256=digest, slack=3)["state"] == "collecting"
     progress = tmp_path / "hitl/progress.json"
