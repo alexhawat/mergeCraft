@@ -97,7 +97,8 @@ def test_enforcing_functions_have_a_product_caller() -> None:
             if path != defining and re.search(rf"\b{re.escape(func)}\b", text)
         ]
         within = len(re.findall(rf"\b{re.escape(func)}\(", source.get(defining, ""))) > 1
-        assert callers or within, f"{module_name}:{func} is named as a control but never called"
+        sites = len(callers) + int(within)
+        assert sites > 0, f"{module_name}:{func} is named as a control but never called"
 
 
 def test_named_tests_exist() -> None:

@@ -225,3 +225,4 @@ async def test_post_failure_does_not_raise_into_run_outcome(tmp_path: Path) -> N
     ctx = _ctx(tmp_path, github=github)
     packet = _packet_with_findings([], verdict="success", reason="clean")
     await report_status_checks(ctx, run_succeeded=True, packet=packet)
+    assert APPROVAL_CHECK not in {run["name"] for run in github.check_runs}

@@ -13,7 +13,12 @@ def test_enforce_data_residency_allows_listed_region() -> None:
     """Happy: a region on the allow-list is accepted."""
     from mergecraft.enterprise.residency import DataResidencyPolicy, enforce_data_residency
 
-    enforce_data_residency(region="eu-west-1", policy=DataResidencyPolicy(allowed=("eu-west-1",)))
+    assert (
+        enforce_data_residency(
+            region="eu-west-1", policy=DataResidencyPolicy(allowed=("eu-west-1",))
+        )
+        is None
+    )
 
 
 def test_enforce_data_residency_blocks_disallowed_region() -> None:

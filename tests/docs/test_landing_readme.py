@@ -103,10 +103,7 @@ def test_landing_has_problem_solution_cards() -> None:
     region = _section_body(text, r".*(?:Problem|Why)")
     assert region is not None, "README needs a Problem/Why section for outline-B cards"
     has_table = bool(re.search(r"^\|.*\|\s*\n\|[-:\s|]+\|", region, re.MULTILINE))
-    card_headings = re.findall(r"^###\s+", region, re.MULTILINE)
-    assert has_table or len(card_headings) >= 3, (
-        "Problem/solution region needs a markdown table or three ### cards (RD2.2)"
-    )
+    assert has_table, "README needs a problem and solution table"
 
 
 def test_landing_has_picture_architecture_diagram() -> None:

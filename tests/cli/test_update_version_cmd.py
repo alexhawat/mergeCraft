@@ -233,9 +233,10 @@ assert calls == 1
         for key, value in os.environ.items()
         if key not in {"PYTHONPATH", "UV_PROJECT_ENVIRONMENT"}
     }
-    subprocess.run(
+    result = subprocess.run(
         [sys.executable, "-c", script],
         check=True,
         cwd=tmp_path,
         env=env,
     )
+    assert result.returncode == 0

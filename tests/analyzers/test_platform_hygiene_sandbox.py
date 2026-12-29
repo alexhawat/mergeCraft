@@ -110,7 +110,7 @@ def test_enabled_shell_override_is_only_the_literal_one(
 def test_enabled_shell_override_allows_proceed(monkeypatch: pytest.MonkeyPatch) -> None:
     _force_no_backend(monkeypatch)
     monkeypatch.setenv(_OVERRIDE, "1")
-    sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled")
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled") is None
 
 
 @pytest.mark.parametrize("shell", ["disabled", "restricted"])
@@ -118,7 +118,7 @@ def test_non_enabled_shell_does_not_require_a_backend(
     monkeypatch: pytest.MonkeyPatch, shell: str
 ) -> None:
     _force_no_backend(monkeypatch)
-    sandbox_mod.require_sandbox_for_enabled_shell(shell=shell)
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell=shell) is None
 
 
 def test_enabled_shell_proceeds_when_sandbox_exec_backend_exists(
@@ -127,7 +127,7 @@ def test_enabled_shell_proceeds_when_sandbox_exec_backend_exists(
     monkeypatch.delenv(_OVERRIDE, raising=False)
     monkeypatch.setattr(shell_mod, "detect_sandbox_method", lambda: "sandbox-exec")
     monkeypatch.setattr(shell_mod, "_detected_sandbox", "sandbox-exec")
-    sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled")
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled") is None
 
 
 def test_trusted_darwin_analyzer_argv_is_not_wrapped_by_sandbox_exec(

@@ -262,10 +262,10 @@ mergecraft eval promote synthetic-001 \
 
 The promoted test re-runs the case against the current code via
 `mergecraft.evals.store.replay_case` and fails when the replay verdict
-drifts from the case's recorded expected decision. The default replay
-verdict is `None`, so a fresh promotion does not break the suite;
-operators wire the running code's verdict via the
-`MERGECRAFT_PERMANENT_CURRENT_DECISION` env var to surface drift.
+drifts from the case's recorded expected decision. The test recomputes the verdict
+from recorded findings, completion status and trust tier. Supplying
+`MERGECRAFT_PERMANENT_CURRENT_DECISION` overrides that computation.
+The test fails if the verdict differs or the replay is blocked.
 
 The test self-contains the case payload (round-tripped through
 `Case.model_validate_json`) so it carries no bank-disk dependency. The

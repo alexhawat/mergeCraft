@@ -144,6 +144,8 @@ def test_validate_manifest_accepts_empty_provenance_and_real_pin() -> None:
 
     pinned = _managed_manifest(sha256=_PAYLOAD_SHA)
     validate_manifest(pinned, check_provenance=True)
+    assert empty.provenance == {}
+    assert [entry.sha256 for entry in pinned.provenance.values()] == [_PAYLOAD_SHA]
 
 
 def test_catalog_ship_gate_rejects_all_zero_sha256(tmp_path: Path) -> None:

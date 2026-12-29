@@ -177,7 +177,7 @@ def test_long_rejected_identifier_does_not_backtrack() -> None:
     import subprocess
     import sys
 
-    subprocess.run(
+    result = subprocess.run(
         [
             sys.executable,
             "-c",
@@ -188,6 +188,7 @@ def test_long_rejected_identifier_does_not_backtrack() -> None:
         check=True,
         timeout=10,
     )
+    assert result.returncode == 0
 
 
 @pytest.mark.parametrize("identifier", ["a_b", "a__", "a_b__c_", "_private_name", "UPPER_CASE"])

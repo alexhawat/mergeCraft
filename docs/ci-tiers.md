@@ -95,6 +95,14 @@ column says where it runs today.
   the selection. Documentation-only changes skip unit work.
   `Verify (test tier)` aggregates these jobs. Promotion can still find failures
   in skipped tests, Python 3.11, coverage or the approval-gate mutation run.
+- **Early compatibility and nightly checks.** The static job compiles and
+  collects on Python 3.11 in a separate environment. `test-nightly.yml` runs
+  at 02:17 UTC or on demand from main. It pins the current test commit, runs
+  3.11 units, 3.14 units under coverage and approval-gate mutations. Only a
+  successful previous run for the same commit permits a skip. Failures retry
+  on the next run. The test tier summary links the latest failure or
+  timeout among the last 30 completed runs when the API is available.
+  Nightly checks are advisory and cannot replace promotion results.
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.
@@ -329,7 +337,8 @@ result for the same tree. The static checks and the integration suite are reused
 only when both of their Python legs passed. A skipped work step supplies no
 evidence, with one exception: the mutation gate's verdict that no approval-gate
 file changed also counts, because it holds for the same tree. Scans expire after
-24 hours. If the slim artifact cannot be restored, CI rebuilds it for the
+24 hours to keep vulnerability data fresh. Merging later repeats the image scan.
+If the slim artifact cannot be restored, CI rebuilds it for the
 downstream jobs. CodeQL, the security audit and the root-container proofs run
 again on every push. Published images still undergo independent scanning,
 signing and verification in `ci-cd.yml`.
@@ -343,8 +352,8 @@ the run it reuses, or says why every job runs.
 ## Download limits
 
 Every step that downloads an artifact has a time limit: 5 minutes, or 15 for the
-slim image. A failed or stalled download is tried once more. The exceptions are the
-coverage shard download and the manually started `split-plan` job in
-`mergecraft.yml`, which have a time limit and no second attempt. The base coverage lookup in
+slim image. A failed or stalled download is tried once more. The exception is the
+manually started `split-plan` job in
+`mergecraft.yml`, which has a time limit and no second attempt. The base coverage lookup in
 `Verify (coverage gate py3.14)` makes up to six attempts of one minute each, and
 a miss is a warning.
