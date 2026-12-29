@@ -185,3 +185,84 @@ def test_a_plain_read_covers_the_lines_it_printed(
 )
 def test_a_command_whose_lines_cannot_be_named_covers_nothing(tmp_path: Path, command: str) -> None:
     assert _covered(tmp_path, command) == 0
+
+
+@pytest.mark.parametrize("reader", ["cat", "nl", "less", "head -n 50", "more", "bat"])
+@pytest.mark.parametrize("prefix", ["# ", "# description ", "#note "])
+def test_comments_are_never_file_operands(tmp_path: Path, reader: str, prefix: str) -> None:
+    for target in ("big.py", "DIFF"):
+        assert _covered(tmp_path, f"{reader} other.py {prefix}{target}") == 0
+
+
+@pytest.mark.parametrize(
+    ("reader", "expected"),
+    [
+        ("cat", 100),
+        ("cat -n", 100),
+        ("nl", 100),
+        ("less", 100),
+        ("more", 100),
+        ("bat", 100),
+        ("head -n 200", 100),
+        ("sed -n 1,200p", 100),
+        ("grep text", 0),
+        ("awk 1", 0),
+        ("tail", 0),
+        ("cat --help", 0),
+    ],
+)
+@pytest.mark.parametrize("suffix", ["", " #note", " # note", " #other.py", " # other.py"])
+def test_source_and_diff_agree_on_operands(
+    tmp_path: Path, reader: str, expected: int, suffix: str
+) -> None:
+    assert _covered(tmp_path, f"{reader} big.py{suffix}") == expected
+    assert _covered(tmp_path, f"{reader} DIFF{suffix}") == expected
+
+
+@pytest.mark.parametrize("operand", ["'#a.py'", '"#a.py"', r"\#a.py", "''#a.py"])
+def test_hash_part_of_a_quoted_or_escaped_word_is_literal(operand: str) -> None:
+    from mergecraft.evidence.diff_coverage import parse_file_read
+
+    read = parse_file_read(f"cat {operand} a#b.py # tail.py")
+    assert read is not None
+    assert read.operands == ("#a.py", "a#b.py")
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["big.py", "DIFF"],
+)
+def test_a_continued_word_is_one_operand(tmp_path: Path, target: str) -> None:
+    assert _covered(tmp_path, "cat other" + "\\\n" + target) == 0
+
+
+def test_one_parser_decides_which_files_earn_credit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.evidence import diff_coverage
+    from mergecraft.evidence.diff_coverage import FileRead
+
+    def parse(command: str) -> FileRead:
+        return FileRead("cat", (), ("other.py",), None)
+
+    monkeypatch.setattr(diff_coverage, "parse_file_read", parse)
+    assert _covered(tmp_path, "cat big.py") == 0
+    assert _covered(tmp_path, "cat DIFF") == 0
+
+
+@pytest.mark.parametrize(
+    "reader",
+    ["cat -An", "nl -ba -w4", "less -FRX", "bat -pp", "head -200", "sed -n -e 1,200p"],
+)
+def test_reader_options_use_the_same_parser_for_both_paths(tmp_path: Path, reader: str) -> None:
+    assert _covered(tmp_path, f"{reader} big.py") == _LINES
+    assert _covered(tmp_path, f"{reader} DIFF") == _LINES
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat '{}.bak'", "cat ./other#{}", "cat other.py #{}", "cat other.py # {}", "./cat {}"],
+)
+def test_other_operands_never_cover_either_path(tmp_path: Path, command: str) -> None:
+    assert _covered(tmp_path, command.format("big.py")) == 0
+    assert _covered(tmp_path, command.format("DIFF")) == 0
