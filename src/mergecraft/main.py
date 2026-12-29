@@ -978,7 +978,14 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
     verdict may already be on GitHub) still writes the evidence packet first,
     before the bounded record and status publication below.
     """
-    error_message = str(error) if error else "unknown error occurred"
+    from pydantic import ValidationError
+
+    from mergecraft.config.validation_errors import config_error_text
+
+    if isinstance(error, ValidationError):
+        error_message = config_error_text(error)
+    else:
+        error_message = str(error) if error else "unknown error occurred"
     logger.error("{}", error_message)
     error_outcome = _classify_error_outcome(error)
     if isinstance(error, (TimeoutError, asyncio.TimeoutError, _AgentTimeoutError)):

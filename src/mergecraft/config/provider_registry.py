@@ -89,9 +89,9 @@ def entry_env_index(entry: Mapping[str, Any]) -> int:
     except ValidationError:
         label = str(entry.get("label") or "").strip()
         who = f"provider {label!r}" if label else "a provider row"
-        problem = "has no envIndex" if raw is None else f"has an invalid envIndex {raw!r}"
+        problem = "has no envIndex" if raw is None else "has an invalid envIndex"
         msg = (
-            f"{who} {problem} in the providers registry: envIndex must be an integer; "
+            f"config.yaml: {who} {problem} in the providers registry: envIndex must be an integer; "
             "correct the row or remove it with `mergecraft provider delete`"
         )
         raise InvalidEnvIndexError(msg) from None
