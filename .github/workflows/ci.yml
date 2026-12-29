@@ -233,8 +233,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "${BASE_REF:-main}"
-          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}" || echo tests)
+          if ! git fetch --no-tags origin "${BASE_REF:-main}" ||
+             ! nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}"); then
+            nodes=tests
+            echo "Test selection failed. Using the full suite." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
       - name: Selection not narrowed
         if: steps.pr_tests.outputs.nodes == 'tests'

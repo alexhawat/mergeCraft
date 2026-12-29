@@ -66,7 +66,9 @@ def _live_rulesets() -> list[dict[str, Any]]:
             "node_id": "RRS_lACqUmVwb3NpdG9yec5OVjuBzgEwtbQ",
             "created_at": "2026-07-29T14:07:51.620+02:00",
             "updated_at": "2026-07-29T14:26:25.820+02:00",
-            "bypass_actors": [],
+            "bypass_actors": [
+                {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+            ],
             "current_user_can_bypass": "always",
             "_links": {"self": {"href": "https://api.github.com/x"}},
         },
@@ -538,14 +540,17 @@ def test_workflow_contract_read_only_scheduled_and_fork_safe() -> None:
     assert_third_party_uses_sha_pinned("ruleset-drift.yml")
 
 
-def test_committed_policy_requires_merge_only_and_no_bypass() -> None:
+def test_committed_policy_requires_merge_only_and_one_admin_bypass() -> None:
     path = REPO_ROOT / ".github" / "rulesets.policy.json"
     assert path.is_file(), ".github/rulesets.policy.json is missing"
     policy = json.loads(path.read_text(encoding="utf-8"))
     rulesets = policy["rulesets"]
     for name in ("protect-test", "protect-main"):
         assert rulesets[name]["allowed_merge_methods"] == ["merge"]
-        assert rulesets[name]["bypass_actors"] == []
+    assert rulesets["protect-test"]["bypass_actors"] == []
+    assert rulesets["protect-main"]["bypass_actors"] == [
+        {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+    ]
 
 
 def test_expectation_allowing_squash_fails_the_policy(
