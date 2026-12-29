@@ -308,6 +308,7 @@ def test_hand_over_reowns_the_whole_tree_through_directory_fds(tmp_path: Path) -
     sandbox_mod.hand_tree_to_drop_target(
         scratch, boundary=tmp_path, uid=os.getuid(), gid=os.getgid()
     )
+    assert (scratch / "home/deep/cache.db").read_text(encoding="utf-8") == "x"
 
 
 def test_hand_over_names_every_entry_it_reowns(

@@ -68,13 +68,19 @@ def test_one_trace_per_run_holds_against_the_collector() -> None:
     assert len(ids) == 1, f"one-trace-per-run violated at collector: {ids}"
 
 
-@pytest.mark.integration
-def test_env_cli_yaml_precedence_resolves_to_live_sink() -> None:
+@pytest.fixture
+def live_endpoint() -> str:
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or os.environ.get(
         "MERGECRAFT_OTEL_ENDPOINT", ""
     )
     if not endpoint:
         pytest.skip("live collector endpoint env is unset")
+    return endpoint
+
+
+@pytest.mark.integration
+def test_env_cli_yaml_precedence_resolves_to_live_sink(live_endpoint: str) -> None:
+    endpoint = live_endpoint
     from mergecraft.config import RepoSettings
     from mergecraft.tracing import sink_factory
     from mergecraft.tracing.exporters import last_otel_endpoint
@@ -95,8 +101,16 @@ def test_env_cli_yaml_precedence_resolves_to_live_sink() -> None:
     assert host in str(resolved)
 
 
+@pytest.fixture
+def dump_path() -> Path:
+    dump = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP")
+    if not dump:
+        pytest.skip("collector dump path unset — wrong-endpoint gate is not wired")
+    return Path(dump)
+
+
 @pytest.mark.integration
-def test_wrong_exporter_endpoint_fails_the_job() -> None:
+def test_wrong_exporter_endpoint_fails_the_job(dump_path: Path) -> None:
     """Guard-deletion: exporting only to a closed port must not produce a collector dump."""
     from mergecraft.config import RepoSettings
     from mergecraft.tracing import sink_factory
@@ -123,12 +137,9 @@ def test_wrong_exporter_endpoint_fails_the_job() -> None:
         attrs={"gen_ai.operation.name": "chat"},
     )
     writer = getattr(sink, "write", None)
-    if callable(writer):
-        writer(event)
-    dump = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP")
-    if not dump:
-        pytest.skip("collector dump path unset — wrong-endpoint gate is not wired")
-    blob = Path(dump).read_text(encoding="utf-8") if Path(dump).is_file() else None
+    assert callable(writer)
+    writer(event)
+    blob = dump_path.read_text(encoding="utf-8") if dump_path.is_file() else None
     # honesty: accept a run without any dump file proves the same as a dump without the span
     assert blob is None or "gen_ai.operation.name" not in blob, (
         "wrong endpoint still produced collector traffic (failure swallowed)"

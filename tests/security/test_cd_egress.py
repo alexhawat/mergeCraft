@@ -79,7 +79,7 @@ def test_dependency_vulnerability_gate_is_invocable() -> None:
     if ran is None and isinstance(report, dict):
         ran = report.get("ran")
     assert passed is False
-    assert ran is False or "not_run" in str(report)
+    assert ran is False
 
 
 def test_container_image_vulnerability_gate_is_distinct_from_make_security() -> None:

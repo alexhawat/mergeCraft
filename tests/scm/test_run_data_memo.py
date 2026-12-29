@@ -78,7 +78,7 @@ async def test_policy_consumers_read_one_consistent_base_snapshot(failure: str |
     assert (receipt[0] is None) is failed
     assert labels == (("bug", "fix") if failed else ("repair",))
     assert ignored.source == ("defaults" if failed else "base_sha")
-    assert failed or receipt[0].artifact == "receipt"
+    assert getattr(receipt[0], "artifact", None) == (None if failed else "receipt")
 
 
 async def test_real_file_consumers_fetch_each_page_once(tmp_path: Path) -> None:

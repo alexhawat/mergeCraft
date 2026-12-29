@@ -558,7 +558,8 @@ def test_cleanup_never_touches_uncreated_objects(monkeypatch: MonkeyPatch) -> No
         "mergecraft.analyzers.egress.subprocess.run",
         lambda *a, **k: pytest.fail("unowned resource deletion"),
     )
-    FilteredNetnsSession(["192.0.2.1"]).close()
+    session = FilteredNetnsSession(["192.0.2.1"])
+    assert session.close() is None
 
 
 def test_cleanup_retains_failed_command_for_retry(monkeypatch: MonkeyPatch) -> None:
@@ -776,7 +777,7 @@ def test_sweep_orphaned_filtered_egress_is_a_noop_without_iptables(
 ) -> None:
     """(#606 finding 6) — must never raise, even when iptables is unavailable."""
     monkeypatch.setattr("mergecraft.analyzers.egress.shutil.which", lambda _name: None)
-    sweep_orphaned_filtered_egress()  # must not raise
+    assert sweep_orphaned_filtered_egress() is None  # must not raise
 
 
 def test_a_live_session_id_carries_a_sweepable_pid() -> None:

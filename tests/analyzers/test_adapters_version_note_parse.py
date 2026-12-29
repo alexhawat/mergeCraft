@@ -221,7 +221,8 @@ def test_managed_plan_always_sets_a_version_note(tool_id: str, tmp_path: Path) -
         manifest=_manifest(tool_id),
         repo_root=tmp_path,
         managed_available=True,
+        repo_has_tool=False,
+        container_available=False,
     )
-    if plan.mode != "managed":
-        pytest.skip(f"{tool_id} did not resolve to managed in this environment")
+    assert plan.mode == "managed", plan.reason
     assert plan.version_note
