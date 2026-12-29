@@ -23,8 +23,9 @@ _RESULT = "evals/results/campaigns/published"
 _FIELDS = "url,baseRefName,headRefName,headRefOid,isCrossRepository,state,statusCheckRollup"
 
 
-def _seal(path: Path, data: bytes) -> None:
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+def _seal(root: Path, path: Path, data: bytes) -> None:
+    # Keep interrupted writes outside both scanned evidence trees.
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
         staged = Path(tmp) / "new"
         staged.write_bytes(data)
         try:
@@ -148,9 +149,9 @@ def prepare(root: Path) -> str:
         raise ValueError("missing campaign trees")
     summary = summarize_campaign(inputs / "protocol.json", results / "runs")
     report = render_quality_report(summary, json.loads((inputs / "cases.json").read_bytes()))
-    _seal(results / "summary.json", (json.dumps(summary, indent=2) + "\n").encode())
-    _seal(results / "report.md", report.encode())
-    _seal(results / "quality-targets.json", json.dumps(_targets(summary), indent=2).encode())
+    _seal(root, results / "summary.json", (json.dumps(summary, indent=2) + "\n").encode())
+    _seal(root, results / "report.md", report.encode())
+    _seal(root, results / "quality-targets.json", json.dumps(_targets(summary), indent=2).encode())
     with tempfile.TemporaryDirectory() as tmp:
         return _stage(root, Path(tmp))
 
@@ -262,7 +263,7 @@ def publish(root: Path, digest: str) -> str:
             _git(stage, "add", "-f", "--", _INPUT, _RESULT)
             # Rebuild the same commit if the push was interrupted before reaching GitHub.
             clock = root / "publication-base"
-            _seal(clock, base.encode())
+            _seal(root, clock, base.encode())
             (stage / ".git" / "publication-time").write_text(f"@{int(clock.stat().st_mtime)} +0000")
             sha = _git(
                 stage,
@@ -275,7 +276,7 @@ def publish(root: Path, digest: str) -> str:
             )
             if _trees(stage, sha) != expected:
                 raise ValueError("publication index changed")
-            _seal(root / "publication-head.json", json.dumps([digest, sha]).encode())
+            _seal(root, root / "publication-head.json", json.dumps([digest, sha]).encode())
             _git(stage, "push", _REMOTE, f"{sha}:refs/heads/{branch}")
         head = _fetch(stage, branch)
         if not (root / "publication-head.json").is_file() or json.loads(
@@ -284,7 +285,7 @@ def publish(root: Path, digest: str) -> str:
             raise ValueError("unrecognized publication branch")
         _check_head(stage, head, expected)
         if not pr:
-            _seal(root / "publication-intent.json", json.dumps([digest, head]).encode())
+            _seal(root, root / "publication-intent.json", json.dumps([digest, head]).encode())
             marker = root / "publication-requested"
             try:
                 marker.touch(exist_ok=False)
@@ -350,14 +351,32 @@ def monitor(root: Path, digest: str, url: str) -> str:
             raise ValueError("promotion mismatch")
         _gate(stage)
         summary = json.loads((stage / _RESULT / "summary.json").read_bytes())
+        receipt = root / "handoff.json"
+        if receipt.is_symlink():
+            raise ValueError("unsafe promotion receipt")
+        published = main
+        if receipt.exists():
+            recorded = json.loads(receipt.read_bytes())
+            if (
+                not isinstance(recorded, dict)
+                or not isinstance(recorded.get("published"), str)
+                or not re.fullmatch("[0-9a-f]{40}", recorded["published"])
+            ):
+                raise ValueError("invalid promotion receipt")
+            published = recorded["published"]
+            if published != main:
+                # A later unrelated commit must not replace the first verified SHA.
+                _git(stage, "fetch", "--no-tags", "--depth=1", _REMOTE, published)
+                if _trees(stage, published) != expected:
+                    raise ValueError("recorded promotion mismatch")
         handoff = {
             "measured": summary["mergecraft_commit"],
-            "published": main,
+            "published": published,
             "pr": url,
             "digest": digest,
             "report": f"{_RESULT}/report.md",
             "gate": "pass",
             "quality": _targets(summary),
         }
-        _seal(root / "handoff.json", json.dumps(handoff, sort_keys=True).encode())
+        _seal(root, receipt, json.dumps(handoff, sort_keys=True).encode())
         return "complete"

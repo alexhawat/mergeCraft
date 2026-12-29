@@ -57,6 +57,19 @@ def test_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(pub, "render_quality_report", lambda *_: "report")
     monkeypatch.setattr(pub, "_gate", lambda *_: None)
+
+    def interrupt(source: Path, destination: Path) -> None:
+        # Simulate the files left by termination before TemporaryDirectory cleanup.
+        stranded = source.parent.parent / "interrupted"
+        stranded.mkdir()
+        (stranded / "new").write_bytes(source.read_bytes())
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pub.os, "link", interrupt)
+        with pytest.raises(InterruptedError):
+            pub.prepare(root)
+    assert not (results / "summary.json").exists()
     digest = pub.prepare(root)
     assert pub.prepare(root) == digest
     with pytest.raises(ValueError, match="changed"):
@@ -102,6 +115,17 @@ def test_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git("branch", "-f", "main", branch)
     assert pub.monitor(root, digest, "link") == "complete"
     assert json.loads((root / "handoff.json").read_bytes())["published"] == git("rev-parse", branch)
+    saved = (root / "handoff.json").read_bytes()
+    git("switch", "main")
+    git("commit", "--allow-empty", "-m", "unrelated change")
+    assert git("rev-parse", "main") != git("rev-parse", branch)
+    assert pub.monitor(root, digest, "link") == "complete"
+    assert (root / "handoff.json").read_bytes() == saved
+    (root / "handoff.json").write_text(
+        json.dumps(json.loads(saved) | {"published": git("rev-parse", "test")})
+    )
+    with pytest.raises(ValueError, match="promotion"):
+        pub.monitor(root, digest, "link")
     (results / "report.md").write_text("hitl_blind_" + "c" * 64)
     with pytest.raises(ValueError, match="disclosure"):
         pub.publish(root, digest)
