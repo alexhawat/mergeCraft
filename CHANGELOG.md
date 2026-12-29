@@ -269,6 +269,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A review on macOS keeps credit for lines after an empty row in the output
+  of `nl` when the text matches the reviewed commit.
+
 - Detection campaigns now reject resolver placeholders such as `TBD!`,
   `not applicable` and `unassigned` when freezing or loading label receipts.
 - CI checks both paths of a rename so moving code into documentation cannot

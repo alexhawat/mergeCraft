@@ -105,9 +105,11 @@ def verified_span(
         if numbering and (expected or numbering == "all"):
             expected = f"{label:6}\t{expected}"
             label += 1
-        elif numbering == "nl":
-            expected = " " * 7
-        if actual != expected:
+        if numbering == "nl" and not expected:
+            # GNU nl pads through the separator. BSD nl retains the tab.
+            if actual not in {" " * 7, " " * 6 + "\t"}:
+                break
+        elif actual != expected:
             break
         matched += 1
     return (start, start + matched - 1) if matched else UNKNOWN_READ_SPAN
