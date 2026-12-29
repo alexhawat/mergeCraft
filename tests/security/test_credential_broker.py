@@ -997,7 +997,11 @@ def test_redact_stream_chunk_handles_non_utf8_bytes() -> None:
     assert out == b"\xff " + _SENTINEL_BYTES + b" " + token.encode() + b" \xe9"
 
 
-_PINNED_CODEX_CLI_VERSION_OUTPUT = "codex-cli 0.174.0"
+_CLI_MANIFEST = Path(__file__).resolve().parents[2] / "docker/agent-clis/package.json"
+_CODEX_VERSION = json.loads(_CLI_MANIFEST.read_text(encoding="utf-8"))["dependencies"][
+    "@openai/codex"
+]
+_PINNED_CODEX_CLI_VERSION_OUTPUT = f"codex-cli {_CODEX_VERSION}"
 
 
 def _pinned_codex_cli() -> str | None:
@@ -1316,11 +1320,13 @@ class _CodexResponsesUpstream:
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(_PINNED_CODEX_CLI is None, reason="pinned Codex CLI 0.174.0 not installed")
+@pytest.mark.skipif(
+    _PINNED_CODEX_CLI is None, reason=f"pinned Codex CLI {_CODEX_VERSION} not installed"
+)
 def test_real_pinned_codex_cli_roundtrips_encrypted_content_through_broker(
     tmp_path: Path,
 ) -> None:
-    """Real Codex 0.174: websocket refused locally, then 3 tool-loop HTTP requests."""
+    """Pinned Codex CLI: websocket refused locally, then 3 tool-loop HTTP requests."""
     module = load_broker_module()
     cli = _PINNED_CODEX_CLI
     assert cli is not None
