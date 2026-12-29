@@ -12,16 +12,19 @@ this table instead: usage and operator-input errors exit `2`, and most former
 
 ## Success and usage
 
+<!-- BEGIN:general-exits -->
 | Code | Constant | When |
 |------|----------|------|
 | `0` | `CLI_SUCCESS_EXIT_CODE` | Command completed successfully (including `--version`, successful auth writes, empty config validation). |
 | `1` | `CLI_AUDIT_VERIFY_FAILED_EXIT_CODE` | A verification found a problem: `opencode doctor --strict` (a failed check). |
 | `2` | `CLI_USAGE_EXIT_CODE` | Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`, `review --dry-run` with an output that needs findings), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output. |
+<!-- END:general-exits -->
 
 ## Review outcomes (`mergecraft review`)
 
 These codes apply to `mergecraft review`.
 
+<!-- BEGIN:review-exits -->
 | Code | Constant / helper | `RunOutcome` | When |
 |------|-------------------|--------------|------|
 | `0` | `exit_code_for_outcome(passed)` | `passed` | Clean pass — no blocking findings. |
@@ -32,6 +35,7 @@ These codes apply to `mergecraft review`.
 | `30` | `CLI_CONFIGURATION_EXIT_CODE` | `configuration_error` | Invalid repo config, missing required paths, or other setup errors. |
 | `40` | `CLI_INFRA_EXIT_CODE` | `infra_error` | Provider / credential / runtime infrastructure failure, or a failure to write the findings file. |
 | `50` | `CLI_TIMEOUT_EXIT_CODE` | `timed_out` | Run exceeded its budget or wall-clock timeout. |
+<!-- END:review-exits -->
 
 Findings refine only an outcome the review reached: `10` and `11` apply when the
 outcome is `passed` or `failed`. An `inconclusive`, `configuration_error`,

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
-from scripts.gen_reference_docs import render_ci_jobs
+from scripts.gen_reference_docs import render_ci_jobs, render_exits
 
 from mergecraft.cli.app import app as root_app
 from mergecraft.cli.auth_cmd import app as auth_app
@@ -256,6 +256,16 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
     cli_doc.write_text(_SCRATCH_CLI_DOC, encoding="utf-8")
     action_doc.write_text(_SCRATCH_ACTION_REF, encoding="utf-8")
 
+    (cli_doc.parent / "EXIT-CODES.md").write_text(
+        "<!-- BEGIN:general-exits -->\n<!-- END:general-exits -->\n"
+        "<!-- BEGIN:review-exits -->\n<!-- END:review-exits -->\n",
+        encoding="utf-8",
+    )
+    (cli_doc.parent / "REVIEW-CHECKS.md").write_text(
+        "<!-- credential-patterns:start -->\n<!-- credential-patterns:end -->\n"
+        "<!-- BEGIN:redaction-options -->\n<!-- END:redaction-options -->\n",
+        encoding="utf-8",
+    )
     module.REPO_ROOT = tmp_path
     (tmp_path / ".github/workflows").mkdir(parents=True)
     for filename in ("ci-test.yml", "ci.yml"):
@@ -534,3 +544,59 @@ def test_job_inventory_tracks_workflow_names(tmp_path: Path) -> None:
     assert "Renamed check" in inventory
     for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
         assert inventory in (tmp_path / relative).read_text(encoding="utf-8")
+
+
+def test_exit_reference_refuses_new_constants_and_mismatched_mappings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mergecraft.cli import exits
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exits, "CLI_NEW_EXIT_CODE", 94, raising=False)
+        with pytest.raises(ValueError, match="CLI_NEW_EXIT_CODE"):
+            render_exits()
+    monkeypatch.setitem(exits.RUN_OUTCOME_EXIT_CODE, exits.RunOutcome.failed, 94)
+    with pytest.raises(ValueError, match="CLI_FAILED_EXIT_CODE"):
+        render_exits()
+
+
+def test_exit_reference_is_regenerated_from_live_constants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.cli import exits
+
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    monkeypatch.setattr(exits, "CLI_USAGE_EXIT_CODE", 99)
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    table = render_exits()["general-exits"]
+    assert "`99` | `CLI_USAGE_EXIT_CODE`" in table
+    assert table in (tmp_path / "docs/EXIT-CODES.md").read_text()
+
+
+def test_review_tables_follow_code_and_reject_hand_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.analyzers import redact
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    page = tmp_path / "docs/REVIEW-CHECKS.md"
+    text = page.read_text()
+    assert credential_patterns_markdown() in text
+    assert "`mysql`" in text
+    page.write_text(text.replace(credential_patterns_markdown(), "manual edit"))
+    assert module.main(["--check"]) == 1
+    page.write_text(text)
+    monkeypatch.setattr(
+        redact,
+        "_COMMAND_RULES",
+        (*redact._COMMAND_RULES, redact._CommandRule("exampleclient", (), ("-p",), False)),
+    )
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    assert "`exampleclient` | `-p` | Attached password" in page.read_text()

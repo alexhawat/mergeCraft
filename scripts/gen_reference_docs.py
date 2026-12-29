@@ -325,6 +325,145 @@ def _selects_test(trigger: dict[str, Any]) -> bool:
     )
 
 
+_EXIT_ROWS = (
+    (
+        "CLI_SUCCESS_EXIT_CODE",
+        "",
+        "Command completed successfully (including `--version`, successful auth writes, empty config validation).",
+    ),
+    (
+        "CLI_AUDIT_VERIFY_FAILED_EXIT_CODE",
+        "",
+        "A verification found a problem: `opencode doctor --strict` (a failed check).",
+    ),
+    (
+        "CLI_USAGE_EXIT_CODE",
+        "",
+        "Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`, `review --dry-run` with an output that needs findings), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output.",
+    ),
+    ("CLI_SUCCESS_EXIT_CODE", "passed", "Clean pass — no blocking findings."),
+    (
+        "CLI_FINDINGS_EXIT_CODE",
+        "failed",
+        "Non-blocking findings on an otherwise successful review.",
+    ),
+    ("CLI_BLOCKED_EXIT_CODE", "failed", "Blocking-severity findings — merge gate should fail."),
+    ("CLI_FAILED_EXIT_CODE", "failed", "Review failed without classified findings."),
+    (
+        "CLI_INCONCLUSIVE_EXIT_CODE",
+        "inconclusive",
+        "Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode), or the review could not be published as decided (no reviewed commit was bound to the run, or GitHub changed the review event), or the published review is incomplete (some recorded findings were only demoted into the body, `publicationIncomplete`).",
+    ),
+    (
+        "CLI_CONFIGURATION_EXIT_CODE",
+        "configuration_error",
+        "Invalid repo config, missing required paths, or other setup errors.",
+    ),
+    (
+        "CLI_INFRA_EXIT_CODE",
+        "infra_error",
+        "Provider / credential / runtime infrastructure failure, or a failure to write the findings file.",
+    ),
+    ("CLI_TIMEOUT_EXIT_CODE", "timed_out", "Run exceeded its budget or wall-clock timeout."),
+)
+
+
+def render_exits() -> dict[str, str]:
+    """Pair human descriptions with the complete public CLI and run outcome mappings."""
+    from mergecraft.cli import exits
+
+    names = {
+        name for name in vars(exits) if name.startswith("CLI_") and name.endswith("_EXIT_CODE")
+    }
+    documented = {name for name, _, _ in _EXIT_ROWS}
+    if names != documented:
+        raise ValueError(f"Undocumented or stale CLI exit codes: {sorted(names ^ documented)}")
+    general = ["| Code | Constant | When |", "|------|----------|------|"]
+    review = [
+        "| Code | Constant / helper | `RunOutcome` | When |",
+        "|------|-------------------|--------------|------|",
+    ]
+    refinements = {
+        "CLI_FINDINGS_EXIT_CODE": " (findings only)",
+        "CLI_BLOCKED_EXIT_CODE": " (blocked)",
+    }
+    outcomes = set()
+    for name, outcome, description in _EXIT_ROWS:
+        code = getattr(exits, name)
+        if not outcome:
+            general.append(f"| `{code}` | `{name}` | {description} |")
+            continue
+        key = exits.RunOutcome(outcome)
+        if name not in refinements:
+            outcomes.add(key)
+            if code != exits.RUN_OUTCOME_EXIT_CODE[key]:
+                raise ValueError(f"{name} disagrees with {outcome}")
+        label = "exit_code_for_outcome(passed)" if key is exits.RunOutcome.passed else name
+        review.append(
+            f"| `{code}` | `{label}` | `{outcome}`{refinements.get(name, '')} | {description} |"
+        )
+    if outcomes != set(exits.RunOutcome) or outcomes != set(exits.RUN_OUTCOME_EXIT_CODE):
+        raise ValueError("Missing or stale review outcome")
+    return {"general-exits": "\n".join(general) + "\n", "review-exits": "\n".join(review) + "\n"}
+
+
+def _redaction_family_names(pattern: str) -> tuple[str, ...]:
+    """Expand the finite command alternatives. Never publish raw regular expressions."""
+    # The boundary assertion separates exact commands from command prefixes.
+    literal = pattern.replace(r"(?![\w-])", "").replace("7z(?:a|z)?", "7z|7za|7zz")
+    literal = re.sub(
+        r"\(\?:([a-z0-9|-]+)\)([a-z0-9-]*)",
+        lambda m: "|".join(base + m[2] for base in m[1].split("|")),
+        literal,
+    )
+    if not re.fullmatch(r"[a-z0-9-]+(?:\|[a-z0-9-]+)*", literal):
+        raise ValueError(f"Unrecognized command family in the redaction table: {pattern}")
+    return tuple(literal.split("|"))
+
+
+def redaction_families_markdown() -> str:
+    """List command families and protected argument kinds without example values."""
+    from mergecraft.analyzers import redact as rules
+
+    lines = [
+        "| Command family | Option or argument | What is masked |",
+        "|---|---|---|",
+    ]
+    for rule in rules._COMMAND_RULES:
+        commands = ", ".join(
+            f"`{' '.join((name, *rule.subcommand))}`" for name in _redaction_family_names(rule.name)
+        )
+        flags = ", ".join(f"`{flag}`" for flag in rule.flags)
+        form = "Attached or separate" if rule.separate else "Attached"
+        kind = "credentials" if rule.flags == ("-U",) else "password"
+        lines.append(f"| {commands} | {flags} | {form} {kind} |")
+
+    long_names = rules._SENSITIVE_OPTION.pattern.replace("api[-_]?key", "apikey|api-key|api_key")
+    if not re.fullmatch(r"[a-z_-]+(?:\|[a-z_-]+)*", long_names):
+        raise ValueError("Unrecognized credential option pattern")
+    terms = ", ".join(f"`{name}`" for name in long_names.split("|"))
+    clients = ", ".join(f"`{client}`" for client in sorted(rules._STDIN_CLIENTS))
+    user_flags = ", ".join(
+        f"`{flag}`"
+        for flag in re.findall(
+            r"(?<![\w-])--?[a-z][a-z-]*",
+            rules._CLI_USERINFO_PASSWORD_PATTERN.pattern.partition("(?P<value>")[0],
+        )
+    )
+    lines.extend(
+        (
+            f"| All commands | Long options containing {terms} | Value after `=` or in the next argument, including in argument lists |",
+            f"| All commands | {user_flags} | Password after the username |",
+            f"| Login commands for {clients} | `--password-stdin` | Password from a pipe or here-string |",
+            "| `curl` | `-u`, `-U`, including bundled options | Password after the username |",
+            "| `htpasswd` | Batch mode (`-b`) | Positional password |",
+            "| `vault login` | Positional argument | Login token |",
+            "| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |",
+        )
+    )
+    return "\n".join(lines)
+
+
 def render_ci_jobs(directory: Path) -> str:
     """List job IDs with their display names before matrix expansion."""
     rows = ["| Workflow | Job ID | Name |", "|---|---|---|"]
@@ -508,6 +647,30 @@ def main(argv: list[str] | None = None) -> int:
         ),
         config_path: render_config(RepoSettings.model_json_schema()),
     }
+    exit_page = REPO_ROOT / "docs/EXIT-CODES.md"
+    content = exit_page.read_text(encoding="utf-8")
+    for marker, table in render_exits().items():
+        content = _splice(
+            content, f"<!-- BEGIN:{marker} -->", f"<!-- END:{marker} -->", table, doc_path=exit_page
+        )
+    pages[exit_page] = content
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    review_page = REPO_ROOT / "docs/REVIEW-CHECKS.md"
+    content = _splice(
+        review_page.read_text(encoding="utf-8"),
+        "<!-- credential-patterns:start -->",
+        "<!-- credential-patterns:end -->",
+        credential_patterns_markdown() + "\n",
+        doc_path=review_page,
+    )
+    pages[review_page] = _splice(
+        content,
+        "<!-- BEGIN:redaction-options -->",
+        "<!-- END:redaction-options -->",
+        redaction_families_markdown() + "\n",
+        doc_path=review_page,
+    )
     jobs = render_ci_jobs(REPO_ROOT / ".github/workflows")
     for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
         page = REPO_ROOT / relative
