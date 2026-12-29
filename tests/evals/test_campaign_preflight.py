@@ -246,9 +246,9 @@ def test_discovery_does_not_infer_clearance_from_repo_language(  # honesty: allo
     assert len(proposal["probes"]) == 1
 
 
-def test_incomplete_last_day_never_probed(
+def test_incomplete_last_day_never_probed(  # honesty: allow text-only runs preflight and verifies no proposal was written
     tmp_path: Path,
-) -> None:  # honesty: allow text-only runs preflight and verifies no proposal was written
+) -> None:
     _config(tmp_path, ["org/0"])
     config = tmp_path / "preflight.json"
     today = datetime.now(UTC).date()
