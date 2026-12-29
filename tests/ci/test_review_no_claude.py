@@ -29,7 +29,9 @@ def test_every_review_step_names_a_non_claude_model() -> None:
         if str(step.get("uses") or "").startswith(_ACTION)
     }
     assert models, "mergecraft.yml has no mergeCraft review step"
-    for step_name, model in models.items():
-        assert model.split("/", 1)[0] in _ALLOWED_PROVIDERS, (
-            f"{step_name} must pin a DeepSeek or OpenAI model, got {model!r}"
-        )
+    unexpected = {
+        name: model
+        for name, model in models.items()
+        if model.split("/", 1)[0] not in _ALLOWED_PROVIDERS
+    }
+    assert unexpected == {}, "every review step must pin a DeepSeek or OpenAI model"
