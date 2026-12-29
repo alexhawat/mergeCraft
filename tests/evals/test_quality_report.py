@@ -19,13 +19,15 @@ from typing import Any
 import pytest
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
+from mergecraft.cli.eval_cli_output import read_json_or_jsonl
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _inputs(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
     campaign = build(tmp_path)
     summary = write_runs(campaign)
-    case_list = json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    case_list = read_json_or_jsonl(campaign.case_list_path)
     return summary, case_list, campaign.summary_path
 
 
