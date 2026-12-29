@@ -80,7 +80,7 @@ def test_windows_source_keeps_crlf(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     repo = _init_repo(tmp_path)
     _change(repo, "staged", b"a\r\nb\r\n")
     built = _materialize(repo, tmp_path / "out", "staged")
-    assert b"+a\r\n+b\r\n" in built.path.read_bytes()
+    assert "+a\r\n+b\r\n" in read_diff_file(built.path)
     assert built.coverage_limitations == ()
 
 
@@ -139,7 +139,14 @@ _PATCH_IO = {
 }
 
 
-def test_patch_io_never_uses_universal_newlines() -> None:
+def test_patch_io_never_uses_universal_newlines(tmp_path: Path) -> None:
+    raw = tmp_path / "raw.diff"
+    raw.write_bytes(b"diff --git a/x b/x\n@@ -0,0 +1 @@\n+left\rright\r\n")
+    assert diff_lines(read_diff_file(raw), keepends=True)[1:] == [
+        "@@ -0,0 +1 @@\n",
+        "+left\rright\r\n",
+    ]
+
     root = Path(__file__).resolve().parents[2] / "src/mergecraft"
     violations = []
     for module, names in _PATCH_IO.items():
