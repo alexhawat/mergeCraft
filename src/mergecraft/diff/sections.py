@@ -252,15 +252,16 @@ def render_review_patch(text: str) -> tuple[str, tuple[str, ...]]:
     parsed = parse_diff(text)
     paths: list[str] = []
     if _INLINE_CR.search(parsed.preamble):
-        name = next(
-            (
-                line[4:].partition("\t")[0]
-                for line in diff_lines(parsed.preamble, strip_cr=True)
-                if line.startswith("+++ ")
-            ),
-            "(supplied patch)",
-        )
-        paths.append(name)
+        # Plain diff -u can contain multiple pairs of image headers.
+        name = "(supplied patch)"
+        previous = ""
+        for line in diff_lines(parsed.preamble, strip_cr=True):
+            if previous.startswith("--- ") and line.startswith("+++ "):
+                image = previous if line[4:].startswith(_DEV_NULL) else line
+                name = image[4:].partition("\t")[0]
+            if "\r" in line:
+                paths.append(name)
+            previous = line
     paths.extend(
         section.path or "(unreadable path)"
         for section in parsed.files

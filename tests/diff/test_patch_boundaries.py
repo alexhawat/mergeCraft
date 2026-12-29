@@ -181,3 +181,14 @@ def test_patch_io_never_uses_universal_newlines() -> None:
                 ):
                     violations.append(f"{module}:{node.lineno} {call}")
     assert violations == []
+
+
+def test_plain_patch_names_the_affected_file_only(tmp_path: Path) -> None:
+    supplied = tmp_path / "input.diff"
+    supplied.write_bytes(
+        b"--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+ok\r\n"
+        b"--- a.py\n+++ a.py\n@@ -1 +1 @@\n-old\n+inline\rtext\n"
+    )
+    built = materialize_diff(cwd=tmp_path, out_dir=tmp_path / "out", diff_file=supplied)
+    assert built.coverage_limitations == (_NOTICE,)
+    assert b"+inline\\rtext\n" in built.path.read_bytes()

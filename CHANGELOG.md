@@ -256,6 +256,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Local and hosted reviews now preserve Git line boundaries when reading and saving
+  patches. The review shows inline carriage returns as `\r` and names the affected
+  files. Windows line endings stay intact.
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read
   with fixed limits: at most 64 levels of nesting and a bounded size once aliases
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
