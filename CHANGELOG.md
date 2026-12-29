@@ -258,6 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The local pipeline editor offers draft recovery after files change, asks for
   confirmation before replacing newer edits and refuses saves during a run.
+- Campaign receipts reject placeholder resolvers and compare rater names consistently across spelling variants.
+
 - Configuration, workflow, policy, saved-pipeline and other YAML files are read
   with fixed limits: at most 64 levels of nesting and a bounded size once aliases
   and merge keys are expanded. A value YAML cannot represent, such as an invalid
