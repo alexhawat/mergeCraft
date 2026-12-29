@@ -99,7 +99,7 @@ def test_the_post_check_accepts_the_placeholders_and_the_zero_sha() -> None:
     module = _sanitiser()
     content = _sanitiser().sanitise_capture({"a": _SHA_A, "z": _ZERO_SHA}).content
 
-    module.verify_clean(content)
+    assert module.verify_clean(content) is None
 
 
 # --- 2. integers under any id key ----------------------------------------------------
@@ -343,8 +343,11 @@ def test_a_document_embedded_in_larger_text_with_a_long_id_is_refused() -> None:
 def test_a_long_number_after_a_key_that_is_not_an_id_is_not_residue() -> None:
     module = _sanitiser()
 
-    module.verify_clean(
-        '{"duration_ms": 22573, "tool_id": "grep_search__call_8115824605049749200"}'
+    assert (
+        module.verify_clean(
+            '{"duration_ms": 22573, "tool_id": "grep_search__call_8115824605049749200"}'
+        )
+        is None
     )
 
 

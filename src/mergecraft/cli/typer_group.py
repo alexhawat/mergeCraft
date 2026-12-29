@@ -103,7 +103,11 @@ def _config_error_message(exc: ValueError) -> str | None:
     # Imported here: help and completion must not load pydantic.
     from pydantic import ValidationError
 
+    from mergecraft.config.agent_roster import AgentRosterError
     from mergecraft.config.validation_errors import config_error_text
+
+    if isinstance(exc, AgentRosterError):
+        return "config.yaml: agents: invalid roster, check role and dependency settings"
 
     return config_error_text(exc) if isinstance(exc, ValidationError) else None
 

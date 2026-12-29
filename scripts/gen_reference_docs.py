@@ -325,6 +325,17 @@ def _selects_test(trigger: dict[str, Any]) -> bool:
     )
 
 
+def render_ci_jobs(directory: Path) -> str:
+    """List job IDs with their display names before matrix expansion."""
+    rows = ["| Workflow | Job ID | Name |", "|---|---|---|"]
+    for filename in ("ci-test.yml", "ci.yml"):
+        workflow = yaml.safe_load((directory / filename).read_text(encoding="utf-8"))
+        for key, job in workflow["jobs"].items():
+            name = _md_cell(job.get("name", key))
+            rows.append(f"| `{filename}` | `{key}` | `{name}` |")
+    return "\n".join(rows) + "\n"
+
+
 def render_test_workflows(directory: Path) -> str:
     """List matching triggers, even when jobs carry additional conditions."""
     rows = ["| Workflow | Event | Activity types | Changed paths |", "|---|---|---|---|"]
@@ -497,6 +508,16 @@ def main(argv: list[str] | None = None) -> int:
         ),
         config_path: render_config(RepoSettings.model_json_schema()),
     }
+    jobs = render_ci_jobs(REPO_ROOT / ".github/workflows")
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        page = REPO_ROOT / relative
+        pages[page] = _splice(
+            page.read_text(encoding="utf-8"),
+            "<!-- BEGIN:ci-jobs -->",
+            "<!-- END:ci-jobs -->",
+            jobs,
+            doc_path=page,
+        )
     if args.check:
         drifted = False
         for path, generated in pages.items():

@@ -11,9 +11,8 @@ pytest.importorskip("agents")
 from mergecraft.agents_sdk.model import resolve_model_config
 
 
-@pytest.mark.live
-@pytest.mark.asyncio
-async def test_live_resolve_model_config_has_endpoint() -> None:
+@pytest.fixture
+def live_credentials() -> None:
     custom_key = os.environ.get("MERGECRAFT_CUSTOM_PROVIDER_API_KEY", "").strip()
     custom_base = os.environ.get("MERGECRAFT_CUSTOM_PROVIDER_BASE_URL", "").strip()
     if custom_key and custom_base and not os.environ.get("MERGECRAFT_AGENTS_SDK_MODEL", "").strip():
@@ -24,6 +23,12 @@ async def test_live_resolve_model_config_has_endpoint() -> None:
         or (custom_key and custom_base and os.environ.get("MERGECRAFT_AGENTS_SDK_MODEL"))
     ):
         pytest.skip("no live model credentials")
+
+
+@pytest.mark.usefixtures("live_credentials")
+@pytest.mark.live
+@pytest.mark.asyncio
+async def test_live_resolve_model_config_has_endpoint() -> None:
     cfg = resolve_model_config()
     assert cfg.api_key
     assert cfg.model

@@ -1051,6 +1051,7 @@ async def test_resolve_credentials_leaves_uncredentialed_comment_runs_alone(
         scm=scm,
         credentials=False,
     )
+    assert scm.get_pull_calls == [7]
 
 
 # ── F1 (TB-D1/D2): a dispatch names its PR in the composed payload prompt ─────

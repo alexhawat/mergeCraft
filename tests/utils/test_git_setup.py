@@ -289,7 +289,9 @@ def test_cleanup_temp_directory_noop_without_target(monkeypatch: MonkeyPatch) ->
     """No ``_temp_dir`` / ``MERGECRAFT_TEMP_DIR`` → cleanup is a no-op."""
     monkeypatch.setattr(git_setup_mod, "_temp_dir", None)
     monkeypatch.delenv("MERGECRAFT_TEMP_DIR", raising=False)
-    cleanup_temp_directory()  # must not raise
+    cleanup_temp_directory()
+    assert git_setup_mod._temp_dir is None
+    assert "MERGECRAFT_TEMP_DIR" not in os.environ
 
 
 def test_secure_overwrite_swallows_write_oserror(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -297,8 +299,11 @@ def test_secure_overwrite_swallows_write_oserror(tmp_path: Path, monkeypatch: Mo
     target = tmp_path / "askpass.sh"
     target.write_text("secret\n", encoding="utf-8")
 
+    attempts: list[int] = []
+
     class BoomFile:
         def write(self, _data: bytes) -> int:
+            attempts.append(len(_data))
             raise OSError("readonly")
 
         def flush(self) -> None:
@@ -311,7 +316,8 @@ def test_secure_overwrite_swallows_write_oserror(tmp_path: Path, monkeypatch: Mo
             return None
 
     monkeypatch.setattr(Path, "open", lambda self, *a, **k: BoomFile())
-    git_setup_mod._secure_overwrite_file(target)  # must not raise
+    git_setup_mod._secure_overwrite_file(target)
+    assert attempts == [target.stat().st_size]
 
 
 def test_setup_git_sets_bot_identity_when_email_missing(
@@ -578,7 +584,10 @@ def test_prepare_temp_dir_for_agent_noop_when_not_root(
 ) -> None:
     """Non-root hosts skip the agent-user chown path."""
     monkeypatch.setattr(os, "getuid", lambda: 1000)
-    git_setup_mod._prepare_temp_dir_for_agent(str(tmp_path))  # must not raise
+    original = tmp_path.stat()
+    git_setup_mod._prepare_temp_dir_for_agent(str(tmp_path))
+    assert tmp_path.stat().st_mode == original.st_mode
+    assert tmp_path.stat().st_uid == original.st_uid
 
 
 def test_prepare_temp_dir_for_agent_chowns_when_root(

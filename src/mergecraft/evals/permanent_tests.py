@@ -51,37 +51,21 @@ def _load_permanent_case() -> Case:
 def test_permanent_{func_name}() -> None:
     """Permanent regression test for case ``{case_id}`` ({title_literal}).
 
-    Expected verdict: ``{expected_decision}``. The replay verdict is
-    operator-supplied via the ``MERGECRAFT_PERMANENT_CURRENT_DECISION``
-    env var; when unset the default is ``None`` so the case lands in
-    the ``blocked`` state (the replay engine did not produce a
-    verdict). The test asserts two things:
-
-    - The case is replayable end-to-end (the bank schema still
-      validates and ``replay_case`` returns a typed diff).
-    - When the operator wires a current verdict, that verdict agrees
-      with the case's expected decision — a real regression surfaces
-      as a failed assertion.
-
-    The default-``None`` path keeps the test green at import time so a
-    fresh promotion does not break the suite. Operators flip the env
-    var to surface drift.
+    Expected verdict: ``{expected_decision}``.
+    Replay the recorded evidence unless an explicit verdict is supplied
+    through ``MERGECRAFT_PERMANENT_CURRENT_DECISION``. Missing evidence
+    without an override blocks replay and fails this test.
     """
     import os
 
     case = _load_permanent_case()
     current = os.environ.get("MERGECRAFT_PERMANENT_CURRENT_DECISION") or None
     diff = replay_case(case, current_decision=current)
-    # The replay must complete — even the default-``None`` path lands in
-    # the ``blocked`` status, which is itself a valid replay outcome.
-    assert diff.status in {{"passed", "regression", "blocked"}}
-    # When the operator wired a current verdict, surface a real drift.
-    if diff.current_decision is not None:
-        assert diff.current_decision == diff.expected_decision, (
-            f"permanent test {{case.id!r}}: replay verdict "
-            f"{{diff.current_decision!r}} drifted from expected "
-            f"{{diff.expected_decision!r}}"
-        )
+    assert diff.status == "passed", (
+        f"permanent test {{case.id!r}}: {{diff.status}}, replay verdict "
+        f"{{diff.current_decision!r}} drifted from expected {{case.expected_decision!r}}"
+    )
+    assert diff.current_decision == case.expected_decision
 '''
 
 
@@ -90,10 +74,9 @@ def render_permanent_test(case: Case) -> str:
 
     The generated test re-runs the case against the current code via
     ``replay_case``. The expected verdict comes from the case file; the
-    *current* verdict is operator-supplied via
-    ``MERGECRAFT_PERMANENT_CURRENT_DECISION`` (or unset for the
-    default ``blocked`` state). When the two disagree, the test fails
-    — that is the structural signal the promote workflow ships.
+    current verdict is recomputed from recorded evidence unless
+    ``MERGECRAFT_PERMANENT_CURRENT_DECISION`` supplies a verdict.
+    A blocked replay or a changed verdict fails the generated test.
 
     The function is **pure**: it returns a string; it does not touch
     the filesystem. The CLI is the I/O shell that writes the string.

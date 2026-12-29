@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from mergecraft.config.yaml_unique import safe_load_bounded
+from mergecraft.workflow.auth_manifest import read_workflow_text
 from mergecraft.workflow.yaml_edit import (
     DEFAULT_WORKFLOW_RELATIVE_PATH,
     LogfireWorkflowError,
@@ -68,7 +69,7 @@ def _indexed_api_key_key(env_index: int) -> str:
 
 def _read_workflow_text(workflow_path: Path) -> str:
     try:
-        return workflow_path.read_text(encoding="utf-8")
+        return read_workflow_text(workflow_path)
     except FileNotFoundError as exc:
         raise WorkflowYamlError(f"workflow file not found: {workflow_path}") from exc
     except OSError as exc:
