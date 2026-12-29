@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, as_list, job, load_workflow, workflow_on
 
@@ -77,9 +77,8 @@ def _workflows_with(event: str) -> dict[str, dict[str, Any]]:
     """Every workflow under ``.github/workflows`` with an ``on.<event>`` trigger."""
     found: dict[str, dict[str, Any]] = {}
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            continue
+        doc = load_workflow_file(path)
+        assert doc is not None, path
         block = _trigger_block(doc, event)
         if block is not None:
             found[path.name] = block
@@ -146,9 +145,8 @@ def test_no_workflow_opens_a_pull_request_against_main() -> None:
     offenders: list[str] = []
     openers: list[str] = []
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            continue
+        doc = load_workflow_file(path)
+        assert doc is not None, path
         for name, body in (doc.get("jobs") or {}).items():
             for step in (body.get("steps") or []) if isinstance(body, dict) else []:
                 run = str(step.get("run", "")) if isinstance(step, dict) else ""
