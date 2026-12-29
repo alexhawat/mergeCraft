@@ -24,6 +24,7 @@ from mergecraft.config.yaml_unique import (
     YamlLimitError,
     safe_load_unique,
 )
+from mergecraft.friend.agent_limits import entry_problems
 
 #: The name pattern spec §2 fixes for a library entry.
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
@@ -123,6 +124,7 @@ def load(name: str, *, directory: Path) -> dict[str, Any]:
         raise LibraryError(422, "not-a-pipeline", "the pipeline could not be parsed") from None
     if not isinstance(parsed, Mapping):
         raise LibraryError(422, "not-a-pipeline", "a pipeline must be a mapping")
+    _agent_entries(parsed)
     canonical = pipeline_keys(parsed)
     if dict(parsed) != canonical:
         extras = _extra_keys(parsed, canonical)
@@ -149,9 +151,22 @@ def _extra_keys(parsed: Mapping[str, Any], canonical: Mapping[str, Any]) -> list
     return extras
 
 
+def _agent_entries(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    agents = document.get("agents", {})
+    if not isinstance(agents, Mapping):
+        raise LibraryError(422, "invalid-document", "agents must be a mapping")
+    if any(not isinstance(entry, Mapping) for entry in agents.values()):
+        raise LibraryError(422, "invalid-document", "agent entries must be mappings")
+    return list(agents.values())
+
+
 def save(name: str, document: Mapping[str, Any], *, directory: Path) -> Path:
     """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
     path = _entry_path(directory, name, must_exist=False)
+    for entry in _agent_entries(document):
+        problems = entry_problems(entry)
+        if problems:
+            raise LibraryError(422, "invalid-document", problems[0][1])
     library_directory = path.parent
     created = not library_directory.exists()
     library_directory.mkdir(parents=True, exist_ok=True)
