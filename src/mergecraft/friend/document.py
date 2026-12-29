@@ -82,6 +82,11 @@ def _validate_shape(document: dict[str, Any]) -> dict[str, Any]:
         if key in document and not isinstance(document[key], Mapping):
             msg = f"{key} must be a mapping"
             raise ValueError(msg)
+    review = document.get("review", {})
+    for key in ("fastPath", "triggers"):
+        if key in review and not isinstance(review[key], Mapping):
+            msg = f"review.{key} must be a mapping"
+            raise ValueError(msg)
     if any(not isinstance(entry, Mapping) for entry in document.get("agents", {}).values()):
         msg = "agent entries must be mappings"
         raise ValueError(msg)
@@ -161,9 +166,9 @@ def check(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, A
     roster = None
     try:
         roster = load_roster(document)
-    except AgentRosterError as exc:
-        if str(exc) not in {item["message"] for item in issues}:
-            issues.append(issue("error", "roster", "agents", str(exc)))
+    except AgentRosterError:
+        if not any(item["code"] in {"roster", "graph"} for item in issues):
+            issues.append(issue("error", "roster", "agents", "check agent roles and model chains"))
 
     if workspace.kind == "library":
         # A library workspace has no workflow, no .env and no repository. Steps 4
@@ -461,7 +466,10 @@ def _roster_issues(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     try:
         validate_after_graph(nodes)
     except RosterGraphError as exc:
-        issues.append(issue("error", "graph", "agents", str(exc)))
+        message = str(exc)
+        if message.startswith("after: unknown agent"):
+            message = "after: unknown agent, choose an existing agent"
+        issues.append(issue("error", "graph", "agents", message))
     return issues
 
 
@@ -505,8 +513,11 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
         return []
     before = data.decode("utf-8")
     try:
+        existing = safe_load_unique(before)
+        if existing is not None and not isinstance(existing, Mapping):
+            return [issue("error", "document", "", "the config must be a mapping")]
         after = _render_config(before, document)
-        return _comment_warnings(before, after, document)
+        return _comment_warnings(before, after, document, existing or {})
     except YamlLimitError:
         raise
     except YamlLoadError as exc:
@@ -519,10 +530,9 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
         return [issue("error", "writer", "", str(exc))]
 
 
-def _comment_warnings(before: str, after: str, document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    before_data = safe_load_unique(before) or {}
-    if not isinstance(before_data, Mapping):
-        return []
+def _comment_warnings(
+    before: str, after: str, document: Mapping[str, Any], before_data: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     after_data = dict(document)
     changed = [
         str(key)

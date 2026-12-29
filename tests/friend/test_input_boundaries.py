@@ -96,7 +96,7 @@ def test_router_rejects_deep_bodies(browser: TestClient, friend_repo: Path) -> N
         for route in router.routes:
             assert isinstance(route, APIRoute)
             url = "/api" + route.path_format.format(**params)
-            for method in route.methods:
+            for method in route.methods or ():
                 payload = (
                     '{"document":{"agents":' + "[" * 500 + '"' + _CANARY + '"' + "]" * 500 + "}}"
                 )
@@ -111,7 +111,6 @@ def test_router_rejects_deep_bodies(browser: TestClient, friend_repo: Path) -> N
     assert ("PUT", "/api/library/one") in seen
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("field", ["lens", "after"])
 def test_save_refusal_hides_bad_field(browser: TestClient, friend_repo: Path, field: str) -> None:
     document = yaml.safe_load(CONFIG_YAML)
@@ -124,7 +123,6 @@ def test_save_refusal_hides_bad_field(browser: TestClient, friend_repo: Path, fi
     assert _hashes(friend_repo) == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("bad_root", ["[a,b]", "42", "false", "[]"])
 def test_put_cannot_replace_non_mapping(
     browser: TestClient, friend_repo: Path, bad_root: str
@@ -136,7 +134,6 @@ def test_put_cannot_replace_non_mapping(
     assert _hashes(friend_repo) == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(
     ("field", "value"), [("lens", _CANARY), ("required", "yes"), ("timeoutS", 1_000_000_000)]
 )
@@ -148,3 +145,68 @@ def test_library_refuses_invalid_agent(
     assert result.status_code == 422
     assert _CANARY not in result.text
     assert not (library_dir / "one.yaml").exists()
+
+
+def _document_routes() -> list[tuple[str, str]]:
+    return [
+        (method, "/api" + route.path_format.format(workspace_id="local", name="one"))
+        for _, router in ROUTERS
+        for route in router.routes
+        if isinstance(route, APIRoute)
+        and route.body_field is not None
+        and "document" in getattr(route.body_field.field_info.annotation, "model_fields", {})
+        for method in route.methods or ()
+    ]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        [_CANARY],
+        {"agents": [_CANARY]},
+        {"agents": {"reviewer": _CANARY}},
+        {"trust": _CANARY},
+        {"review": [_CANARY]},
+        {"review": {"fastPath": _CANARY}},
+    ],
+)
+def test_every_document_route_refuses_wrong_shapes(
+    browser: TestClient, friend_repo: Path, library_dir: Path, document: object
+) -> None:
+    routes = _document_routes()
+    assert ("POST", f"{_LOCAL}/pipeline/edit") in routes
+    assert ("POST", f"{_LOCAL}/runs") in routes
+    assert ("PUT", "/api/library/one") in routes
+    before = _hashes(friend_repo)
+    body = {
+        "document": document,
+        "hashes": before,
+        "target": "clone",
+        "wireWorkflow": True,
+        "source": {"template": "two-reviewers"},
+        "op": {"kind": "agent.set", "name": "reviewer", "field": "required", "value": True},
+    }
+    for method, url in routes:
+        result = browser.request(method, url, json=body)
+        assert result.status_code == 422, (method, url, result.text[:100])
+        assert _CANARY not in result.text
+        assert _hashes(friend_repo) == before
+        assert not (library_dir / "one.yaml").exists()
+
+
+def test_malformed_library_roster_cannot_be_applied(
+    browser: TestClient, friend_repo: Path, library_dir: Path
+) -> None:
+    library_dir.mkdir(exist_ok=True)
+    saved = library_dir / "one.yaml"
+    contents = f"agents: [{_CANARY}]\n"
+    saved.write_text(contents, encoding="utf-8")
+    before = _hashes(friend_repo)
+    for result in (
+        browser.get("/api/library/one"),
+        browser.post(f"{_LOCAL}/apply", json={"source": {"library": "one"}}),
+    ):
+        assert result.status_code == 422
+        assert _CANARY not in result.text
+        assert _hashes(friend_repo) == before
+        assert saved.read_text(encoding="utf-8") == contents

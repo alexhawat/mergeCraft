@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mergecraft.friend.document import EditorDocument
+from mergecraft.friend.document import EditorDocument  # noqa: TC001 - Pydantic resolves the request type at runtime.
 from mergecraft.friend.runs import (
     DIFF_WORKTREE,
     DiffSelection,

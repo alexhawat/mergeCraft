@@ -155,7 +155,10 @@ def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any
     except BadOperation as exc:
         return _error(400, "bad-op", str(exc))
     except OperationRefused as exc:
-        return _error(422, "op-refused", str(exc))
+        message = str(exc)
+        if message.startswith("unknown after agent"):
+            message = "after: unknown agent, choose an existing agent"
+        return _error(422, "op-refused", message)
     state: FriendState = request.app.state.friend
     return {
         "document": document,
