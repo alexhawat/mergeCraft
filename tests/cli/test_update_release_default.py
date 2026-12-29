@@ -70,7 +70,9 @@ def test_update_on_a_pinned_alpha_installs_the_latest_release_with_extras(
             "mergecraft-action[tracing]>=0.1.0a5",
         ]
     ]
-    assert not any("git+" in arg for arg in recorded[0])
+    checked_args = list(recorded[0])
+    assert checked_args
+    assert not any("git+" in arg for arg in checked_args)
 
 
 def test_update_never_defaults_to_a_git_branch(

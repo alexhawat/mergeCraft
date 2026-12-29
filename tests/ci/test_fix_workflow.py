@@ -28,7 +28,9 @@ def test_fix_workflow_is_rendered_separately_with_read_only_permissions() -> Non
     assert "github.ref_type == 'branch'" in workflow_job["if"]
     assert "secrets." not in fix
     assert "actions/checkout" not in fix
-    assert all("${{" not in run for run in workflow_run_scripts(doc))
+    checked_runs = list(workflow_run_scripts(doc))
+    assert checked_runs
+    assert all("${{" not in run for run in checked_runs)
 
     (upload,) = [step for step in workflow_job["steps"] if "uses" in step]
     assert re.fullmatch(r"actions/upload-artifact@[0-9a-f]{40}", upload["uses"])

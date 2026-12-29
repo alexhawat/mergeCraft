@@ -148,9 +148,10 @@ def test_mcp_set_output_notifies_on_finding_per_row_without_cli_import() -> None
     """Integration: MCP ``set_output`` calls ``tool_state.on_finding`` per row, no CLI import."""
     import mergecraft.mcp.output as output_mod
 
+    checked_values = list(output_mod.__dict__.values())
+    assert checked_values
     assert not any(
-        isinstance(value, str) and value.startswith("mergecraft.cli")
-        for value in output_mod.__dict__.values()
+        isinstance(value, str) and value.startswith("mergecraft.cli") for value in checked_values
     )
     rows: list[dict[str, Any]] = []
     ctx = SimpleNamespace(tool_state=SimpleNamespace(on_finding=rows.append))

@@ -299,7 +299,9 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     assert str(check["with"]["exit-code"]) == "1"
     assert check["with"]["severity"] == "CRITICAL,HIGH"
     assert not check.get("continue-on-error", False)
-    assert not any("login-action" in step.get("uses", "") for step in scan["steps"])
+    checked_steps = list(scan["steps"])
+    assert checked_steps
+    assert not any("login-action" in step.get("uses", "") for step in checked_steps)
     ci = load_workflow("ci.yml")
     assert {job(ci, n)["with"]["image"] for n in ("image-scan-slim", "image-scan-analyzers")} == {
         "slim",

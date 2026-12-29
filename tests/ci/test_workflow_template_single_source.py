@@ -54,7 +54,9 @@ def test_readme_example_does_not_grant_id_token() -> None:
     readme = _read("README.md")
     blocks = re.findall(r"```ya?ml\n(.*?)```", readme, re.S)
     assert any("alexhawat/mergeCraft@" in block for block in blocks)
-    assert all("id-token" not in block for block in blocks if "alexhawat/mergeCraft@" in block)
+    checks = ["id-token" not in block for block in blocks if "alexhawat/mergeCraft@" in block]
+    assert checks
+    assert all(checks)
 
 
 def test_minimal_template_has_no_unusable_installation_token_step() -> None:
