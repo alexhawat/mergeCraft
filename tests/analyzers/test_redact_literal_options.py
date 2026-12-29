@@ -68,8 +68,17 @@ def test_literal_argv(prefix: str) -> None:
 
 @pytest.mark.parametrize("join", ["=", " "])
 def test_literal_long_option(join: str) -> None:
+    options = (
+        *_LONG,
+        "api_key",
+        "private-passphrase",
+        "USER-TOKEN",
+        "client-credentials",
+        "account-KEYPASS",
+        "session-storepass",
+    )
     assert [
-        key for key in _LONG if "canary" in redact_secrets(f"unlisted --{key}{join}canary")
+        key for key in options if "canary" in redact_secrets(f"unlisted --{key}{join}canary")
     ] == []
 
 
@@ -119,6 +128,11 @@ def test_nested_argv_masks_only_sensitive_items(prefix: str) -> None:
         "htpasswd -b -C 10 file user",
         "vault login -method token",
         "htpasswd -nb user",
+        "htpasswd -cb file user",
+        "openssl enc -passin",
+        "openssl enc -passout",
+        "7za -p",
+        "7zz -p",
         "flux --creds",
         "skopeo copy --src-creds",
     ],
