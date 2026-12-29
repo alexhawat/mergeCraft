@@ -68,7 +68,7 @@ def test_an_assert_that_can_skip_an_operand_is_flagged(tmp_path: Path, expressio
     "expression",
     [
         "x == 5 or x == 6",
-        "x or y",
+        "x == y or flag",
         "x and y is not None",
         "not (x or y)",
         "(x is None) is (y is None)",
@@ -151,8 +151,8 @@ def test_an_assert_in_a_helper_the_test_never_uses_is_flagged(tmp_path: Path, bo
         "def helper():\n    assert x\nhelper()",
         "def helper():\n    assert x\ny(callback=helper)",
         "@x.register\ndef helper():\n    assert x\ny()",
-        "class Fake:\n    def run(self):\n        assert x\ny(Fake())",
-        "def helper():\n    return 1\ny()",
+        "class Fake:\n    def run(self):\n        assert x\nassert y(Fake())",
+        "def helper():\n    return 1\nassert y()",
     ],
 )
 def test_a_helper_that_is_used_or_checks_nothing_is_accepted(tmp_path: Path, body: str) -> None:
@@ -168,7 +168,6 @@ def test_a_helper_that_is_used_or_checks_nothing_is_accepted(tmp_path: Path, bod
         "assert not any(item for item in xs)",
         "assert y and all(item for item in xs)",
         "assert y\nassert all(item for item in xs)",
-        "assert len(xs) >= 0\nassert all(item for item in xs)",
         "assert len(xs) == len(y)\nassert all(item for item in xs)",
         "assert xs\nxs = y()\nassert all(item for item in xs)",
         "with y:\n    assert all(item for item in xs)\nassert xs",
@@ -226,7 +225,7 @@ def test_a_guarded_fail_as_the_only_check_is_flagged(tmp_path: Path, body: str) 
         "if x:\n    pytest.fail('no')\nassert y",
         "with pytest.raises(ValueError):\n    y()\nif x:\n    pytest.fail('no')",
         "if x:\n    pytest.fail('no')\nassert_valid(y)",
-        "y()",
+        "y()  # honesty: no-raise",
     ],
 )
 def test_a_guarded_fail_beside_another_check_is_accepted(tmp_path: Path, body: str) -> None:
@@ -334,10 +333,11 @@ def _ratchet_errors(
 def test_entries_of_a_rule_the_base_does_not_know_are_recorded_once(
     lint_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    head = {"violation_count": 1, "fingerprints": [_NEW_ENTRY], "rules": [HALF_RUN]}
+    entry = _NEW_ENTRY.replace(HALF_RUN, "ineffective_check")
+    head = {"violation_count": 1, "fingerprints": [entry], "rules": ["ineffective_check"]}
     assert _ratchet_errors(lint_repo, monkeypatch, base={}, **head) == []
-    errors = _ratchet_errors(lint_repo, monkeypatch, base={"rules": [HALF_RUN]}, **head)
-    assert f"{_BASE_REL}: fingerprint not in base: {_NEW_ENTRY}" in errors
+    errors = _ratchet_errors(lint_repo, monkeypatch, base={"rules": ["ineffective_check"]}, **head)
+    assert f"{_BASE_REL}: fingerprint not in base: {entry}" in errors
     assert f"{_BASE_REL}: baseline grew from 0 to 1 entries" in errors
 
 
@@ -383,7 +383,6 @@ def test_the_recorded_number_of_accepted_asserts_only_falls(
     assert errors == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "body",
     [
@@ -417,7 +416,6 @@ def test_near_variants_require_a_deciding_check(tmp_path: Path, body: str) -> No
     assert _rules(tmp_path, body)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_renaming_a_rule_does_not_authorize_new_entries(
     lint_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -431,3 +429,27 @@ def test_renaming_a_rule_does_not_authorize_new_entries(
         fingerprints=[renamed],
     )
     assert f"{_BASE_REL}: fingerprint not in base: {renamed}" in errors
+
+
+def test_a_trivial_length_check_cannot_prove_items_exist(tmp_path: Path) -> None:
+    assert set(_rules(tmp_path, "assert len(xs) >= 0\nassert all(item for item in xs)")) == {
+        "ineffective_check",
+        EMPTY,
+    }
+
+
+def test_parameter_guard_is_exercised_both_ways(tmp_path: Path) -> None:
+    path = tmp_path / "test_flags.py"
+    path.write_text(
+        '@pytest.mark.parametrize("flag", [True, False])\n'
+        "def test_choice(flag):\n    assert flag or check()\n"
+    )
+    assert scan_file(path, repo=tmp_path).findings == []
+
+
+def test_live_registry_matches_the_ratcheted_rules_even_at_zero_hits() -> None:
+    from scripts import test_honesty_visitors
+
+    baseline = json.loads(lint_test_honesty.BASELINE_PATH.read_text(encoding="utf-8"))
+    expected = check_test_ratchets._RULES_BEFORE_THE_LIST.union(baseline["rules"])
+    assert set(test_honesty_visitors._RULE_MESSAGES) == expected
