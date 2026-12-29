@@ -435,7 +435,9 @@ def test_local_coverage_findings_are_analyzer_source(tmp_path: Path) -> None:
         toolchain_available=True,
     )
     assert result.findings
-    assert all(item.source == "analyzer" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "analyzer" for item in checked_items)
 
 
 def test_absent_toolchain_is_honest_skip_not_silent_pass(tmp_path: Path) -> None:
@@ -466,7 +468,9 @@ def test_local_mutation_findings_are_analyzer_source(tmp_path: Path) -> None:
         toolchain_available=True,
     )
     assert result.findings
-    assert all(item.source == "analyzer" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "analyzer" for item in checked_items)
 
 
 def test_coverage_timeout_is_honest_skip_not_silent_pass(
@@ -634,7 +638,9 @@ def test_failed_coverage_run_ignores_stale_data_file(
     assert result.executed is False
     assert result.skip_reason == SKIP_EXECUTION_FAILED
     assert any(part == "run" for cmd in calls for part in cmd)
-    assert not any(part == "json" for cmd in calls for part in cmd)
+    matches = [part == "json" for cmd in calls for part in cmd]
+    assert matches
+    assert not any(matches)
 
 
 def test_live_execution_wraps_via_sandbox_api(

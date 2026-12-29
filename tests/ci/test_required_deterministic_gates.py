@@ -39,7 +39,9 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     assert checks["runs-on"] == gate["runs-on"] == "ubuntu-latest"
     assert checks["name"] != gate["name"]
     assert any(step.get("run") == "make ci-static" for step in checks["steps"])
-    assert all(step.get("run") != "make ci-static" for step in gate["steps"]), (
+    checked_steps = list(gate["steps"])
+    assert checked_steps
+    assert all(step.get("run") != "make ci-static" for step in checked_steps), (
         "the final gate must not repeat the static work"
     )
     assert gate["strategy"]["matrix"]["python"] == ["3.11", "3.14"]

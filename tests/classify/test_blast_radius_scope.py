@@ -187,7 +187,9 @@ def test_a_low_change_inside_its_scope_is_eligible_with_every_gate_true() -> Non
     assert result.lane == "low"
     assert result.auto_merge_lane == "eligible"
     assert gates["scope"] is True
-    assert all(passed is True for passed in gates.values())
+    checked_results = list(gates.values())
+    assert checked_results
+    assert all(passed is True for passed in checked_results)
 
 
 @pytest.mark.parametrize(
@@ -470,7 +472,9 @@ def test_no_reason_message_renders_a_declared_glob(
     result = _classify(_c(paths, signal))
 
     assert code in _codes(result)
-    assert all(_MARKER not in reason.message for reason in result.reasons)
+    checked_reasons = list(result.reasons)
+    assert checked_reasons
+    assert all(_MARKER not in reason.message for reason in checked_reasons)
     assert _MARKER not in result.reason
 
 

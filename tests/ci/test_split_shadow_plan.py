@@ -173,8 +173,10 @@ def test_shadow_plan_valid_sizing_result_supplies_counts_and_costs(
     assert runnable["part_count"] == 2
     assert len(runnable["parts"]) == 2
     assert runnable["estimated_runs"] == 3
-    assert all(part["ranges"] for part in runnable["parts"])
-    assert all("rows" in part for part in runnable["parts"])
+    checked_parts = list(runnable["parts"])
+    assert checked_parts
+    assert all(part["ranges"] for part in checked_parts)
+    assert all("rows" in part for part in checked_parts)
     assert result["candidate_partitions"]
     assert result["candidate_partitions"] != [runnable]
 

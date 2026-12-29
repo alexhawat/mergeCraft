@@ -22,9 +22,9 @@ def test_canary_never_in_normalized_excerpt_or_fingerprint_input() -> None:
 
     fixture = load_fixture("canary_in_ci_log.json")
     normalized = normalize.normalize_failure(fixture)
-    assert all(
-        CANARY_SECRET not in material for material in _paths_from_normalized(normalized, redact)
-    )
+    checked_materials = list(_paths_from_normalized(normalized, redact))
+    assert checked_materials
+    assert all(CANARY_SECRET not in material for material in checked_materials)
 
 
 def test_canary_never_in_artifact_paths() -> None:
