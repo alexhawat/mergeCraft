@@ -58,7 +58,7 @@ from mergecraft.mcp.verdict import (
     ReviewPhase,
     adopt_review_mode_for_accepted_verdict,
     after_terminal_submission_recorded,
-    ensure_review_scope_for_terminal,
+    check_terminal_scope,
     record_validated_terminal_submission,
     recorded_submission_payload,
     refuse_unread_verdict,
@@ -227,7 +227,7 @@ def create_pull_request_review_tool(ctx: ToolContext) -> ToolSpec:
                 raise ValueError(str(existing["reason"]))
             return existing
 
-        ensure_review_scope_for_terminal(ctx.tool_state, "create_pull_request_review")
+        await check_terminal_scope(ctx.tool_state, "create_pull_request_review")
 
         if ctx.tool_state.terminal_submission is None:
             submission_payload = _legacy_params_to_submission(params)

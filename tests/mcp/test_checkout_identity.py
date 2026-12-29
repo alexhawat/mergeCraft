@@ -229,7 +229,6 @@ async def test_checkout_without_an_api_head_refuses_another_commit(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_checkout_rejects_dirty_tracked_files_after_switch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -254,7 +253,6 @@ async def test_checkout_rejects_dirty_tracked_files_after_switch(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("change", ["moved", "edited", "status_failed", "staged"])
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_checkout_must_still_match_at_submission(

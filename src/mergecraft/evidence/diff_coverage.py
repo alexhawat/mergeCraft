@@ -810,6 +810,7 @@ def compute_diff_coverage(
     *,
     diff_path: str | None = None,
     delivered_diffs: Mapping[str, str] | None = None,
+    allow_source_reads: bool = True,
 ) -> DiffCoverageBreakdown:
     """Compute added-line coverage for ``diff_text`` from observed reads.
 
@@ -821,6 +822,8 @@ def compute_diff_coverage(
             span showed.
         delivered_diffs: Other materialized diffs at the same head, keyed by their
             physical paths. Each read uses offsets from the file actually opened.
+        allow_source_reads: Disable source credit when the checkout lost its binding.
+            Reads of the materialized diff remain valid.
 
     Returns:
         A :class:`DiffCoverageBreakdown`. ``observed`` is ``False`` when no
@@ -864,7 +867,7 @@ def compute_diff_coverage(
                 covered_by_file[entry.path].extend(
                     _diff_covered_ranges(entry, diff_range=diff_range)
                 )
-        if not call.paths:
+        if not allow_source_reads or not call.paths:
             continue
         for path in call.paths:
             matched_entry = entry_by_path.get(path)
