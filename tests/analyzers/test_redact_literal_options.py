@@ -54,6 +54,8 @@ def test_literal_short_option(join: str) -> None:
         *(f"tool --{key}" for key in _LONG),
         "vault login",
         "htpasswd -b file user",
+        "htpasswd -b -C 10 file user",
+        "vault login -method token",
         "skopeo copy --src-creds",
         "flux --creds",
         *_COMMANDS,
@@ -114,6 +116,8 @@ def test_nested_argv_masks_only_sensitive_items(prefix: str) -> None:
     [
         "vault login",
         "htpasswd -b file user",
+        "htpasswd -b -C 10 file user",
+        "vault login -method token",
         "htpasswd -nb user",
         "flux --creds",
         "skopeo copy --src-creds",
@@ -121,3 +125,9 @@ def test_nested_argv_masks_only_sensitive_items(prefix: str) -> None:
 )
 def test_positional_and_user_password(prefix: str) -> None:
     assert redact_secrets(f"{prefix} user:canary") == f"{prefix} <redacted>"
+
+
+def test_embedded_list_preserves_argument_boundaries() -> None:
+    args = ["tool", "--token", 'foo"canary', "other"]
+    expected = ["tool", "--token", "<redacted>", "other"]
+    assert redact_secrets(f"run {json.dumps(args)}") == f"run {json.dumps(expected)}"

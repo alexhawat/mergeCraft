@@ -1008,9 +1008,9 @@ _CONTAINER_START_WORDS: frozenset[str] = frozenset({"run", "create"})
 _HOST_OPTIONS: frozenset[str] = frozenset({"-h", "--host", "--hostname"})
 
 # A quoted argument list: ``["docker", "login", "-p", "…"]``.
-_QUOTED_ARGUMENT = r"""(?:"[^"\n]*+"|'[^'\n]*+')"""
+_QUOTED_ARGUMENT = r"""(?:"(?:\\[^\n]|[^"\\\n])*+"|'(?:\\[^\n]|[^'\\\n])*+')"""
 _ARGUMENT_LIST_RE: Pattern[str] = re.compile(
-    rf"{_QUOTED_ARGUMENT}(?:\s*+,\s*+{_QUOTED_ARGUMENT})++"
+    rf"(?<!\\){_QUOTED_ARGUMENT}(?:\s*+,\s*+{_QUOTED_ARGUMENT})++"
 )
 _QUOTED_ARGUMENT_RE: Pattern[str] = re.compile(_QUOTED_ARGUMENT)
 # ``sh -c "…"`` inside a quoted string inside a quoted string.
@@ -1300,6 +1300,10 @@ def _literal_edits(line: _CommandWords, edits: list[tuple[int, int, str]]) -> No
     """Match credential options independently of the executable's name."""
     stdin_login = "login" in line.names and not _STDIN_CLIENTS.isdisjoint(line.names)
     for i, word in enumerate(line.spellings):
+        # A quoted argv entry was already handled as a list. A second shell
+        # edit here would also remove its closing bracket or the next comma.
+        if word.endswith(",") and line.words[i][1].startswith(("'", '"')):
+            continue
         if not word.startswith("--"):
             continue
         name, sep, _ = word.partition("=")
@@ -1317,21 +1321,28 @@ def _literal_edits(line: _CommandWords, edits: list[tuple[int, int, str]]) -> No
     for i in line.commands:
         command = line.names[i].removesuffix(".exe")
         if command == "vault" and line.spellings[i + 1 : i + 2] == ["login"]:
-            for index in range(i + 2, len(line.words)):
-                if not line.spellings[index].startswith("-"):
+            index = i + 2
+            while index < len(line.words):
+                option = line.spellings[index]
+                if not option.startswith("-"):
                     _add_password_suffix(line.words[index], 0, edits)
                     break
+                index += (
+                    2 if option in {"-method", "-path", "-address", "-namespace", "-format"} else 1
+                )
         if command == "htpasswd":
             # Batch mode places the password after [file] user. -n omits file.
-            flags = ""
-            for index in range(i + 1, len(line.words)):
+            flags: set[str] = set()
+            index = i + 1
+            while index < len(line.words):
                 option = line.spellings[index]
                 if not option.startswith("-"):
                     target = index + (1 if "n" in flags else 2)
                     if "b" in flags and target < len(line.words):
                         _add_password_suffix(line.words[target], 0, edits)
                     break
-                flags += option[1:]
+                flags.update(option[1:])
+                index += 2 if option.endswith(("C", "r")) else 1
 
 
 def _command_segment_edits(
