@@ -11,7 +11,14 @@ from typing import Any
 import pytest
 from evals.campaign_builder import exclude_case
 from evals.campaign_preflight import validate_patch
-from evals.campaign_selection import CLASSES, Candidate, GitHub, RepositorySelection, SelectionError
+from evals.campaign_selection import (
+    CLASSES,
+    REPAIR_DAYS,
+    Candidate,
+    GitHub,
+    RepositorySelection,
+    SelectionError,
+)
 from tests.evals.test_campaign_builder import START, FakeRepository, _select
 
 from evals import campaign_preflight as cp
@@ -246,7 +253,7 @@ def test_incomplete_last_day_never_probed(tmp_path: Path) -> None:
     config.write_text(
         json.dumps(
             json.loads(config.read_bytes())
-            | {"merged_to": str(today - timedelta(days=cp.REPAIR_DAYS))}
+            | {"merged_to": str(today - timedelta(days=REPAIR_DAYS))}
         )
     )
     with pytest.raises(ValueError, match="incomplete repair window"):
