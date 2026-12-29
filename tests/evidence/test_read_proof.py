@@ -1,0 +1,200 @@
+"""Credit is bounded by the actual lines shown, including mixed histories."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
+from mergecraft.agents.opencode_tool_parts import record_opencode_part
+from mergecraft.agents.read_receipts import NativeReads
+from mergecraft.evidence.diff_coverage import compute_diff_coverage
+from mergecraft.evidence.trajectory import record_driver_exec, record_driver_read
+from mergecraft.mcp.tool_call import record_trajectory
+from mergecraft.mcp.tool_state import primary_repo_state
+from tests.evidence.test_revision_read_credit import _ctx, _git, _repo
+
+
+def _credit(ctx: Any) -> set[int]:
+    state = ctx.tool_state
+    diff = state.coverage.authoritative_diff
+    report = compute_diff_coverage(
+        diff, state.tool_calls, diff_path=primary_repo_state(state).diff_path
+    )
+    return {i for item in report.files[0].covered for i in range(item.start, item.end + 1)}
+
+
+def _native(state: Any, driver: str, lines: list[str]) -> None:
+    if driver == "claude":
+        reads = NativeReads(state)
+        reads.request("file", {"file_path": "big.py"})
+        text = "\n".join(f"{n}→{line}" for n, line in enumerate(lines, 1))
+        reads.finish("file", text, success=True)
+    else:
+        text = "\n".join(f"{n}: {line}" for n, line in enumerate(lines, 1))
+        record_opencode_part(
+            state,
+            {
+                "tool": "read",
+                "state": {
+                    "status": "completed",
+                    "input": {"path": "big.py"},
+                    "output": f"Read file big.py, lines 1-{len(lines)}\n{text}",
+                },
+            },
+        )
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize("driver", ["claude", "opencode"])
+@pytest.mark.parametrize("suffix", ["", "… [truncated]"])
+def test_numbered_prefix_is_not_a_complete_line(tmp_path: Path, driver: str, suffix: str) -> None:
+    ctx = _ctx(tmp_path, lines=2)
+    repo = _repo(ctx)
+    line = "a" * 2000
+    (repo / "big.py").write_text("first\n" + line + "tail\n")
+    _git(repo, "commit", "-qam", "long line")
+    primary_repo_state(ctx.tool_state).checkout_sha = _git(repo, "rev-parse", "HEAD")
+    ctx.tool_state.coverage.authoritative_diff = _git(repo, "diff", "old-tag", "HEAD") + "\n"
+    _native(ctx.tool_state, driver, ["first", line + suffix])
+    assert _credit(ctx) == {1}
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_missing_text_cannot_prove_a_read(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    record_driver_read(ctx.tool_state, path="big.py", span=(1, 3))
+    assert _credit(ctx) == set()
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_transient_checkout_edit_is_not_credited(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    path = _repo(ctx) / "big.py"
+    original = path.read_text()
+    path.write_text("different\n" * 3)
+    record_driver_exec(ctx.tool_state, command="cat big.py", exit_code=0, output=path.read_text())
+    path.write_text(original)
+    assert _credit(ctx) == set()
+
+
+_COMMANDS = (
+    "cat big.py",
+    "head -n1 big.py",
+    "head -n1 -n2 big.py",
+    "sed -n '2,3p' big.py",
+    "cat other.py # big.py",
+    "cat big.py > /dev/null",
+    "cat absent big.py",
+)
+_KINDS = (
+    *_COMMANDS,
+    "claude",
+    "opencode",
+    "gemini",
+    "cut",
+    "base",
+    "head",
+    "diff",
+    "wrong",
+    "failed",
+)
+
+
+def _exercise(ctx: Any, kind: str, blob: list[str]) -> set[int]:
+    """The oracle uses command output and fixture lines, never the product parser."""
+    state = ctx.tool_state
+    lines = blob
+    if kind in _COMMANDS:
+        run = subprocess.run(
+            ["sh", "-c", kind], cwd=_repo(ctx), capture_output=True, check=False, text=True
+        )
+        record_driver_exec(state, command=kind, exit_code=run.returncode, output=run.stdout)
+        lines = run.stdout.splitlines() if run.returncode == 0 else []
+    elif kind in {"claude", "opencode"}:
+        lines = [*blob[:2], blob[2][:3]]
+        _native(state, kind, lines)
+    elif kind == "gemini":
+        reads = NativeReads(state)
+        reads.request("file", {"file_path": "big.py"})
+        reads.finish("file", "", success=True, gemini=True)
+        lines = []
+    elif kind == "diff":
+        diff = state.coverage.authoritative_diff.splitlines()
+        shown = next(i for i, text in enumerate(diff, 1) if text == "+" + blob[-1])
+        record_trajectory(
+            ctx,
+            "read_diff",
+            {},
+            ok=True,
+            result={"output": diff[shown - 1], "shownLines": [shown, shown]},
+        )
+        lines = blob[-1:]
+    elif kind in {"base", "head"}:
+        rev = "old-tag" if kind == "base" else "HEAD"
+        output = _git(_repo(ctx), "show", rev + ":big.py")
+        lines = output.splitlines() if kind == "head" else []
+        record_trajectory(
+            ctx,
+            "git",
+            {"command": "show", "args": [rev + ":big.py"]},
+            ok=True,
+            result={"output": output},
+        )
+    else:
+        lines = {"wrong": ["not the blob"], "cut": blob[1:3], "failed": []}[kind]
+        record_trajectory(
+            ctx,
+            "shell",
+            {"command": "cat big.py"},
+            ok=kind != "failed",
+            result={
+                "output": "\n".join(lines),
+                "shownLines": [2, 3] if kind == "cut" else [1, len(blob)],
+            },
+        )
+    return {i for i, line in enumerate(blob, 1) if line in lines}
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+@settings(max_examples=18, deadline=None)
+@given(count=st.integers(3, 10), kinds=st.lists(st.sampled_from(_KINDS), min_size=1, max_size=9))
+@example(
+    count=6,
+    kinds=["base", "cat other.py # big.py", "head -n1 -n2 big.py", "cut", "failed", "wrong"],
+)
+@example(count=5, kinds=["claude", "opencode", "gemini", "cat big.py > /dev/null", "diff"])
+@example(count=4, kinds=["cat absent big.py", "wrong", "head"])
+def test_sequences_prove_only_returned_lines(count: int, kinds: list[str]) -> None:
+    with TemporaryDirectory() as directory:
+        ctx = _ctx(Path(directory), lines=count)
+        blob = (_repo(ctx) / "big.py").read_text().splitlines()
+        seen: set[int] = set()
+        excess = []
+        for kind in kinds:
+            seen.update(_exercise(ctx, kind, blob))
+            excess.extend((kind, line) for line in _credit(ctx) - seen)
+        assert excess == []
+        _exercise(ctx, "cat big.py", blob)
+        assert _credit(ctx) == set(range(1, count + 1))
+
+
+@pytest.mark.parametrize("driver", ["claude", "opencode"])
+def test_full_numbered_file_is_credited(tmp_path: Path, driver: str) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    _native(ctx.tool_state, driver, (_repo(ctx) / "big.py").read_text().splitlines())
+    assert _credit(ctx) == {1, 2, 3}
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_diff_lines_must_match_the_stored_text(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    record_trajectory(
+        ctx, "read_diff", {}, ok=True, result={"output": "+different", "shownLines": [6, 6]}
+    )
+    assert _credit(ctx) == set()
