@@ -6,6 +6,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING, Any
 
+from mergecraft.diff.sections import diff_lines
 from mergecraft.utils.git_hardening import hardened_git_command
 from mergecraft.utils.workspace import registered_safe_directories
 
@@ -91,17 +92,13 @@ def verified_span(
         text = _blob(repo.dir, commit, path)
     if not text:
         return UNKNOWN_READ_SPAN
-    reference = text.removesuffix("\n").split("\n")
+    # The Git preview strips one trailing CR per row and keeps embedded CR.
+    reference = diff_lines(text, strip_cr=git_preview)
     matched = 0
-    position = 0
-    for line in reference[start - 1 : end]:
-        # A Git preview joins display lines with LF, but the credit unit is one
-        # complete blob line, even when it contains other line separators.
-        pieces = (line + "\n").splitlines() if git_preview else [line]
-        if list(returned[position : position + len(pieces)]) != pieces:
+    for actual, expected in zip(returned, reference[start - 1 : end], strict=False):
+        if actual != expected:
             break
         matched += 1
-        position += len(pieces)
     return (start, start + matched - 1) if matched else UNKNOWN_READ_SPAN
 
 
