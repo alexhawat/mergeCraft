@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
@@ -99,7 +100,15 @@ def list_targets(request: Request, workspace_id: str) -> Any:
 
 
 @router.post("/workspaces/{workspace_id}/save")
-def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest) -> Any:
+async def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest) -> Any:
+    """Hold the run manager's save slot throughout validation and writing."""
+    async with request.app.state.friend.runs.save_slot() as available:
+        if not available:
+            return _error(409, "busy", "Wait for the active run to finish before saving.")
+        return await run_in_threadpool(_save_workspace, request, workspace_id, body)
+
+
+def _save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest) -> Any:
     """Check the document, build the files and run the chosen target."""
     workspace = _workspace(request, workspace_id)
     if workspace is None:

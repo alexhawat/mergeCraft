@@ -265,6 +265,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The local pipeline editor offers draft recovery after files change, asks for
+  confirmation before replacing newer edits and refuses saves during a run.
 - Source and diff reads now use the same shell operand rules. Pull request
   reviews verify the checkout before accepting a verdict and report when
   source reads can no longer be trusted.
