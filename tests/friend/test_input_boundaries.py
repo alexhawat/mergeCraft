@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -210,3 +211,36 @@ def test_malformed_library_roster_cannot_be_applied(
         assert _CANARY not in result.text
         assert _hashes(friend_repo) == before
         assert saved.read_text(encoding="utf-8") == contents
+
+
+@pytest.mark.parametrize(
+    "literal", ["9" * 513, "-" + "9" * 512, "9" * 5000], ids=["large", "negative", "oversized"]
+)
+def test_json_integer_must_fit_the_saved_yaml(
+    browser: TestClient, friend_repo: Path, library_dir: Path, literal: str
+) -> None:
+    before = _hashes(friend_repo)
+    document = '{"providersEnvIndexHighWater":' + literal + "}"
+    library = '{"models":{"reviewer":' + literal + "}}"
+    for url, data in (
+        (f"{_LOCAL}/pipeline", document),
+        ("/api/library/one", library),
+    ):
+        result = browser.put(
+            url,
+            content='{"document":' + data + ',"hashes":' + json.dumps(before) + "}",
+            headers={"Content-Type": "application/json"},
+        )
+        assert result.status_code == 422, result.text[:120]
+        assert literal[:40] not in result.text
+        assert _hashes(friend_repo) == before
+        assert not (library_dir / "one.yaml").exists()
+
+
+def test_integer_bound_survives_decimal_yaml_rendering(browser: TestClient) -> None:
+    literal = "9" * 512
+    valid = browser.post("/api/stages/parse", json={"text": literal})
+    assert valid.status_code == 200
+    assert valid.json()["value"] == int(literal)
+    expanded = browser.post("/api/stages/parse", json={"text": "0x" + "f" * 510})
+    assert expanded.status_code == 422

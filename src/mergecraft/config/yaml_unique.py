@@ -34,7 +34,7 @@ MAX_YAML_DEPTH = 64
 # Count the entire literal before PyYAML strips separators or converts bases.
 # Even a hexadecimal integer of this length renders in fewer than 640 decimal
 # digits (the smallest nonzero Python decimal conversion limit).
-_MAX_INTEGER_LENGTH = 512
+MAX_INTEGER_LENGTH = 512
 
 #: The fixed refusal message for an over-limit or self-referencing document (D2).
 YAML_LIMIT_MESSAGE = "the document is too large or references itself"
@@ -91,6 +91,12 @@ def _load_error(exc: Exception, mark: yaml.Mark | None) -> YamlLoadError:
     return YamlLoadError(type(exc).__name__, position)
 
 
+def _integer_error(node: yaml.Node) -> YamlLoadError:
+    mark = node.start_mark
+    position = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+    return YamlLoadError("integer literal is too long", position)
+
+
 def _check_limits(root: yaml.Node) -> None:
     """Refuse a node graph that expands past a limit, nests too deep or contains itself.
 
@@ -103,10 +109,8 @@ def _check_limits(root: yaml.Node) -> None:
     def measure(node: yaml.Node) -> tuple[int, int]:
         """Return the expanded units of *node* and how many collections it nests."""
         if isinstance(node, yaml.ScalarNode):
-            if node.tag == "tag:yaml.org,2002:int" and len(node.value) > _MAX_INTEGER_LENGTH:
-                mark = node.start_mark
-                position = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-                raise YamlLoadError("integer literal is too long", position)
+            if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_INTEGER_LENGTH:
+                raise _integer_error(node)
             try:
                 node.value.encode("utf-8")
             except UnicodeEncodeError as exc:
@@ -169,7 +173,11 @@ class BoundedSafeLoader(yaml.SafeLoader):
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
         try:
-            return super().construct_object(node, deep=deep)
+            value = super().construct_object(node, deep=deep)
+            # Other bases can expand beyond the limit when a writer emits decimal.
+            if isinstance(value, int) and len(str(value)) > MAX_INTEGER_LENGTH:
+                raise _integer_error(node)
+            return value
         except (yaml.YAMLError, RecursionError):
             raise
         except Exception as exc:
@@ -238,6 +246,7 @@ def safe_load_bounded(text: str) -> Any:
 
 __all__ = [
     "MAX_EXPANDED_UNITS",
+    "MAX_INTEGER_LENGTH",
     "MAX_YAML_DEPTH",
     "YAML_DEPTH_MESSAGE",
     "YAML_INVALID_MESSAGE",

@@ -556,8 +556,9 @@ start, compared in constant time, and delivered in the URL fragment so the
 browser never sends it to a server in a path or query. A request that carries an
 `Origin` header must name the server's own origin, no cross-origin header is
 ever sent, and a request with a body must be JSON of at most 1 MiB. JSON nesting
-is limited to 64 levels. YAML integer literals are limited to 512 characters,
-including signs, prefixes and separators. Responses
+is limited to 64 levels. JSON and YAML integer literals are limited to 512
+characters, including signs, prefixes and separators. Their decimal form must
+fit the same limit so a saved document can be opened again. Responses
 carry `default-src 'self'; frame-ancestors 'none'`, `nosniff` and `no-store`, the
 page loads nothing from another origin, and the token is never written to a
 file, an environment variable, a log line or the process arguments. The page

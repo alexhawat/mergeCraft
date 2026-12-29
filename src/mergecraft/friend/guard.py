@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from starlette.datastructures import Headers, MutableHeaders
 
-from mergecraft.config.yaml_unique import MAX_YAML_DEPTH
+from mergecraft.config.yaml_unique import MAX_INTEGER_LENGTH, MAX_YAML_DEPTH
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -30,6 +30,16 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 
 _JSON_PREFIX = "application/json"
+
+
+class _IntegerTooLong(Exception):
+    """The JSON integer would make the saved YAML unreadable."""
+
+
+def _parse_integer(text: str) -> int:
+    if len(text) > MAX_INTEGER_LENGTH:
+        raise _IntegerTooLong
+    return int(text)
 
 
 class _BodyTooLarge(Exception):
@@ -111,7 +121,12 @@ class FriendGuard:
         if body and not self._is_json(headers):
             await self._refuse(send, 415, "unsupported-media-type", "request bodies must be JSON")
             return None
-        if body and not _safe_json_body(body):
+        try:
+            valid = not body or _safe_json_body(body)
+        except _IntegerTooLong:
+            await self._refuse(send, 422, "bad-request", "integer literal is too long")
+            return None
+        if not valid:
             await self._refuse(send, 400, "bad-request", "invalid or deeply nested JSON")
             return None
         return _replay(body)
@@ -166,7 +181,7 @@ class FriendGuard:
 def _safe_json_body(body: bytes) -> bool:
     """Bound nesting before the framework traverses an arbitrary document."""
     try:
-        value = json.loads(body.decode("utf-8"))
+        value = json.loads(body.decode("utf-8"), parse_int=_parse_integer)
     except (ValueError, RecursionError):
         return False
 
