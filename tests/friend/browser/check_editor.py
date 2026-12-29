@@ -117,10 +117,8 @@ def save(page: Any, status: int = 200) -> None:
     with page.expect_response("**/local/save") as result:
         page.get_by_role("button", name=SAVE).click()
     assert result.value.status == status, result.value.text()
-    if status == 200:
-        assert "Written to the local clone" in page.locator(".save-done").inner_text()
-    else:
-        page.get_by_text("The files changed on disk").wait_for()
+    message = {200: "Written to the local clone", 409: "The files changed on disk"}[status]
+    page.get_by_text(message).wait_for()
 
 
 @pytest.mark.parametrize("wired", [False, True])
@@ -145,10 +143,8 @@ def test_graph_and_workflow(editor: Any, wired: bool) -> None:
             checkbox.set_checked(wired)
     save(page)
     assert "security" in yaml.safe_load(config.read_text())["agents"]
-    if wired:
-        assert "LLM_PROVIDER_2" in workflow.read_text()
-    else:
-        assert workflow.read_text() == WIRE_WORKFLOW
+    assert ("LLM_PROVIDER_2" in workflow.read_text()) is wired
+    assert (workflow.read_text() != WIRE_WORKFLOW) is wired
 
 
 @pytest.mark.parametrize("wired", [False, True])
@@ -307,10 +303,7 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
             elif kind == "compute":
                 path = payload["name"].replace("stage-", "stages/")
                 response = client.post("/api/hosted/" + path, json=payload["body"])
-                assert response.status_code < 500
-                if response.status_code != 200:
-                    raise AssertionError(response.text)
-
+                response.raise_for_status()
                 reply = response.json()
             elif kind == "preview":
                 if payload["pull"] == 8:
