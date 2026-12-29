@@ -5,13 +5,15 @@ from __future__ import annotations
 import copy
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 import yaml
 
 from tests.friend.conftest import add_clone, git_repo_with_origin
 from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT, WORKFLOW_PATH, WORKFLOW_TEXT
+
+if TYPE_CHECKING:
+    import pytest
 
 TITLE = "chore(mergecraft): update review pipeline"
 
@@ -590,7 +592,6 @@ def test_a_reused_branch_returns_the_existing_pull_request(
     assert len(_branch_refs(github)) == 1
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_empty_read_versions_cannot_authorize_local_write(
     client: Any, auth: dict[str, str], friend_repo: Path
 ) -> None:

@@ -526,7 +526,6 @@ def test_dry_run_sends_the_page_document_with_an_overlay_present(
         assert yaml.safe_load(named.read_text(encoding="utf-8")) == document
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(("method", "path"), [("PUT", "pipeline"), ("POST", "save")])
 def test_save_during_run(
     friend_repo: Path,

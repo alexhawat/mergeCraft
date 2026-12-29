@@ -16,6 +16,7 @@ from tests.friend.conftest import (
     PORT,
     REGISTERED_CONFIG_YAML,
     TOKEN,
+    WORKFLOW_YAML,
     build_client,
     build_state,
     write_config,
@@ -144,8 +145,35 @@ def test_graph_and_workflow(editor: Any, wired: bool) -> None:
             checkbox.set_checked(wired)
     save(page)
     assert "security" in yaml.safe_load(config.read_text())["agents"]
+    if wired:
+        assert "LLM_PROVIDER_2" in workflow.read_text()
+    else:
+        assert workflow.read_text() == WIRE_WORKFLOW
+
+
+@pytest.mark.parametrize("wired", [False, True])
+def test_save_refuses_link_after_preview(editor: Any, wired: bool) -> None:
+    tab, config = editor
+    page = tab()
+    review(page, "security")
+    checkbox = page.get_by_label("Wire the workflow")
+    if checkbox.is_checked() != wired:
+        with page.expect_response("**/pipeline/preview"):
+            checkbox.set_checked(wired)
     workflow = config.parents[1] / ".github/workflows/mergecraft.yml"
-    assert (workflow.read_text() != WIRE_WORKFLOW) is wired
+    outside = config.parents[2] / "outside"
+    outside.write_bytes(workflow.read_bytes())
+    workflow.unlink()
+    workflow.symlink_to(outside)
+    page.context.expect_refusal("/api/workspaces/local/save", 409)
+    with page.expect_response("**/local/save") as result:
+        page.get_by_role("button", name=SAVE).click()
+    assert result.value.status == 409
+    assert "mergecraft.yml" in page.locator("section > .error").inner_text()
+    assert "security" in page.locator(".save-diff").inner_text()
+    assert outside.read_text() == WORKFLOW_YAML
+    assert config.read_text() == REGISTERED_CONFIG_YAML
+    outside.unlink()
 
 
 def test_library(editor: Any) -> None:
@@ -165,7 +193,6 @@ def test_library(editor: Any) -> None:
     assert config.read_text() == REGISTERED_CONFIG_YAML
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_two_tabs_and_second_change(editor: Any) -> None:
     tab, config = editor
     first, second = tab(), tab()
@@ -183,7 +210,6 @@ def test_two_tabs_and_second_change(editor: Any) -> None:
     assert config.read_text() == changed
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_recover_after_delete(editor: Any) -> None:
     tab, config = editor
     page = tab()

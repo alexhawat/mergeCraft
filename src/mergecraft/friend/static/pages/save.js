@@ -104,7 +104,11 @@ export async function render({ api, session, workspaceId, reload }) {
     }
   }
 
+  let previewSequence = 0;
+  let previewReady = false;
   async function refreshPreview() {
+    const sequence = ++previewSequence;
+    previewReady = false;
     primary.disabled = true;
     try {
       const preview = await api(`${pipelinePath}/preview`, {
@@ -114,14 +118,19 @@ export async function render({ api, session, workspaceId, reload }) {
           wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
         },
       });
+      if (sequence !== previewSequence) return false;
+      previewReady = true;
       files = preview.files || [];
       issues = preview.issues || [];
       errors = issues.filter((item) => item.severity === "error");
       renderLeft();
       setPrimaryState();
+      return true;
     } catch (failure) {
+      if (sequence !== previewSequence) return false;
       error.textContent = failure.message || "The preview could not be built.";
       primary.disabled = true;
+      return false;
     }
   }
 
@@ -133,13 +142,16 @@ export async function render({ api, session, workspaceId, reload }) {
     return chosen ? targetLabel({ target: chosen, branch: workspace.defaultBranch }) : null;
   }
 
+  let reviewing = false;
+  let libraryVersion = null;
   function setPrimaryState() {
     const label = baseLabel();
     const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
     primary.textContent =
       label === null ? "No target is available" : keyEntered ? saveButtonLabel(label) : label;
     const missingName = chosen === "library" && !validName(currentName());
-    primary.disabled = !saveEnabled({ files, errors, target: chosen, keyEntered }) || missingName;
+    const awaitingVersion = chosen === "library" && overwriteInput.checked && libraryVersion === null;
+    primary.disabled = reviewing || !previewReady || awaitingVersion || !saveEnabled({ files, errors, target: chosen, keyEntered }) || missingName;
   }
 
   for (const target of targets) {
@@ -211,8 +223,29 @@ export async function render({ api, session, workspaceId, reload }) {
     setPrimaryState();
   }
 
-  nameInput.addEventListener("input", syncLibraryFields);
-  overwriteInput.addEventListener("change", setPrimaryState);
+  nameInput.addEventListener("input", () => {
+    libraryVersion = null;
+    overwriteInput.checked = false;
+    syncLibraryFields();
+  });
+  overwriteInput.addEventListener("change", async () => {
+    const name = currentName();
+    libraryVersion = null;
+    setPrimaryState();
+    if (!overwriteInput.checked || !validName(name)) return;
+    try {
+      if (workspace.kind === "library" && name === workspace.label) {
+        libraryVersion = hashes.config;
+      } else {
+        const opened = await api(`/api/library/${encodeURIComponent(name)}`);
+        if (name !== currentName() || !overwriteInput.checked) return;
+        libraryVersion = opened.hashes.library;
+      }
+    } catch (failure) {
+      error.textContent = failure.message;
+    }
+    setPrimaryState();
+  });
   syncLibraryFields();
   for (const extra of saveSections) {
     extra.render(right, {
@@ -249,6 +282,37 @@ export async function render({ api, session, workspaceId, reload }) {
         reload();
       });
       result.appendChild(reloadNow);
+      if (workspace.kind === "local" && chosen === "clone") {
+        const review = element("button", "secondary", "Review latest files");
+        review.type = "button";
+        review.addEventListener("click", async () => {
+          reviewing = true;
+          review.disabled = true;
+          setPrimaryState();
+          try {
+            const fresh = await api(pipelinePath);
+            if (!await refreshPreview()) {
+              review.disabled = false;
+              return;
+            }
+            error.textContent = "Review the updated diff. Saving your draft can replace changes on disk.";
+            const confirm = element("button", null, "Use my draft");
+            confirm.type = "button";
+            confirm.addEventListener("click", () => {
+              hashes = fresh.hashes;
+              reviewing = false;
+              result.replaceChildren();
+              error.textContent = "Save to apply this draft if the files have not changed again.";
+              setPrimaryState();
+            });
+            review.replaceWith(confirm);
+          } catch (failure) {
+            error.textContent = failure.message;
+            review.disabled = false;
+          }
+        });
+        result.appendChild(review);
+      }
     }
     if (advice.choices.includes("keep")) {
       const keep = element("button", "secondary", "Keep my version open");
@@ -301,6 +365,7 @@ export async function render({ api, session, workspaceId, reload }) {
       if (chosen === "library") {
         body.name = currentName();
         body.overwrite = overwriteInput.checked === true;
+        if (body.overwrite) body.hashes = { ...hashes, library: libraryVersion };
       }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
@@ -316,6 +381,10 @@ export async function render({ api, session, workspaceId, reload }) {
         result.appendChild(link);
       } else if (answer.path) {
         result.appendChild(element("p", "muted", answer.path));
+      }
+      if (answer.target === "library" && workspace.kind !== "library") {
+        setPrimaryState();
+        return;
       }
       hashes = answer.hashes || hashes;
       rememberHashes(workspaceId, hashes);

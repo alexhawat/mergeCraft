@@ -43,7 +43,10 @@ def test_an_existing_name_is_409_without_overwrite(
     second = _save(client, workspace, auth, document, name="two-eyes")
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "exists"
-    third = _save(client, workspace, auth, document, name="two-eyes", overwrite=True)
+    loaded = client.get("/api/library/two-eyes", headers=auth).json()
+    third = _save(
+        client, workspace, auth, document, name="two-eyes", overwrite=True, hashes=loaded["hashes"]
+    )
     assert third.status_code == 200, third.text
 
 
@@ -58,7 +61,6 @@ def test_a_save_without_a_name_is_refused(
     assert response.json()["error"]["code"] == "name-required"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("direct", [True, False])
 def test_library_replacement_is_conditional(
     client: Any, workspace: Any, auth: dict[str, str], library_dir: Path, direct: bool
@@ -68,9 +70,10 @@ def test_library_replacement_is_conditional(
     document = load_config_dict(workspace.config_path)
     assert _save(client, workspace, auth, document, name="team").status_code == 200
     path = library_dir / "team.yaml"
+    versions = client.get("/api/library/team", headers=auth).json()["hashes"]
     changed = path.read_text() + "# changed\n"
     path.write_text(changed)
-    body = {"overwrite": True, "hashes": {"library": "previous"}}
+    body = {"overwrite": True, "hashes": versions}
     if direct:
         response = client.put(
             "/api/library/team", headers=auth, json={**body, "document": document}

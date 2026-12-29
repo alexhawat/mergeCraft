@@ -19,6 +19,7 @@ test("the save page sends the library name and overwrite flag", async () => {
   const calls = [];
   async function api(path, options = {}) {
     calls.push({ path, options });
+    if (path.endsWith("/library/two-eyes")) return { hashes: { library: "known" } };
     if (path.endsWith("/pipeline")) {
       return { document: { agents: {} }, hashes: { config: "", workflow: "" } };
     }
@@ -71,7 +72,7 @@ test("the save page sends the library name and overwrite flag", async () => {
   name.value = "two-eyes";
   name.listeners.input();
   overwrite.checked = true;
-  overwrite.listeners.change();
+  await overwrite.listeners.change();
 
   const save = find(
     created,
@@ -85,4 +86,5 @@ test("the save page sends the library name and overwrite flag", async () => {
   assert.equal(saved.options.body.target, "library");
   assert.equal(saved.options.body.name, "two-eyes");
   assert.equal(saved.options.body.overwrite, true);
+  assert.equal(saved.options.body.hashes.library, "known");
 });

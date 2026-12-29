@@ -97,6 +97,10 @@ test("a seeded scaffold document survives the first pipeline render", async () =
     if (path.endsWith("/catalog")) {
       return { lenses: [], providers: [], limits: { timeoutS: { max: 900 } } };
     }
+    if (path.endsWith("/pipeline/check")) {
+      assert.deepEqual(options.body.document, seeded);
+      return { view, issues: [] };
+    }
     if (path.endsWith("/pipeline/preview")) {
       previewBodies.push(options.body);
       return { files: [], issues: [] };
