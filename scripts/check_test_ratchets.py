@@ -192,6 +192,12 @@ def _check_fingerprint_baseline(
         return [*errors, f"{rel}: invalid base baseline ({exc})"]
     # Only the honesty baseline names rules; its fingerprints are ``path:rule:anchor``.
     new_rules = head_rules - base_rules - _RULES_BEFORE_THE_LIST if rel == _HONESTY_FILE else set()
+    # A name invented by the candidate baseline cannot authorize its own entries.
+    if rel == _HONESTY_FILE:
+        permitted = {"ineffective_check", "unchecked_collection"}
+        for rule in sorted(new_rules - permitted):
+            errors.append(f"{rel}: unregistered new rule: {rule}")
+        new_rules &= permitted
     head_fps = [fp for fp in head_fps if not new_rules or _entry_rule(fp) not in new_rules]
     for rule in sorted(base_rules - head_rules):
         errors.append(f"{rel}: rule no longer recorded: {rule}")

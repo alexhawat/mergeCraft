@@ -64,6 +64,7 @@ from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from tests.agents.conftest import make_agent_run_context
 from tests.cli.support_agent_roster import DEFAULT_MODELS_YAML, two_reviewer_config, write_config
+from tests.support.tool_context import commit_review_checkout
 
 _PAYLOAD: dict[str, Any] = {"event": {"trigger": "unknown"}}
 _PRIMARY_MODEL = "anthropic/claude-sonnet"
@@ -1316,6 +1317,7 @@ async def test_group_findings_reach_the_packet_naming_their_group_in_production_
         agent=agent,
     )
     assert env.diff_path is not None
+    commit_review_checkout(env.tool_state)
     register_review_scope(env.tool_state, diff_path=str(env.diff_path), provenance="checkout")
     submitted = await submit_review_verdict_tool(env.tool_context).execute(
         {
