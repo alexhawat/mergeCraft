@@ -187,7 +187,6 @@ def test_a_command_whose_lines_cannot_be_named_covers_nothing(tmp_path: Path, co
     assert _covered(tmp_path, command) == 0
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("reader", ["cat", "nl", "less", "head -n 50", "more", "bat"])
 @pytest.mark.parametrize("prefix", ["# ", "# description ", "#note "])
 def test_comments_are_never_file_operands(tmp_path: Path, reader: str, prefix: str) -> None:
@@ -220,7 +219,6 @@ def test_source_and_diff_agree_on_operands(
     assert _covered(tmp_path, f"{reader} DIFF{suffix}") == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("operand", ["'#a.py'", '"#a.py"', r"\#a.py", "''#a.py"])
 def test_hash_part_of_a_quoted_or_escaped_word_is_literal(operand: str) -> None:
     from mergecraft.evidence.diff_coverage import parse_file_read
@@ -232,13 +230,12 @@ def test_hash_part_of_a_quoted_or_escaped_word_is_literal(operand: str) -> None:
 
 @pytest.mark.parametrize(
     "target",
-    ["big.py", pytest.param("DIFF", marks=pytest.mark.xfail(reason="green after W2", strict=True))],
+    ["big.py", "DIFF"],
 )
 def test_a_continued_word_is_one_operand(tmp_path: Path, target: str) -> None:
     assert _covered(tmp_path, "cat other" + "\\\n" + target) == 0
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_one_parser_decides_which_files_earn_credit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -251,3 +248,21 @@ def test_one_parser_decides_which_files_earn_credit(
     monkeypatch.setattr(diff_coverage, "parse_file_read", parse)
     assert _covered(tmp_path, "cat big.py") == 0
     assert _covered(tmp_path, "cat DIFF") == 0
+
+
+@pytest.mark.parametrize(
+    "reader",
+    ["cat -An", "nl -ba -w4", "less -FRX", "bat -pp", "head -200", "sed -n -e 1,200p"],
+)
+def test_reader_options_use_the_same_parser_for_both_paths(tmp_path: Path, reader: str) -> None:
+    assert _covered(tmp_path, f"{reader} big.py") == _LINES
+    assert _covered(tmp_path, f"{reader} DIFF") == _LINES
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat '{}.bak'", "cat ./other#{}", "cat other.py #{}", "cat other.py # {}", "./cat {}"],
+)
+def test_other_operands_never_cover_either_path(tmp_path: Path, command: str) -> None:
+    assert _covered(tmp_path, command.format("big.py")) == 0
+    assert _covered(tmp_path, command.format("DIFF")) == 0

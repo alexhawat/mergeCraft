@@ -70,7 +70,6 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # A command that chains, pipes or redirects is not one of these: its printed lines
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
-_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&", "\n")
 # The git subcommand that prints a file the call named. ``git show HEAD:<path>``
 # prints the whole file; ``diff``/``log``/``grep``/``blame`` print a subset the
 # tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
@@ -536,6 +535,53 @@ def _sed_span(read: FileRead, expressions: Sequence[str]) -> tuple[int, int]:
     return (start, end) if end >= start else _UNKNOWN_SPAN
 
 
+def _before_comment(text: str) -> str:
+    """Stop at a shell comment while quotes, escapes and word boundaries are intact."""
+    quote = ""
+    escaped = False
+    boundary = True
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and boundary:
+            return text[:index]
+        elif char in " \t":
+            boundary = True
+            continue
+        boundary = False
+    return text
+
+
+def read_command_argv(command: str) -> list[str] | None:
+    """Tokenize one static read for both line coverage and the file audit."""
+    # A continuation joins adjacent word fragments. It is not a space.
+    # Refuse ambiguous quoted or itself escaped continuations.
+    if "\\\n" in command and ("'" in command or "\\\\" in command):
+        return None
+    text = command.replace("\\\n", "")
+    if "\n" in text or "\r" in text:
+        return None
+    text = _before_comment(text)
+    if any(char in text for char in ";&|<>`$*?[") or any(
+        ord(char) < 32 and char != "\t" for char in text
+    ):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    if not argv or any(token.startswith("~") for token in argv):
+        return None
+    return argv
+
+
 def parse_file_read(command: str) -> FileRead | None:
     """Parse one simple read command, or return ``None`` when its output has no name.
 
@@ -544,20 +590,11 @@ def parse_file_read(command: str) -> FileRead | None:
     else: another tool, a command that pipes, redirects or chains, an option that is
     not known to keep the output, and a repeated line count.
     """
-    text = command.replace("\\\n", " ").strip()
-    if any(token in text for token in _COMPOUND_SHELL_SYNTAX):
-        return None
-    try:
-        argv = shlex.split(text)
-    except ValueError:
-        return None
-    # The shell drops a comment, so nothing in one is an option or a file.
-    comment = next((i for i, token in enumerate(argv) if token.startswith("#")), len(argv))
-    argv = argv[:comment]
-    if not argv:
+    argv = read_command_argv(command)
+    if argv is None:
         return None
     tool, args = argv[0].rsplit("/", maxsplit=1)[-1], argv[1:]
-    if tool not in _PLAIN_FLAGS:
+    if tool not in _PLAIN_FLAGS or argv[0] not in {tool, f"/bin/{tool}", f"/usr/bin/{tool}"}:
         return None
     if tool == "head":
         args = [_HEAD_COUNT_RE.sub(r"-n\g<count>", token) for token in args]
