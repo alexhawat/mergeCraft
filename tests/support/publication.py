@@ -306,6 +306,8 @@ def record_accepted(
     if reviewed_sha is _BIND_CONTEXT:
         bound = primary_repo_state(state).checkout_sha
     else:
+        if reviewed_sha is not None and not isinstance(reviewed_sha, str):
+            raise TypeError("expected a commit SHA or None")
         bound = reviewed_sha
     submission = TerminalSubmission(
         id=f"accepted-{verdict}",
