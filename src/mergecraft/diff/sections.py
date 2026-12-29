@@ -23,8 +23,12 @@ Exports:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from mergecraft.diff.quoting import split_diff_git_paths, unquote_git_path
 
@@ -152,6 +156,15 @@ def _build_section(lines: list[str]) -> DiffFile:
     )
 
 
+def read_patch(path: Path, *, errors: str = "strict") -> str:
+    """Decode a patch without performing universal-newline translation.
+
+    The CLI retains undecodable bytes until it can identify the affected file.
+    Materialized patches are always strict UTF-8.
+    """
+    return path.read_bytes().decode("utf-8", errors)
+
+
 def diff_lines(diff_text: str, *, keepends: bool = False, strip_cr: bool = False) -> list[str]:
     """Split ``diff_text`` into lines the way Git writes them: on ``\\n`` only.
 
@@ -225,6 +238,41 @@ def parse_diff(diff_text: str) -> ParsedDiff:
     )
 
 
+_INLINE_CR = re.compile(r"\r(?!\n)")
+
+
+def render_review_patch(text: str) -> tuple[str, tuple[str, ...]]:
+    """Make inline carriage returns visible without changing Git line numbers.
+
+    Render only after filtering and path classification. Keep ordinary CRLF
+    intact. A supplied unified patch can lack Git's per-file headers.
+    """
+    if not _INLINE_CR.search(text):
+        return text, ()
+    parsed = parse_diff(text)
+    paths: list[str] = []
+    if _INLINE_CR.search(parsed.preamble):
+        # Plain diff -u can contain multiple pairs of image headers.
+        name = "(supplied patch)"
+        previous = ""
+        for line in diff_lines(parsed.preamble, strip_cr=True):
+            if previous.startswith("--- ") and line.startswith("+++ "):
+                image = previous if line[4:].startswith(_DEV_NULL) else line
+                name = image[4:].partition("\t")[0]
+            if "\r" in line:
+                paths.append(name)
+            previous = line
+    paths.extend(
+        section.path or "(unreadable path)"
+        for section in parsed.files
+        if _INLINE_CR.search(section.text)
+    )
+    notices = tuple(
+        f"contains carriage returns inside lines: {path}" for path in dict.fromkeys(paths)
+    )
+    return _INLINE_CR.sub(r"\\r", text), notices
+
+
 def changed_paths_in_diff(diff_text: str, *, include_deleted: bool = True) -> list[str]:
     """Return the post-image path of every section, in first-seen order.
 
@@ -260,4 +308,6 @@ __all__ = [
     "changed_paths_in_diff",
     "diff_lines",
     "parse_diff",
+    "read_patch",
+    "render_review_patch",
 ]

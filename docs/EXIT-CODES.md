@@ -60,6 +60,8 @@ maintainer command and return usage error `2` if it is invoked.
 - any command that loads an invalid `.mergecraft/config.yaml` or
   `.mergecraft/config.local.yaml` → `30`, with one line per problem: the file,
   the key and the reason, never the value
+- a non-UTF-8 workflow read by a command → `30`, naming the file
+- `agent show` with no runnable model → `30`
 
 ## Implementation notes
 

@@ -51,12 +51,12 @@ from mergecraft.config.agent_roster import (
 )
 from mergecraft.config.io import config_path_for_root, load_config_dict, save_config_dict
 from mergecraft.config.layered import (
-    load_layered_config_dict,
     local_config_path,
     merge_config_dicts,
 )
 from mergecraft.config.roster_graph import AfterEdge, dispatch_levels
 from mergecraft.config.settings import load_repo_settings
+from mergecraft.errors import ConfigurationError, ModelFallbackPolicyError
 from mergecraft.models import parse_model
 from mergecraft.workflow.auth_manifest import (
     DEFAULT_WORKFLOW_RELATIVE_PATH,
@@ -388,8 +388,10 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         """List every agent, role, model chain, and dispatch level."""
         target_dir = resolve_target_dir(cwd)
         _ensure_committed_config(target_dir)
-        merged_raw = load_layered_config_dict(root=target_dir)
-        roster = load_roster(merged_raw)
+        settings = load_repo_settings(root=target_dir, load_learnings_files=False)
+        roster = load_roster(
+            settings.model_dump(include={"agents"}, by_alias=True, exclude_none=True)
+        )
         levels = dispatch_levels(
             tuple(AfterEdge(name=entry.name, after=entry.after) for entry in roster.entries)
         )
@@ -433,7 +435,10 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         except KeyError as exc:
             cli_bail(str(exc.args[0]) if exc.args else str(exc), code=CLI_USAGE_EXIT_CODE)
 
-        resolved = resolve_agent_model(binding, settings=settings)
+        try:
+            resolved = resolve_agent_model(binding, settings=settings)
+        except (ConfigurationError, ModelFallbackPolicyError):
+            cli_bail("No runnable model. Check model credentials and agent installation.")
         limits = effective_agent_limits(binding, settings=settings)
         tools = registry.resolve_tool_names(binding, _tool_ctx(target_dir))
 
