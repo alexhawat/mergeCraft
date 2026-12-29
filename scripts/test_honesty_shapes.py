@@ -19,6 +19,7 @@ Exports:
 from __future__ import annotations
 
 import ast
+import operator
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -360,6 +361,29 @@ def guarded_fail_only(function: Function) -> ast.If | None:
     return None
 
 
+_COMPARISONS = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+
+
+def _literal_success(node: ast.Compare) -> bool:
+    """Check a single value comparison only when both sides are literal data."""
+    compare = _COMPARISONS.get(type(node.ops[0]))
+    # literal_eval accepts set(), but the test may have rebound that name.
+    if compare is None or any(isinstance(n, ast.Call) for n in ast.walk(node)):
+        return False
+    try:
+        return compare(ast.literal_eval(node.left), ast.literal_eval(node.comparators[0]))
+    except (TypeError, ValueError):
+        # Dynamic operands, unhashable keys and incompatible ordering prove nothing.
+        return False
+
+
 def _trivial(node: ast.expr) -> bool:
     if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
         return _is_filled(node)
@@ -370,7 +394,7 @@ def _trivial(node: ast.expr) -> bool:
     left, right, op = node.left, node.comparators[0], node.ops[0]
     if isinstance(op, ast.Eq) and isinstance(left, ast.Name):
         return isinstance(right, ast.Name) and left.id == right.id
-    return (
+    return _literal_success(node) or (
         _called_name(left) == "len"
         and isinstance(op, ast.GtE)
         and isinstance(right, ast.Constant)
@@ -421,7 +445,9 @@ def unchecked_collection(test: ast.expr) -> bool:
 def ineffective_checks(function: Function) -> Iterator[ast.stmt]:
     """Report controls that can discard the only test result."""
     nodes = list(own_nodes(function))
-    first = min((n.lineno for n in nodes if isinstance(n, ast.Assert)), default=None)
+    first = min(
+        ((n.lineno, n.col_offset) for n in nodes if isinstance(n, ast.Assert)), default=None
+    )
     for node in nodes:
         if (
             isinstance(node, ast.ExceptHandler)
@@ -444,8 +470,8 @@ def ineffective_checks(function: Function) -> Iterator[ast.stmt]:
         if (
             isinstance(node, ast.Expr)
             and _is_pytest_call(node.value, frozenset({"skip"}))
-            and first
-            and node.lineno < first
+            and first is not None
+            and (node.lineno, node.col_offset) < first
         ):
             # Capability checks on the host are independent of the value under test.
             assigned = {
@@ -454,9 +480,9 @@ def ineffective_checks(function: Function) -> Iterator[ast.stmt]:
                 if isinstance(n, ast.Assign) and n.lineno < node.lineno
                 for name in _stored_names(n)
             }
-            if any(
+            if node in function.body or any(
                 isinstance(n, ast.If)
-                and n.lineno < node.lineno <= (n.end_lineno or n.lineno)
+                and node in ast.walk(n)
                 and any(
                     isinstance(ref, ast.Name) and ref.id in assigned for ref in ast.walk(n.test)
                 )

@@ -456,3 +456,42 @@ def test_live_registry_matches_the_ratcheted_rules_even_at_zero_hits() -> None:
     baseline = json.loads(lint_test_honesty.BASELINE_PATH.read_text(encoding="utf-8"))
     expected = check_test_ratchets._RULES_BEFORE_THE_LIST.union(baseline["rules"])
     assert set(test_honesty_visitors._RULE_MESSAGES) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "assert [] == []",
+        "assert True == True",
+        "assert {'a': [1]} == {'a': [1]}",
+        "assert 1 < 2",
+        "assert 0 != 1",
+        "assert f() or 0 == 0",
+        "ok = f()\nif not ok: pytest.skip()\nassert ok",
+        "pytest.skip(); assert f()",
+    ],
+)
+def test_literal_success_or_skipped_first_assert_is_ineffective(tmp_path: Path, body: str) -> None:
+    assert _rules(tmp_path, body) == ["ineffective_check"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "assert result() == []",
+        "assert [f()] == [f()]",
+        "assert set() == set()",
+        "assert x == True",
+        "assert [] == [1]",
+        "assert 2 < 1",
+        "assert [] < 1",
+        "assert 1 == 1 == x",
+        "if not supported(): pytest.skip()\nassert f()",
+        "assert f(); pytest.skip()",
+        "ok = f()\nassert ok\nif not ok: pytest.skip()",
+    ],
+)
+def test_dynamic_or_failing_comparisons_and_capability_skips_are_allowed(
+    tmp_path: Path, body: str
+) -> None:
+    assert _rules(tmp_path, body) == []
