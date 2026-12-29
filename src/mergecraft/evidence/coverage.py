@@ -369,8 +369,13 @@ def _gate_scope(state: ToolState) -> _GateScope:
 
     record = state.coverage
     repo = primary_repo_state(state)
+    # Map verified physical offsets against the same immutable snapshots.
     delivered_diffs = {
-        path: _delivered_diff(path) for path in (repo.diff_path, repo.incremental_diff_path) if path
+        path: record.delivered_diffs[path]
+        if path in record.delivered_diffs
+        else _delivered_diff(path)
+        for path in (repo.diff_path, repo.incremental_diff_path)
+        if path
     }
     delivered = delivered_diffs.get(repo.diff_path or "", "")
     authoritative = (

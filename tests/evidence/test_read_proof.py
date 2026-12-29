@@ -64,14 +64,12 @@ def test_numbered_prefix_is_not_a_complete_line(tmp_path: Path, driver: str, suf
     assert _credit(ctx) == {1}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_missing_text_cannot_prove_a_read(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, lines=3)
     record_driver_read(ctx.tool_state, path="big.py", span=(1, 3))
     assert _credit(ctx) == set()
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_transient_checkout_edit_is_not_credited(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, lines=3)
     path = _repo(ctx) / "big.py"
@@ -160,7 +158,6 @@ def _exercise(ctx: Any, kind: str, blob: list[str]) -> set[int]:
     return {i for i, line in enumerate(blob, 1) if line in lines}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @settings(max_examples=18, deadline=None)
 @given(count=st.integers(3, 10), kinds=st.lists(st.sampled_from(_KINDS), min_size=1, max_size=9))
 @example(
@@ -190,10 +187,35 @@ def test_full_numbered_file_is_credited(tmp_path: Path, driver: str) -> None:
     assert _credit(ctx) == {1, 2, 3}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_diff_lines_must_match_the_stored_text(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, lines=3)
     record_trajectory(
         ctx, "read_diff", {}, ok=True, result={"output": "+different", "shownLines": [6, 6]}
     )
     assert _credit(ctx) == set()
+
+
+def test_display_only_result_cannot_prove_committed_text(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, lines=3)
+    _exercise(ctx, "gemini", [])
+    assert _credit(ctx) == set()
+
+
+def test_session_uses_the_same_credit_check_for_every_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.evidence import read_proof
+
+    ctx = _ctx(tmp_path, lines=3)
+    calls = []
+    original = read_proof.verified_span
+
+    def track(*args: Any, **kwargs: Any) -> tuple[int, int]:
+        calls.append(kwargs["path"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(read_proof, "verified_span", track)
+    blob = (_repo(ctx) / "big.py").read_text().splitlines()
+    for kind in ("head", "claude", "opencode", "gemini", "cat big.py", "cut", "diff"):
+        _exercise(ctx, kind, blob)
+    assert calls == ["big.py"] * 6 + [primary_repo_state(ctx.tool_state).diff_path]
