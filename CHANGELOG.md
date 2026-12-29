@@ -268,6 +268,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Detection campaigns now reject resolver placeholders such as `TBD!`,
+  `not applicable` and `unassigned` when freezing or loading label receipts.
+
 - The local pipeline editor offers draft recovery after files change, asks for
   confirmation before replacing newer edits and refuses saves during a run.
 - Leaving the pipeline editor cancels pending graph previews so they cannot

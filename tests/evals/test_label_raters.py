@@ -177,6 +177,13 @@ def test_a_receipt_of_one_rater_in_two_letter_cases_is_refused(tmp_path: Path) -
         "None",
         "nobody",
         "TBD",
+        "TBD!",
+        "(T/B/D)",
+        "not applicable",
+        "Not-Applicable?",
+        "unassigned",
+        "“UNASSIGNED”",
+        "n/a!",
         "t\u200bbd",
         "todo",
         "unknown",
@@ -210,6 +217,11 @@ def test_rater_alias_cannot_supply_a_second_label_set(tmp_path: Path, alias: str
     _rename_rater_b(campaign, alias)
     with pytest.raises(ValueError, match="two distinct raters"):
         _freeze(campaign)
+
+
+@pytest.mark.parametrize("name", ["TBD-Smith", "O’Neil", "@unknown42"])
+def test_resolver_can_have_punctuation_or_a_placeholder_prefix(tmp_path: Path, name: str) -> None:
+    assert _freeze(_settle(tmp_path, name, [name])) == "independently_adjudicated"
 
 
 def test_resolver_and_agreement_use_the_same_name_key(tmp_path: Path) -> None:
