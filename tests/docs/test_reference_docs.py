@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from scripts.gen_reference_docs import render_ci_jobs
 
 from mergecraft.cli.app import app as root_app
 from mergecraft.cli.auth_cmd import app as auth_app
@@ -257,6 +258,14 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
 
     module.REPO_ROOT = tmp_path
     (tmp_path / ".github/workflows").mkdir(parents=True)
+    for filename in ("ci-test.yml", "ci.yml"):
+        (tmp_path / ".github/workflows" / filename).write_text(
+            "jobs:\n  sample:\n    name: Sample check\n", encoding="utf-8"
+        )
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        (tmp_path / relative).write_text(
+            "<!-- BEGIN:ci-jobs -->\n<!-- END:ci-jobs -->\n", encoding="utf-8"
+        )
     (cli_doc.parent / "workflows.md").write_text(
         "<!-- BEGIN:test-workflows -->\n<!-- END:test-workflows -->\n", encoding="utf-8"
     )
@@ -511,3 +520,17 @@ def test_generator_fails_when_a_sentinel_pair_is_removed(tmp_path: Path) -> None
         module.main([])
     with pytest.raises(SystemExit):
         module.main(["--check"])
+
+
+def test_job_inventory_tracks_workflow_names(tmp_path: Path) -> None:
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    workflow = tmp_path / ".github/workflows/ci-test.yml"
+    workflow.write_text("jobs:\n  sample:\n    name: Renamed check\n", encoding="utf-8")
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    inventory = render_ci_jobs(workflow.parent)
+    assert "Renamed check" in inventory
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        assert inventory in (tmp_path / relative).read_text(encoding="utf-8")
