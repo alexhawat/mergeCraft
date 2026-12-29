@@ -23,6 +23,7 @@ Exports:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -237,6 +238,40 @@ def parse_diff(diff_text: str) -> ParsedDiff:
     )
 
 
+_INLINE_CR = re.compile(r"\r(?!\n)")
+
+
+def render_review_patch(text: str) -> tuple[str, tuple[str, ...]]:
+    """Make inline carriage returns visible without changing Git line numbers.
+
+    Render only after filtering and path classification. Keep ordinary CRLF
+    intact. A supplied unified patch can lack Git's per-file headers.
+    """
+    if not _INLINE_CR.search(text):
+        return text, ()
+    parsed = parse_diff(text)
+    paths: list[str] = []
+    if _INLINE_CR.search(parsed.preamble):
+        name = next(
+            (
+                line[4:].partition("\t")[0]
+                for line in diff_lines(parsed.preamble, strip_cr=True)
+                if line.startswith("+++ ")
+            ),
+            "(supplied patch)",
+        )
+        paths.append(name)
+    paths.extend(
+        section.path or "(unreadable path)"
+        for section in parsed.files
+        if _INLINE_CR.search(section.text)
+    )
+    notices = tuple(
+        f"contains carriage returns inside lines: {path}" for path in dict.fromkeys(paths)
+    )
+    return _INLINE_CR.sub(r"\\r", text), notices
+
+
 def changed_paths_in_diff(diff_text: str, *, include_deleted: bool = True) -> list[str]:
     """Return the post-image path of every section, in first-seen order.
 
@@ -273,4 +308,5 @@ __all__ = [
     "diff_lines",
     "parse_diff",
     "read_patch",
+    "render_review_patch",
 ]

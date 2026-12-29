@@ -24,7 +24,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import head_pointers, is_opaque_path
-from mergecraft.diff.sections import diff_lines, read_patch
+from mergecraft.diff.sections import diff_lines, read_patch, render_review_patch
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -1652,6 +1652,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             if head_pointers(fetch_diff):
                 fetch_degraded += "; content replaced by a large-file pointer"
             warning(fetch_degraded)
+            fetch_diff, notices = render_review_patch(fetch_diff)
             Path(diff_path).write_bytes(fetch_diff.encode("utf-8"))
             _record_delivered_diff(
                 ctx, fetch_diff, unreviewable=fetch_unreviewable, truncated=fetch_truncated
@@ -1695,6 +1696,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                     "range can be computed in api-only scope"
                 ),
             }
+            if notices:
+                result["coverageLimitations"] = list(notices)
             if fetch_unreviewable:
                 result["unreviewablePaths"] = fetch_unreviewable
             if fetch_truncated:
@@ -1850,6 +1853,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         )
         pointers = head_pointers(diff)
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
+        diff, notices = render_review_patch(diff)
         Path(diff_path).write_bytes(diff.encode("utf-8"))
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
         promotion_credit: dict[str, Any] | None = None
@@ -1901,6 +1905,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             "title": pr.get("title"),
             "url": pr.get("html_url"),
         }
+        if notices:
+            result["coverageLimitations"] = list(notices)
         if pointers:
             degraded_reason = (
                 f"{degraded_reason}; " if degraded_reason else ""
@@ -1966,6 +1972,11 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 incremental_text, incremental_omitted = _apply_diff_budget(
                     ctx, incremental_text, unreviewable=[]
                 )
+                incremental_text, incremental_notices = render_review_patch(incremental_text)
+                if incremental_notices:
+                    result["coverageLimitations"] = list(
+                        dict.fromkeys(notices + incremental_notices)
+                    )
                 Path(incremental.path).write_bytes(incremental_text.encode("utf-8"))
                 if incremental_omitted:
                     unreviewable = list(dict.fromkeys([*unreviewable, *incremental_omitted]))

@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from loguru import logger
 
+from mergecraft.diff.sections import render_review_patch
 from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import (
@@ -750,6 +751,8 @@ def materialize_resolved_diff(
     from mergecraft.diff.hidden_text import pointer_limitations
 
     coverage_limitations += pointer_limitations(text)
+    text, notices = render_review_patch(text)
+    coverage_limitations += notices
     path.write_bytes(text.encode("utf-8"))
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
