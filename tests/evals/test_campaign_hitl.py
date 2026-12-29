@@ -395,3 +395,30 @@ def test_stall_and_restart(  # honesty: allow text-only resumes the HTTP adapter
         client.advance(tmp_path, sheet_sha256=digest, slack=2)
     assert server.calls.count("blind") == 1
     assert "export" not in server.calls
+
+
+def test_exclusion_rebuilds_after_interrupted_swap(  # honesty: allow text-only interrupts the real directory swap and checks both archives
+    run: tuple[CampaignHitl, Server, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve = _exclusion(run, tmp_path, 1)
+    inputs = tmp_path / "inputs"
+    original = tmp_path / "hitl/original"
+    rename = Path.rename
+
+    def crash(path: Path, target: Path) -> Path:
+        if target == inputs:
+            raise KeyboardInterrupt
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", crash)
+        with pytest.raises(KeyboardInterrupt):
+            approve()
+    assert original.is_dir()
+    assert not inputs.exists()
+    assert approve()["state"] == "complete"
+    assert (original / "cases/case-001").is_dir()
+    assert not (inputs / "cases/case-001").exists()
+    assert len(json.loads((inputs / "labels/reviewer-a.json").read_bytes())["cases"]) == 83
+    assert len(json.loads((tmp_path / "hitl/reviewer-a.json").read_bytes())["cases"]) == 84
+    assert approve()["state"] == "complete"
