@@ -308,3 +308,41 @@ async def test_the_files_api_fallback_names_every_file_sent_without_lines(
     assert is_error is False, result
     assert isinstance(result, dict)
     assert result.get("unreviewablePaths") == ["Gemfile", "deploy"]
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+async def test_opaque_files_listed_separately_from_coverage(tmp_path: Path) -> None:
+    code = [
+        "so",
+        "dll",
+        "dylib",
+        "exe",
+        "o",
+        "a",
+        "pyc",
+        "pyd",
+        "class",
+        "jar",
+        "whl",
+        "wasm",
+        "gz",
+        "so.1.2",
+        "ZIP",
+    ]
+    names = [f"lib.{ext}" for ext in code] + ["a.py.png", "bun.lockb"]
+    repo, _ = _repo(
+        tmp_path,
+        {**dict.fromkeys(names, _PNG), "text.png": b"readable\n"},
+        base={"lib.so": _PNG + b"x", "old.png": _PNG},
+        removed="old.png",
+    )
+    ctx, result, _ = await _run(repo, tmp_path)
+    assert "unreviewablePaths" not in result
+    _read(ctx, f"cat {result['diffPath']}")
+    assert state_fresh_approval_gap(ctx.tool_state) is None
+    expected = [
+        f"`{path}` ({len(_PNG)} bytes{', can carry code' if path.startswith('lib.') else ''})"
+        for path in sorted(names)
+    ]
+    assert result.get("opaqueFiles") == expected
+    assert ctx.tool_state.coverage.opaque_files == expected
