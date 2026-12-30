@@ -143,6 +143,28 @@ async def test_shared_actions_bot_review_is_excluded() -> None:
     assert record.findings == []
 
 
+async def test_pull_request_without_a_publisher_identity_records_no_review(
+    monkeypatch: pytest.MonkeyPatch, scm: FakeHistoryScm
+) -> None:
+    async def _no_checks(*_args: object) -> dict[str, Any]:
+        return {"check_runs": []}
+
+    monkeypatch.setattr(scm, "list_check_runs_for_ref", _no_checks)
+    record = await read_record(scm)
+    assert record.pull_request.number == 7
+    assert (record.rounds, record.findings) == ([], [])
+
+
+async def test_configured_reviewer_login_is_the_only_publisher(
+    monkeypatch: pytest.MonkeyPatch, scm: FakeHistoryScm
+) -> None:
+    monkeypatch.setenv("MERGECRAFT_REVIEWER_BOT_LOGIN", "someone-else[bot]")
+    assert (await read_record(scm)).rounds == []
+    monkeypatch.setenv("MERGECRAFT_REVIEWER_BOT_LOGIN", PUBLISHER)
+    assert len((await read_record(scm)).rounds) == 2
+    assert "list_check_runs_for_ref" not in {name for name, _ in scm.calls}
+
+
 async def test_ledger_only_finding_has_state_and_empty_text(scm: FakeHistoryScm) -> None:
     finding = _finding(await read_record(scm), DEFERRED_FP)
     assert finding.state == "deferred"
