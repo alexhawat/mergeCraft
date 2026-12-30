@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import os
 import sqlite3
 from contextlib import closing
@@ -12,20 +10,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mergecraft.history.index import create_index, finish_sync, save_index
+from mergecraft.history.validate import check_index
 from tests.history.support import REPOSITORY, FakeHistoryScm, run_sync
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="green after W2: no validation yet"
-)
-
 
 def _check(path: Path, *, repository: str = REPOSITORY, **options: Any) -> Any:
-    assert importlib.util.find_spec("mergecraft.history.validate"), "no validation module"
-    module = importlib.import_module("mergecraft.history.validate")
-    return module.check_index(path, repository=repository, **options)
+    return check_index(path, repository=repository, **options)
 
 
 def _edit(path: Path, *statements: str) -> None:

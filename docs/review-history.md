@@ -92,6 +92,40 @@ without its packet loses its category, severity and rule.
 **Records file.** `--records-out FILE` also writes every indexed record as one JSON
 object per line.
 
+## Check a restored index
+
+An index restored from a cache or copied from another machine was written by
+something else. The experimental `mergecraft history check` command decides whether
+it can be used:
+
+```bash
+# experimental command
+mergecraft history check --repo owner/name
+```
+
+It accepts a file only when all of these hold:
+
+- it is at most 200 MB, and is an ordinary file rather than a link;
+- it is an SQLite file with exactly the tables mergeCraft creates, and no recovery
+  file lies beside it;
+- it describes this repository and has the schema version this mergeCraft writes;
+- SQLite's integrity check finds no damage.
+
+**The command deletes a file it does not accept**, so afterwards the path holds a
+usable index or nothing. Check a file only at a path where you expect an index. The
+exit code is 0 in all three cases: usable, no file, and deleted. Add `--json` to
+read which one it was (`valid`, `absent` or `rejected`) and why. Any other exit code
+means the file was not checked, or could not be deleted, and must not be read.
+
+A usable index is a well-formed one, not a true one. Its text is still something
+other people wrote.
+
+### When there is no index
+
+Nothing depends on the index. Without one, a review runs exactly as it does with
+one, with the same findings, checks and exit code. `mergecraft history sync`
+(experimental) builds it again from GitHub.
+
 ## Where the index lives
 
 The index is one file, `index.sqlite3`. mergeCraft uses the first match:

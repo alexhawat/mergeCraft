@@ -267,6 +267,7 @@ needs a new review.
 | `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
 | `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
+| `mergecraft history check` | Experimental. Check an index copied from elsewhere. Deletes the file when it cannot be used. |
 | `mergecraft history sync` | Experimental. Read reviews and findings from GitHub into the local index. Never writes to GitHub. |
 | `mergecraft mcp list` | Experimental. Print the resolved MCP tool names for a role. |
 | `mergecraft mcp serve` | Experimental. Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |

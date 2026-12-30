@@ -6,7 +6,6 @@ import json
 from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
@@ -17,11 +16,8 @@ from mergecraft.history.index import create_index, save_index
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
     from typer.testing import Result
-
-pytestmark = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="green after W2: no check command yet"
-)
 
 
 def _invoke(*args: str) -> Result:

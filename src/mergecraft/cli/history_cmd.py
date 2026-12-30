@@ -9,6 +9,7 @@ Depends: typer, httpx, mergecraft.history
 Exports:
     Functions:
         sync — Build or update the index.
+        check — Check a restored index and remove it unless it can be used.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from mergecraft.cli.typer_group import MergecraftTyperGroup
 from mergecraft.history.index import HistoryIndexError
 from mergecraft.history.location import history_index_path
 from mergecraft.history.sync import DEFAULT_MAX_PRS, SyncOptions, SyncSummary, sync_history
+from mergecraft.history.validate import check_index
 from mergecraft.scm.github import GitHubScmAdapter
 from mergecraft.utils.github import GitHubClient, parse_repo_context
 from mergecraft.utils.token import get_job_token
@@ -187,3 +189,39 @@ def sync(
         emit_cli_json(asdict(summary))
         return
     typer.echo(_render(summary))
+
+
+@app.command("check")
+def check(
+    ctx: typer.Context,
+    repo: Annotated[
+        str | None,
+        typer.Option("--repo", help="Repository as owner/name. Defaults to $GITHUB_REPOSITORY."),
+    ] = None,
+    index: Annotated[
+        Path | None,
+        typer.Option("--index", help="Index file to check instead of the default."),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Check an index copied from elsewhere. Deletes the file when it cannot be used."""
+    try:
+        target = parse_repo_context(repo)
+    except ValueError as err:
+        cli_bail(str(err), code=CLI_USAGE_EXIT_CODE)
+    index_path = index or history_index_path(implicit_repo_root())
+    try:
+        result = check_index(index_path, repository=f"{target.owner}/{target.name}")
+    except OSError as err:
+        cli_bail(
+            f"{index_path} cannot be used and could not be removed: {err}",
+            code=CLI_INFRA_EXIT_CODE,
+        )
+    if wants_json_output(ctx, json_flag=json_output):
+        emit_cli_json(asdict(result))
+    elif result.status == "valid":
+        typer.echo(f"{index_path} can be used.")
+    elif result.status == "absent":
+        typer.echo(f"No review history at {index_path}.")
+    else:
+        typer.echo(f"{index_path} cannot be used ({result.reason}) and was removed.")
