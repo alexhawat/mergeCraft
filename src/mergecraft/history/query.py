@@ -43,7 +43,7 @@ import unicodedata
 from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import date
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar, get_args
 from urllib.parse import quote
 
 from pydantic import (
@@ -53,12 +53,11 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    computed_field,
     model_validator,
 )
 
-from mergecraft.findings.lifecycle import LifecycleState  # noqa: TC001 — Pydantic field type
-from mergecraft.findings.outcomes import FindingOutcomeKind  # noqa: TC001 — Pydantic field type
+from mergecraft.findings.lifecycle import LifecycleState
+from mergecraft.findings.outcomes import FindingOutcomeKind
 from mergecraft.history.index import HistoryIndexError, open_index, read_meta
 from mergecraft.history.record import (
     FINDING_TEXT_LIMIT,
@@ -89,6 +88,9 @@ RESPONSE_LIMIT: Final[int] = 32_000
 # Kept free for what a caller adds around a result: the notice, a schema version.
 _ENVELOPE_RESERVE: Final[int] = 600
 BODY_LIMIT: Final[int] = RESPONSE_LIMIT - _ENVELOPE_RESERVE
+
+FINDING_STATES: Final[tuple[str, ...]] = get_args(LifecycleState)
+FINDING_OUTCOMES: Final[tuple[str, ...]] = get_args(FindingOutcomeKind)
 
 QueryErrorCode = Literal["index_missing", "unknown_pull_request", "unknown_fingerprint"]
 Relation = Literal["same_fingerprint", "same_path", "similar_text"]
@@ -388,13 +390,13 @@ class HistoryResult(_Answer):
 
     def payload(self) -> dict[str, Any]:
         """Return the answer as JSON values. A field that is not known is absent."""
-        return self.model_dump(mode="json", exclude_none=True)
+        known = self.model_dump(mode="json", exclude_none=True)
+        return known | {"truncated": self.truncated}
 
     def _cut(self) -> bool:
         """Return whether anything was left out."""
         return self.more_records or any(item.truncated for item in self.records)
 
-    @computed_field  # type: ignore[prop-decorator]  # — unsupported by mypy
     @property
     def truncated(self) -> bool:
         """Whether a record or a part of a text was left out."""
@@ -410,11 +412,14 @@ class SearchResult(HistoryResult):
 class SimilarResult(HistoryResult):
     """The answer to :func:`similar_findings`."""
 
-    @computed_field  # type: ignore[prop-decorator]  # — unsupported by mypy
     @property
     def outcome_counts(self) -> dict[str, int]:
         """How the returned findings ended; ``none`` when no outcome is known."""
         return dict(sorted(Counter(item.outcome or "none" for item in self.records).items()))
+
+    def payload(self) -> dict[str, Any]:
+        """Return the answer as JSON values, with the outcome counts."""
+        return super().payload() | {"outcome_counts": self.outcome_counts}
 
 
 class PullRequestHistory(HistoryResult):
@@ -528,7 +533,7 @@ class _Reader:
     def _rows(self, sql: str, *keys: object) -> list[dict[str, Any]]:
         """Return rows as record fields, without the columns only the index has."""
         return [
-            {key: row[key] for key in row.keys() if key not in {"pr_number", "position"}}  # noqa: SIM118
+            {key: value for key, value in dict(row).items() if key not in {"pr_number", "position"}}
             for row in self._connection.execute(sql, keys)
         ]
 

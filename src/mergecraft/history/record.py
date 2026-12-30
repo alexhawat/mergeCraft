@@ -59,7 +59,7 @@ _CLEAN_PASSES: Final[int] = 5
 
 _LOGIN_PATTERN: Final[str] = r"^[A-Za-z0-9_.-]{0,100}(\[bot\])?$"
 _SHA_PATTERN: Final[str] = r"^([0-9a-f]{7,64})?$"
-_TIMESTAMP_PATTERN: Final[str] = (
+TIMESTAMP_PATTERN: Final[str] = (
     r"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{5,15}(Z|[+-][0-9]{2}:[0-9]{2}))?$"
 )
 # No userinfo and no query string: both are where a link carries a credential.
@@ -69,7 +69,7 @@ _URL_PATTERN: Final[str] = (
 _THREAD_ID_PATTERN: Final[str] = r"^[A-Za-z0-9_=-]{0,200}$"
 _FINGERPRINT_PATTERN: Final[str] = r"^[0-9a-f]{1,64}$"
 _FILE_NAME_PATTERN: Final[str] = r"^[A-Za-z0-9._-]{1,200}$"
-_REPOSITORY_PATTERN: Final[str] = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+REPOSITORY_PATTERN: Final[str] = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
 
 _LEDGER_PATH_PREFIX: Final[str] = "path:"
 _DECISION_RE: Final[re.Pattern[str]] = re.compile(
@@ -149,12 +149,12 @@ _Label = Annotated[str, _bounded(_LABEL_LIMIT)]
 _Path = Annotated[str, AfterValidator(clean_path)]
 _Login = Annotated[str, StringConstraints(pattern=_LOGIN_PATTERN)]
 _Sha = Annotated[str, StringConstraints(pattern=_SHA_PATTERN)]
-_Timestamp = Annotated[str, StringConstraints(pattern=_TIMESTAMP_PATTERN)]
+_Timestamp = Annotated[str, StringConstraints(pattern=TIMESTAMP_PATTERN)]
 _Url = Annotated[str, StringConstraints(pattern=_URL_PATTERN, max_length=1_000)]
 _ThreadId = Annotated[str, StringConstraints(pattern=_THREAD_ID_PATTERN)]
 _Fingerprint = Annotated[str, StringConstraints(pattern=_FINGERPRINT_PATTERN)]
 _FileName = Annotated[str, StringConstraints(pattern=_FILE_NAME_PATTERN)]
-_Repository = Annotated[str, StringConstraints(pattern=_REPOSITORY_PATTERN)]
+_Repository = Annotated[str, StringConstraints(pattern=REPOSITORY_PATTERN)]
 
 
 class _RecordPart(BaseModel):
@@ -325,7 +325,7 @@ def _rounds(reviews: Sequence[PublishedReview]) -> list[ReviewRound]:
         ReviewRound(
             review_id=review.review_id,
             round_index=index,
-            submitted_at=_shaped(review.submitted_at, _TIMESTAMP_PATTERN),
+            submitted_at=_shaped(review.submitted_at, TIMESTAMP_PATTERN),
             verdict=_verdict(review),
             commit_sha=_shaped(review.commit_sha, _SHA_PATTERN),
             url=_shaped(review.url, _URL_PATTERN),
@@ -386,7 +386,7 @@ def _reply(comment: Mapping[str, Any], publishers: frozenset[str]) -> FindingRep
     return FindingReply(
         author_login=_shaped(author, _LOGIN_PATTERN),
         author_kind="publisher" if is_publisher_login(author, publishers) else "human",
-        created_at=_shaped(comment.get("createdAt"), _TIMESTAMP_PATTERN),
+        created_at=_shaped(comment.get("createdAt"), TIMESTAMP_PATTERN),
         text=str(comment.get("body") or ""),
     )
 
@@ -499,12 +499,12 @@ def build_record(
             title=str(pull.get("title") or ""),
             state="open" if str(pull.get("state") or "").lower() == "open" else "closed",
             merged=merged,
-            merged_at=_shaped(pull.get("merged_at"), _TIMESTAMP_PATTERN) or None,
+            merged_at=_shaped(pull.get("merged_at"), TIMESTAMP_PATTERN) or None,
             base_ref=str(_mapping(pull.get("base")).get("ref") or ""),
             head_sha=head,
             author_login=_shaped(_mapping(pull.get("user")).get("login"), _LOGIN_PATTERN),
             url=_shaped(pull.get("html_url"), _URL_PATTERN),
-            updated_at=_shaped(updated_at or pull.get("updated_at"), _TIMESTAMP_PATTERN),
+            updated_at=_shaped(updated_at or pull.get("updated_at"), TIMESTAMP_PATTERN),
             incomplete=(
                 sources.reviews.incomplete or sources.threads.incomplete or issues.incomplete
             ),

@@ -18,9 +18,9 @@
 
 ## Docs
 
-- docs/mcp.md — public MCP install (stdio six-tool profile, per-runtime JSON)
+- docs/mcp.md — public MCP install (stdio nine-tool profile, per-runtime JSON)
 - docs/agents-sdk.md — OpenAI Agents SDK optional extra (review_agent, guardrails, example loop)
-- docs/mcp-tools.md — generated public MCP tool reference (six-tool profile)
+- docs/mcp-tools.md — generated public MCP tool reference (nine-tool profile)
 - docs/README.md — generated index from docs/manifest.yaml
 - docs/cli.md — core commands; experimental commands listed separately
 - docs/cli-examples.md — runnable offline CLI example trees (examples/cli/)

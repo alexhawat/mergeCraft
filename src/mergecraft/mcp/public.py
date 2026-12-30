@@ -14,18 +14,18 @@ import contextlib
 import os
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from mergecraft.capabilities.manifest import capabilities_manifest
 from mergecraft.config.settings import load_repo_settings
 from mergecraft.evidence.gate_policy import resolve_effective_gate_policies
-from mergecraft.findings.lifecycle import LifecycleState
-from mergecraft.findings.outcomes import FindingOutcomeKind
 from mergecraft.history.location import history_index_path
 from mergecraft.history.query import (
     DEFAULT_LIMIT,
+    FINDING_OUTCOMES,
+    FINDING_STATES,
     MAX_LIMIT,
     QUERY_TEXT_LIMIT,
     HistoryQuery,
@@ -519,12 +519,12 @@ def search_history_tool(ctx: ToolContext) -> ToolSpec:
                 "severity": {"type": "string", "enum": list(FINDING_SEVERITIES)},
                 "state": {
                     "type": "string",
-                    "enum": list(get_args(LifecycleState)),
+                    "enum": list(FINDING_STATES),
                     "description": "Lifecycle state in the finding ledger.",
                 },
                 "outcome": {
                     "type": "string",
-                    "enum": list(get_args(FindingOutcomeKind)),
+                    "enum": list(FINDING_OUTCOMES),
                     "description": "What became of the finding's thread.",
                 },
                 "since": {

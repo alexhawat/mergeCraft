@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ from pydantic import ValidationError
 
 from mergecraft.history.record import (
     HISTORY_SCHEMA_VERSION,
+    REPOSITORY_PATTERN,
+    TIMESTAMP_PATTERN,
     FindingReply,
     HistoryFinding,
     HistoryRecord,
@@ -148,6 +151,17 @@ _NOT_AN_INDEX: Final[frozenset[int]] = frozenset(
     {sqlite3.SQLITE_ERROR, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
 )
 
+# What each metadata value may look like. A value goes into answers and messages
+# as mergeCraft's own words, so prose in one means the file was altered.
+_META_SHAPES: Final[dict[str, str]] = {
+    "schema_version": r"[0-9]{1,6}",
+    "repository": REPOSITORY_PATTERN,
+    "synced_at": TIMESTAMP_PATTERN,
+    "watermark": TIMESTAMP_PATTERN,
+    "content_hash": r"[0-9a-f]{64}",
+    "sync_pass": r"[0-9]{1,18}",
+}
+
 
 class HistoryIndexError(RuntimeError):
     """The history index cannot be used; the message says what to do."""
@@ -204,8 +218,27 @@ def _connect(target: str, *, uri: bool = False) -> sqlite3.Connection:
 
 
 def read_meta(connection: sqlite3.Connection) -> IndexMeta:
-    """Return the metadata of an open index."""
+    """Return the metadata of an open index.
+
+    Args:
+        connection (sqlite3.Connection): An open index.
+
+    Returns:
+        IndexMeta: Values of the expected shape.
+
+    Raises:
+        IndexUnreadableError: A value has another shape. The message names the
+            field and never quotes the value.
+    """
     values = dict(connection.execute("SELECT key, value FROM meta").fetchall())
+    for key, shape in _META_SHAPES.items():
+        value = values.get(key)
+        if value is not None and re.fullmatch(shape, str(value)) is None:
+            msg = (
+                f"the review history has a damaged {key} field; "
+                "run `mergecraft history sync --full` to rebuild it"
+            )
+            raise IndexUnreadableError(msg)
     return IndexMeta(
         schema_version=str(values.get("schema_version") or ""),
         repository=str(values.get("repository") or ""),
