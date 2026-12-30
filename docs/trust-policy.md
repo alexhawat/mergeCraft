@@ -288,6 +288,7 @@ covered each Codex run. Read more: [SECURITY.md — agent credential broker](../
 - [Workflows — security model](workflows.md#security-model)
 - [Threat model — trust knob boundary](THREAT-MODEL.md#operator-trust-knob)
 - [Glossary — trust tier](glossary.md#trust-tier)
+- [Review history — who may write the index](review-history.md#who-may-write-it)
 
 ### Same-repository pull requests in forks
 

@@ -170,6 +170,10 @@ on:
 permissions:
   contents: read
 
+# No job here may save a cache. A pull_request_target run could not anyway, but a
+# manual run started on the default branch could, and it reads pull request content.
+cache-mode: read
+
 env:
   # Single per-attempt review budget (D8 / #465). OpenCode Go + Codex steps and the
   # review job timeout-minutes derive from this — do not shorten per-attempt for
@@ -654,6 +658,60 @@ jobs:
           else
             echo "::notice title=mergecraft automatic split::automatic split not selected (${REASON_CODE:-not_selected}): ${REASON:-ordinary review applies}."
           fi
+
+      # Restore only: `history-index.yml` is the one workflow that saves this index.
+      # Off until the HISTORY_INDEX_ENABLED repository variable is `true`. A fork pull
+      # request restores nothing, and neither does a manual run, which would search
+      # its own branch's caches first. Extracting a cache can write outside the
+      # named path, so this runs before any step that handles pull request content
+      # and trusts the workflows that may save on the default branch: see
+      # docs/review-history.md. No outcome here changes the review. A later reader
+      # must require `steps.history.outputs.status == 'valid'`.
+      - name: Restore the review history index
+        id: history_restore
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergecraft-history-v1-
+      - name: Check the restored review history index
+        id: history
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          status=""
+          reason=""
+          # Every command is part of the condition: this shell stops at a failure
+          # elsewhere, and would then leave an unchecked file in place.
+          if ! {
+            result="$(uv run --frozen --no-dev mergecraft history check --json)" &&
+              status="$(jq -r '.status // ""' <<< "${result}")" &&
+              reason="$(jq -r '.reason // ""' <<< "${result}")"
+          }; then
+            status=""
+          fi
+          case "${status}" in
+            valid | absent | rejected) ;;
+            *)
+              rm -f "${RUNNER_TEMP}/mergecraft/history/index.sqlite3"
+              status="rejected"
+              reason="could not be checked"
+              ;;
+          esac
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          echo "- Review history index: ${status}${reason:+ (${reason})}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Skip when provider auth is not configured
         if: env.HAS_AUTH != 'true'

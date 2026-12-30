@@ -95,6 +95,40 @@ without its packet loses its category, severity and rule.
 **Records file.** `--records-out FILE` also writes every indexed record as one JSON
 object per line.
 
+## Check a restored index
+
+An index restored from a cache or copied from another machine was written by
+something else. The experimental `mergecraft history check` command decides whether
+it can be used:
+
+```bash
+# experimental command
+mergecraft history check --repo owner/name
+```
+
+It accepts a file only when all of these hold:
+
+- it is at most 200 MB, and is an ordinary file rather than a link;
+- it is an SQLite file with exactly the tables mergeCraft creates, and no recovery
+  file lies beside it;
+- it describes this repository and has the schema version this mergeCraft writes;
+- SQLite's integrity check finds no damage.
+
+**The command deletes a file it does not accept**, so afterwards the path holds a
+usable index or nothing. Check a file only at a path where you expect an index. The
+exit code is 0 in all three cases: usable, no file, and deleted. Add `--json` to
+read which one it was (`valid`, `absent` or `rejected`) and why. Any other exit code
+means the file was not checked, or could not be deleted, and must not be read.
+
+A usable index is a well-formed one, not a true one. Its text is still something
+other people wrote.
+
+### When there is no index
+
+Nothing depends on the index. Without one, a review runs exactly as it does with
+one, with the same findings, checks and exit code. `mergecraft history sync`
+(experimental) builds it again from GitHub.
+
 ## Where the index lives
 
 The index is one file, `index.sqlite3`. mergeCraft uses the first match:
@@ -110,11 +144,128 @@ The index is one file, `index.sqlite3`. mergeCraft uses the first match:
 untracked, a local review leaves it out. A tracked file at that path is reviewed like
 any other.
 
+Under GitHub Actions that directory is gone when the job ends. See
+[Keeping the index in GitHub Actions](#keeping-the-index-in-github-actions).
+
 One index describes one repository, and one process writes at a time. mergeCraft
 rebuilds an index it cannot read or that another version wrote.
 
 The file holds comment text from your pull requests, including replies people wrote.
 Treat a copy of it like the repository it came from.
+
+## Keeping the index in GitHub Actions
+
+mergeCraft's own repository keeps its index in the Actions cache. It is off until an
+operator turns it on, and so far nothing reads the restored index.
+
+| Part | What it does |
+| --- | --- |
+| `history-index.yml` | Once a day, or when started by hand: restores the newest index, checks it, updates it from GitHub, checks it again and saves it as a new cache |
+| `review` job in `mergecraft.yml` | Restores the newest index and checks it, for a pull request from this repository. It cannot save |
+
+**Turn it on.** Both workflows must be on the default branch.
+
+1. Start *Review history index* by hand on `main`. It reads 200 pull requests per run,
+   so start it again until its summary says 0 remaining. Leave *full* off. It starts
+   from nothing, and the newest saved index is then a partial one until later runs
+   catch up.
+2. Set the repository variable `HISTORY_INDEX_ENABLED` to `true`. This starts the
+   daily run and the restore in the review job.
+
+**Turn it off.** Delete the variable, then delete the caches whose key starts with
+`mergecraft-history-`. Reviews are not affected.
+
+**Why a schedule and not each merge.** GitHub gives runs started by
+`pull_request_target` read-only access to the default branch's caches, so a workflow
+that runs when a pull request closes cannot save one. `schedule` and
+`workflow_dispatch` can. The index is therefore up to a day old. GitHub documents the
+rule under
+[Cache access for low-trust workflow triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#cache-access-for-low-trust-workflow-triggers).
+
+**Keys.** A cache cannot be changed, so each run saves a new one, named
+`mergecraft-history-v1-<run id>-<attempt>`, and a restore takes the newest with that
+prefix. The number is the index's schema version, so an index of another version is
+never found.
+
+**When the cache is gone.** GitHub removes a cache nobody read for seven days, and the
+least recently used ones when the repository is over its cache limit. The next run then
+starts from nothing: about three requests per pull request, 200 pull requests per run.
+
+### Who may write it
+
+Only `history-index.yml` saves these caches, and a test fails if another workflow does.
+It has read permissions only, checks out the default branch and runs no pull request
+code. A pull request from a fork neither saves nor restores the index: the review job
+skips both steps for it. A review started by hand restores nothing either, because it
+would look among its own branch's caches first.
+
+A test is not a lock, though. These risks remain:
+
+- **Every run that GitHub lets save on the default branch can use this prefix.** That
+  means any workflow on `main` started by a push, a schedule or by hand, and the code
+  it runs. The nightly run of the `test` branch is one of them, so code merged into
+  `test` counts, even before it reaches `main`. So does everyone who may start a
+  workflow on `main`. Code in an open pull request does not count.
+- **Restoring a cache trusts more than the index.** The cache action unpacks an
+  archive that can place files outside the named path. `mergecraft history check`
+  (experimental) looks at the index only and runs after that. A planted archive could
+  therefore reach the review job, which holds the reviewer credentials. Before this,
+  the review job for a pull request restored no cache. Weigh this before setting the
+  variable; restoring in a separate job without secrets would remove it.
+- **A well-formed index can still hold false text.** That is why nothing may use the
+  index to decide a verdict, a severity, a finding's state or an approval.
+- **Anyone who can open a pull request can read the cache.** The index holds comment
+  text that is already readable in the repository. Do not add anything that is not.
+
+`mergecraft.yml` also sets `cache-mode: read`, so a review started by hand on `main`
+cannot save a cache.
+
+**No category or severity here.** The scheduled run has no evidence packets, so those
+two fields and the rule stay empty, and a search by them finds nothing. The packets are
+workflow artifacts, kept for 30 days. Reading them needs an `actions: read` permission
+the workflow does not have, and a way to match old runs to pull requests.
+
+### In your own repository
+
+mergeCraft ships no workflow for this yet. A job with these steps keeps an index; use
+the same triggers and permissions, and never add a pull request trigger:
+
+```yaml
+on:
+  schedule:
+    - cron: "53 1 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read # needed in a private repository
+concurrency:
+  group: history-index
+jobs:
+  index:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      # Install the mergecraft CLI here, from a pinned version.
+      - uses: actions/cache/restore@<full-sha>
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mergecraft-history-v1-
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MERGECRAFT_REVIEWER_BOT_LOGIN: your-reviewer-app[bot]
+        run: |
+          # experimental commands
+          mergecraft history check
+          mergecraft history sync
+          mergecraft history check
+      - uses: actions/cache/save@<full-sha>
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+```
 
 ## How search quality is measured
 
@@ -133,3 +284,4 @@ question, the known weaknesses and what the numbers may be used to decide.
 - [Finding carryover](findings-carryover.md)
 - [Merge Evidence Packet](evidence-packet.md)
 - [CLI reference](cli.md)
+- [Workflows: security model](workflows.md#security-model)
