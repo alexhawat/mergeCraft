@@ -281,6 +281,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A detection campaign checks the human settlement and its exclusions before it asks
+  for approval or seals them. Invalid input previously blocked the run for good.
 - The Action images ship node-tar 8.1.12 inside npm. This clears two high-severity
   advisories (CVE-2026-162048 and CVE-2026-162092) and stops the image scan failing.
 - An OpenCode review that stops before doing anything is now told once to start. Such
