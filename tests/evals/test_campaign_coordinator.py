@@ -277,9 +277,10 @@ def test_live_gates_and_pilot_scope(  # honesty: allow text-only exercises advan
         live()
 
 
-def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file handoff and inspects the generated protocol
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _file_campaign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disputed: int = 0
+) -> tuple[cc.Journal, cc.Config, str]:
+    """Draw a file-mode campaign and submit both label files, ``disputed`` cases differing."""
     from tests.evals import test_campaign_preflight as fixture
 
     from evals import campaign_preflight as cp
@@ -293,19 +294,31 @@ def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file
     sheet = cp.draw(tmp_path, proposal["digest"])
     config = cc.Config(mode="file", models=["a/1", "b/2"], reviewers={"alice": 1, "bob": 2})
     folder = tmp_path / "submissions"
-    inputs = tmp_path / "inputs"
     answers: dict[str, Any] = {}
-    for i, patch in enumerate(sorted(inputs.glob("cases/*/task.patch"))):
+    other: dict[str, Any] = {}
+    for i, patch in enumerate(sorted((tmp_path / "inputs").glob("cases/*/task.patch"))):
         path = patch.read_text().split("+++ b/")[1].split("\n")[0]
-        answers[patch.parent.name] = (
-            {"class": "clean", "locations": []}
-            if i < 36
-            else {"class": "defective", "locations": [path + ":1"]}
-        )
-    for alias, file in zip(config.reviewers, cc._labels(folder), strict=True):
-        _write(file, rater=alias, cases=answers, labeled_at="2025-01-01T00:00:00Z")
+        clean = {"class": "clean", "locations": []}
+        bug = {"class": "defective", "locations": [path + ":1"]}
+        answers[patch.parent.name] = clean if i < 36 else bug
+        other[patch.parent.name] = bug if i < disputed else answers[patch.parent.name]
+    for alias, file, cases in zip(
+        config.reviewers, cc._labels(folder), (answers, other), strict=True
+    ):
+        _write(file, rater=alias, cases=cases, labeled_at="2025-01-01T00:00:00Z")
     with pytest.raises(cc.Pause):
         cc._file_mode(book, config)
+    return book, config, sheet
+
+
+def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file handoff and inspects the generated protocol
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evals import campaign_preflight as cp
+
+    book, config, sheet = _file_campaign(tmp_path, monkeypatch)
+    folder = tmp_path / "submissions"
+    inputs = tmp_path / "inputs"
     _write(folder / "resolution.json", **cc._read(folder / "template.json"))
     cc._file_mode(book, config)
     assert cc._qualify(book, config) == 504
@@ -314,6 +327,78 @@ def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file
     )
     assert cp.verify_draw(tmp_path) == sheet
     assert cc._tree(inputs) == frozen
+
+
+def _settled(folder: Path) -> dict[str, Any]:
+    """The template with every disputed case settled by both raters on alice's label."""
+    resolution = cc._read(folder / "template.json")
+    for row in resolution["cases"].values():
+        if row["final"] is None:
+            row.update(
+                final=row["raters"]["alice"],
+                discussion="Both checked the change.",
+                agreed_by=["alice", "bob"],
+                date="2025-01-02",
+            )
+    resolution.update(resolved_by=["alice", "bob"], resolved_at="2025-01-02T00:00:00Z")
+    return resolution
+
+
+def test_open_settlement_is_refused_before_it_is_sealed(  # honesty: allow text-only runs the real file settlement and checks the journal and retained files
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book, config, sheet = _file_campaign(tmp_path, monkeypatch, disputed=1)
+    folder = tmp_path / "submissions"
+
+    def collect() -> str:
+        return cc._settle(book, config, sheet, None)
+
+    resolution = _settled(folder)
+    disputed = next(row for row in resolution["cases"].values() if row["discussion"])
+    disputed["final"] = None
+    _write(folder / "resolution.json", **resolution)
+    with pytest.raises(ValueError, match=r"has no settled label"):
+        book.once("labels", sheet, collect, reconcile=collect)
+    assert "receipt" not in book.entries["labels"]
+    assert not (folder / "original").exists()
+    assert not (tmp_path / "inputs/resolution.json").exists()
+
+    _write(folder / "resolution.json", **_settled(folder))
+    settled = book.once("labels", sheet, collect, reconcile=collect)
+    assert settled == cc._settlement(tmp_path / "inputs")
+    assert cc._qualify(book, config) == 504
+
+
+@pytest.mark.parametrize(
+    ("excluded", "reason", "message"),
+    [
+        # A draw of 36 allows 3 exclusions and one of 48 allows 4, so 8 exceed one of them.
+        (8, "labelling-impossible", r"no exclusion left"),
+        (1, "not useful", r"reason must start with"),
+    ],
+)
+def test_bad_exclusions_are_refused_before_approval(  # honesty: allow text-only runs the real file settlement and checks the recorded approvals
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, excluded: int, reason: str, message: str
+) -> None:
+    book, config, _ = _file_campaign(tmp_path, monkeypatch, disputed=8)
+    folder = tmp_path / "submissions"
+    ids = [k for k, v in cc._read(folder / "template.json")["cases"].items() if v["final"] is None]
+    _write(folder / "resolution.json", **_settled(folder))
+    _write(folder / "exclusions.json", **dict.fromkeys(ids[:excluded], reason))
+    with pytest.raises(ValueError, match=message):
+        cc._file_mode(book, config)
+    assert cc.status(tmp_path)["gate"] != "G2-exclusions"
+    assert book.data["approvals"] == {}
+
+    _write(folder / "exclusions.json", **{ids[0]: "labelling-impossible"})
+    with pytest.raises(cc.Pause):
+        cc._file_mode(book, config)
+    assert cc.status(tmp_path)["gate"] == "G2-exclusions"
+    assert not (folder / "original").exists()
+    _approve(tmp_path, cc.status(tmp_path))
+    cc._file_mode(book, config)
+    assert not (tmp_path / "inputs/cases" / ids[0]).exists()
+    assert cc._qualify(book, config) == 6 * 83
 
 
 @pytest.mark.parametrize("stage", ["draw", "labels", "validate", "freeze", "prepare", "publish"])

@@ -336,9 +336,7 @@ def test_unanimous_and_changed_archive(  # honesty: allow text-only checks archi
         client.advance(tmp_path, sheet_sha256=digest, slack=3)
 
 
-def _exclusion(
-    run: tuple[CampaignHitl, Server, str], tmp_path: Path, n: int
-) -> Callable[[], dict[str, Any]]:
+def _exclude(run: tuple[CampaignHitl, Server, str], tmp_path: Path, n: int) -> dict[str, Any]:
     client, server, digest = run
     server.state = "released"
     for index in range(2, n + 1):
@@ -346,7 +344,14 @@ def _exclusion(
     client.advance(tmp_path, sheet_sha256=digest, slack=3)
     server.state = "complete"
     server.decision["decision"] = {"exclude_reason": "labelling-impossible"}
-    gate = client.advance(tmp_path, sheet_sha256=digest, slack=3)
+    return client.advance(tmp_path, sheet_sha256=digest, slack=3)
+
+
+def _exclusion(
+    run: tuple[CampaignHitl, Server, str], tmp_path: Path, n: int
+) -> Callable[[], dict[str, Any]]:
+    client, _, digest = run
+    gate = _exclude(run, tmp_path, n)
     assert gate["state"] == "exclusions"
     assert (tmp_path / "inputs/cases/case-001").exists()
 
@@ -362,11 +367,16 @@ def _exclusion(
 
 
 def test_exclusion_limit(run: tuple[CampaignHitl, Server, str], tmp_path: Path) -> None:
-    approve = _exclusion(run, tmp_path, 5)
+    client, server, digest = run
     with pytest.raises(ValueError, match="blocked"):
-        approve()
+        _exclude(run, tmp_path, 5)
+    # Refused before the approval gate, with nothing sealed that a correction would contradict.
+    assert not (tmp_path / "hitl/settlement.json").exists()
+    assert not (tmp_path / "hitl/exclusions.json").exists()
     assert (tmp_path / "inputs/cases/case-001").exists()
     assert not (tmp_path / "inputs/resolution.json").exists()
+    server.decision["decision"] = {"final": BUG, "discussion": "Settled after all."}
+    assert client.advance(tmp_path, sheet_sha256=digest, slack=3)["state"] == "complete"
 
 
 def test_approved_exclusion(  # honesty: allow text-only checks the applied exclusion in the resulting case file
