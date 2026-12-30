@@ -35,10 +35,6 @@ from tests.ci.workflow_support import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="green after W3: no writer or restore step yet"
-)
-
 _WRITER = "history-index.yml"
 _REVIEW = "mergecraft.yml"
 _DOGFOOD = "docs/artifacts/dogfood-mergecraft.yml"

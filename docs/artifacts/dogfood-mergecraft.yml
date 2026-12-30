@@ -91,6 +91,9 @@ permissions:
   # Post the mergecraft / mergecraft-approval check-runs.
   checks: write
 
+# No job here may save a cache; a manual run on the default branch otherwise could.
+cache-mode: read
+
 concurrency:
   # pull_request_target resolves github.ref to the default branch, so keying on
   # github.ref would collapse every open PR into one group and they would cancel
@@ -258,6 +261,57 @@ jobs:
           if [ "$(git rev-parse --abbrev-ref HEAD)" != "${base}" ]; then
             git branch -f "${base}" "origin/${base}"
           fi
+
+      # Restore only, and off until the HISTORY_INDEX_ENABLED repository variable is
+      # `true`: see docs/review-history.md. No outcome here changes the review.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        with:
+          enable-cache: false
+      - name: Restore the review history index
+        id: history_restore
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergecraft-history-v1-
+      - name: Check the restored review history index
+        id: history
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          status=""
+          reason=""
+          if result="$(uv run --frozen --no-dev mergecraft history check --json)"; then
+            status="$(jq -r '.status // ""' <<< "${result}")"
+            reason="$(jq -r '.reason // ""' <<< "${result}")"
+          fi
+          case "${status}" in
+            valid | absent | rejected) ;;
+            *)
+              rm -f "${RUNNER_TEMP}/mergecraft/history/index.sqlite3"
+              status="rejected"
+              reason="could not be checked"
+              ;;
+          esac
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          echo "- Review history index: ${status}${reason:+ (${reason})}" >> "${GITHUB_STEP_SUMMARY}"
 
       # Every later step is gated on HAS_AUTH, so without this step a run that
       # reviewed nothing would conclude success. SKIPPED_REVIEW (job env above)
