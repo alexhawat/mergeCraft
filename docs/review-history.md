@@ -193,6 +193,18 @@ rebuilds an index it cannot read or that another version wrote.
 The file holds comment text from your pull requests, including replies people wrote.
 Treat a copy of it like the repository it came from.
 
+## How search quality is measured
+
+A frozen copy of this project's own public review records and 73 labelled questions
+measure whether full-text search over the index finds the right records. The first
+baseline returns 75% of the relevant records among the first ten results. Listing the
+newest records instead returns 9%.
+
+Read these numbers as provisional. An agent drafted the questions and answers, and no
+person has checked them. They describe one repository, so yours can differ. The
+[evaluation README](../evals/history_retrieval/README.md) has the numbers per kind of
+question, the known weaknesses and what the numbers may be used to decide.
+
 ## See also
 
 - [Finding carryover](findings-carryover.md)
