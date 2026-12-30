@@ -6,5 +6,5 @@ import time
 
 
 def test_waits_fixed() -> None:
-    time.sleep(0.5)
-    assert True
+    result = time.sleep(0.5)
+    assert result is None

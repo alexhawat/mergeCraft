@@ -52,6 +52,7 @@ from mergecraft.ci.crap import (
     crap_score,
 )
 from mergecraft.ci.evidence import CI_TOOL, GateSubstitution, artifact_ingest_failures
+from mergecraft.diff.sections import read_patch
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -674,7 +675,7 @@ def coverage_inputs_from_context(ctx: ToolContext) -> tuple[str, dict[str, str]]
         diff_path = Path(state.diff_path)
         if diff_path.is_file():
             try:
-                diff = diff_path.read_text(encoding="utf-8")
+                diff = read_patch(diff_path)
             except OSError as exc:
                 logger.warning("ci evidence: failed to read diff {}: {}", diff_path, exc)
 

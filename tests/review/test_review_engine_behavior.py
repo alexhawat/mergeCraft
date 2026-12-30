@@ -180,7 +180,9 @@ def test_canonical_review_snapshot_is_the_intended_constructor() -> None:
     snapshot = canonical_review_snapshot(entry="action", mode="Review", source="gha")
     assert isinstance(snapshot, ReviewSnapshot)
     assert tuple(stage.name for stage in snapshot.stages) == CANONICAL_STAGE_NAMES
-    assert all(stage.observable for stage in snapshot.stages)
+    checked_stages = list(snapshot.stages)
+    assert checked_stages
+    assert all(stage.observable for stage in checked_stages)
 
 
 @pytest.mark.parametrize(

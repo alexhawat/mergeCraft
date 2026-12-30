@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # The promotion gates for pull requests into `test`: changed-path unit tests on
-# the Python floor, plus lint, type check, bandit, the workflow lint, evals-check
+# Python 3.14, plus lint, type check, bandit, the workflow lint, evals-check
 # and the new-test type gate. `Verify (test tier)` is the aggregate required
 # context; the work jobs run in parallel. A workflow of its own, so ci.yml's
 # job names (required contexts on `main`) cannot change with it.
@@ -50,8 +50,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "${BASE_REF:-test}"
-          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}" || echo tests)
+          if ! git fetch --no-tags origin "${BASE_REF:-test}" ||
+             ! nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-test}"); then
+            nodes=tests
+            echo "Test selection failed. Using the full suite." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
       - name: Changed tests
         if: needs.changes.outputs.code == 'true'
@@ -76,6 +79,30 @@ jobs:
       - uses: ./.github/actions/bootstrap
         with:
           python-version: "3.14"
+      - name: Last nightly integration check
+        run: |
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/test-nightly.yml/runs"
+          failure=$(curl -fsS --max-time 10 "$api?branch=main&status=completed&per_page=30" | \
+            jq -er '.workflow_runs | if length == 0 then empty else
+              ([.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][0].id // "none") end' || true)
+          if [[ "$failure" =~ ^[0-9]+$ ]]; then
+            echo "Last failed integration run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$failure" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$failure" == none ]]; then
+            echo "No failure reported in the last 30 completed integration runs." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nightly integration status unavailable." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Compile and collect on the Python floor
+        if: needs.changes.outputs.code == 'true'
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/floor
+        run: |
+          uv sync --locked --python 3.11 --extra dev --extra tracing
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m compileall -q src scripts evals tests
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -m pytest --collect-only -q tests > "$RUNNER_TEMP/collection.log" || {
+            tail -100 "$RUNNER_TEMP/collection.log"
+            exit 1
+          }
       - name: Verify generated documentation and docs tests
         run: |
           make docs-check

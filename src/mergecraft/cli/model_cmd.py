@@ -16,12 +16,14 @@ from mergecraft.cli.provider_cmd import (
     _load_config_dict,
     _provider_entries,
     load_provider_registry,
+    registry_env_index,
 )
 from mergecraft.cli.typer_group import mergecraft_typer
 from mergecraft.config.io import save_config_dict
 from mergecraft.config.model_registry import (
     allocate_model_index,
     effective_model_id,
+    model_index_from_row,
     normalize_model_id,
 )
 
@@ -46,13 +48,6 @@ def _model_id_from_row(row: dict[str, Any]) -> str:
         if value is not None:
             return str(value)
     return ""
-
-
-def _model_index_from_row(row: dict[str, Any]) -> int | None:
-    raw = row.get("modelIndex")
-    if raw is None:
-        return None
-    return int(raw)
 
 
 def _find_provider_index(entries: list[dict[str, Any]], label: str) -> int | None:
@@ -94,22 +89,17 @@ def list_cmd(
     any_model = False
     for entry in registry.entries:
         label = str(entry.get("label", ""))
-        env_index = entry.get("envIndex")
+        env_index = registry_env_index(entry)
         models = _model_rows(entry)
         if not models:
             continue
         for row in models:
-            model_index = _model_index_from_row(row)
-            stored_id = _model_id_from_row(row)
-            if model_index is None or env_index is None:
-                display_id = stored_id
-            else:
-                display_id = effective_model_id(
-                    stored_id,
-                    env_path=env_file,
-                    env_index=int(env_index),
-                    model_index=model_index,
-                )
+            display_id = effective_model_id(
+                _model_id_from_row(row),
+                env_path=env_file,
+                env_index=env_index,
+                model_index=model_index_from_row(row),
+            )
             console.print(f"{label}  {display_id}")
             any_model = True
 

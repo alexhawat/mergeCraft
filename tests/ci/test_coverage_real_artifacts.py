@@ -61,7 +61,9 @@ def test_real_artifact_scores_methods_decorated_and_nested_functions(
 
     # The hunk's trailing context line sits in ``outer``, so it is changed too.
     assert set(_scored(result)) == {"bar", "top", "outer", "inner"}
-    assert not any(note.startswith("coverage_symbols_unmatched") for note in result.run_notes)
+    checked_notes = list(result.run_notes)
+    assert checked_notes
+    assert not any(note.startswith("coverage_symbols_unmatched") for note in checked_notes)
 
 
 def test_coverage_py_json_uses_line_coverage_not_the_branch_blend() -> None:

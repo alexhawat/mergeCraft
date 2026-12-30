@@ -274,5 +274,5 @@ def test_remote_sink_flush_is_idempotent_when_unreachable(
     ).tracing
     sink = sink_factory(settings)
     sink.write(TraceEvent.model_validate(trace_event_payload))
-    sink.flush()
-    sink.flush()  # second flush must also be a no-op (convention 6)
+    assert sink.flush() is None
+    assert sink.flush() is None  # second flush must also be a no-op (convention 6)

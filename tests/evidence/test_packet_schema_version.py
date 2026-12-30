@@ -146,7 +146,9 @@ def test_a_packet_round_trips_blast_radius_reasons_and_checklist() -> None:
     restored = MergeEvidencePacket.model_validate_json(packet.model_dump_json())
 
     assert "signal.missing.diff" in [row["code"] for row in wire["reasons"]]
-    assert all(set(row) == {"code", "lane", "message"} for row in wire["reasons"])
+    checked_rows = list(wire["reasons"])
+    assert checked_rows
+    assert all(set(row) == {"code", "lane", "message"} for row in checked_rows)
     assert {"gate": "inputs", "passed": False} in wire["checklist"]
     assert {"gate": "tests", "passed": None} in wire["checklist"]
     assert restored.blast_radius == classification

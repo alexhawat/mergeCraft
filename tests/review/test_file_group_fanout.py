@@ -33,7 +33,9 @@ def test_large_diff_fans_into_a_bounded_number_of_groups() -> None:
     assert len(plan.groups) == 4
     assert sum(len(group.paths) for group in plan.groups) == 30
     assert len({path for group in plan.groups for path in group.paths}) == 30
-    assert all(group.diff_lines > 0 for group in plan.groups)
+    checked_groups = list(plan.groups)
+    assert checked_groups
+    assert all(group.diff_lines > 0 for group in checked_groups)
 
 
 def test_small_diff_keeps_the_single_agent_path() -> None:
@@ -103,9 +105,9 @@ def test_either_threshold_triggers_fanout(
 
     assert plan.enabled is fans_out
     assert sum(len(group.paths) for group in plan.groups) == (file_count if fans_out else 0)
-    assert fans_out or plan.groups == ()
-    assert fans_out or f"{file_count} files" in plan.reason
-    assert fans_out or f"{file_count * lines_per_file} added lines" in plan.reason
+    assert bool(plan.groups) is fans_out
+    assert f"{file_count} files" in plan.reason
+    assert f"{file_count * lines_per_file} added lines" in plan.reason
 
 
 def test_thresholds_are_caller_supplied() -> None:

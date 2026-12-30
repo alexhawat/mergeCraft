@@ -40,7 +40,9 @@ def test_redaction_happens_once_before_fan_out() -> None:
     sink = sink_factory(config)
     assert isinstance(sink, RedactingSink)
     assert isinstance(sink.inner, MultiSink)
-    assert all(not isinstance(child, RedactingSink) for child in sink.inner.sinks)
+    checked_children = list(sink.inner.sinks)
+    assert checked_children
+    assert all(not isinstance(child, RedactingSink) for child in checked_children)
 
 
 @pytest.mark.parametrize("secret_value", ["ghp_abcdefghijklmnopqrstuvwxyz123456", "sk-secretvalue"])
@@ -89,7 +91,7 @@ def test_attrs_payload_capped_with_truncation_marker(
     assert (capped["attrs"].get("truncated") is True) == is_truncated
     assert len(encoded) <= TRACE_ATTRS_JSON_MAX_BYTES
     assert capped["span_id"] == trace_event_data["span_id"]
-    assert is_truncated or capped["attrs"] == trace_event_data["attrs"]
+    assert (capped["attrs"] == trace_event_data["attrs"]) is not is_truncated
 
 
 def test_attrs_cap_counts_utf8_bytes_not_characters(trace_event_data: dict[str, Any]) -> None:

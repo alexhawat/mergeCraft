@@ -26,6 +26,8 @@ The result also names the detected categories, the coded lane reasons, a checkli
 
 `review_config` covers `.mergecraft/**` (except the run-state file `analyzers.lock`; the review-memory files `learnings.md`, `feedback.json` and `memory.json` are configuration, because editing them changes what later reviews suppress) and analyzer or linter config such as `ruff.toml`, ESLint config, `.golangci.yml`, `.rubocop.yml`, `.semgrepignore`, `.gitleaks.toml`, `.gitleaksignore`, `.bandit`, `setup.cfg`, `tsconfig.json` and `.pre-commit-config.yaml`. A PR that can reduce the scrutiny applied to itself never lands in the `eligible` lane.
 
+An untracked `.mergecraft/history/` holds the local [review history](review-history.md#where-the-index-lives) index. It is run state, not review configuration: a local review leaves it out and nothing reads it as a setting. A file committed at that path is part of the change, and still counts as `review_config`.
+
 Path matching is supplemented by small diff-text heuristics for destructive database or infrastructure operations and synthetic secret-assignment markers.
 
 ## Lane reasons

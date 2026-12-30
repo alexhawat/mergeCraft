@@ -27,7 +27,7 @@ file: the API only returns it to callers with write access, so a read-only token
 and an admin token would otherwise disagree about the same repository. The
 expectation and, when the API returns it, the live ``bypass_actors`` payload are
 also checked against ``.github/rulesets.policy.json`` (allowed merge methods
-and no bypass actor). Without the field the bypass part is not checked, and the
+and the exact permitted bypass actors). Without the field the bypass part is not checked, and the
 script says so: on stderr, and on an Actions run also as a warning annotation and
 a line in the step summary. The run still passes, because a read-only token never
 receives the field; ``--require-bypass`` makes it exit 2 for an operator whose
@@ -377,9 +377,9 @@ def policy_violations(
             )
         want_bypass = spec.get("bypass_actors")
         raw = raw_by_name.get(name)
-        if raw is not None and "bypass_actors" in raw:
+        if raw is not None and isinstance(raw.get("bypass_actors"), list):
             if want_bypass is not None:
-                got_bypass = raw.get("bypass_actors") or []
+                got_bypass = raw["bypass_actors"]
                 if got_bypass != want_bypass:
                     problems.append(
                         f"{name}: policy requires bypass_actors {want_bypass!r}; "

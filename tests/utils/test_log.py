@@ -121,7 +121,9 @@ def test_clear_run_context_resets_all_fields() -> None:
     """W12.6 — ``clear_run_context`` nulls every correlation field."""
     bind_run_context(run_id="x", repo="a/b", pr=1, phase="done")
     clear_run_context()
-    assert all(value is None for value in log_mod._BOUND_CONTEXT.values())
+    checked_values = list(log_mod._BOUND_CONTEXT.values())
+    assert checked_values
+    assert all(value is None for value in checked_values)
 
 
 def _assert_context_and_redaction(records: list[Any]) -> None:

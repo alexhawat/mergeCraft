@@ -386,7 +386,9 @@ def test_trusted_only_analyzers_skip_not_fail(
 
     catalog_ids = {m.id for m in _catalog()}
     assert set(rows) == catalog_ids, "every manifest must produce exactly one row"
-    assert not any(row.status == "failed" for row in rows.values())
+    checked_rows = list(rows.values())
+    assert checked_rows
+    assert not any(row.status == "failed" for row in checked_rows)
     skipped_ids = catalog_ids - reached
     assert skipped_ids
     for analyzer_id in skipped_ids:

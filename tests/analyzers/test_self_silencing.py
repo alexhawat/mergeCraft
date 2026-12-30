@@ -347,7 +347,7 @@ def test_pure_tightening_of_mergecraft_config_is_not_reported_as_loosening(tmp_p
         tmp_path, {".mergecraft/config.yaml": before}, {".mergecraft/config.yaml": after}
     )
 
-    assert all(finding.severity in {"Trivial"} for finding in _scan(repo, diff))
+    assert list(_scan(repo, diff)) == []
 
 
 @pytest.mark.parametrize(

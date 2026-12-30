@@ -923,7 +923,9 @@ async def test_code_head_text_is_not_read_when_neither_comment_only_nor_lite_is_
 
     assert decision.tier == "full"
     assert scm.requests, "premise: the files listing was read"
-    assert not any("/contents/src/app.ts" in request for request in scm.requests)
+    checked_requests = list(scm.requests)
+    assert checked_requests
+    assert not any("/contents/src/app.ts" in request for request in checked_requests)
 
 
 async def test_code_head_text_is_read_when_lite_is_enabled() -> None:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,14 +12,13 @@ from loguru import logger
 from mergecraft.diff import DiffFile, diff_lines, parse_diff, reveal_hidden_text
 from mergecraft.diff.hidden_text import pointer_limitations, textless_limitations
 from mergecraft.diff.quoting import unquote_git_path_bytes
+from mergecraft.diff.sections import read_patch, render_review_patch, replace_undecodable
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
 _DEFAULT_BASES = ("main", "master", "develop", "trunk")
 _MAX_UNTRACKED_FILE_BYTES = 256 * 1024
-#: What ``surrogateescape`` turns a byte that is not UTF-8 into.
-_SURROGATE_RE = re.compile("[\udc80-\udcff]")
 
 
 @dataclass(slots=True)
@@ -46,7 +44,7 @@ def _run_git(
 ) -> subprocess.CompletedProcess[str]:
     """Offline git seam used by the diff helpers (patchable in unit tests)."""
     # A diff carries file content in any encoding. Its undecodable bytes are kept
-    # as surrogates until :func:`_replace_undecodable` names the files they are in.
+    # as surrogates until :func:`replace_undecodable` names the files they are in.
     errors = "surrogateescape" if args[:1] == ["diff"] else "strict"
     return run_offline_git(_with_submodules(args), cwd=cwd, timeout_s=timeout_s, errors=errors)
 
@@ -228,38 +226,12 @@ def withhold_new_credential_files(
     return "".join(kept), tuple(dict.fromkeys(withheld))
 
 
-def _replace_undecodable(text: str) -> tuple[str, tuple[str, ...]]:
-    """Show bytes that are not UTF-8 as replacement characters, and name their files.
-
-    Args:
-        text (str): A diff decoded with ``surrogateescape``.
-
-    Returns:
-        tuple[str, tuple[str, ...]]: The diff as plain text, and one
-            ``file not in UTF-8, some characters replaced: <path>`` line per file.
-    """
-    if text.isascii() or not _SURROGATE_RE.search(text):
-        return text, ()
-
-    def replaced(part: str) -> str:
-        return part.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-
-    names = [
-        replaced(section.path or "(unreadable path)")
-        for section in parse_diff(text).files
-        if _SURROGATE_RE.search(section.text)
-    ]
-    return replaced(text), tuple(
-        f"file not in UTF-8, some characters replaced: {name}" for name in dict.fromkeys(names)
-    )
-
-
 def _withhold_and_decode(
     text: str, *, cwd: Path, base_commit: str | None
 ) -> tuple[str, tuple[str, ...]]:
     """Withhold new credential files, then make what is left plain text."""
     kept, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=base_commit)
-    kept, replaced = _replace_undecodable(kept)
+    kept, replaced = replace_undecodable(kept)
     return kept, withheld + replaced
 
 
@@ -303,7 +275,7 @@ def _undecodable_section_notice(section: DiffFile) -> str:
     if section.new_path is not None:
         # Unquoted (``core.quotePath=false``): the bytes are in the path itself.
         return _undecodable_notice(section.new_path.encode("utf-8", "surrogateescape"))
-    header = section.text.split("\n", 1)[0].rstrip("\r")
+    header = section.text.partition("\n")[0].rstrip("\r")
     body = header.removeprefix("diff --git ")
     start = body.rfind(' "')
     raw = unquote_git_path_bytes(body[start + 1 :]) if start >= 0 else None
@@ -697,7 +669,7 @@ def read_diff_file(path: Path) -> str:
         OSError: When the file cannot be read.
         ValueError: As :func:`refuse_non_diff_text` raises it.
     """
-    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    text = read_patch(path, errors="surrogateescape")
     refuse_non_diff_text(text, source=f"--diff file {path}")
     return text
 
@@ -718,7 +690,7 @@ def materialize_diff(
 
     if diff_file is not None:
         text = read_diff_file(diff_file)
-        text, coverage_limitations = _replace_undecodable(text)
+        text, coverage_limitations = replace_undecodable(text)
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
@@ -742,7 +714,9 @@ def materialize_diff(
         _, unreadable = reveal_hidden_text(text, lambda _specs: "")
         coverage_limitations += textless_limitations(unreadable)
     coverage_limitations += pointer_limitations(text)
-    path.write_text(text, encoding="utf-8")
+    text, notices = render_review_patch(text)
+    coverage_limitations += notices
+    path.write_bytes(text.encode("utf-8"))
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(

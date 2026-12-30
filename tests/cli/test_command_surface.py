@@ -1,7 +1,8 @@
 """The root command surface is the operator's cut list.
 
-The supported surface is the 21 commands the operator chose on 2026-12-18:
-six core, three internal and twelve experimental commands. Every removed
+The supported surface is the 21 commands the operator chose on 2026-12-18 (six
+core, three internal and twelve experimental commands) and the experimental
+``history`` group added since. Every removed
 command is unknown to the CLI and exits 2, and ``--help-all`` advertises only
 commands that remain.
 """
@@ -28,6 +29,7 @@ KEPT_TIERS: dict[str, str] = {
     "eval": "internal",
     "findings": "experimental",
     "friend": "experimental",
+    "history": "experimental",
     "mcp": "experimental",
     "agents": "experimental",
     "models": "experimental",

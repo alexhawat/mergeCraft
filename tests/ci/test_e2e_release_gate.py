@@ -406,7 +406,9 @@ def test_canonical_publication_serializes_both_images_after_verification() -> No
 def test_deployment_candidate_gate_is_read_only_and_required_in_both_workflows() -> None:
     for filename, name in (("ci.yml", "deployment-candidate"), ("ci-cd.yml", "verify")):
         gate = job(load_workflow(filename), name)
-        assert all(value == "read" for value in gate["permissions"].values())
+        checked_values = list(gate["permissions"].values())
+        assert checked_values
+        assert all(value == "read" for value in checked_values)
         steps = [step for step in gate["steps"] if step.get("run") == "make action-candidate-check"]
         assert len(steps) == 1
         assert "if" not in steps[0]

@@ -70,7 +70,6 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # A command that chains, pipes or redirects is not one of these: its printed lines
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
-_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&", "\n")
 # The git subcommand that prints a file the call named. ``git show HEAD:<path>``
 # prints the whole file; ``diff``/``log``/``grep``/``blame`` print a subset the
 # tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
@@ -536,6 +535,53 @@ def _sed_span(read: FileRead, expressions: Sequence[str]) -> tuple[int, int]:
     return (start, end) if end >= start else _UNKNOWN_SPAN
 
 
+def _before_comment(text: str) -> str:
+    """Stop at a shell comment while quotes, escapes and word boundaries are intact."""
+    quote = ""
+    escaped = False
+    boundary = True
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and boundary:
+            return text[:index]
+        elif char in " \t":
+            boundary = True
+            continue
+        boundary = False
+    return text
+
+
+def read_command_argv(command: str) -> list[str] | None:
+    """Tokenize one static read for both line coverage and the file audit."""
+    # A continuation joins adjacent word fragments. It is not a space.
+    # Refuse ambiguous quoted or itself escaped continuations.
+    if "\\\n" in command and ("'" in command or "\\\\" in command):
+        return None
+    text = command.replace("\\\n", "")
+    if "\n" in text or "\r" in text:
+        return None
+    text = _before_comment(text)
+    if any(char in text for char in ";&|<>`$*?[") or any(
+        ord(char) < 32 and char != "\t" for char in text
+    ):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    if not argv or any(token.startswith("~") for token in argv):
+        return None
+    return argv
+
+
 def parse_file_read(command: str) -> FileRead | None:
     """Parse one simple read command, or return ``None`` when its output has no name.
 
@@ -544,26 +590,32 @@ def parse_file_read(command: str) -> FileRead | None:
     else: another tool, a command that pipes, redirects or chains, an option that is
     not known to keep the output, and a repeated line count.
     """
-    text = command.replace("\\\n", " ").strip()
-    if any(token in text for token in _COMPOUND_SHELL_SYNTAX):
+    argv = read_command_argv(command)
+    if argv is None:
         return None
-    try:
-        argv = shlex.split(text)
-    except ValueError:
+    read = reader_operands(argv)
+    if read is None or (read.tool == "head" and read.values("-c", "--bytes")):
         return None
-    # The shell drops a comment, so nothing in one is an option or a file.
-    comment = next((i for i, token in enumerate(argv) if token.startswith("#")), len(argv))
-    argv = argv[:comment]
-    if not argv:
-        return None
+    if read.tool in _WHOLE_FILE_READERS:
+        return read
+    if read.tool == "head":
+        span = _head_span(read)
+    else:
+        span = _sed_span(read, read.values("-e", "--expression"))
+    return None if span == _UNKNOWN_SPAN else replace(read, span=span)
+
+
+def reader_operands(argv: list[str]) -> FileRead | None:
+    """Identify files for auditing even if the command cannot prove a line span."""
     tool, args = argv[0].rsplit("/", maxsplit=1)[-1], argv[1:]
-    if tool not in _PLAIN_FLAGS:
+    if tool not in _PLAIN_FLAGS or argv[0] not in {tool, f"/bin/{tool}", f"/usr/bin/{tool}"}:
         return None
     if tool == "head":
         args = [_HEAD_COUNT_RE.sub(r"-n\g<count>", token) for token in args]
-    parsed = _parse_options(
-        args, flags=_PLAIN_FLAGS[tool], takes_value=_PLAIN_VALUE_OPTIONS.get(tool, frozenset())
-    )
+    values = _PLAIN_VALUE_OPTIONS.get(tool, frozenset())
+    if tool == "head":
+        values = values | {"-c", "--bytes"}
+    parsed = _parse_options(args, flags=_PLAIN_FLAGS[tool], takes_value=values)
     if parsed is None:
         return None
     options, operands = parsed
@@ -571,17 +623,13 @@ def parse_file_read(command: str) -> FileRead | None:
         # A start command, not a file.
         return None
     read = FileRead(tool, tuple(options), tuple(operands), None)
-    if tool in _WHOLE_FILE_READERS:
-        return read
-    if tool == "head":
-        span = _head_span(read)
-    else:
-        expressions = read.values("-e", "--expression")
-        if not expressions:
-            expressions, operands = operands[:1], operands[1:]
-            read = replace(read, operands=tuple(operands))
-        span = _sed_span(read, expressions)
-    return None if span == _UNKNOWN_SPAN else replace(read, span=span)
+    if tool == "sed" and not read.values("-e", "--expression"):
+        if not operands:
+            return None
+        read = replace(
+            read, operands=tuple(operands[1:]), options=(*read.options, ("-e", operands[0]))
+        )
+    return read
 
 
 def command_line_span(command: str | None) -> tuple[int, int] | None:
@@ -615,7 +663,10 @@ def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None
     if read is None or len(read.operands) != 1:
         return None
     if read.tool in {"cat", "bat", "less", "more"}:
-        plain = all(name in _LINE_KEEPING_OPTIONS for name, _ in read.options)
+        allowed = _LINE_KEEPING_OPTIONS
+        if read.tool == "cat":
+            allowed = allowed | {"-b", "--number-nonblank"}
+        plain = all(name in allowed for name, _ in read.options)
         return (1, None) if plain else None
     if len(read.values("-e", "--expression")) > 1:
         return None
@@ -672,7 +723,7 @@ def _diff_read_range(
     return LineRange(start, min(end, max(total_diff_lines, 1)))
 
 
-def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
+def source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
     """Return the span a call read of its ``paths``: a native read's own, else its command's.
 
     The dedicated ``git`` tool passes its subcommand as ``command``: only the
@@ -773,6 +824,7 @@ def compute_diff_coverage(
     *,
     diff_path: str | None = None,
     delivered_diffs: Mapping[str, str] | None = None,
+    allow_source_reads: bool = True,
 ) -> DiffCoverageBreakdown:
     """Compute added-line coverage for ``diff_text`` from observed reads.
 
@@ -784,6 +836,8 @@ def compute_diff_coverage(
             span showed.
         delivered_diffs: Other materialized diffs at the same head, keyed by their
             physical paths. Each read uses offsets from the file actually opened.
+        allow_source_reads: Disable source credit when the checkout lost its binding.
+            Reads of the materialized diff remain valid.
 
     Returns:
         A :class:`DiffCoverageBreakdown`. ``observed`` is ``False`` when no
@@ -827,14 +881,14 @@ def compute_diff_coverage(
                 covered_by_file[entry.path].extend(
                     _diff_covered_ranges(entry, diff_range=diff_range)
                 )
-        if not call.paths:
+        if not allow_source_reads or not call.paths or call.diff_read_path is not None:
             continue
         for path in call.paths:
             matched_entry = entry_by_path.get(path)
             if matched_entry is None:
                 continue
             read_files.add(path)
-            covered_by_file[path].extend(_source_ranges(path, _source_read_span(call), entries))
+            covered_by_file[path].extend(_source_ranges(path, source_read_span(call), entries))
 
     files: list[FileDiffCoverage] = []
     for entry in entries:
@@ -1113,4 +1167,6 @@ __all__ = [
     "parse_diff_toc",
     "parse_file_read",
     "part_preflight",
+    "reader_operands",
+    "source_read_span",
 ]

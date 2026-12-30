@@ -290,7 +290,7 @@ def test_a_missing_signal_emits_its_coded_reason(
     assert missing
     for name in missing:
         assert reasons[_MISSING_CODE[name]].lane == "medium"
-    assert all(_MISSING_CODE[name] not in reasons for name in set(_MISSING_CODE) - set(missing))
+    assert set(reasons) & set(_MISSING_CODE.values()) == {_MISSING_CODE[name] for name in missing}
     assert set(reasons) & set(_MISSING_CODE.values())
 
 
@@ -335,7 +335,9 @@ def test_a_complete_low_change_passes_every_gate() -> None:
     result = classify_blast_radius(change)
 
     assert result.auto_merge_lane == "eligible"
-    assert all(value is True for value in _checklist(result).values())
+    checked_values = list(_checklist(result).values())
+    assert checked_values
+    assert all(value is True for value in checked_values)
 
 
 # ── the gate reads the checklist's ``inputs`` row when the packet carries one ─

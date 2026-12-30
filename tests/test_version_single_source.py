@@ -46,15 +46,15 @@ def test_real_version_passes_the_payload_compatibility_gate() -> None:
     """
     from mergecraft.utils.payload import validate_compatibility
 
-    validate_compatibility(mergecraft.__version__, mergecraft.__version__)
+    assert validate_compatibility(mergecraft.__version__, mergecraft.__version__) is None
 
 
 def test_pep440_prerelease_is_compatible_with_its_release() -> None:
     """`0.1.0a1` and `0.1.0` agree on major/minor, which is what the policy compares."""
     from mergecraft.utils.payload import validate_compatibility
 
-    validate_compatibility("0.1.0", "0.1.0a1")
-    validate_compatibility("0.1.0-a1", "0.1.0a1")
+    assert validate_compatibility("0.1.0", "0.1.0a1") is None
+    assert validate_compatibility("0.1.0-a1", "0.1.0a1") is None
 
 
 def test_unparseable_action_version_names_the_action() -> None:

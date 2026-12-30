@@ -61,6 +61,7 @@ from loguru import logger
 
 from mergecraft.analyzers.scope import changed_paths_from_scope, parse_diff_scope
 from mergecraft.classify.generated_files import ChangeSet, finding_survives_generated_policy
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.packet import CoverageSection, UncoveredCause, UncoveredRange
 
 if TYPE_CHECKING:
@@ -302,7 +303,7 @@ def _delivered_diff(raw: str) -> str:
     if not path.is_file():
         return ""
     try:
-        return path.read_text(encoding="utf-8")
+        return read_patch(path)
     except OSError as err:
         logger.debug("coverage: cannot read the delivered diff {} — {}", path, err)
         return ""
@@ -325,7 +326,12 @@ def _read_breakdown(
     reads = (getattr(state, "tool_calls", None) or [])[
         getattr(state, "review_scope_tool_call_start", 0) :
     ]
-    return compute_diff_coverage(authoritative, reads, delivered_diffs=delivered_diffs)
+    return compute_diff_coverage(
+        authoritative,
+        reads,
+        delivered_diffs=delivered_diffs,
+        allow_source_reads=not state.coverage.checkout_changed,
+    )
 
 
 def _read_evidence(
@@ -364,8 +370,13 @@ def _gate_scope(state: ToolState) -> _GateScope:
 
     record = state.coverage
     repo = primary_repo_state(state)
+    # Map verified physical offsets against the same immutable snapshots.
     delivered_diffs = {
-        path: _delivered_diff(path) for path in (repo.diff_path, repo.incremental_diff_path) if path
+        path: record.delivered_diffs[path]
+        if path in record.delivered_diffs
+        else _delivered_diff(path)
+        for path in (repo.diff_path, repo.incremental_diff_path)
+        if path
     }
     delivered = delivered_diffs.get(repo.diff_path or "", "")
     authoritative = (
@@ -457,7 +468,7 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
     added_lines = None
     if breakdown is not None and any(file.read or file.section_read for file in breakdown.files):
         added_lines = (breakdown.covered_lines, breakdown.total_lines)
-    return account_coverage(
+    section = account_coverage(
         added_lines=added_lines,
         authoritative_diff=authoritative,
         delivered_diff=delivered,
@@ -468,6 +479,9 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         section_read_paths=sections_read,
         credit=record.promotion_credit,
     )
+    if record.checkout_changed:
+        section.complete = False
+    return section
 
 
 # ── the line, the policy, the gate ───────────────────────────────────────────
@@ -494,6 +508,8 @@ def coverage_summary_line(section: CoverageSection, *, on_incomplete: OnIncomple
             f" read, {section.hunks_credited} credited from"
             f" {len(section.credited_pulls)} reviewed pull request(s)"
         )
+    if not counted and not section.complete:
+        return f"{head}, incomplete"
     if not counted:
         line = f"{head}, {excluded} excluded generated" if excluded else head
         if (

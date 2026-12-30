@@ -222,7 +222,7 @@ async def test_body_only_unapproved_legacy_review_does_not_github_approve(
     ctx = _ctx(tmp_path, github=github)
     await create_pull_request_review_tool(ctx).execute(params)
 
-    assert not any(payload.get("event") == "APPROVE" for payload in github.review_payloads), (
+    assert list(github.review_payloads) == [], (
         f"body-only approved=false must not GitHub-APPROVE, got {github.review_payloads!r}"
     )
     assert getattr(ctx.tool_state, "terminal_submission", None) is None
@@ -292,7 +292,7 @@ async def test_stale_approve_replay_does_not_github_approve_after_blocker(
         {"pull_number": 7, "body": "Looks good.", "approved": True},
     )
 
-    assert not any(payload.get("event") == "APPROVE" for payload in github.review_payloads), (
+    assert list(github.review_payloads) == [], (
         "stale approve replay must not GitHub-APPROVE after a confirmed blocker, "
         f"got {github.review_payloads!r}"
     )

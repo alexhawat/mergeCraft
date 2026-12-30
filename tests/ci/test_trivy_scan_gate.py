@@ -100,12 +100,7 @@ def test_scan_gate_blocks_every_ref_that_can_publish() -> None:
     """D6 — ``exit_code=1`` unconditional, or the blocking set includes main + pre-0.0.1."""
     script = _scan_gate_script()
     unconditional = "exit_code=1" in script and "exit_code=0" not in script
-    includes_promoting_branches = (
-        "refs/heads/main" in script and "refs/heads/pre-0.0.1" in script and "exit_code=1" in script
-    )
-    assert unconditional or includes_promoting_branches, (
-        "scan gate is still advisory on promoting refs (R-F2):\n" + script
-    )
+    assert unconditional, "scan gate must block every ref:\n" + script
 
 
 def test_trivyignore_exists_with_required_header_schema() -> None:
@@ -304,7 +299,9 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     assert str(check["with"]["exit-code"]) == "1"
     assert check["with"]["severity"] == "CRITICAL,HIGH"
     assert not check.get("continue-on-error", False)
-    assert not any("login-action" in step.get("uses", "") for step in scan["steps"])
+    checked_steps = list(scan["steps"])
+    assert checked_steps
+    assert not any("login-action" in step.get("uses", "") for step in checked_steps)
     ci = load_workflow("ci.yml")
     assert {job(ci, n)["with"]["image"] for n in ("image-scan-slim", "image-scan-analyzers")} == {
         "slim",

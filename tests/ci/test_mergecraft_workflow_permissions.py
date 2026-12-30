@@ -85,6 +85,21 @@ class TestWorkflowLevelPermissionsUnchanged:
         assert isinstance(review.get("permissions"), dict)
 
 
+class TestReviewJobPermissionsAreFixed:
+    """Restoring the review history needs no scope, so the block stays as it was."""
+
+    def test_review_job_permissions(self) -> None:
+        review = job(load_workflow(_WORKFLOW), "review")
+        assert review["permissions"] == {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+            "issues": "write",
+            "checks": "write",
+            "id-token": "write",
+        }
+
+
 class TestWaitForCiBehaviourAnchors:
     """Regression anchors for the parts of the job W7 is told to preserve."""
 
@@ -157,8 +172,8 @@ class TestReviewJobRunBoundIdentity:
         )
 
 
-# The three self-review attempt jobs that publish check-runs (#1595).
-_ATTEMPT_JOBS = ("review", "review-codex", "review-backstop")
+# The self-review attempt jobs that publish check-runs (#1595).
+_ATTEMPT_JOBS = ("review", "review-codex")
 
 
 def _effective_permissions(doc: dict[str, Any], name: str) -> dict[str, str]:
@@ -210,6 +225,7 @@ class TestSelfReviewAttemptPermissions:
 
 
 __all__ = [
+    "TestReviewJobPermissionsAreFixed",
     "TestReviewJobRunBoundIdentity",
     "TestSelfReviewAttemptPermissions",
     "TestWaitForCiBehaviourAnchors",

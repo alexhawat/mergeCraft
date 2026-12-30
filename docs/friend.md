@@ -316,14 +316,27 @@ parsed is never overwritten: the message names the file and the position.
 | **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
 | **Save to the library** | The pipeline's roster keys under a name in the library on this machine | Always. A name that already exists is refused with `409` unless you confirm that it may be replaced |
 
-Before a GitHub save the default branch is read again. If either pipeline file
-changed there since the repository was opened, the save is refused with `409` and
-nothing is created; the page offers **Reload from GitHub**. A save from a local
-workspace that found a file changed on disk keeps the choice the old dialog
-offered: **Reload** discards the open document and loads the files, and **Keep my
-version open** leaves the document untouched so it can be compared or copied.
-Neither choice writes anything. A clone whose two files differ from the ones
-fetched from GitHub is refused with `409`, naming the file.
+### Drafts and changes on disk
+
+The editor keeps a draft in memory in this tab. If you return to the pipeline
+after a file changed, **Recover draft** restores your edits for review.
+**Reload from disk** discards them. Closing the tab loses its draft.
+
+The editor only writes the version it read. Local saves check both the
+configuration and workflow, including whether either file was missing.
+A second tab, an external edit or a deletion makes a stale save fail with
+`409`. The disk version wins. **Reload** discards the draft and **Keep my
+version open** keeps it for comparison. To replace the disk version, select
+**Review latest files**, check the updated diff and choose **Use my draft**.
+Press **Write to local clone** to save. If either file changed again, the
+editor refuses the save again. Library replacements also require the version
+read for that name. Wait until a running review or dry-run finishes before
+saving. An attempted save during a run returns `409`.
+
+Before a GitHub save the editor reads the default branch again. A change to
+either file since opening the repository prevents the save and offers
+**Reload from GitHub**. A local clone that differs from the files fetched
+from GitHub also returns `409` and names the file.
 
 The pipeline routes — read, check, edit, preview and save — and every save
 target write both files through one confined writer, and read them the same
@@ -555,7 +568,10 @@ rebinding. Every request under `/api/` carries a bearer token made fresh at
 start, compared in constant time, and delivered in the URL fragment so the
 browser never sends it to a server in a path or query. A request that carries an
 `Origin` header must name the server's own origin, no cross-origin header is
-ever sent, and a request with a body must be JSON of at most 1 MiB. Responses
+ever sent, and a request with a body must be JSON of at most 1 MiB. JSON nesting
+is limited to 64 levels. JSON and YAML integer literals are limited to 512
+characters, including signs, prefixes and separators. Their decimal form must
+fit the same limit so a saved document can be opened again. Responses
 carry `default-src 'self'; frame-ancestors 'none'`, `nosniff` and `no-store`, the
 page loads nothing from another origin, and the token is never written to a
 file, an environment variable, a log line or the process arguments. The page
@@ -583,6 +599,16 @@ and drawn as text.
   ref, and never writes to a clone with a git command.
 
 ## Tests
+
+The optional extras job exercises the page in headless Chromium against a
+temporary checkout and an embedded test host. To run it locally in a
+development environment with the friend dependencies installed, use
+
+```bash
+uv pip install 'playwright==1.59.0'
+python -m playwright install --only-shell chromium
+python -m pytest -q -p no:randomly tests/friend/browser/check_editor.py
+```
 
 The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
 `Origin`, body limits, response headers), `tests/friend/test_session.py`,

@@ -193,7 +193,7 @@ def test_low_value_effort_never_inline() -> None:
         inline_budget=INLINE_BUDGET,
         agent_findings=[{"severity": "Minor", "effort": BODY_ONLY_EFFORT, "path": "src/x.py"}],
     )
-    assert not any(row.get("effort") == BODY_ONLY_EFFORT for row in placement.inline)
+    assert list(placement.inline) == []
 
 
 def test_overflow_agent_findings_get_distinct_fingerprints() -> None:

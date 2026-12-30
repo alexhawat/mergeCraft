@@ -18,7 +18,7 @@ env:
   MERGECRAFT_ACTION_SHA: "<40-char-sha>"
 ```
 
-`uses:` accepts no expressions, so each of the three review rungs
+`uses:` accepts no expressions, so each review rung
 (`uses: alexhawat/mergeCraft@…`) carries the literal SHA with a
 `# env.MERGECRAFT_ACTION_SHA` comment suffix. Nothing interpolates the variable.
 A bump rewrites the variable and every literal together
@@ -59,10 +59,11 @@ has the steps and the two checks that read the pin on the way.
 
 ## Self-review App token and approval lifecycle
 
-Each OpenCode Go, Codex or Claude attempt mints its own repository-scoped App token
+Each OpenCode Go or Codex attempt mints its own repository-scoped App token
 when both App secrets are configured and the review is for the same repository.
 A failed mint preserves the existing job-token review path. Per-attempt minting
-avoids reusing a one-hour token throughout the 95-minute fallback cascade.
+avoids reusing a one-hour token throughout the fallback cascade. The job that
+records the verdict runs no model and mints no token.
 Tokens have real post-job revocation through the pinned official token action.
 
 This repository has no separate App approval workflow. Self-review publishes a

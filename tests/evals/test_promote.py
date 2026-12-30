@@ -19,6 +19,7 @@ corpus never looks like a real historical failure.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from mergecraft.evals import (
     render_permanent_test,
     write_permanent_test,
 )
+from mergecraft.evals.store import replay_case
 from mergecraft.utils.learnings import LearningProvenance
 
 # ── fixtures ───────────────────────────────────────────────────────────
@@ -92,8 +94,8 @@ def test_render_permanent_test_produces_valid_python() -> None:
     """The rendered module compiles and imports cleanly."""
     case = _case()
     text = render_permanent_test(case)
-    # Sanity: compiles without error.
-    compile(text, "<promoted-test>", "exec")
+    module = compile(text, "<promoted-test>", "exec")
+    assert "test_permanent_synthetic_001" in module.co_names
 
 
 def test_render_permanent_test_derives_function_name_from_case_id() -> None:
@@ -172,106 +174,59 @@ def test_write_permanent_test_overwrites_when_flagged(tmp_path: Path) -> None:
 # ── end-to-end: bank → promote → collect ───────────────────────────────
 
 
+@pytest.mark.parametrize("override", [None, "neutral", "failure"])
 def test_promote_to_bank_then_to_permanent_test_is_collectible(
     tmp_path: Path,
+    override: str | None,
 ) -> None:
-    """A case promoted from the bank produces a test pytest can collect.
-
-    The promoted test re-runs ``replay_case`` against the embedded
-    case. With the default replay verdict (``None``), the diff status
-    is ``blocked`` — the assertion accepts that status alongside
-    ``passed`` and ``regression``, so a fresh promotion is green.
-    """
+    """Collect and execute a promotion with a recomputed or explicit verdict."""
     bank_dir = tmp_path / "bank"
-    permanent_dir = tmp_path / "permanent"
-    case = _case()
+    case = _case(recorded_findings=[], run_succeeded=False, expected_decision="neutral")
     add_case(bank_dir, case)
-
-    # Re-read the case from disk (mirrors what the CLI does).
-
     loaded = load_case(bank_dir / "synthetic-001.md")
-    target = write_permanent_test(permanent_dir, loaded)
+    target = write_permanent_test(tmp_path / "permanent", loaded)
     assert target.is_file()
-
-    # Run pytest on the promoted test; expect one passing test.
+    env = os.environ.copy()
+    key = "MERGECRAFT_PERMANENT_CURRENT_DECISION"
+    env.pop(key, None)
+    if override is not None:
+        env[key] = override
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-x",
-            "-q",
-            "--tb=short",
-            str(target),
-        ],
+        [sys.executable, "-m", "pytest", "-x", "-q", "--tb=short", str(target)],
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "1 passed" in result.stdout
+    expected_exit, summary = {
+        None: (0, "1 passed"),
+        "neutral": (0, "1 passed"),
+        "failure": (1, "drifted"),
+    }[override]
+    assert result.returncode == expected_exit, result.stdout + result.stderr
+    assert summary in result.stdout + result.stderr
 
 
-def test_promote_default_replay_blocks_until_current_decision_wired(
+def test_replay_without_evidence_is_blocked() -> None:
+    result = replay_case(_case(), current_decision=None)
+    assert result.status == "blocked"
+    assert result.current_decision is None
+
+
+def test_promoted_replay_without_evidence_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A promotion with no current-decision env var lands in ``blocked``.
-
-    The promoted test is green at import time (the ``blocked`` status
-    is acceptable per the assertion), but the moment the operator wires
-    ``MERGECRAFT_PERMANENT_CURRENT_DECISION``, a drift surfaces as a
-    failing assertion. This test pins both behaviours.
-    """
-    bank_dir = tmp_path / "bank"
-    permanent_dir = tmp_path / "permanent"
-    case = _case()
-    add_case(bank_dir, case)
-
-    loaded = load_case(bank_dir / "synthetic-001.md")
-    target = write_permanent_test(permanent_dir, loaded)
-
-    # Default path — no current decision: ``blocked`` is acceptable.
+    monkeypatch.delenv("MERGECRAFT_PERMANENT_CURRENT_DECISION", raising=False)
+    target = write_permanent_test(tmp_path / "permanent", _case())
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-x",
-            "-q",
-            "--tb=short",
-            str(target),
-        ],
+        [sys.executable, "-m", "pytest", "-q", "--tb=short", str(target)],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-    # With a drifting current decision: pytest must fail. The case
-    # expects ``block``; we supply ``auto_merge`` and the assertion
-    # ``diff.current_decision == diff.expected_decision`` fails.
-    env = {
-        "MERGECRAFT_PERMANENT_CURRENT_DECISION": "auto_merge",
-        "PATH": "/usr/bin:/usr/local/bin",
-    }
-    result2 = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-x",
-            "-q",
-            "--tb=short",
-            str(target),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**__import__("os").environ, **env},
-    )
-    assert result2.returncode != 0, result2.stdout + result2.stderr
-    assert "drifted" in result2.stdout or "drifted" in result2.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "blocked" in result.stdout
 
 
 # ── guard: no inline-narration in the generated test ──────────────────

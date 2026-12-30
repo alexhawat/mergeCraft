@@ -703,6 +703,8 @@ def test_disabled_tracer_path_emits_no_tool_call_attrs() -> None:
         span.set_attribute("tool.name", "browser")
         span.set_attribute("tool.exit_code", "ok")
         span.set_attribute("tool.output_bytes", 42)
+        assert span.trace_id == ""
+        assert span.span_id == ""
 
 
 __all__ = [

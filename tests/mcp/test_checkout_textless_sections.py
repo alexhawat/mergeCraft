@@ -84,7 +84,14 @@ async def _run(repo: Path, tmp_path: Path) -> tuple[Any, dict[str, Any], str]:
 
 
 def _read(ctx: Any, command: str) -> None:
-    record_tool_call(ctx.tool_state, tool="shell", arguments={"command": command}, ok=True)
+    path = Path(primary_repo_state(ctx.tool_state).dir) / command.removeprefix("cat ")
+    record_tool_call(
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": command},
+        ok=True,
+        output=path.read_text(encoding="utf-8"),
+    )
 
 
 @pytest.mark.parametrize("rule", ["*.py -diff", "*.py binary"])
@@ -308,3 +315,80 @@ async def test_the_files_api_fallback_names_every_file_sent_without_lines(
     assert is_error is False, result
     assert isinstance(result, dict)
     assert result.get("unreviewablePaths") == ["Gemfile", "deploy"]
+
+
+async def test_opaque_files_listed_separately_from_coverage(tmp_path: Path) -> None:
+    code = [
+        "so",
+        "dll",
+        "dylib",
+        "exe",
+        "o",
+        "a",
+        "pyc",
+        "pyd",
+        "class",
+        "jar",
+        "whl",
+        "wasm",
+        "gz",
+        "so.1.2",
+        "ZIP",
+    ]
+    names = [f"lib.{ext}" for ext in code] + ["a.py.png", "bun.lockb"]
+    repo, _ = _repo(
+        tmp_path,
+        {**dict.fromkeys(names, _PNG), "text.png": b"readable\n"},
+        base={"lib.so": _PNG + b"x", "old.png": _PNG + b"deleted"},
+        removed="old.png",
+    )
+    ctx, result, _ = await _run(repo, tmp_path)
+    assert "unreviewablePaths" not in result
+    _read(ctx, f"cat {result['diffPath']}")
+    assert state_fresh_approval_gap(ctx.tool_state) is None
+    expected = [
+        f"`{path}` ({len(_PNG)} bytes{', can carry code' if path.startswith('lib.') else ''})"
+        for path in sorted(names)
+    ]
+    assert result.get("opaqueFiles") == expected
+    assert ctx.tool_state.coverage.opaque_files == expected
+
+
+def test_opaque_notice_reaches_record_step_summary_and_cli() -> None:
+    from mergecraft.cli.review_output import review_text
+    from mergecraft.evidence.build import build_packet
+    from mergecraft.findings.record_render import render_deterministic_review_block
+    from mergecraft.review.offline_result import OfflineReviewResult
+    from mergecraft.utils.step_summary import render_step_summary
+
+    packet = build_packet(
+        change_id="a/b#1",
+        agent_id="claude",
+        agent_version="1.0",
+        model="model",
+        files_changed=["x.exe"],
+        findings=[],
+        deterministic_checks=[],
+    )
+    notes = ["`x.exe` (21 bytes, can carry code)"]
+    expected = "### Not readable as text, not reviewed\n\n- " + notes[0]
+    body = render_deterministic_review_block(packet=packet, opaque_files=notes)
+    assert expected in body
+    assert body.index("### Pre-merge checks") < body.index("**Trust tier:**") < body.index(expected)
+    assert expected in render_step_summary(
+        packet=packet, outcome_label="success", opaque_files=notes
+    )
+    assert expected in review_text(OfflineReviewResult(success=True, opaque_files=notes))
+
+
+def test_unstaged_opaque_notice_uses_worktree_size_only_for_local_sources(tmp_path: Path) -> None:
+    from mergecraft.diff.hidden_text import opaque_files
+
+    patch = "diff --git a/lib.so b/lib.so\nBinary files a/lib.so and b/lib.so differ\n"
+    (tmp_path / "lib.so").write_bytes(_PNG)
+    assert opaque_files(patch, root=tmp_path, worktree=True) == [
+        f"`lib.so` ({len(_PNG)} bytes, can carry code)"
+    ]
+    assert opaque_files(patch, root=None, worktree=True) == [
+        "`lib.so` (size unavailable, can carry code)"
+    ]

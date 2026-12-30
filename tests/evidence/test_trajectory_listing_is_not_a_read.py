@@ -33,7 +33,9 @@ def test_ls_files_operands_are_not_recorded_as_files_read(tmp_path: Path) -> Non
     record = build_trajectory_record(state, files_modified=[])
 
     assert record.files_read == []
-    assert all(call.paths == [] for call in record.tool_calls)
+    checked_calls = list(record.tool_calls)
+    assert checked_calls
+    assert all(call.paths == [] for call in checked_calls)
 
 
 def test_a_git_read_of_a_file_is_still_recorded(tmp_path: Path) -> None:

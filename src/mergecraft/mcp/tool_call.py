@@ -205,6 +205,7 @@ def record_trajectory(
             duration_ms=duration_ms,
             failure_class=failure_class,
             shown_lines=_result_shown_lines(result) if ok else None,
+            output=(_result_json(result) or {}).get("output") if ok else None,
         )
     except Exception as exc:  # an audit trail never breaks a tool call
         logger.debug("trajectory: failed to record {} — {}", name, exc)

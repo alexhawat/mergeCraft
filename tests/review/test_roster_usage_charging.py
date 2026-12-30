@@ -329,10 +329,9 @@ async def test_file_group_reviewer_usage_is_charged(
     assert summary.degraded is False
     assert agent.calls == len(groups.groups) == 2
     assert len(env.tool_state.usage_entries) == 2
-    assert all(
-        entry.cost_usd == pytest.approx(_PRICED_USAGE.cost_usd)
-        for entry in env.tool_state.usage_entries
-    )
+    checked_entries = list(env.tool_state.usage_entries)
+    assert checked_entries
+    assert all(entry.cost_usd == pytest.approx(_PRICED_USAGE.cost_usd) for entry in checked_entries)
     tokens = _PRICED_USAGE.input_tokens + _PRICED_USAGE.output_tokens
     assert env.tracker.tokens_used == tokens * 2
     assert env.tracker.cost_used == pytest.approx((_PRICED_USAGE.cost_usd or 0.0) * 2)

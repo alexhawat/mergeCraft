@@ -4,9 +4,13 @@ Module: mergecraft.findings.ledger_io
 Depends: mergecraft.findings.ledger_model, mergecraft.findings.record_render, loguru
 
 Exports:
+    Classes:
+        PublishedReview — One trusted formal review with the metadata GitHub keeps beside it.
+        PublishedReviewPage — The trusted reviews of a pull request and whether any were unread.
     Functions:
         configured_publisher_login — Read the configured App identity.
         fetch_review_ledger — Fold trusted review bodies and legacy comments into a ledger.
+        fetch_published_reviews — Read trusted formal reviews with their metadata.
         fetch_review_record_bodies — Read deterministic review bodies from trusted publishers.
         fetch_sticky_progress_comment — Load a selected sticky comment.
         fetch_sticky_progress_comment_body — Load the selected sticky comment's body.
@@ -27,6 +31,7 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -525,15 +530,61 @@ def _review_author_login(review: Mapping[str, object]) -> str:
     return str(user.get("login") or "")
 
 
-async def fetch_review_record_bodies(
+@dataclass(frozen=True, slots=True)
+class PublishedReview:
+    """One formal review an expected publisher wrote, in GitHub's own terms.
+
+    Attributes:
+        review_id: REST review id, or ``None`` when GitHub sent none.
+        url: Link to the review.
+        state: GitHub review state, such as ``CHANGES_REQUESTED`` or ``DISMISSED``.
+        commit_sha: Commit the review was submitted against.
+        submitted_at: ISO 8601 submission time.
+        body: The complete review body.
+    """
+
+    review_id: int | None
+    url: str
+    state: str
+    commit_sha: str
+    submitted_at: str
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedReviewPage:
+    """Trusted reviews in publication order.
+
+    Attributes:
+        reviews: The reviews, oldest first.
+        incomplete: Whether the page cap was reached, so later reviews may exist.
+    """
+
+    reviews: list[PublishedReview] = field(default_factory=list)
+    incomplete: bool = False
+
+
+def _published_review(review: Mapping[str, object]) -> PublishedReview:
+    raw_id = review.get("id")
+    return PublishedReview(
+        review_id=raw_id if type(raw_id) is int else None,
+        url=str(review.get("html_url") or ""),
+        state=str(review.get("state") or ""),
+        commit_sha=str(review.get("commit_id") or ""),
+        submitted_at=str(review.get("submitted_at") or ""),
+        body=str(review.get("body") or ""),
+    )
+
+
+async def fetch_published_reviews(
     scm: ScmProvider,
     owner: str,
     repo: str,
     pull_number: int,
     *,
     publishers: frozenset[str] | None = None,
-) -> list[str]:
-    """Read mergeCraft review bodies in publication order across GitHub pages.
+) -> PublishedReviewPage:
+    """Read mergeCraft's formal reviews in publication order across GitHub pages.
 
     A review contributes only when its body is a deterministic record **and**
     its author is an expected publisher — the same rule as
@@ -556,21 +607,37 @@ async def fetch_review_record_bodies(
             "(MERGECRAFT_REVIEWER_BOT_LOGIN / reviewerBotLogin) or publish with a PAT",
             pull_number,
         )
-        return []
-    bodies: list[str] = []
+        return PublishedReviewPage()
+    published: list[PublishedReview] = []
     for page in range(1, _MAX_REVIEW_PAGES + 1):
         reviews = await scm.list_reviews(
             owner, repo, pull_number, params={"per_page": _REVIEW_PAGE_SIZE, "page": page}
         )
-        for review in reviews:
-            body = str(review.get("body") or "")
-            if body.lstrip().startswith(DETERMINISTIC_RECORD_MARKER) and is_publisher_login(
-                _review_author_login(review), trusted
-            ):
-                bodies.append(body)
+        published.extend(
+            _published_review(review)
+            for review in reviews
+            if str(review.get("body") or "").lstrip().startswith(DETERMINISTIC_RECORD_MARKER)
+            and is_publisher_login(_review_author_login(review), trusted)
+        )
         if len(reviews) < _REVIEW_PAGE_SIZE:
-            break
-    return bodies
+            return PublishedReviewPage(reviews=published)
+    return PublishedReviewPage(reviews=published, incomplete=True)
+
+
+async def fetch_review_record_bodies(
+    scm: ScmProvider,
+    owner: str,
+    repo: str,
+    pull_number: int,
+    *,
+    publishers: frozenset[str] | None = None,
+) -> list[str]:
+    """Read mergeCraft review bodies in publication order across GitHub pages.
+
+    The authorship rule is :func:`fetch_published_reviews`'s.
+    """
+    page = await fetch_published_reviews(scm, owner, repo, pull_number, publishers=publishers)
+    return [review.body for review in page.reviews]
 
 
 async def fetch_review_ledger(
@@ -752,7 +819,10 @@ async def upsert_sticky_progress_comment(ctx: ToolContext, record_block: str) ->
 
 
 __all__ = [
+    "PublishedReview",
+    "PublishedReviewPage",
     "configured_publisher_login",
+    "fetch_published_reviews",
     "fetch_review_ledger",
     "fetch_review_record_bodies",
     "fetch_sticky_progress_comment",

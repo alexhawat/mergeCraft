@@ -93,7 +93,11 @@ async def test_binding_a_then_proving_b_is_refused_naming_both_and_publishes_not
     from mergecraft.evidence.trajectory import record_tool_call
 
     record_tool_call(
-        ctx.tool_state, tool="shell", arguments={"command": f"cat {diff_path}"}, ok=True
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {diff_path}"},
+        output=APP_DIFF,
+        ok=True,
     )
     record_tool_call(ctx.tool_state, tool="shell", arguments={"command": "cat src/app.py"}, ok=True)
     await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
@@ -117,7 +121,11 @@ async def test_same_head_twice_is_a_noop_and_publishes_once(tmp_path: Path) -> N
     from mergecraft.evidence.trajectory import record_tool_call
 
     record_tool_call(
-        ctx.tool_state, tool="shell", arguments={"command": f"cat {diff_path}"}, ok=True
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {diff_path}"},
+        output=APP_DIFF,
+        ok=True,
     )
     record_tool_call(ctx.tool_state, tool="shell", arguments={"command": "cat src/app.py"}, ok=True)
     await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])

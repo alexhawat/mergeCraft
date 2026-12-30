@@ -49,7 +49,7 @@ authoritative in [`skills/harnesses.yaml`](../skills/harnesses.yaml).
 
 ## Public MCP (same engine, different wire)
 
-[`docs/mcp.md`](mcp.md) documents the **product MCP** profile: six semantic tools over
+[`docs/mcp.md`](mcp.md) documents the **product MCP** profile: nine semantic tools over
 stdio for Cursor, Claude Desktop, Codex, Gemini CLI, and OpenCode. It uses the same
 review engine and completed-review store as this page's JSONL loop — `review_change`
 is not a second workflow, just MCP instead of `mergecraft review --agent` stdout.

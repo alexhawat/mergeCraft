@@ -182,3 +182,43 @@ async def test_workspace_check_records_isolation_and_command_failures(
     )
     failed = state.tool_calls[-1]
     assert (failed.ok, failed.outcome_ok) == (True, False)
+
+
+@pytest.mark.asyncio
+async def test_bound_primary_diff_read_keeps_exact_rows(tmp_path: Path) -> None:
+    from agents.tool_context import ToolContext
+    from tests.support.policy_fixtures import commit_all, git, init_git_repo
+
+    from mergecraft.agents_sdk.workspace import workspace_tools
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    repo = init_git_repo(tmp_path / "checkout")
+    (repo / "app.py").write_text("before\n")
+    commit_all(repo, "base")
+    (repo / "app.py").write_text("  first  \n  second\t\n")
+    commit = commit_all(repo, "review")
+    patch = tmp_path / "scope.diff"
+    text = git(repo, "diff", "HEAD^", "HEAD", "--", "app.py")
+    patch.write_text(text)
+    state = minimal_tool_context(str(repo)).tool_state
+    primary = primary_repo_state(state)
+    primary.checkout_sha = commit
+    primary.diff_path = str(patch)
+    state.coverage.delivered_diffs[str(patch)] = text
+    ctx = AgentRunContext(
+        payload={"shell": "disabled"},
+        mcp_server_url="",
+        tmpdir=str(tmp_path),
+        subagent_denied_tools=(),
+        instructions=None,
+        tool_state=state,
+    )
+    tool = next(t for t in workspace_tools(ctx, primary=True) if t.name == "read_review_diff")
+    first = text.split("\n").index("+  first  ") + 1
+    args = json.dumps({"first_line": first, "lines": 2})
+    invocation = ToolContext(
+        context=None, tool_call_id="1", tool_name=tool.name, tool_arguments=args
+    )
+    shown = await tool.on_invoke_tool(invocation, args)
+    assert f"{first}: +  first  \n" in shown
+    assert state.tool_calls[-1].diff_read == (first, first + 1)

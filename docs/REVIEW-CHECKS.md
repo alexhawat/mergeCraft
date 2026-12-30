@@ -177,7 +177,19 @@ reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned. `git show REV:<path>` counts only when `REV` is the reviewed
+the lines it returned. Source and diff reads use the same file operands. In shell
+commands a word beginning with an unquoted, unescaped `#` starts a comment.
+
+For a checked-out pull request, mergeCraft checks the commit and tracked files
+after checkout and before accepting a verdict. If the commit changed, the index
+or tracked files are dirty, or Git cannot verify them, the review is incomplete.
+Only reads of the stored diff retain credit. A clean checkout is needed to retry.
+A pull request read earns credit only for complete lines whose returned text
+matches the same path and line numbers in the reviewed commit or the stored
+diff, even if an edit is reverted before the verdict. Missing text, including
+a native tool's display-only receipt, proves no line.
+
+`git show REV:<path>` counts only when `REV` is the reviewed
 commit; a read of the base version covers no added line. A local review records no
 reviewed commit, because its diff may hold uncommitted changes, so there `git show
 REV:<path>` covers nothing and the prompt points to `read_diff` instead. A command that names two line
@@ -548,6 +560,12 @@ diff source. Only these opaque types are left out, because they hold no text to 
 | Compiled code | `.class` `.dll` `.dylib` `.exe` `.o` `.obj` `.onnx` `.pyc` `.pyd` `.so` (also `.so.1.2`) `.tflite` `.wasm` |
 | Lock databases | `.lockb` |
 
+The review, step summary and CLI list added or changed opaque files without readable
+text under **Not readable as text, not reviewed**. They show Git blob sizes where
+available and mark archives and compiled files that can carry code. A supplied
+patch or a files API response can omit size information. These notices do not
+change coverage or approval.
+
 A pickle, a database, a PDF or a compiled program without a suffix is not on the list
 and is reported. The name alone is not trusted either: readable text under an opaque
 name is shown, and a script or a mostly readable file under one is reported.
@@ -570,18 +588,73 @@ A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Lockfile:** `.mergecraft/analyzers.lock` records resolved tool id, version, source, and SHA256; the pre-merge **Analyzers** row echoes the digest.
 
+### Credential files in local reviews
+
+Local Git reviews withhold new credential files and name each omitted path.
+A file already present at the comparison base remains in scope. Names are
+case-insensitive. Dots, underscores and hyphens separate stem words.
+
+<!-- credential-patterns:start -->
+| Match | Names |
+|---|---|
+| Exact names | `.boto` `.databrickscfg` `.dev.vars` `.dockercfg` `.envrc` `.git-credentials` `.htpasswd` `.my.cnf` `.mylogin.cnf` `.netrc` `.npmrc` `.pgpass` `.pypirc` `.s3cfg` `.terraformrc` `.vault-token` `.yarnrc.yml` `_netrc` `application_default_credentials.json` `auth.json` `credentials` `credentials.csv` `credentials.json` `credentials.yaml` `credentials.yml` `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` `kaggle.json` `rclone.conf` `secret.json` `secret.yaml` `secret.yml` `terraform.tfstate` `terraform.tfstate.backup` `terraform.tfvars` `terraform.tfvars.json` `token.json` |
+| Key, environment and state file endings | `.auto.tfvars` `.auto.tfvars.json` `.env` `.jks` `.kdbx` `.key` `.keystore` `.ovpn` `.p12` `.p8` `.pem` `.pfx` `.pkcs12` `.pkrvars.hcl` `.ppk` `.tfstate` `.tfstate.backup` `.tfvars` `.tfvars.json` |
+| Tool-specific paths | `.aws/credentials` `.azure/accesstokens.json` `.cargo/credentials.toml` `.claude/.credentials.json` `.docker/config.json` `.kube/config` `.m2/settings.xml` |
+| Private key prefixes | `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` |
+| JSON key prefixes | `client_secret` `service-account` `service_account` `serviceaccountkey` |
+| `secrets.*` data suffixes | `env` `ini` `json` `properties` `toml` `yaml` `yml` |
+| Directory components | `.credentials` `.secrets` `credentials` `secrets` |
+| Stem words | `adminsdk` `apikey` `apikeys` `credential` `credentials` `creds` `keystore` `passwd` `secret` `secrets` `serviceaccount` |
+| Adjacent words | `oauth creds` `oauth token` `service account` |
+| Stem rule extensions, also extensionless | `bak` `cfg` `conf` `csv` `env` `ini` `json` `properties` `toml` `txt` `yaml` `yml` |
+| Sample words | `example` `sample` `template` |
+| Source and documentation extensions | `adoc` `bash` `bat` `c` `cc` `cjs` `cmd` `cpp` `cs` `css` `cxx` `fish` `go` `h` `hh` `hpp` `htm` `html` `java` `js` `jsx` `kt` `kts` `less` `lua` `md` `mdx` `mjs` `php` `pl` `pm` `ps1` `py` `pyi` `rb` `rs` `rst` `sass` `scala` `scss` `sh` `sql` `svelte` `swift` `ts` `tsx` `vue` `xml` `zsh` |
+| YAML source names outside credential directories | `mask_secrets.yml` `register_secret.yml` `secret_masking.yml` |
+<!-- credential-patterns:end -->
+
+Sample, source and documentation exceptions apply only to the stem and directory
+rules. Existing matches take priority, including `.env*`, private keys in fixtures,
+`.config/gh/hosts.yml`, `.mergecraft/config.local.yaml`, kubeconfig data files
+and the file selected by `MERGECRAFT_ENV`. In `.ssh`, public keys and
+`known_hosts` keep their existing exceptions.
+
+Repository-backed reviews report non-UTF-8 text that needed replacement.
+A saved patch passed to `--diff` contains only the displayed text. It cannot
+reconstruct whether replacement characters or visible `\r` sequences were
+present in the original file.
+
 ### Credentials in review output
 
 Analyzer output, findings, logs and published comments pass one redactor. In a
 command line it replaces the password and keeps the rest:
 
-| Form | Covered commands |
-|---|---|
-| `-p<value>` | every client whose name starts with `mysql` or `mariadb` |
-| `-p<value>`, `-p <value>` | every client whose name starts with `mongo`; `docker`, `podman`, `buildah`, `skopeo`, `nerdctl`, `oc`, `oras`, `helm registry`, `crane auth` and `az` logins; `sshpass` |
-| `-a <value>`, `--pass <value>` | `redis-cli` |
-| `--password <value>`, `--password=<value>` | every command |
-| `Authorization: Basic <value>`, `Authorization: Bearer <value>` | any header, JSON string or assignment, whatever the value looks like |
+<!-- BEGIN:redaction-options -->
+| Command family | Option or argument | What is masked |
+|---|---|---|
+| `mycli`, `cqlsh`, `twine`, `7z`, `7za`, `7zz`, `rabbitmqadmin` | `-p` | Attached or separate password |
+| `cosign login`, `cf login` | `-p` | Attached or separate password |
+| `sqlcmd`, `zip`, `unzip` | `-P` | Attached or separate password |
+| `ldapsearch` | `-w` | Attached or separate password |
+| `influx` | `-password` | Attached or separate password |
+| `openssl` | `-passin`, `-passout`, `-pass`, `-k` | Attached or separate password |
+| `keytool` | `-storepass`, `-keypass` | Attached or separate password |
+| `mysql`, `mariadb` | `-p` | Attached password |
+| `mongo` | `-p` | Attached or separate password |
+| `redis-cli`, `valkey-cli` | `-a`, `--pass` | Attached or separate password |
+| `docker login`, `podman login`, `buildah login`, `skopeo login`, `nerdctl login`, `finch login`, `oras login`, `oc login`, `podman-remote login` | `-p` | Attached or separate password |
+| `helm registry login`, `regctl registry login` | `-p` | Attached or separate password |
+| `crane auth login` | `-p` | Attached or separate password |
+| `az login` | `-p` | Attached or separate password |
+| `sshpass` | `-p` | Attached or separate password |
+| `smbclient` | `-U` | Attached or separate credentials |
+| All commands | Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `api_key`, `creds`, `credentials`, `storepass`, `keypass` | Value after `=` or in the next argument, including in argument lists |
+| All commands | `-u`, `--user`, `--proxy-user` | Password after the username |
+| Login commands for `buildah`, `cosign`, `crane`, `docker`, `finch`, `helm`, `nerdctl`, `oc`, `oras`, `podman`, `podman-remote`, `skopeo` | `--password-stdin` | Password from a pipe or here-string |
+| `curl` | `-u`, `-U`, including bundled options | Password after the username |
+| `htpasswd` | Batch mode (`-b`) | Positional password |
+| `vault login` | Positional argument | Login token |
+| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |
+<!-- END:redaction-options -->
 
 A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
 `psql -p 5432`, `mkdir -p src`.

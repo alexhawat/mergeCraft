@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from tests.ci.workflow_support import SELF_REVIEW_JOBS, job, load_workflow, read_text
+from tests.ci.workflow_support import SELF_REVIEW_RUNG_JOBS, job, load_workflow, read_text
 
 _WORKFLOW = "mergecraft.yml"
 _WORKFLOW_PATH = f".github/workflows/{_WORKFLOW}"
@@ -24,12 +24,11 @@ DECLARED_ATTEMPT_TIMEOUT_ENV = "MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES"
 # per-attempt review time. D8: job > sum(attempts) + checkout slack.
 CHECKOUT_AND_SETUP_SLACK_MINUTES = 10
 
-# Worst-case sequential path: primary OpenCode Go attempt, Codex fallback on
-# verdict absence, then the Claude backstop on a retryable failure (#524).
-MAX_SEQUENTIAL_REVIEW_ATTEMPTS = 3
+# Worst-case sequential path: primary OpenCode Go attempt, then the Codex
+# fallback on verdict absence.
+MAX_SEQUENTIAL_REVIEW_ATTEMPTS = 2
 
-# Since #1026 each rung runs in its own job (review -> review-codex ->
-# review-backstop), so each job's budget must cover one full attempt.
+# Since #1026 each rung runs in its own job (review -> review-codex), so each job's budget must cover one full attempt.
 ATTEMPTS_PER_JOB = 1
 
 _MERGECRAFT_USES = re.compile(r"^\s+uses:\s+alexhawat/mergeCraft@", re.MULTILINE)
@@ -117,7 +116,7 @@ def mergecraft_review_steps(doc: dict[str, Any] | None = None) -> list[dict[str,
     """Return mergeCraft action steps across the cascade jobs, in rung order."""
     loaded = doc or load_workflow(_WORKFLOW)
     found: list[dict[str, Any]] = []
-    job_names = list(SELF_REVIEW_JOBS)
+    job_names = list(SELF_REVIEW_RUNG_JOBS)
     assert job_names
     for name in job_names:
         steps = job(loaded, name).get("steps")
@@ -130,7 +129,7 @@ def cascade_job_budgets(doc: dict[str, Any] | None = None) -> dict[str, tuple[in
     """Map each cascade job to ``(timeout-minutes, mergeCraft attempts it runs)``."""
     loaded = doc or load_workflow(_WORKFLOW)
     budgets: dict[str, tuple[int, int]] = {}
-    job_names = list(SELF_REVIEW_JOBS)
+    job_names = list(SELF_REVIEW_RUNG_JOBS)
     assert job_names
     for name in job_names:
         cascade_job = job(loaded, name)

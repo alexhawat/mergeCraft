@@ -83,7 +83,9 @@ async def test_value_is_absent_from_loguru_across_success_and_failure(
         logger.remove(sink_id)
 
     assert messages, "the scripted chain should log its attempts"
-    assert all(value not in message for value in VALUES for message in messages), messages
+    checks = [value not in message for value in VALUES for message in messages]
+    assert checks
+    assert all(checks), messages
 
 
 @pytest.mark.asyncio

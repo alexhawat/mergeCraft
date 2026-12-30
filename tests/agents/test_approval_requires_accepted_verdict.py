@@ -515,8 +515,13 @@ async def test_partial_codex_runs_cannot_pass_even_with_bound_approval(
     ctx.tool_state.selected_mode = "IncrementalReview" if run == 48285282388 else "Review"
     ctx.tool_state.tool_calls.clear()
     ctx.tool_state.coverage.authoritative_diff = diff
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    diff_path = primary_repo_state(ctx.tool_state).diff_path
+    # Each one-line fixture hunk starts after its four physical header lines.
     for i in range(covered):
-        record_driver_read(ctx.tool_state, path=f"src/f{i}.py", span=(1, 1))
+        line = 5 * (i + 1)
+        record_driver_read(ctx.tool_state, path=diff_path, span=(line, line), returned=["+added 1"])
     packet = resolve_prepared_run_packet(
         ctx, run_succeeded=True, extra_findings=[_finding("Minor")]
     )

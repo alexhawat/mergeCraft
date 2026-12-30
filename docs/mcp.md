@@ -1,8 +1,8 @@
 # mergeCraft public MCP
 
 Install mergeCraft as a **product MCP** in Cursor, Claude Desktop, Codex, Gemini CLI,
-or OpenCode. The public profile exposes **six review-only tools** over the same
-completed-review engine as `mergecraft review` — not the 20+ GitHub primitives on the
+or OpenCode. The public profile exposes **nine review-only tools** over the same
+completed-review engine as `mergecraft review` and over the local review history — not the 20+ GitHub primitives on the
 runtime harness at `/mcp/reviewer`.
 
 Registry namespace: `mcp-name: io.github.alexhawat/mergecraft` (generated
@@ -33,8 +33,18 @@ The public MCP profile gives an external agent a **verifier layer** on local cha
 | `get_review` | Load a stored review by id |
 | `inspect_finding` | Resolve one finding by `MC-…` id or fingerprint |
 | `explain_finding` | Same payload keys as the offline finding explanation |
+| `search_history` | Search findings of past pull request reviews by path, outcome, date or text |
+| `get_pr_history` | One pull request's review rounds, verdicts and findings, in order |
+| `similar_findings` | Earlier findings like one, with counts of how they ended |
 | `get_capabilities` | Read-only allowed vs forbidden actions (`capabilities_manifest`) |
 | `get_policy` | Read-only gate policy for this serve context (not a setter) |
+
+The three history tools read the index built by the experimental
+[`mergecraft history sync`](review-history.md). Without one they return an
+`index_missing` error. They return text people wrote in the past only in
+`untrusted_text` fields: see
+[retrieved text is untrusted](review-history.md#retrieved-text-is-untrusted). A workspace
+served as untrusted gets no history.
 
 Use this when your coding agent should **ask mergeCraft to review** and **consume typed
 findings** without opening the full in-run reviewer tool bag (`checkout_pr`,
@@ -140,7 +150,7 @@ Gemini CLI MCP settings (`settings.json` or project override):
 
 Repo MCP settings (Settings → Copilot → MCP servers). Shared by Copilot cloud
 agent **and** Copilot code review. Local stdio is the supported public profile.
-Allowlist the six public tools — Copilot calls MCP autonomously and will not
+Allowlist the nine public tools — Copilot calls MCP autonomously and will not
 ask. Do **not** point Copilot code review at the runtime harness
 (`/mcp/reviewer`). Cloud agent and code review need `mergecraft` on the runner
 (install uv + the CLI, for example via
@@ -160,6 +170,9 @@ Remote OAuth MCP is not supported.
         "get_review",
         "inspect_finding",
         "explain_finding",
+        "search_history",
+        "get_pr_history",
+        "similar_findings",
         "get_capabilities",
         "get_policy"
       ]
@@ -237,6 +250,7 @@ Through the **public** MCP catalog, mergeCraft **will not**:
 - Commit, push, or open a code-changing pull request on your behalf
 - Expose tools that commit, push, or mutate pull requests
 - Mutate gate policy or trust tier (`get_policy` is read-only)
+- Build or update the review history, or reach the network to answer from it
 - Start a nested reviewer MCP that widens the tool surface onto `/mcp/public`
 - Run without your provider credentials — `review_change` needs the same auth as CLI review
 

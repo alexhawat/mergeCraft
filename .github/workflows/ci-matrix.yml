@@ -166,7 +166,8 @@ jobs:
     name: Extras (agents + langfuse, py3.13)
     needs: changes
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
-    runs-on: ubuntu-latest
+    # Playwright 1.59 ships the Chromium headless shell for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,6 +190,14 @@ jobs:
             echo "::error title=Extras skipped::a backend test skipped on a missing import"
             exit 1
           fi
+      - name: Install Playwright and its matching Chromium build
+        run: |
+          uv pip install --python .venv-dev/bin/python 'playwright==1.59.0'
+          .venv-dev/bin/python -m playwright install --with-deps --only-shell chromium
+      - name: Exercise the editor in Chromium
+        timeout-minutes: 5
+        run: |
+          .venv-dev/bin/python -m pytest -q -p no:randomly --tb=short tests/friend/browser/check_editor.py
 
   # macOS has different path, process and sandbox primitives than the Linux jobs
   # that gate merges.

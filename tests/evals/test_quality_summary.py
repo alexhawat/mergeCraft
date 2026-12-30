@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
+from mergecraft.cli.eval_cli_output import read_json_or_jsonl
 from mergecraft.evals.live_run import ReviewVerdict
 
 
@@ -79,7 +80,7 @@ def test_a_rate_with_no_denominator_is_null() -> None:
 
 def test_location_scoring_summarizes_without_a_judge_receipt(tmp_path: Path) -> None:
     campaign = build(tmp_path)
-    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_or_jsonl(campaign.manifest_path)
     assert manifest["scoring"] == "location"
     assert "judge_calibration_receipt_path" not in manifest
     summary = write_runs(campaign)
@@ -90,10 +91,10 @@ def test_judge_scoring_without_a_calibration_receipt_is_refused(tmp_path: Path) 
     from evals.repeated_detection import summarize_campaign
 
     campaign = build(tmp_path)
-    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_or_jsonl(campaign.manifest_path)
     manifest["scoring"] = "judge"
     campaign.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    protocol = json.loads(campaign.protocol_path.read_text(encoding="utf-8"))
+    protocol = read_json_or_jsonl(campaign.protocol_path)
     import hashlib
 
     protocol["campaign_sha256"] = hashlib.sha256(campaign.manifest_path.read_bytes()).hexdigest()
@@ -104,7 +105,7 @@ def test_judge_scoring_without_a_calibration_receipt_is_refused(tmp_path: Path) 
 
 def test_a_comment_verdict_is_not_an_unsafe_approval(tmp_path: Path) -> None:
     campaign = build(tmp_path)
-    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_or_jsonl(campaign.manifest_path)
     verdicts: dict[str, ReviewVerdict] = {case["case_id"]: "comment" for case in manifest["cases"]}
     summary = write_runs(campaign, verdicts=verdicts)
     assert [provider["unsafe_approval_rate"] for provider in summary["providers"]] == (
@@ -117,7 +118,7 @@ def test_a_comment_verdict_is_not_an_unsafe_approval(tmp_path: Path) -> None:
 
 def test_an_unrecorded_verdict_leaves_both_rates_undefined(tmp_path: Path) -> None:
     campaign = build(tmp_path)
-    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_or_jsonl(campaign.manifest_path)
     verdicts: dict[str, ReviewVerdict] = {case["case_id"]: "none" for case in manifest["cases"]}
     summary = write_runs(campaign, verdicts=verdicts)
     assert [provider["unsafe_approval_rate"] for provider in summary["providers"]] == [None, None]

@@ -106,6 +106,8 @@ from mergecraft.utils.atomic_write import write_text_atomically
 from mergecraft.utils.run_bounds import round_budget_multiplier
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mergecraft.evals.benchmark import DetectionCaseResult, DetectionMetrics, VersionPins
     from mergecraft.evals.campaign import AttemptKey, AttemptOutcome, AttemptRecord
     from mergecraft.evals.judge_calibration import JudgeCalibrationReport
@@ -182,6 +184,7 @@ class _Spend:
 
     ceiling_usd: float
     known_usd: float = 0.0
+    require_measured: bool = False
 
     @property
     def exhausted(self) -> bool:
@@ -422,6 +425,10 @@ def _review_fn(
                     raise ReviewRunFailed(
                         f"{case.case_id}: reported cost exceeds the per-review ceiling"
                     )
+            if spend.require_measured and (
+                metrics is None or metrics.cost_availability != "available" or reported_cost is None
+            ):
+                raise ReviewRunFailed("incomplete billing evidence")
             if not result.success or result.outcome is not RunOutcome.passed or packet is None:
                 raise ReviewRunFailed(f"{case.case_id}: review did not complete or emit evidence")
             expected_diff = patch.read_text(encoding="utf-8")
@@ -756,6 +763,7 @@ def run_campaign(
     discard_reason: str | None = None,
     synthetic_review: bool = False,
     resume: bool = False,
+    before_dispatch: Callable[[str, int, str, int], None] | None = None,
 ) -> None:
     """Run the exact recorded schedule, or continue one that stopped.
 
@@ -782,6 +790,7 @@ def run_campaign(
             protocol is marked synthetic and the campaign id and every case id
             start with ``synthetic-``.
         resume (bool): Continue the campaign saved in ``results_dir``.
+        before_dispatch: Optional reservation check before a live or synthetic attempt.
 
     Raises:
         ValueError: If evidence, credentials, budgets, or execution pins do not
@@ -862,6 +871,7 @@ def run_campaign(
     )
     spend = _Spend(
         manifest.total_campaign_spend_ceiling_usd,
+        require_measured=before_dispatch is not None,
         known_usd=math.fsum(
             cost
             for run in runs
@@ -883,6 +893,9 @@ def run_campaign(
                 f"{len(failed_in_a_row)} different cases failed in a row; fix the cause, "
                 "then resume the campaign"
             )
+        if before_dispatch is not None:
+            key = (run.model, run.repetition, case.case_id)
+            before_dispatch(*key, planned[key])
         _review_case(
             case,
             run,

@@ -231,46 +231,50 @@ def _error_types_within(
     return types
 
 
-@pytest.mark.skipif(_pinned_opencode_cli() is None, reason="pinned opencode CLI not installed")
-def test_opencode_security_config_validates_against_pinned_cli(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Generated harness config must load, and route its model, under the pinned CLI.
-
-    1.x validates the file with ``debug config``. 2.x loads config lazily and
-    its ``debug config`` only lists sources through a shared background
-    service, so the check runs the model against a closed local port: a routed
-    model fails on the connection, an unrouted one with ``provider.no-route``.
-    """
+def _pinned_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, major: int
+) -> tuple[Path, dict[str, str]]:
+    cli = _pinned_opencode_cli()
+    if cli is None:
+        pytest.skip(f"pinned OpenCode {major}.x CLI not installed")
+    actual = oc_module._opencode_major_version(str(cli))
+    assert actual in (1, 2), f"unexpected pinned OpenCode version: {actual}"
+    if actual != major:
+        pytest.skip(f"requires pinned OpenCode {major}.x, found {actual}.x")
     monkeypatch.setenv("MERGECRAFT_CUSTOM_PROVIDER_BASE_URL", "http://127.0.0.1:9/v1")
     monkeypatch.setenv("MERGECRAFT_CUSTOM_PROVIDER_API_KEY", "test-key")
     monkeypatch.setenv("MERGECRAFT_CUSTOM_PROVIDER_EXTRA_OPTIONS", '{"max_tokens": 4096}')
     ctx = make_agent_run_context(tmp_path, resolved_model="nous/deepseek-v4-flash")
     config_path = tmp_path / "opencode.json"
     config_path.write_text(build_security_config(ctx, "nous/deepseek-v4-flash"))
-    cli = _pinned_opencode_cli()
-    assert cli is not None
     isolated = {name: str(tmp_path / "xdg" / name) for name in ("config", "data", "cache", "state")}
     env = {
         **os.environ,
         "OPENCODE_CONFIG": str(config_path),
         **{f"XDG_{name.upper()}_HOME": path for name, path in isolated.items()},
     }
-    major = oc_module._opencode_major_version(str(cli))
-    legacy_result: subprocess.CompletedProcess[str] | None = None
-    if major is None or major < 2:
-        legacy_result = subprocess.run(
-            [str(cli), "debug", "config"],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    assert legacy_result is None or legacy_result.returncode == 0, (
-        (legacy_result.stderr or legacy_result.stdout) if legacy_result is not None else ""
+    return cli, env
+
+
+def test_opencode_1_security_config_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli, env = _pinned_config(tmp_path, monkeypatch, major=1)
+    result = subprocess.run(
+        [str(cli), "debug", "config"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    if legacy_result is not None:
-        return
+    assert result.returncode == 0, result.stderr + result.stdout
+
+
+def test_opencode_2_security_config_routes_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode 2.x loads the config lazily, so exercise the route at a closed port."""
+    cli, env = _pinned_config(tmp_path, monkeypatch, major=2)
     workdir = tmp_path / "work"
     workdir.mkdir()
     cmd = [str(cli), "run", "--standalone", "--format", "json", "--model"]

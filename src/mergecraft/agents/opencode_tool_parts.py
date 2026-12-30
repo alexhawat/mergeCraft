@@ -96,12 +96,15 @@ def _record_opencode_read(tool_state: ToolState | None, part: object) -> None:
     tool_input = state.get("input")
     if not isinstance(tool_input, dict):
         return
+    from mergecraft.evidence.read_proof import numbered_lines
     from mergecraft.evidence.trajectory import record_driver_read
 
+    span = _opencode_read_span(state)
     record_driver_read(
         tool_state,
         path=tool_input.get("path") or tool_input.get("filePath"),
-        span=_opencode_read_span(state),
+        span=span,
+        returned=numbered_lines(state.get("output"), start=span[0] if span else 1, opencode=True),
     )
 
 

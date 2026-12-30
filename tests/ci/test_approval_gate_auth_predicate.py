@@ -2,19 +2,20 @@
 
 GitHub cannot share one ``env`` expression across jobs, so ``HAS_AUTH`` is
 declared twice in ``mergecraft.yml`` — once on ``review`` and once on
-``approval-gate`` — and the two drifted: Claude was added to the review job's
-copy only. On a Claude-only repo that fails the required check **open**: the
-review job runs the Claude rung, the gate job computes ``HAS_AUTH=false``, its
-only real step (``Fail when mergeCraft would not approve``) is skipped, and the
-job exits green with no ``mergecraft-approval=success`` anywhere.
+``approval-gate`` — and the two drifted once: a provider was added to the review
+job's copy only. A repo holding just that credential then skipped the gate's
+verdict step, so the required check could go green with no
+``mergecraft-approval=success`` anywhere.
 
-These tests pin the two copies together and evaluate the Claude-only case
-directly, so a provider added to one copy and not the other stays red.
+These tests pin the two copies together, evaluate each single-credential repo,
+and hold the list to the providers that still have a rung.
 """
 
 from __future__ import annotations
 
 import re
+
+import pytest
 
 from tests.ci.workflow_support import job, load_workflow
 
@@ -28,8 +29,6 @@ PROVIDER_SECRETS = (
     "CODEX_AUTH_JSON",
     "OPENAI_API_KEY",
     "OPENCODE_GO_API_KEY",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
 )
 
 _SECRET_REF = re.compile(r"secrets\.([A-Z0-9_]+)\s*!=\s*''")
@@ -54,20 +53,21 @@ def test_both_copies_of_has_auth_are_identical() -> None:
     )
 
 
-def test_has_auth_covers_every_provider_secret() -> None:
+def test_has_auth_names_exactly_the_providers_that_review() -> None:
     for job_name in (_REVIEW_JOB, _GATE_JOB):
-        missing = set(PROVIDER_SECRETS) - _secrets_in(_has_auth(job_name))
-        assert not missing, f"{job_name}.env.HAS_AUTH omits {sorted(missing)}"
+        named = _secrets_in(_has_auth(job_name))
+        assert named == set(PROVIDER_SECRETS), (
+            f"{job_name}.env.HAS_AUTH names {sorted(named)}, not the providers that review"
+        )
 
 
-def test_claude_only_repo_still_arms_the_gate() -> None:
-    """A repo whose only credential is Anthropic must not skip the gate step."""
-    claude_only = {"CLAUDE_CODE_OAUTH_TOKEN": "token"}
+@pytest.mark.parametrize("secret", PROVIDER_SECRETS)
+def test_a_repo_with_one_credential_arms_the_gate(secret: str) -> None:
+    """Whichever single provider is configured, the gate step must not be skipped."""
     for job_name in (_REVIEW_JOB, _GATE_JOB):
-        armed = any(claude_only.get(name, "") != "" for name in _secrets_in(_has_auth(job_name)))
-        assert armed, (
-            f"{job_name}.env.HAS_AUTH is false on a Claude-only repo; "
-            "the required check would pass without an approval verdict"
+        assert secret in _secrets_in(_has_auth(job_name)), (
+            f"{job_name}.env.HAS_AUTH is false on a repo with only {secret}; "
+            "the required check would not enforce its verdict"
         )
 
 

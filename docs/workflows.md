@@ -273,6 +273,12 @@ issues-showcase-readiness follow-up. -->
   ``GITHUB_TOKEN`` / provider keys / askpass) remains the binding control.
   Trusted-tier shell does not force ``--net`` so provider CLIs can still
   reach their APIs.
+- **The review job restores a cache only when told to, and never saves one.** In
+  this repository `mergecraft.yml` sets `cache-mode: read`. With the
+  `HISTORY_INDEX_ENABLED` variable set, the review job restores the review history
+  index that `history-index.yml` saves, never for a fork pull request, and deletes a
+  file that fails `mergecraft history check` (experimental). What that trusts is in
+  [Review history](review-history.md#who-may-write-it).
 
 Report vulnerabilities via [SECURITY.md](../SECURITY.md). What a review does and
 never does: [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md).
@@ -317,23 +323,14 @@ running with secrets in scope rather than treating it as decisive.
 Every change to this repository lands on the long-lived `test` branch first.
 `test` is the only branch that can merge into `main`.
 
-**A pull request into `test` runs the mergeCraft review and the promotion
-gates before promotion.** `mergecraft.yml` lists `test` in its
-`pull_request_target` branch list, so the pull request gets `mergecraft review`
-and the `mergecraft-approval` check. `ci-test.yml` runs four parallel work jobs
-with read-only permissions and no secret: `unit-314` runs `make test` on Python
-3.14, `unit-311` runs `make test` on Python 3.11, and `static` runs
-`make lint`, `make typecheck`, `make security-bandit`, `make workflow-lint`
-(actionlint and zizmor), `make evals-check` and `make pyright-new-tests`
-against the pull request's base commit. `mutation-gate` runs the approval gate's
-blocking mutation run when the change touches the gate, its mapped tests or the
-mutation harness, and passes without work otherwise. The static job also runs `make docs-check` and
-the documentation tests on every pull request. Changes to `uv.lock` trigger
-`make security-deps`. Documentation-only changes run the documentation checks
-and skip the code-only steps in every work job; the `Verify (test tier)`
-aggregate needs all four work jobs, requires the static and mutation jobs to
-succeed even on those changes, and allows only the unit jobs to be skipped. A new push to the
-pull request cancels the run for the previous head.
+**Pull requests into `test` run the mergeCraft review and the light CI tier.**
+`mergecraft.yml` provides `mergecraft review` and `mergecraft-approval`.
+In `ci-test.yml`, `changes` classifies the paths. `static` checks documentation
+on every change and runs lint, types, bandit, workflow lint, evals and test
+ratchets on code changes. Lockfile changes trigger a dependency audit.
+`changed-tests` runs selected tests on Python 3.14 for code changes, with a
+full fallback when the selector cannot map a path. `Verify (test tier)`
+aggregates those jobs. A new push cancels the previous run.
 No other full CI workflow with a `pull_request` or `push` trigger selects
 `test`: `ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not
 list it, and `agents-sdk-smoke.yml` ignores it. The path-filtered
@@ -375,7 +372,8 @@ branch need not be up to date, so a pull request is not reviewed again each time
 another one merges. `protect-test` has no bypass actor: an administrator cannot
 merge past a failed check or push to `test` directly. The committed
 `.github/rulesets.policy.json` requires `protect-test` and `protect-main` to
-allow merge only and have no bypass actor; the drift check compares the
+allow merge only. Only `protect-main` permits the admin role to bypass its
+pull request requirement. The drift check compares the
 expectation's merge methods and, when the API returns them, the live bypass
 actors against that policy. The scheduled job's token cannot read them, so that
 job only warns that the bypass list was not checked. Read the live bypass actors with
@@ -539,6 +537,10 @@ The `env:` indirection is mandatory — interpolating the packet directly into a
 `run:` body puts it in the process table and re-renders it into the log. The
 packet is also written to `$GITHUB_OUTPUT` by the Action and consumed in-process
 for fallback routing; the artifact is what survives after the runner is recycled.
+
+The review history index is not an artifact. It lives in the Actions cache, which
+`history-index.yml` updates once a day, with read permissions only
+([Review history](review-history.md#keeping-the-index-in-github-actions)).
 
 When you gate pin copies against each other, read the workflow side from the
 **default branch** (`git show origin/main:.github/workflows/mergecraft.yml`), not

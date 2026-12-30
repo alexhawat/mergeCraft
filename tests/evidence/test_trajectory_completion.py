@@ -179,7 +179,9 @@ async def test_a_run_that_never_submitted_records_no_publish_step(
     await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert github.review_payloads == []
-    assert all(call.tool != _ORCHESTRATOR_PUBLISH for call in ctx.tool_state.tool_calls)
+    checked_calls = list(ctx.tool_state.tool_calls)
+    assert checked_calls
+    assert all(call.tool != _ORCHESTRATOR_PUBLISH for call in checked_calls)
     assert build_trajectory_record(ctx.tool_state).completion_claims == []
 
 

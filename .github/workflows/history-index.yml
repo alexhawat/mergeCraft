@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MIT
+# Keeps mergeCraft's own review history index between runner jobs.
+#
+# This is the only workflow that saves the `mergecraft-history-` caches. The review
+# job in mergecraft.yml restores the newest one and cannot save.
+#
+# Triggers: a cache on the default branch can be saved by `schedule` and
+# `workflow_dispatch`, but not by `pull_request_target`, which GitHub gives
+# read-only access so that a pull request cannot plant a cache a privileged run
+# later trusts. So this runs on a schedule instead of on each merge; one sync picks
+# up everything that changed since the last. Do not add a pull request trigger, and
+# do not override the default with a write-capable `cache-mode`.
+#
+# Safety: it checks out the default branch, runs no pull request code, and restores
+# no cache except its own. The sync only reads the GitHub API.
+#
+# The schedule does nothing until an operator sets the HISTORY_INDEX_ENABLED
+# repository variable to `true`. A manual run works without it. See
+# docs/review-history.md, "Keeping the index in GitHub Actions".
+name: Review history index
+
+on:
+  schedule:
+    - cron: "53 1 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Start again from nothing instead of updating the saved index
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: history-index
+  cancel-in-progress: false
+
+jobs:
+  index:
+    name: Update the review history index
+    # A run on another branch would save into that branch's caches, not main's.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.HISTORY_INDEX_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_APP: ${{ secrets.MERGECRAFT_APP_ID != '' && secrets.MERGECRAFT_APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Not the bootstrap action: it restores a tool cache that other jobs save.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.29"
+          python-version: "3.14"
+          enable-cache: false
+
+      - name: Restore the review history index
+        if: ${{ !inputs.full }}
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergecraft-history-v1-
+      - name: Check the restored review history index
+        run: |
+          set -uo pipefail
+          status=""
+          reason=""
+          # Every command is part of the condition: this shell stops at a failure
+          # elsewhere, and would then leave an unchecked file in place.
+          if ! {
+            result="$(uv run --frozen --no-dev mergecraft history check --json)" &&
+              status="$(jq -r '.status // ""' <<< "${result}")" &&
+              reason="$(jq -r '.reason // ""' <<< "${result}")"
+          }; then
+            status=""
+          fi
+          case "${status}" in
+            valid | absent | rejected) ;;
+            *)
+              rm -f "${RUNNER_TEMP}/mergecraft/history/index.sqlite3"
+              status="rejected"
+              reason="could not be checked"
+              ;;
+          esac
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          echo "- Review history index: ${status}${reason:+ (${reason})}" >> "${GITHUB_STEP_SUMMARY}"
+
+      # The App's login says which reviews are mergeCraft's own. Without it, a pull
+      # request that is read again can lose its findings, so a failed mint fails the
+      # run and the previous cache stays.
+      - name: Mint App token
+        id: app_token
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.MERGECRAFT_APP_ID }}
+          private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: read
+          permission-pull-requests: read
+
+      # Without a restored index this builds one from nothing, 200 pull requests per
+      # run. That is also how a run started with `full` works: `sync --full` would have
+      # to read every pull request at once.
+      - name: Update the review history index
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+          MERGECRAFT_REVIEWER_BOT_LOGIN: ${{ steps.app_token.outputs.app-slug && format('{0}[bot]', steps.app_token.outputs.app-slug) || '' }}
+        run: |
+          set -euo pipefail
+          uv run --frozen --no-dev mergecraft history sync | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check the updated index
+        id: updated
+        run: |
+          set -euo pipefail
+          result="$(uv run --frozen --no-dev mergecraft history check --json)"
+          status="$(jq -r '.status' <<< "${result}")"
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          if [ "${status}" != "valid" ]; then
+            echo "::error title=review history index::The updated index cannot be used ($(jq -r '.reason' <<< "${result}")); nothing is saved."
+            exit 1
+          fi
+      - name: Save the index
+        if: steps.updated.outputs.status == 'valid'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}

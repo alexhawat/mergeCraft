@@ -716,6 +716,13 @@ usage. This recovery requires a session ID and remaining budget. It does
 not retry provider failures or substitute a verdict for missing evidence.
 A second empty turn remains inconclusive.
 
+**Review restart.** An ordinary OpenCode 2.x review gets the same single restart
+when its first turn ends without selecting a mode or using a tool. It applies to
+pull request events, and to manual runs whose prompt names the bound pull
+request. The prompt must open by asking for the review; comment requests and
+other tasks are never restarted. A review that then starts but submits no verdict
+still gets the usual reminder. The conditions and limits above apply here too.
+
 **Fallback.** The semantic-fallback chain advances on
 `not terminal_submission_received`, not on verdict content. A valid
 `request_changes` with confirmed findings is a usable review result; a missing

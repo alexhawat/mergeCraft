@@ -97,6 +97,10 @@ test("a seeded scaffold document survives the first pipeline render", async () =
     if (path.endsWith("/catalog")) {
       return { lenses: [], providers: [], limits: { timeoutS: { max: 900 } } };
     }
+    if (path.endsWith("/pipeline/check")) {
+      assert.deepEqual(options.body.document, seeded);
+      return { view, issues: [] };
+    }
     if (path.endsWith("/pipeline/preview")) {
       previewBodies.push(options.body);
       return { files: [], issues: [] };
@@ -117,4 +121,26 @@ test("a seeded scaffold document survives the first pipeline render", async () =
   }
   assert.deepEqual(previewBodies[previewBodies.length - 1].document, seeded);
   assert.ok(created.length > 0);
+});
+
+test("a changed file offers the dirty draft before checking or applying it", async () => {
+  const { created } = installDom();
+  const page = await import("../../../src/mergecraft/friend/static/pages/pipeline.js");
+  const workspaceId = "lib-team";
+  const draft = { push: "restricted" };
+  page.seedStore(workspaceId, draft);
+  page.rememberHashes(workspaceId, { config: "old" });
+  const reads = [];
+  const api = async (path) => {
+    reads.push(path);
+    return { ...PIPELINE, document: {}, hashes: { config: "changed" } };
+  };
+  let reloads = 0;
+  const section = await page.render({ api, workspaceId, reload() { reloads += 1; } });
+  assert.match(textOf(section), /Recover draft/);
+  assert.deepEqual(reads, ["/api/workspaces/lib-team/pipeline"]);
+  assert.deepEqual(page.storeFor(workspaceId).current(), draft);
+  created.find((node) => node.textContent === "Reload from disk").listeners.click();
+  assert.equal(reloads, 1);
+  assert.equal(page.storeFor(workspaceId), null);
 });

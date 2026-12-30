@@ -6,11 +6,11 @@ same location remains source and must participate in diffs and cache identity.
 
 from __future__ import annotations
 
-_DIRECTORIES = (".mergecraft/reviews", ".mergecraft/analyzer-cache")
+_DIRECTORIES = (".mergecraft/reviews", ".mergecraft/analyzer-cache", ".mergecraft/history")
 
 
 def is_untracked_runtime_artifact(path: str) -> bool:
-    """Recognize default review storage, managed analyzers and legacy audit log."""
+    """Recognize default review storage, managed analyzers, review history and legacy audit log."""
     return path == ".mergecraft/audit.jsonl" or any(
         path == directory or path.startswith(f"{directory}/") for directory in _DIRECTORIES
     )

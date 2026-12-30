@@ -111,7 +111,7 @@ Repo-root [`server.json`](../server.json) is **generated** by
 `scripts/gen_mcp_server_json.py` from the public MCP tool catalog and
 `pyproject.toml` version. Regenerate with `make mcp-server-json`; CI runs
 `make mcp-server-json-check` (schema validation against a vendored snapshot plus
-`--check` drift gate). The artifact advertises the **public** six-tool stdio
+`--check` drift gate). The artifact advertises the **public** nine-tool stdio
 profile (experimental `mergecraft mcp serve --role public --transport stdio`) and PyPI
 package `mergecraft-action` — not the runtime reviewer/verifier harness bag.
 
