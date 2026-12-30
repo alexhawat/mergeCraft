@@ -529,8 +529,8 @@ def _opencode_prompt_args(ctx: AgentRunContext, text: str) -> list[str]:
     return ["--file", str(prompt_path), "Follow the instructions in the attached file."]
 
 
-def _unstarted_split_review(ctx: AgentRunContext) -> bool:
-    """Recognize the workflow's explicit part request before any mode or tool call."""
+def _review_can_restart(ctx: AgentRunContext) -> bool:
+    """Whether the run did nothing yet and still has budget for one more turn."""
     state = ctx.tool_state
     if (
         state.selected_mode is not None
@@ -541,32 +541,78 @@ def _unstarted_split_review(ctx: AgentRunContext) -> bool:
         or state.final_summary_written
     ):
         return False
-    # Integration also carries a dispatch PR event but uses a different output
-    # contract. Never infer a review from a PR number or arbitrary prompt text alone.
-    payload = ctx.payload
-    if not isinstance(payload, dict):
-        return False
-    event = payload.get("event")
-    prompt = payload.get("prompt")
-    number = state.pr_number
-    if (
-        not isinstance(event, dict)
-        or event.get("trigger") != "workflow_dispatch"
-        or event.get("is_pr") is not True
-        or number is None
-        or event.get("issue_number") != number
-        or not isinstance(prompt, str)
-        or not re.match(
-            rf"Review part [1-9][0-9]* of [1-9][0-9]* of pull request #{number}\.", prompt
-        )
-    ):
-        return False
     tracker = ctx.budget_tracker
     return tracker is None or (
         tracker.last_exhausted is None
         and tracker.tokens_used < tracker.bounds.token_ceiling
         and tracker.tool_calls < tracker.bounds.tool_call_budget
         and tracker.cost_used < tracker.bounds.cost_budget_usd
+    )
+
+
+def _review_request(ctx: AgentRunContext) -> tuple[dict[str, Any], str, int] | None:
+    """Return the event, prompt and PR number when the payload carries all three."""
+    payload = ctx.payload
+    number = ctx.tool_state.pr_number
+    if not isinstance(payload, dict) or number is None:
+        return None
+    event = payload.get("event")
+    prompt = payload.get("prompt")
+    if not isinstance(event, dict) or not isinstance(prompt, str):
+        return None
+    return event, prompt, number
+
+
+def _unstarted_split_review(ctx: AgentRunContext) -> bool:
+    """Recognize the workflow's explicit part request before any mode or tool call."""
+    # Integration also carries a dispatch PR event but uses a different output
+    # contract. Never infer a review from a PR number or arbitrary prompt text alone.
+    request = _review_request(ctx)
+    if request is None or not _review_can_restart(ctx):
+        return False
+    event, prompt, number = request
+    return (
+        event.get("trigger") == "workflow_dispatch"
+        and event.get("is_pr") is True
+        and event.get("issue_number") == number
+        and re.match(rf"Review part [1-9][0-9]* of [1-9][0-9]* of pull request #{number}\.", prompt)
+        is not None
+    )
+
+
+# The triggers a pull request itself raises. Comment triggers are left out: their
+# request can be anything, so an empty turn there says nothing about a review.
+_PULL_REQUEST_TRIGGERS: Final = frozenset(
+    {
+        "pull_request_opened",
+        "pull_request_ready_for_review",
+        "pull_request_synchronize",
+        "pull_request_review_requested",
+    }
+)
+
+
+def _unstarted_review(ctx: AgentRunContext) -> bool:
+    """Recognize an ordinary pull request review before any mode or tool call.
+
+    The prompt must open by asking for the review. A manual run carries no pull
+    request in its event, so there the prompt must also name the bound number.
+    """
+    request = _review_request(ctx)
+    if request is None or not _review_can_restart(ctx):
+        return False
+    event, prompt, number = request
+    names_number = re.match(rf"Review pull request #{number}\.", prompt) is not None
+    if event.get("trigger") == "workflow_dispatch":
+        return names_number and event.get("issue_number") in (None, number)
+    return (
+        event.get("trigger") in _PULL_REQUEST_TRIGGERS
+        and event.get("is_pr") is True
+        and event.get("issue_number") == number
+        and (
+            names_number
+            or re.match(r"Review (?:this|the current) pull request\.", prompt) is not None
+        )
     )
 
 
@@ -623,6 +669,16 @@ async def _run_v2(
         )
         resumed.usage = merge_agent_usage(initial.usage, resumed.usage)
         return await finalize_agent_result(ctx, resumed)
+
+    if session.get("id") and _unstarted_review(ctx):
+        logger.info("review stopped before it started, resuming the same session once")
+        resumed = await resume(
+            "You stopped before starting the review. Call mergecraft_checkout_pr first, then "
+            "follow the original instructions: select the review mode, read the changes and "
+            "call submit_review_verdict. Stop after acceptance."
+        )
+        resumed.usage = merge_agent_usage(initial.usage, resumed.usage)
+        initial = resumed
 
     result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
     return await finalize_agent_result(ctx, result)
