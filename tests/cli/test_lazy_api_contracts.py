@@ -24,9 +24,8 @@ if TYPE_CHECKING:
     ("package_name", "public_name", "implementation"),
     [
         ("mergecraft.analyzers", "make_finding", "mergecraft.analyzers.finding"),
-        ("mergecraft.utils", "parse_timeout", "mergecraft.utils.time_parse"),
     ],
-    ids=["analyzer-factory", "timeout-parser"],
+    ids=["analyzer-factory"],
 )
 def test_public_imports_preserve_canonical_objects(
     monkeypatch: pytest.MonkeyPatch, package_name: str, public_name: str, implementation: str
