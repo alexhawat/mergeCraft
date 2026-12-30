@@ -392,7 +392,9 @@ authenticate an operator.
    Copy `submissions/template.json` to `submissions/resolution.json` and have
    humans settle it. Supply any unresolved IDs and allowed reasons as an object
    in `submissions/exclusions.json`. Both modes require **G2-exclusions** for
-   exclusions. Review the retained files in `inputs/`. Fewer than 30 cases in
+   exclusions. An open or malformed settlement, a disallowed reason or too many
+   exclusions is refused before anything is approved or sealed, so correct the
+   input and advance again. Review the retained files in `inputs/`. Fewer than 30 cases in
    either adjudicated class stops spending.
 3. **G3-pilot** covers four reviews on two distinct non-campaign PRs. Supply
    `pilot/a/` and `pilot/b/`, each with `source.json` containing `pull_url`,
