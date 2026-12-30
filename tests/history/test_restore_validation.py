@@ -135,6 +135,24 @@ def test_metadata_that_does_not_decode_is_rejected(restored: Path) -> None:
     _assert_rejected(restored, "damaged")
 
 
+def test_metadata_that_is_not_a_number_is_rejected(restored: Path) -> None:
+    _edit(restored, "UPDATE meta SET value = 'many' WHERE key = 'sync_pass'")
+    _assert_rejected(restored, "damaged")
+
+
+def test_index_without_the_current_tables_is_rejected(restored: Path) -> None:
+    """The next sync would fail on it, though its schema version is the same."""
+    _edit(restored, "DROP TABLE last_read")
+    _assert_rejected(restored, "not_an_index")
+
+
+def test_check_leaves_no_file_beside_an_index_in_wal_mode(restored: Path) -> None:
+    _edit(restored, "PRAGMA journal_mode = WAL")
+    assert list(restored.parent.iterdir()) == [restored]
+    assert _check(restored).status == "valid"
+    assert list(restored.parent.iterdir()) == [restored]
+
+
 def test_symbolic_link_is_rejected_and_its_target_kept(restored: Path, tmp_path: Path) -> None:
     target = tmp_path / "elsewhere.sqlite3"
     restored.rename(target)

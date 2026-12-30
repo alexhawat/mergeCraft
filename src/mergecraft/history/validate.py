@@ -115,7 +115,8 @@ def _reject_reason(
         uri = f"{path.absolute().as_uri()}?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             return _content_reason(connection, repository)
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError):
+        # Metadata that should be a number and is not raises ``ValueError``.
         return "damaged"
 
 

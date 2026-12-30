@@ -166,8 +166,9 @@ operator turns it on, and so far nothing reads the restored index.
 **Turn it on.** Both workflows must be on the default branch.
 
 1. Start *Review history index* by hand on `main`. It reads 200 pull requests per run,
-   so start it again until its summary says 0 remaining. Tick *full* only on the first
-   of those runs, or leave it off: each full run starts over.
+   so start it again until its summary says 0 remaining. Leave *full* off. It starts
+   from nothing, and the newest saved index is then a partial one until later runs
+   catch up.
 2. Set the repository variable `HISTORY_INDEX_ENABLED` to `true`. This starts the
    daily run and the restore in the review job.
 

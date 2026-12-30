@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Rebuild the index from nothing instead of updating it
+        description: Start again from nothing instead of updating the saved index
         required: false
         type: boolean
         default: false
@@ -104,19 +104,16 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
 
-      # A missing index is built from nothing, 200 pull requests per run.
+      # Without a restored index this builds one from nothing, 200 pull requests per
+      # run. That is also how a run started with `full` works: `sync --full` would have
+      # to read every pull request at once.
       - name: Update the review history index
         env:
           GH_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
           MERGECRAFT_REVIEWER_BOT_LOGIN: ${{ steps.app_token.outputs.app-slug && format('{0}[bot]', steps.app_token.outputs.app-slug) || '' }}
-          FULL: ${{ inputs.full }}
         run: |
           set -euo pipefail
-          args=()
-          if [ "${FULL}" = "true" ]; then
-            args+=(--full)
-          fi
-          uv run --frozen --no-dev mergecraft history sync "${args[@]}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          uv run --frozen --no-dev mergecraft history sync | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Check the updated index
         id: updated

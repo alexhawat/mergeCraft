@@ -131,8 +131,7 @@ def test_writer_passes_values_through_env() -> None:
     assert len(scripts) == 3
     assert [script for script in scripts if "${{" in script] == []
     sync = _named(_steps(_writer_job()), "Update the review history index")
-    assert sync["env"]["FULL"] == "${{ inputs.full }}"
-    assert 'if [ "${FULL}" = "true" ]' in sync["run"]
+    assert set(sync["env"]) == {"GH_TOKEN", "MERGECRAFT_REVIEWER_BOT_LOGIN"}
 
 
 def test_writer_runs_do_not_overlap_and_are_not_cancelled() -> None:
@@ -170,7 +169,10 @@ def test_writer_saves_last_and_only_an_index_that_passed_the_check() -> None:
 
 
 def test_full_rebuild_starts_without_the_old_index() -> None:
-    assert _named(_steps(_writer_job()), _RESTORE)["if"] == "${{ !inputs.full }}"
+    """``sync --full`` refuses a rebuild that one bounded run cannot finish."""
+    steps = _steps(_writer_job())
+    assert _named(steps, _RESTORE)["if"] == "${{ !inputs.full }}"
+    assert "--full" not in _named(steps, "Update the review history index")["run"]
 
 
 # --- Every workflow ---------------------------------------------------------
