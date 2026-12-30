@@ -16,8 +16,8 @@ from tests.history.support import (
     thread,
 )
 
-# Joined at run time so no scanner reads a URL with a password out of this file.
-_USERINFO = ":".join(("user", "pa55w0rd"))
+# Put into the URL at run time, so no scanner reads a URL with a password out of this file.
+_USERINFO = "user:pa55w0rd"
 
 
 def _leaky_repository() -> FakeHistoryScm:

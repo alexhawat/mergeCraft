@@ -229,13 +229,10 @@ def _plan(
         )
     ]
     again.sort(key=lambda pull: stored[pull.number][1])
-    newest = max(
-        (
-            *(pull.updated_at for pull in listing.pulls),
-            *([meta.watermark] if meta.watermark else []),
-        ),
-        default=None,
-    )
+    times = [pull.updated_at for pull in listing.pulls]
+    if meta.watermark is not None:
+        times.append(meta.watermark)
+    newest = max(times) if times else None
     gap = since is not None and (floor is None or since > floor)
     return _Plan(
         pulls=[(pull.number, pull.updated_at) for pull in [*changed, *again]],
