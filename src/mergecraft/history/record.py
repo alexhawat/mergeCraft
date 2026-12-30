@@ -457,7 +457,7 @@ def build_record(
     repository: str,
     synced_at: str,
     packets: Iterable[LoadedPacket] = (),
-    carryover: CarryoverIssues | None = None,
+    carryover_issues: CarryoverIssues | None = None,
     updated_at: str | None = None,
 ) -> HistoryRecord:
     """Return the history record of one pull request.
@@ -468,7 +468,7 @@ def build_record(
         synced_at (str): ISO 8601 time of this sync.
         packets (Iterable[LoadedPacket], optional): Validated evidence packets. Those of
             another pull request or of a head no round reviewed are ignored.
-        carryover (CarryoverIssues | None, optional): Issues filed for findings.
+        carryover_issues (CarryoverIssues | None, optional): Issues filed for findings.
         updated_at (str | None, optional): The update time the listing showed. Preferred
             over the pull request's own, which can be newer than what was listed.
 
@@ -481,7 +481,7 @@ def build_record(
     reviews = sources.reviews.reviews
     rounds = _rounds(reviews)
     head = _shaped(_mapping(pull.get("head")).get("sha"), _SHA_PATTERN)
-    issues = carryover or CarryoverIssues()
+    issues = carryover_issues or CarryoverIssues()
 
     matched = _matching_packets(
         packets,

@@ -230,8 +230,8 @@ async def test_repeated_finding_keeps_the_latest_thread_and_every_reply() -> Non
 
 
 async def test_carryover_issue_is_linked_by_its_marker(scm: FakeHistoryScm) -> None:
-    carryover = await history_module("sources").fetch_carryover_issues(scm, "acme", "demo")
-    record = await read_record(scm, carryover=carryover)
+    issues = await history_module("sources").fetch_carryover_issues(scm, "acme", "demo")
+    record = await read_record(scm, carryover_issues=issues)
     assert _finding(record, DEFERRED_FP).carryover_issue == 21
     assert _finding(record, RETRY_FP).carryover_issue is None
 

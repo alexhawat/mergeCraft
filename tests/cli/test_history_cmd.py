@@ -143,3 +143,22 @@ def test_github_failure_is_an_infrastructure_error(
     result = _invoke("--index", str(tmp_path / "index.sqlite3"))
     assert result.exit_code == CLI_INFRA_EXIT_CODE, result.output
     assert "run it again" in compact_cli_text(result.output)
+
+
+@pytest.mark.usefixtures("scm")
+def test_unwritable_location_is_reported_without_a_traceback(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("", encoding="utf-8")
+    result = _invoke("--index", str(blocker / "index.sqlite3"))
+    assert result.exit_code == CLI_INFRA_EXIT_CODE, result.output
+    assert "could not be written" in compact_cli_text(result.output)
+
+
+def test_missing_publisher_identity_is_explained(
+    scm: FakeHistoryScm, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("MERGECRAFT_REVIEWER_BOT_LOGIN", "someone-else[bot]")
+    result = _invoke("--index", str(tmp_path / "index.sqlite3"))
+    assert result.exit_code == 0, result.output
+    assert "MERGECRAFT_REVIEWER_BOT_LOGIN" in compact_cli_text(result.stdout)
+    assert len(scm.pulls) == 3

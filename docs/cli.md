@@ -77,8 +77,8 @@ including file contents. External symlinks remain uncached because registered
 cross-repository roots can make their mutable targets visible to review tools;
 the selected repository's digest does not identify those targets.
 
-Untracked `.mergecraft/reviews/`, `.mergecraft/analyzer-cache/` and the legacy
-`.mergecraft/audit.jsonl` are generated output: they do not dirty an explicit
+Untracked `.mergecraft/reviews/`, `.mergecraft/analyzer-cache/`,
+`.mergecraft/history/` and the legacy `.mergecraft/audit.jsonl` are generated output: they do not dirty an explicit
 local revision review, enter its diff, or invalidate its result cache. Tracked
 files at those locations still count as source. Other nonignored untracked
 files, including repository configuration, continue to count.
@@ -267,6 +267,7 @@ needs a new review.
 | `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
 | `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
+| `mergecraft history sync` | Experimental. Read reviews and findings from GitHub into the local index. Never writes to GitHub. |
 | `mergecraft mcp list` | Experimental. Print the resolved MCP tool names for a role. |
 | `mergecraft mcp serve` | Experimental. Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |
 | `mergecraft model add <model-id>` | Experimental. Register a model on a provider in config (env override optional). |
@@ -346,6 +347,7 @@ not part of the operator contract.
 | `MERGECRAFT_ENV` | Explicit path to the `.env` file loaded at CLI startup | unset — git-root `.env`, skipped inside GitHub Actions | CLI startup and credential writers |
 | `MERGECRAFT_EVIDENCE_DIR` | Parent directory for the emitted evidence packet and the captured `judge-verdicts.jsonl` | unset — `$RUNNER_TEMP/mergecraft`, else the run temp dir | review evidence-packet emission |
 | `MERGECRAFT_EXTERNAL_OPERATION_TIMEOUT_S` | Upper bound, in seconds, applied to every registered external operation | `600` | external I/O within a run |
+| `MERGECRAFT_HISTORY_DIR` | Directory holding the review-history index `index.sqlite3` | unset — `$RUNNER_TEMP/mergecraft/history` under GitHub Actions, else `.mergecraft/history` | experimental `mergecraft history` |
 | `MERGECRAFT_JUDGE_MODEL` | Model slug recorded as the verifier-judge pin; wins over the config `review.judgeModel` value and the harness default | unset — the harness pin map, else the run's own model | verifier judge dispatch and verdict records |
 | `MERGECRAFT_KEEP_TMP` | Any non-empty value keeps all of the offline review's `mergecraft-diff-review-*` temp directory, including the scratch (materialized diff, prompts, agent home) | unset — the scratch is removed when the process exits; the `evidence/` subdirectory (evidence packet, Jev shadow log, `--capture-verdicts` output) and `jev-shadow.jsonl` are kept | local and offline review |
 | `MERGECRAFT_LOG_FORMAT` | Log sink format: `json` or `text` | `text` | CLI and Action logging |

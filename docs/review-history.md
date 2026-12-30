@@ -51,3 +51,70 @@ a comment.
 
 **Incomplete records.** mergeCraft reads a bounded number of reviews, threads and
 replies. When a pull request has more, its record is marked incomplete.
+
+## Sync
+
+The experimental `mergecraft history sync` command reads GitHub and updates the
+index. It never writes to GitHub.
+
+```bash
+# experimental command
+mergecraft history sync --repo owner/name
+mergecraft history sync --pr 161            # only this pull request
+mergecraft history sync --since 2026-01-31  # read these again
+mergecraft history sync --full              # rebuild from nothing
+```
+
+It uses the token in `INPUT_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`. Set
+`reviewerBotLogin`, or `MERGECRAFT_REVIEWER_BOT_LOGIN`, to your reviewer App's
+login. Without it, mergeCraft looks for the App on each pull request's approval
+check. That costs two more requests, and finds nothing once GitHub has dropped the
+check.
+
+- **One run reads at most 200 pull requests.** Change that with `--max-prs`. The
+  command says how many remain. Run it again to continue with older ones.
+- **Later runs read only what changed**, plus everything updated in the day before
+  the last sync.
+- **A stopped run loses nothing.** Each pull request is stored on its own. Only
+  `--full` starts over; the old index stays in place until the new one is complete.
+- **Two syncs of the same GitHub state give the same `content_hash`.** Add `--json`
+  to read it with the counts and the time everything has been read up to.
+
+Resolving a thread or filing a carryover issue may not change a pull request's
+update time. Use `--since` or `--pr` to pick such changes up.
+
+**Evidence packets.** `--packets DIR` reads the files named
+`*-merge-evidence-packet.json` in a directory. A packet is used when it belongs to
+the pull request and to a commit mergeCraft reviewed. An invalid file is skipped
+with a warning. Pass the same directory each time: a pull request that is read again
+without its packet loses its category, severity and rule.
+
+**Records file.** `--records-out FILE` also writes every indexed record as one JSON
+object per line.
+
+## Where the index lives
+
+The index is one file, `index.sqlite3`. mergeCraft uses the first match:
+
+| Location | When |
+| --- | --- |
+| `--index PATH` | You name the file |
+| `$MERGECRAFT_HISTORY_DIR` | You name the directory |
+| `$RUNNER_TEMP/mergecraft/history/` | Under GitHub Actions |
+| `.mergecraft/history/` | Everywhere else |
+
+`mergecraft init` adds `.mergecraft/history/` to `.gitignore`. While the directory is
+untracked, a local review leaves it out. A tracked file at that path is reviewed like
+any other.
+
+One index describes one repository, and one process writes at a time. mergeCraft
+rebuilds an index it cannot read or that another version wrote.
+
+The file holds comment text from your pull requests, including replies people wrote.
+Treat a copy of it like the repository it came from.
+
+## See also
+
+- [Finding carryover](findings-carryover.md)
+- [Merge Evidence Packet](evidence-packet.md)
+- [CLI reference](cli.md)

@@ -196,7 +196,7 @@ async def read_history_record(
     *,
     synced_at: str,
     packets: Iterable[LoadedPacket] = (),
-    carryover: CarryoverIssues | None = None,
+    carryover_issues: CarryoverIssues | None = None,
     updated_at: str | None = None,
 ) -> HistoryRecord:
     """Read one pull request from GitHub and build its history record.
@@ -208,7 +208,7 @@ async def read_history_record(
         pull_number (int): Pull request number.
         synced_at (str): ISO 8601 time of this sync.
         packets (Iterable[LoadedPacket], optional): Packets from :func:`load_packets`.
-        carryover (CarryoverIssues | None, optional): From :func:`fetch_carryover_issues`.
+        carryover_issues (CarryoverIssues | None, optional): From :func:`fetch_carryover_issues`.
         updated_at (str | None, optional): Update time the listing showed.
 
     Returns:
@@ -230,6 +230,6 @@ async def read_history_record(
         repository=f"{owner}/{repo}",
         synced_at=synced_at,
         packets=packets,
-        carryover=carryover,
+        carryover_issues=carryover_issues,
         updated_at=updated_at,
     )

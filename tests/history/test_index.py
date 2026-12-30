@@ -248,13 +248,15 @@ async def test_records_file_holds_the_whole_index_after_an_incremental_run(
     scm.pulls[10] = FakePull(10, title="Later", updated_at="2026-01-20T10:00:00Z")
     records = tmp_path / "records.jsonl"
     summary = await run_sync(scm, index_path, records_out=records)
-    assert summary.synced == 1
+    # 10 is new; 8 was updated at the watermark itself, so the overlap reads it again.
+    assert summary.synced == 2
     model = history_module("record").HistoryRecord
     loaded = [
         model.model_validate_json(line) for line in records.read_text(encoding="utf-8").splitlines()
     ]
     assert [item.pull_request.number for item in loaded] == [7, 8, 9, 10]
-    fresh = await read_record(scm)
+    issues = await history_module("sources").fetch_carryover_issues(scm, "acme", "demo")
+    fresh = await read_record(scm, carryover_issues=issues)
     assert loaded[0].findings == fresh.findings
     assert loaded[0].rounds == fresh.rounds
     assert loaded[0].pull_request == fresh.pull_request
