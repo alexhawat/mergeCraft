@@ -762,6 +762,7 @@ def test_handler_reads_a_legacy_untyped_result_blob() -> None:
     assert (usage.input_tokens, usage.output_tokens) == (4, 2)
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_call_span_carries_the_name_and_input_from_the_completed_event() -> None:
     """codex sends the tool input on ``item.completed``; the span must pick it up there."""
     handler, close_all, sink, accumulator = _handler_with_tracer()

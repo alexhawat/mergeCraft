@@ -4,7 +4,9 @@ The claude, codex and gemini stream handlers each stamp tool arguments and
 results on ``tool.call`` spans. On a run whose review context reports a
 non-trusted tier the ``metadata`` cap applies to those bodies too: each body is
 replaced by ``.bytes`` / ``.sha256`` of the original, unless an operator-owned
-source opts in to exporting bodies. Trusted runs keep the bodies.
+source opts in to exporting bodies. Bodies are kept only when the bound review
+context reports the trusted tier: a span closed with no context, or under a
+tier that is empty or not recognised, is reduced the same way.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mergecraft.tracing.tool_payload import TOOL_PAYLOAD_ATTRS
+from mergecraft.tracing.tool_payload import TOOL_PAYLOAD_ATTRS, cap_tool_payload_attrs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -194,3 +196,95 @@ def test_pre_binding_untrusted_floor_applies_the_cap() -> None:
         _claude(tracer)
 
     assert _OUTPUT_MARKER not in _all_text(list(sink.events))
+
+
+def _body_keys(spans: list[Any]) -> set[str]:
+    return {key for span in spans for key in span.attrs if key in TOOL_PAYLOAD_ATTRS}
+
+
+@pytest.mark.parametrize("driver", sorted(_DRIVERS))
+def test_span_closed_without_a_review_context_is_reduced(driver: str) -> None:
+    spans = _tool_spans(driver, trust_tier=None)
+
+    assert spans, f"{driver} emitted no tool spans"
+    text = _all_text(spans)
+    assert _INPUT_MARKER not in text
+    assert _OUTPUT_MARKER not in text
+    assert _body_keys(spans) == set()
+    assert any(key.endswith(".sha256") for span in spans for key in span.attrs)
+
+
+@pytest.mark.parametrize("tier", ["TRUSTED", "trusted ", "elevated", "unknown"])
+def test_unrecognised_tier_is_reduced(tier: str) -> None:
+    spans = _tool_spans("claude", trust_tier=tier)
+
+    assert spans
+    assert _OUTPUT_MARKER not in _all_text(spans)
+    assert _body_keys(spans) == set()
+
+
+def test_bound_context_without_a_tier_is_reduced() -> None:
+    from mergecraft.tracing import MemorySink, Tracer
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    sink = MemorySink()
+    tracer = Tracer(sink=sink, session_id="payload-cap", run_id="payload-cap-run")
+    with bind_review_context(ReviewContext(source="cli")):
+        _claude(tracer)
+
+    spans = list(sink.events)
+    assert spans
+    assert _OUTPUT_MARKER not in _all_text(spans)
+    assert _body_keys(spans) == set()
+
+
+@pytest.mark.parametrize("tier", [None, "", "untrusted", "elevated"])
+def test_cap_keeps_bodies_only_for_the_trusted_tier(tier: str | None) -> None:
+    attrs = {"tool.name": "Read", "tool.output": _OUTPUT_MARKER}
+
+    capped = cap_tool_payload_attrs(dict(attrs), trust_tier=tier)
+
+    assert capped == {
+        "tool.name": "Read",
+        "tool.output.bytes": len(_OUTPUT_MARKER),
+        "tool.output.sha256": hashlib.sha256(_OUTPUT_MARKER.encode()).hexdigest(),
+    }
+    assert cap_tool_payload_attrs(dict(attrs), trust_tier="trusted") == attrs
+
+
+@pytest.mark.parametrize("tier", [None, "", "untrusted", "elevated"])
+def test_failed_cap_drops_bodies_unless_trusted(
+    tier: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.tracing import MemorySink, Tracer, tool_payload
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    def _fail(attrs: dict[str, Any], *, trust_tier: str | None) -> dict[str, Any]:
+        raise RuntimeError("cap unavailable")
+
+    monkeypatch.setattr(tool_payload, "cap_tool_payload_attrs", _fail)
+    sink = MemorySink()
+    tracer = Tracer(sink=sink, session_id="payload-cap", run_id="payload-cap-run")
+    if tier is None:
+        _claude(tracer)
+    else:
+        with bind_review_context(ReviewContext(source="action", trust_tier=tier)):
+            _claude(tracer)
+
+    spans = [event for event in sink.events if event.kind.startswith("tool.")]
+    assert spans
+    assert _OUTPUT_MARKER not in _all_text(spans)
+    assert _body_keys(spans) == set()
+
+
+def test_failed_cap_keeps_bodies_on_a_trusted_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mergecraft.tracing import tool_payload
+
+    def _fail(attrs: dict[str, Any], *, trust_tier: str | None) -> dict[str, Any]:
+        raise RuntimeError("cap unavailable")
+
+    monkeypatch.setattr(tool_payload, "cap_tool_payload_attrs", _fail)
+
+    spans = _tool_spans("claude", trust_tier="trusted")
+
+    assert _OUTPUT_MARKER in _all_text(spans)

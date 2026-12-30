@@ -48,16 +48,64 @@ SUPPLY_CHAIN_DIFF_TOOLS: frozenset[str] = frozenset({"osv-scanner", "trivy"})
 _PKG_LINE_RE = re.compile(r"^\s*(?:[a-zA-Z0-9_.-]+\s*=\s*)?([a-zA-Z0-9_.-]+)")
 
 
-def _snapshot_dir(repo_root: Path, files: list[str]) -> Path:
-    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+#: How many times a snapshot directory name is redrawn when output redaction would
+#: rewrite a path under it. ``mkdtemp`` names are random, and a share of them make
+#: the redactor treat ``<directory>/<manifest>`` as one opaque token; a finding
+#: whose path came back rewritten no longer names its manifest.
+_SNAPSHOT_NAME_ATTEMPTS: Final[int] = 20
+
+
+def _survives_output_redaction(path: Path, *, tool_id: str) -> bool:
+    """Whether ``path`` reads back unchanged after the analyzer output redactor."""
+    from mergecraft.analyzers.redact import redact_analyzer_output
+
+    text = str(path)
+    try:
+        redacted = json.loads(redact_analyzer_output(json.dumps({"path": text}), tool_id=tool_id))
+    except ValueError:
+        return False
+    return isinstance(redacted, dict) and redacted.get("path") == text
+
+
+def _snapshot_root(
+    repo_root: Path,
+    files: list[str],
+    *,
+    tool_id: str,
+    placed_as: dict[str, str] | None = None,
+) -> tuple[Path, list[str]]:
+    """Copy ``files`` into a fresh directory and return it with the paths scanned.
+
+    ``placed_as`` maps a source path to the path it takes inside the snapshot;
+    a base copy staged under a scratch path is scanned at the path of the head
+    manifest it is the earlier version of, so both sides report the same path.
+    The directory name is redrawn (see :data:`_SNAPSHOT_NAME_ATTEMPTS`) until the
+    scanned paths survive output redaction.
+    """
+    placements = placed_as or {}
+    copies: list[tuple[Path, str]] = []
     for rel in files:
         src = safe_repo_relative_path(repo_root, rel)
         if src is None or not src.is_file():
             continue
-        dest = root / rel
+        copies.append((src, placements.get(rel, rel)))
+
+    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+    for _ in range(_SNAPSHOT_NAME_ATTEMPTS):
+        if all(_survives_output_redaction(root / dest, tool_id=tool_id) for _src, dest in copies):
+            break
+        root.rmdir()
+        root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+
+    scanned: list[str] = []
+    for src, dest_rel in copies:
+        dest = safe_repo_relative_path(root, dest_rel)
+        if dest is None:
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
-    return root
+        scanned.append(dest_rel)
+    return root, scanned
 
 
 def _provision_plan(
@@ -608,15 +656,19 @@ def _scan_side(
     files: list[str],
     tier: TrustTier,
     allow_repo_binaries: bool = True,
+    placed_as: dict[str, str] | None = None,
 ) -> tuple[list[Finding], str | None, str | None]:
-    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``."""
-    snapshot = _snapshot_dir(repo_root, files)
+    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``.
+
+    ``placed_as`` is passed through to :func:`_snapshot_root`.
+    """
+    snapshot, scanned = _snapshot_root(repo_root, files, tool_id=tool_id, placed_as=placed_as)
     try:
         if tool_id == "osv-scanner":
             return _run_osv_scan(
                 manifest=manifest,
                 repo_root=snapshot,
-                lockfiles=files,
+                lockfiles=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
@@ -624,7 +676,7 @@ def _scan_side(
             fs_findings, err = _run_trivy_fs(
                 manifest=manifest,
                 repo_root=snapshot,
-                files=files,
+                files=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
@@ -634,7 +686,7 @@ def _scan_side(
                 config_findings, config_err = _run_trivy_config(
                     manifest=manifest,
                     repo_root=snapshot,
-                    iac_files=_iac_files(files),
+                    iac_files=_iac_files(scanned),
                     tier=tier,
                     allow_repo_binaries=allow_repo_binaries,
                 )
@@ -723,6 +775,7 @@ def run_differential_scan(
             files=list(head_path_of),
             tier=tier,
             allow_repo_binaries=allow_repo_binaries,
+            placed_as=head_path_of,
         )
     except AnalyzerTimedOutError as exc:
         return _timed_out_scan(tool_id, exc, head_findings)

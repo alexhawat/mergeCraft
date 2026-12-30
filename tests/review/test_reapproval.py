@@ -158,8 +158,14 @@ class Scenario:
         return head
 
     async def evaluate(
-        self, *, head: str | None = None, workflow_path: str | None = WORKFLOW, **config: Any
+        self,
+        *,
+        head: str | None = None,
+        workflow_path: str | None = WORKFLOW,
+        review_settings: dict[str, Any] | None = None,
+        **config: Any,
     ) -> Any:
+        """``review_settings`` are the run's other review inputs, passed as keywords."""
         settings = FastPathReapprovalSettings.model_validate(
             {"enabled": True, "trustedCheckApps": [REVIEWER_APP], **config}
         )
@@ -178,6 +184,7 @@ class Scenario:
             list_reviews=_reviews,
             workflow_path=workflow_path,
             version=VERSION,
+            **(review_settings or {}),
         )
 
 
@@ -365,6 +372,30 @@ async def test_a_change_to_a_path_that_is_not_qualifying_is_reviewed() -> None:
 
     assert not outcome.verdict.eligible
     assert "CHANGELOG.md" in outcome.verdict.reason
+
+
+async def test_a_qualifying_path_that_is_an_extra_instruction_filename_is_reviewed() -> None:
+    """``review.instructionExtraFilenames`` reaches the prose proof of a re-approval."""
+    scenario = Scenario()
+    await scenario.stamp_prior()
+    scenario.changelog_edit()
+
+    outcome = await scenario.evaluate(
+        review_settings={"instruction_extra_filenames": ["CHANGELOG.md"]}
+    )
+
+    assert not outcome.verdict.eligible
+    assert "not proven prose" in outcome.verdict.reason
+
+
+async def test_an_unrelated_extra_instruction_filename_leaves_the_carry_over_alone() -> None:
+    scenario = Scenario()
+    await scenario.stamp_prior()
+    scenario.changelog_edit()
+
+    outcome = await scenario.evaluate(review_settings={"instruction_extra_filenames": ["TEAM.md"]})
+
+    assert outcome.verdict.eligible, outcome.verdict.reason
 
 
 @pytest.mark.parametrize(

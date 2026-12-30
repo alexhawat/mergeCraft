@@ -20,6 +20,12 @@ from, and it never reads the head checkout on a PR run:
 * ``live_load`` — no snapshot at all (offline/tests); the only path that reads the
   checkout.
 
+A caller that hands the pipeline no pinned settings on the untrusted tier (offline
+review of a cloned remote, a direct pipeline call) goes through
+:func:`resolve_untrusted_analyzer_settings` instead, which never reads the checkout:
+an operator-owned snapshot, then the event's PR base, then the run's base ref, then
+built-in defaults with a named reason.
+
 Module: mergecraft.analyzers.settings_pin
 Depends: mergecraft.config.{settings,settings_snapshot}, mergecraft.utils.git_hardening
 
@@ -29,6 +35,7 @@ Exports:
     Functions:
         resolve_pinned_analyzer_settings — The analyzer settings this run may apply.
         resolve_pinned_analyzer_settings_async — Off-loop reads with loop-side caching.
+        resolve_untrusted_analyzer_settings — Settings for an untrusted run handed none.
         repo_settings_from_text — Validate base config text into ``RepoSettings``.
 """
 
@@ -130,31 +137,36 @@ def _from_base(repo_root: Path, sha: str, ref: str) -> PinnedAnalyzerSettings:
             f"the PR base ({sha or ref}) is not available in the checkout, so its analyzer "
             "config could not be read; built-in defaults apply",
         )
+    return _from_revision(repo_root, base, what="the PR base")
+
+
+def _from_revision(repo_root: Path, base: str, *, what: str) -> PinnedAnalyzerSettings:
+    """Analyzer settings in ``.mergecraft/config.yaml`` at commit ``base`` (named ``what``)."""
     tree = _git(repo_root, "ls-tree", base, "--", _CONFIG_REL)
     entry = tree.stdout.decode("utf-8", errors="replace").strip()
     if tree.returncode != 0:
         return PinnedAnalyzerSettings(
             AnalyzersSettings(),
             "defaults",
-            f"could not list {_CONFIG_REL} at the PR base; built-in defaults apply",
+            f"could not list {_CONFIG_REL} at {what}; built-in defaults apply",
         )
     if not entry:
         return PinnedAnalyzerSettings(
-            AnalyzersSettings(), "base_sha", f"the PR base has no {_CONFIG_REL}"
+            AnalyzersSettings(), "base_sha", f"{what} has no {_CONFIG_REL}"
         )
     mode = entry.split(maxsplit=1)[0]
     if mode == "120000":
         return PinnedAnalyzerSettings(
             AnalyzersSettings(),
             "defaults",
-            f"{_CONFIG_REL} at the PR base is a symlink; refused, built-in defaults apply",
+            f"{_CONFIG_REL} at {what} is a symlink; refused, built-in defaults apply",
         )
     shown = _git(repo_root, "show", f"{base}:{_CONFIG_REL}")
     if shown.returncode != 0 or len(shown.stdout) > _MAX_CONFIG_BYTES:
         return PinnedAnalyzerSettings(
             AnalyzersSettings(),
             "defaults",
-            f"{_CONFIG_REL} at the PR base is unreadable or too large; built-in defaults apply",
+            f"{_CONFIG_REL} at {what} is unreadable or too large; built-in defaults apply",
         )
     try:
         settings = _settings_from_text(shown.stdout.decode("utf-8"))
@@ -163,9 +175,64 @@ def _from_base(repo_root: Path, sha: str, ref: str) -> PinnedAnalyzerSettings:
         return PinnedAnalyzerSettings(
             AnalyzersSettings(),
             "defaults",
-            f"{_CONFIG_REL} at the PR base is invalid ({err}); built-in defaults apply",
+            f"{_CONFIG_REL} at {what} is invalid ({err}); built-in defaults apply",
         )
     return PinnedAnalyzerSettings(settings, "base_sha")
+
+
+def _commit_available(repo_root: Path, revision: str) -> bool:
+    """Whether ``revision`` names a commit in ``repo_root`` (never read as an option)."""
+    if not revision or revision.startswith("-"):
+        return False
+    probe = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
+    return probe.returncode == 0
+
+
+def resolve_untrusted_analyzer_settings(
+    repo_root: Path,
+    *,
+    event: dict[str, Any] | None = None,
+    base_ref: str | None = None,
+) -> PinnedAnalyzerSettings:
+    """Analyzer settings for an untrusted-tier run that was handed no pinned settings.
+
+    The reviewed checkout is never read. In order: the run-scope snapshot when it is
+    operator-owned, the config at the event's PR base, the config at ``base_ref``
+    (the run's comparison base), then built-in defaults with the reason recorded.
+    A base whose config is a symlink, unreadable or invalid also yields defaults.
+    """
+    from mergecraft.config.settings_snapshot import run_scope_settings_snapshot
+
+    snapshot = run_scope_settings_snapshot()
+    if snapshot is not None and snapshot.operator_owned:
+        return PinnedAnalyzerSettings(snapshot.settings.analyzers, "base_snapshot")
+    root = repo_root.resolve()
+    try:
+        sha, ref = _event_base(event)
+        event_base = _resolvable_base(root, sha, ref) if (sha or ref) else None
+        if event_base is not None:
+            return _from_revision(root, event_base, what="the PR base")
+        if base_ref and _commit_available(root, base_ref):
+            pinned = _from_revision(root, base_ref, what=f"the base revision {base_ref}")
+            if pinned.detail is None:
+                return PinnedAnalyzerSettings(
+                    pinned.settings,
+                    pinned.resolved_from,
+                    f"read from the base revision {base_ref}",
+                )
+            return pinned
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return PinnedAnalyzerSettings(
+            AnalyzersSettings(),
+            "defaults",
+            f"the base revision could not be read ({type(err).__name__}); built-in defaults apply",
+        )
+    return PinnedAnalyzerSettings(
+        AnalyzersSettings(),
+        "defaults",
+        "no base revision is available to read analyzer settings from, and the reviewed "
+        "tree's own config is not applied on the untrusted tier; built-in defaults apply",
+    )
 
 
 def _snapshot(ctx: ToolContext) -> RepoSettingsSnapshot | None:
@@ -241,4 +308,5 @@ __all__ = [
     "repo_settings_from_text",
     "resolve_pinned_analyzer_settings",
     "resolve_pinned_analyzer_settings_async",
+    "resolve_untrusted_analyzer_settings",
 ]

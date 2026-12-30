@@ -231,9 +231,122 @@ async def test_a_broad_ignore_glob_added_by_the_pr_does_not_make_it_all_ignored(
 async def test_a_broad_glob_in_base_config_is_the_operators_choice() -> None:
     """The same glob in the base snapshot is trusted: that is how an operator opts out."""
     base = RepoSettings.model_validate({"review": {"ignorePaths": ["**"]}})
-    ctx = _config_edit_ctx(operator_owned=True, settings=base)
+    ctx = _ctx(["src/app.py", "CHANGELOG.md", "docs/guide.md"], settings=base)
 
     out = await _ignore_paths_gate(ctx)
 
     assert isinstance(out, SkipAgentReview)
     assert ctx.tool_state.triage.recognizer == "ignorePaths"
+
+
+@pytest.mark.asyncio
+async def test_a_broad_glob_in_base_config_still_reviews_a_config_change() -> None:
+    """An operator's ``**`` covers ordinary files; ``.mergecraft/`` stays in review."""
+    base = RepoSettings.model_validate({"review": {"ignorePaths": ["**"]}})
+    ctx = _config_edit_ctx(operator_owned=True, settings=base)
+
+    assert await _ignore_paths_gate(ctx) is None
+
+    assert ctx.tool_state.triage is None
+    assert ctx.tool_state.review_ignore.partition(
+        [".mergecraft/config.yaml", "src/app.py", "CHANGELOG.md"]
+    ) == ([".mergecraft/config.yaml"], ["src/app.py", "CHANGELOG.md"])
+
+
+# A file that steers reviews is never ignored: an instruction or skill source, a file a
+# review skill inlines, agent configuration and ``.mergecraft/``. The matcher checks
+# this before any glob, so a pull request that changes one always reaches the reviewer.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "files",
+    [
+        [".cursor/rules/CHANGELOG.md"],
+        [".windsurf/rules/CHANGELOG.md", "CHANGELOG.md"],
+        ["app/.windsurf/rules/CHANGELOG.md", "uv.lock"],
+    ],
+    ids=["cursor-rule", "windsurf-rule-beside-changelog", "nested-windsurf-rule"],
+)
+async def test_a_default_glob_never_ignores_an_instruction_file(files: list[str]) -> None:
+    ctx = _ctx(files)
+
+    assert await _ignore_paths_gate(ctx) is None
+
+    assert ctx.tool_state.triage is None
+    assert ctx.tool_state.review_ignore.is_ignored(files[0]) is False
+    assert ctx.tool_state.review_ignore.is_ignored("CHANGELOG.md") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/review/SKILL.md",
+        "docs/review/references/checklist.md",
+        "docs/AGENTS.md",
+        "docs/.claude/settings.json",
+    ],
+    ids=["skill", "skill-reference", "nested-instruction-file", "agent-config"],
+)
+async def test_an_input_glob_never_ignores_a_file_that_steers_reviews(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setenv("INPUT_IGNORE_PATHS", "docs/**")
+    ctx = _ctx([path, "docs/guide.md"])
+
+    assert await _ignore_paths_gate(ctx) is None
+
+    assert ctx.tool_state.triage is None
+    assert ctx.tool_state.review_ignore.partition([path, "docs/guide.md"]) == (
+        [path],
+        ["docs/guide.md"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_input_glob_still_ignores_ordinary_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INPUT_IGNORE_PATHS", "docs/**")
+    ctx = _ctx(["docs/guide.md", "docs/review/checklist.md"])
+
+    out = await _ignore_paths_gate(ctx)
+
+    assert isinstance(out, SkipAgentReview)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "skipped"),
+    [(["TEAM.md"], False), (["NOTES.md"], True), (["docs/TEAM.md"], True)],
+    ids=["extra-filename", "ordinary-root-file", "same-name-below-the-root"],
+)
+async def test_a_configured_extra_instruction_filename_is_never_ignored(
+    files: list[str], *, skipped: bool
+) -> None:
+    settings = RepoSettings.model_validate(
+        {"review": {"ignorePaths": ["**/*.md"], "instructionExtraFilenames": ["TEAM.md"]}}
+    )
+    ctx = _ctx(files, settings=settings)
+
+    out = await _ignore_paths_gate(ctx)
+
+    assert isinstance(out, SkipAgentReview) is skipped
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "previous"),
+    [("docs/notes.md", "AGENTS.md"), ("AGENTS.md", "docs/notes.md")],
+    ids=["renamed-from", "renamed-to"],
+)
+async def test_renaming_an_instruction_file_is_not_all_ignored(
+    monkeypatch: pytest.MonkeyPatch, name: str, previous: str
+) -> None:
+    monkeypatch.setenv("INPUT_IGNORE_PATHS", "**")
+    ctx = _ctx([name], renames={name: previous})
+
+    assert await _ignore_paths_gate(ctx) is None
+
+    assert ctx.tool_state.triage is None

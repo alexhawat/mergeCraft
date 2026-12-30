@@ -304,8 +304,28 @@ base commits, and a blocking rule (one scoped over `**/*.lock`, say) fails
 pinned or is truncated, a base commit the checkout does not hold, an evaluation
 error) the run gets the full review instead.
 
+**Files that steer reviews are never `skip` or `lite`.** One check runs before
+every recognizer. A diff that names an instruction or skill file (`AGENTS.md`,
+`CLAUDE.md`, `GEMINI.md`, a `SKILL.md`, Copilot instructions, Cursor and
+Windsurf rules, a `review.instructionExtraFilenames` name), a file under the
+`references/` directory of a review skill, agent configuration (`.claude/`,
+`.cursor/`, `.codex/`, `.gemini/`, `.opencode/`, `.agents/`, `.github/prompts/`
+and the like) or anything under `.mergecraft/` is never `skip` and never `lite`
+on this path, whichever recognizer its changes match: a verified pin bump
+inside `AGENTS.md`, a marked generated file named `generated/AGENTS.md` and a
+prose edit to a skill reference are all reviewed. The check covers every file
+instruction discovery can load, so no content-based shortcut takes a change to
+text the reviewer may be told to follow away from the reviewer. A rename or
+copy counts under both names, and a diff section whose path cannot be read
+counts as such a file. The same check applies to ignored paths and to
+re-approval, below. Outcomes decided from the event rather than the files (the
+draft policy, the same-head and superseded-head skips) do not read file content
+and are unchanged.
+
 **Re-approval over changelog prose (`review.fastPath.reapproval`).** Off by
 default; needs `review.fastPath.enabled` in the operator's base-side config.
+A `reapproval.paths` entry that names a file which steers reviews, a
+`review.instructionExtraFilenames` name included, is never carried over.
 When mergeCraft already passed the pull request on an earlier head `P` and the
 only PR-authored change since is prose in a `reapproval.paths` file (the root
 `CHANGELOG.md` by default) — a one-line changelog fix, or a merge of the base
@@ -368,7 +388,12 @@ dialect as policy `scope.path` and declared Scope paths: `*` stays inside one
 directory and `**` spans zero or more. The YAML
 half is read from the operator's side only — the base snapshot of a
 `pull_request_target` run, the base commit's config on any other pull request —
-so a pull request cannot ignore its own files. When the complete file listing of
+so a pull request cannot ignore its own files. A file that steers reviews (the
+list under "Files that steer reviews" above) is never ignored: the matcher checks
+this before any glob, so neither the default `**/CHANGELOG.md` nor an operator's
+`**` takes `.cursor/rules/CHANGELOG.md`, a skill reference or
+`.mergecraft/config.yaml` out of the reviewer's diff, and a pull request that
+changes one is never an all-ignored skip. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
 the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
 review", and `mergecraft-approval` is left to a human. Ignored paths are not
@@ -828,16 +853,32 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   repository root: a changed file inside the directory is evidence, a change elsewhere
   leaves its files alone, and a change to a directory that holds it, or a working
   directory with no plain repository root above it, makes every instruction file evidence.
-- **Instruction files behind symbolic links** — a file read through a symbolic link counts
-  as changed when the pull request changed the path it is read at, any link on the way
-  (a linked directory included), the file the links end at, or a directory that holds one
-  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
-  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
-  when it moves the submodule `sub`. Links are followed one at a time
+- **Which instruction files are read** — discovery reads the repository's own guidance
+  and decides its scope by rule. Of the hidden directories only `.github`, `.cursor` and
+  `.windsurf` are read. Dependency, vendored, environment, build-output and specimen
+  directories (`vendor`, `third_party`, `external`, `node_modules`, `venv`, `dist`,
+  `generated`, `fixtures`, `examples`, `samples`, `templates` and the like) are skipped
+  at any depth, under any spelling of the name: case, `_`, `-` and `.` do not count. A
+  test tree (`tests`, `spec`, `__tests__`, `integration_tests`) contributes the files in
+  its own directory and nothing below it. A nested repository or submodule (a directory
+  holding `.git`) and a nested environment (`pyvenv.cfg`, `conda-meta`) are skipped
+  whatever they are called. Use `review.pathInstructions` to give guidance for a path
+  the walk does not read.
+- **Instruction files behind symbolic links** — a link is a second name for an
+  instruction file, never a way to read another file: it is followed only when it ends at
+  a file discovery would read under that file's own path (`CLAUDE.md -> AGENTS.md`,
+  `docs/CLAUDE.md -> ../services/api/AGENTS.md`). A link to any other file, into a skipped
+  directory or into a nested repository or submodule is not read, and a review skill's
+  linked reference is read only when it ends inside the same skill's `references/`
+  directory. A file read through a link counts as changed when the pull request changed
+  the path it is read at, any link on the way (a linked directory included), the file
+  the links end at, or a changed path that holds one of them: `CLAUDE.md -> AGENTS.md` is
+  evidence when the pull request edits `AGENTS.md`. Links are followed one at a time
   inside the checkout, at most eight of them. A link that leaves the checkout, does not
-  end at a file or needs more links than that is not read at all, and the run records a
-  notice naming its repository-relative path. A link inside the checkout whose whole
-  chain the pull request left alone is read as an instruction, as before.
+  end at a file or needs more links than that is not read at all. Every link that is not
+  read is recorded in a notice naming its repository-relative path. A link inside the
+  checkout whose whole chain the pull request left alone is read as an instruction, as
+  before.
 - **The Gemini reviewer is not used on a repository with its own Gemini files** — the
   Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
   instructions, reads a `.gemini/` folder in its working directory as its own

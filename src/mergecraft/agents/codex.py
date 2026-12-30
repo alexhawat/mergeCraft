@@ -58,6 +58,8 @@ from mergecraft.agents.shared import (
     payload_shell_mode,
     provider_error_metadata,
     refused_result,
+    run_private_dir,
+    run_private_path_forms,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -205,6 +207,21 @@ def _safe_codex_home_parent(ctx: AgentRunContext) -> Path:
     return cache / tmp.name
 
 
+_CODEX_HOME_DIRNAME = ".codex"
+
+
+def codex_home_root(ctx: AgentRunContext) -> Path:
+    """Return the directory that holds every Codex run home of this run.
+
+    The run temp dir's private ``.codex`` child when the temp dir is usable;
+    otherwise the same name under the relocated parent (see :func:`_codex_home`).
+    """
+    parent = _safe_codex_home_parent(ctx)
+    if parent == Path(ctx.tmpdir):
+        return run_private_dir(ctx.tmpdir, _CODEX_HOME_DIRNAME)
+    return parent / _CODEX_HOME_DIRNAME
+
+
 def _codex_home(ctx: AgentRunContext) -> Path:
     """Return ``$CODEX_HOME`` for this run.
 
@@ -212,7 +229,7 @@ def _codex_home(ctx: AgentRunContext) -> Path:
     ``/tmp`` (world-writable temp). Prefer the run tmpdir when it is safe;
     otherwise relocate under ``RUNNER_TEMP`` / workspace / cache.
     """
-    return _safe_codex_home_parent(ctx) / ".codex" / ctx.codex_home_id
+    return codex_home_root(ctx) / ctx.codex_home_id
 
 
 def _toml_string(value: str) -> str:
@@ -426,8 +443,9 @@ def export_refreshed_codex_auth(
         codex_home: The run's ``$CODEX_HOME``.
         original: The ``CODEX_AUTH_JSON`` body the run started with.
         export_path: Destination; its parent is created ``0700`` and the file
-            is written ``0600``, then handed to the owner of the nearest
-            existing ancestor (the host runner user under ``$RUNNER_TEMP``).
+            is created ``0600`` as a fresh file that replaces whatever the path
+            named before, then handed to the owner of the nearest existing
+            ancestor (the host runner user under ``$RUNNER_TEMP``).
         credential_expired: The run reported ``reviewer_credential_expired``;
             a login that failed to refresh must not be written back.
     """
@@ -470,10 +488,7 @@ def export_refreshed_codex_auth(
     try:
         export_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         _chown_to_parent_owner(export_path.parent)
-        fd = os.open(export_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(current)
-        os.chmod(export_path, 0o600)
+        write_private_file(export_path, current)
         _chown_to_parent_owner(export_path)
     except OSError as exc:
         logger.warning("could not export refreshed Codex login to {}: {}", export_path, exc)
@@ -844,12 +859,32 @@ def render_codex_config(config: TomlTable) -> str:
     return "\n".join(_render_toml(config)) + "\n"
 
 
-def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
+def _private_directory_filesystem_table(ctx: AgentRunContext) -> TomlTable:
+    """``filesystem`` entries that close the private run directories to Codex commands.
+
+    Every private run directory (``run_private_path_forms``) is ``"none"``. The
+    directory that holds the Codex run homes is the exception: commands keep the
+    run's own home, and only each home's ``auth.json`` is closed. A ``none``
+    directory cannot be reopened for one child, so the home root is never listed
+    as a whole.
+    """
+    root = codex_home_root(ctx)
+    root_forms = list(dict.fromkeys((root.as_posix(), root.resolve().as_posix())))
+    table: TomlTable = {
+        form: "none" for form in run_private_path_forms(ctx) if form not in root_forms
+    }
+    for form in root_forms:
+        table[f"{form}/*/auth.json"] = "none"
+    return table
+
+
+def _add_read_only_mcp_network_profile(config: TomlTable, ctx: AgentRunContext) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
     config["permissions"] = {
         profile: {
             "extends": ":read-only",
+            "filesystem": _private_directory_filesystem_table(ctx),
             "network": {
                 "enabled": True,
                 "allow_local_binding": True,
@@ -879,7 +914,8 @@ def write_mcp_config(
         instructions_parts.append(ctx.instructions.system)
     instructions_parts.append(_build_subagent_instructions(subagent_block))
     instructions_path = codex_home / "mergecraft-instructions.md"
-    instructions_path.write_text("\n\n".join(instructions_parts), encoding="utf-8")
+    # Owner-only from creation, like the drivers' other run config files.
+    write_private_file(instructions_path, "\n\n".join(instructions_parts))
 
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
@@ -906,7 +942,7 @@ def write_mcp_config(
     if handle is not None:
         add_broker_openai_config(config, handle.base_url)
     if _codex_use_permission_profiles(ctx):
-        _add_read_only_mcp_network_profile(config)
+        _add_read_only_mcp_network_profile(config, ctx)
     else:
         config["sandbox_mode"] = sandbox_mode
         if ctx.mcp_server_url and sandbox_mode == "workspace-write":
@@ -916,7 +952,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text(render_codex_config(config), encoding="utf-8")
+    write_private_file(config_path, render_codex_config(config))
     return str(config_path)
 
 

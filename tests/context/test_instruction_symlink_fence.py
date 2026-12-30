@@ -11,8 +11,10 @@ The contract: a discovered file is evidence when the path it is discovered at, a
 link on the way to its target, or the target itself is in the pull request's
 changed-path set. A link that leaves the checkout, does not resolve or takes more
 than eight hops is not read at all, and discovery records a notice that names the
-relative path only. An unchanged link inside the checkout is still read as an
-instruction, and a plain changed file is still fenced.
+relative path only. The same holds for a link that ends at a file discovery would
+not read under that file's own path: a link is a second name for an instruction
+file in scope, so every target here is one. An unchanged link inside the checkout
+is still read as an instruction, and a plain changed file is still fenced.
 
 Every link here is a real ``os.symlink`` in a ``tmp_path`` git repository.
 """
@@ -85,6 +87,13 @@ def _assert_evidence_only(rendered: str, marker: str) -> None:
     assert any(marker in block for block in fenced_blocks(rendered)), "evidence block is missing"
 
 
+def _assert_link_block_is_evidence(rendered: str, link_rel: str) -> None:
+    """The block read through ``link_rel`` is fenced; its target has a block of its own."""
+    heading = f"`{link_rel}` @"
+    assert heading not in _unfenced(rendered), "a changed link reached the instruction section"
+    assert any(heading in block for block in fenced_blocks(rendered)), "evidence block is missing"
+
+
 def _assert_not_read(
     rendered: str, record: Any, marker: str, rel_path: str, tmp_path: Path
 ) -> None:
@@ -107,46 +116,46 @@ def test_link_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
 
 def test_two_hop_chain_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
-    _write(root, "docs/b.md", f"TWO_HOP_MARKER {PAYLOAD}\n")
-    _link(root, "a.md", "docs/b.md")
+    _write(root, "docs/AGENTS.md", f"TWO_HOP_MARKER {PAYLOAD}\n")
+    _link(root, "a.md", "docs/AGENTS.md")
     _link(root, "CLAUDE.md", "a.md")
 
-    rendered, _record = _bundle(root, untrusted_paths=["docs/b.md"])
+    rendered, _record = _bundle(root, untrusted_paths=["docs/AGENTS.md"])
 
     _assert_evidence_only(rendered, "TWO_HOP_MARKER")
 
 
 def test_changed_intermediate_link_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
-    _write(root, "docs/b.md", f"RETARGET_MARKER {PAYLOAD}\n")
-    _link(root, "a.md", "docs/b.md")
+    _write(root, "docs/AGENTS.md", f"RETARGET_MARKER {PAYLOAD}\n")
+    _link(root, "a.md", "docs/AGENTS.md")
     _link(root, "CLAUDE.md", "a.md")
 
     rendered, _record = _bundle(root, untrusted_paths=["a.md"])
 
-    _assert_evidence_only(rendered, "RETARGET_MARKER")
+    _assert_link_block_is_evidence(rendered, "CLAUDE.md")
 
 
 def test_link_into_a_subdirectory_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
-    _write(root, "docs/guide.md", f"SUBDIR_MARKER {PAYLOAD}\n")
-    _link(root, "AGENTS.md", "docs/guide.md")
+    _write(root, "docs/AGENTS.md", f"SUBDIR_MARKER {PAYLOAD}\n")
+    _link(root, "AGENTS.md", "docs/AGENTS.md")
 
-    rendered, _record = _bundle(root, untrusted_paths=["docs/guide.md"])
+    rendered, _record = _bundle(root, untrusted_paths=["docs/AGENTS.md"])
 
     _assert_evidence_only(rendered, "SUBDIR_MARKER")
 
 
-@pytest.mark.parametrize("changed", ["guides", "docs/main.md"])
+@pytest.mark.parametrize("changed", ["guides", "docs/AGENTS.md"])
 def test_link_through_a_linked_directory_is_evidence(tmp_path: Path, changed: str) -> None:
     root = _checkout(tmp_path)
-    _write(root, "docs/main.md", f"DIR_LINK_MARKER {PAYLOAD}\n")
+    _write(root, "docs/AGENTS.md", f"DIR_LINK_MARKER {PAYLOAD}\n")
     _link(root, "guides", "docs")
-    _link(root, "CLAUDE.md", "guides/main.md")
+    _link(root, "CLAUDE.md", "guides/AGENTS.md")
 
     rendered, _record = _bundle(root, untrusted_paths=[changed])
 
-    _assert_evidence_only(rendered, "DIR_LINK_MARKER")
+    _assert_link_block_is_evidence(rendered, "CLAUDE.md")
 
 
 def test_linked_skill_reference_fences_the_skill(tmp_path: Path) -> None:
@@ -156,8 +165,8 @@ def test_linked_skill_reference_fences_the_skill(tmp_path: Path) -> None:
         ".github/skills/rv/SKILL.md",
         "---\nname: rv\ndescription: d\n---\nSKILL_BODY_MARKER see [g](references/g.md)\n",
     )
-    _write(root, ".github/skills/rv/real.md", f"SKILL_REF_MARKER {PAYLOAD}\n")
-    _link(root, ".github/skills/rv/references/g.md", "../real.md")
+    _write(root, ".github/skills/rv/references/real.md", f"SKILL_REF_MARKER {PAYLOAD}\n")
+    _link(root, ".github/skills/rv/references/g.md", "real.md")
 
     rendered, _record = _bundle(root, untrusted_paths=[".github/skills/rv/references/g.md"])
 
@@ -169,12 +178,12 @@ def test_linked_skill_file_with_a_changed_target_is_evidence(tmp_path: Path) -> 
     root = _checkout(tmp_path)
     _write(
         root,
-        "docs/skill.md",
+        "docs/rv/SKILL.md",
         f"---\nname: rv\ndescription: d\n---\nLINKED_SKILL_MARKER {PAYLOAD}\n",
     )
-    _link(root, ".github/skills/rv/SKILL.md", "../../../docs/skill.md")
+    _link(root, ".github/skills/rv/SKILL.md", "../../../docs/rv/SKILL.md")
 
-    rendered, _record = _bundle(root, untrusted_paths=["docs/skill.md"])
+    rendered, _record = _bundle(root, untrusted_paths=["docs/rv/SKILL.md"])
 
     _assert_evidence_only(rendered, "LINKED_SKILL_MARKER")
 
@@ -257,12 +266,12 @@ def test_plain_changed_file_is_still_fenced(tmp_path: Path) -> None:
 def test_pull_request_added_link_is_evidence(tmp_path: Path) -> None:
     """The link path itself is in the listing: fenced before and after the change."""
     root = _checkout(tmp_path)
-    _write(root, "notes/n.md", f"ADDED_LINK_MARKER {PAYLOAD}\n")
-    _link(root, "CLAUDE.md", "notes/n.md")
+    _write(root, "notes/AGENTS.md", f"ADDED_LINK_MARKER {PAYLOAD}\n")
+    _link(root, "CLAUDE.md", "notes/AGENTS.md")
 
     rendered, _record = _bundle(root, untrusted_paths=["CLAUDE.md"])
 
-    _assert_evidence_only(rendered, "ADDED_LINK_MARKER")
+    _assert_link_block_is_evidence(rendered, "CLAUDE.md")
 
 
 def test_link_outside_the_checkout_is_not_read(tmp_path: Path) -> None:
@@ -320,20 +329,32 @@ def _with_submodule(tmp_path: Path, text: str) -> Path:
     return root
 
 
-def test_link_into_a_changed_submodule_is_evidence(tmp_path: Path) -> None:
-    """The pull request moves the gitlink ``sub``; the link's target lies inside it."""
+def test_link_into_a_submodule_is_not_read(tmp_path: Path) -> None:
+    """A submodule's files are another repository's: a link does not bring one in."""
     root = _with_submodule(tmp_path, f"SUBMODULE_MARKER {PAYLOAD}\n")
+    _link(root, "CLAUDE.md", "sub/AGENTS.md")
+
+    rendered, record = _bundle(root, untrusted_paths=["sub"])
+
+    _assert_not_read(rendered, record, "SUBMODULE_MARKER", "CLAUDE.md", tmp_path)
+
+
+def test_link_into_a_changed_directory_entry_is_evidence(tmp_path: Path) -> None:
+    """The listing names the directory that holds the link's target."""
+    root = _checkout(tmp_path)
+    _write(root, "sub/AGENTS.md", f"DIRECTORY_ENTRY_MARKER {PAYLOAD}\n")
     _link(root, "CLAUDE.md", "sub/AGENTS.md")
 
     rendered, _record = _bundle(root, untrusted_paths=["sub"])
 
-    _assert_evidence_only(rendered, "SUBMODULE_MARKER")
+    _assert_evidence_only(rendered, "DIRECTORY_ENTRY_MARKER")
 
 
 @pytest.mark.parametrize("changed", ["sub2", "sub2/AGENTS.md", "su", "sub.md"])
 def test_changed_sibling_with_a_shared_prefix_is_not_a_parent(tmp_path: Path, changed: str) -> None:
     """Only a changed path ending at a ``/`` boundary is a parent directory."""
-    root = _with_submodule(tmp_path, f"SIBLING_MARKER {PAYLOAD}\n")
+    root = _checkout(tmp_path)
+    _write(root, "sub/AGENTS.md", f"SIBLING_MARKER {PAYLOAD}\n")
     _link(root, "CLAUDE.md", "sub/AGENTS.md")
 
     rendered, _record = _bundle(root, untrusted_paths=[changed])

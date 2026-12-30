@@ -602,7 +602,8 @@ def test_the_cli_marks_its_calls_on_its_roles_own_route(tmp_path: Path) -> None:
 
     server = settings["mcpServers"]["mergecraft"]
     assert server["httpUrl"] == "http://127.0.0.1:9/mcp/reviewer"
-    assert server["headers"]["Authorization"] == "Bearer placeholder-agent-token"
+    assert server["headers"]["Authorization"] == "Bearer ${MERGECRAFT_MCP_TOKEN}"
+    assert gemini_mod._build_env(ctx)["MERGECRAFT_MCP_TOKEN"] == "placeholder-agent-token"
     assert server["headers"][GEMINI_CALLER_HEADER] == "1"
 
 

@@ -57,6 +57,42 @@ class TestExportRefreshedCodexAuth:
         assert stat.S_IMODE(export.stat().st_mode) == 0o600
         assert stat.S_IMODE(export.parent.stat().st_mode) == 0o700
 
+    def test_existing_destination_is_replaced_by_a_fresh_private_file(self, tmp_path: Path) -> None:
+        """A destination that already exists is replaced, never written in place."""
+        export = tmp_path / "out" / "auth.json"
+        export.parent.mkdir()
+        export.write_text("previous export", encoding="utf-8")
+        export.chmod(0o644)
+        with export.open(encoding="utf-8") as earlier:
+            written = codex_module.export_refreshed_codex_auth(
+                codex_home=_home_with(tmp_path, _REFRESHED), original=_ORIGINAL, export_path=export
+            )
+            earlier_content = earlier.read()
+            earlier_inode = os.fstat(earlier.fileno()).st_ino
+
+        assert written is True
+        assert export.read_text(encoding="utf-8") == _REFRESHED
+        assert stat.S_IMODE(export.stat().st_mode) == 0o600
+        assert earlier_content == "previous export"
+        assert export.stat().st_ino != earlier_inode
+
+    def test_linked_destination_is_replaced_not_followed(self, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "elsewhere.txt"
+        elsewhere.write_text("unrelated file", encoding="utf-8")
+        export = tmp_path / "out" / "auth.json"
+        export.parent.mkdir()
+        export.symlink_to(elsewhere)
+
+        written = codex_module.export_refreshed_codex_auth(
+            codex_home=_home_with(tmp_path, _REFRESHED), original=_ORIGINAL, export_path=export
+        )
+
+        assert written is True
+        assert not export.is_symlink()
+        assert export.read_text(encoding="utf-8") == _REFRESHED
+        assert stat.S_IMODE(export.stat().st_mode) == 0o600
+        assert elsewhere.read_text(encoding="utf-8") == "unrelated file"
+
     def test_unchanged_refresh_token_exports_nothing(self, tmp_path: Path) -> None:
         export = tmp_path / "out" / "auth.json"
         written = codex_module.export_refreshed_codex_auth(

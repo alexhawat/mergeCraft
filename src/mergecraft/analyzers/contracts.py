@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
@@ -672,6 +672,8 @@ def resolve_analyzer_base_ref(
     *,
     base_ref: str | None,
     changed_files: list[str] | None = None,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
 ) -> str | None:
     """Resolve the base revision for differential contract adapters (D6).
 
@@ -679,9 +681,17 @@ def resolve_analyzer_base_ref(
     offline review and PR checkouts. The ``*.base.*`` companions used by
     ``tests/analyzers/fixtures/repo`` come from the reviewed tree, so they
     count only where git names no base.
+
+    On the untrusted tier the PR base commit named by ``event`` (the run's
+    GitHub event when omitted) comes before the detected base: it is the
+    revision the change is proposed against, whatever the checkout tracks.
     """
     if base_ref:
         return base_ref
+    if tier == "untrusted":
+        event_base = _event_base_commit(repo_root, event)
+        if event_base is not None:
+            return event_base
     try:
         from mergecraft.utils.offline_diff import detect_default_base
 
@@ -694,6 +704,17 @@ def resolve_analyzer_base_ref(
         if (repo_root / _fixture_base_rel(head_rel)).is_file():
             return _FIXTURE_BASE_REF
     return None
+
+
+def _event_base_commit(repo_root: Path, event: dict[str, Any] | None) -> str | None:
+    """The PR base commit of ``event`` (the run's GitHub event when ``None``), if readable."""
+    from mergecraft.analyzers.pattern import _event_base_revision
+
+    if event is None:
+        from mergecraft.utils.payload import read_github_event
+
+        event = read_github_event()
+    return _event_base_revision(repo_root, event)
 
 
 __all__ = [
