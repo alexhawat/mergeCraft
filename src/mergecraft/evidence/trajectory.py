@@ -310,30 +310,7 @@ _EXPLICIT_PATH_FIELDS: Final[frozenset[str]] = frozenset(
 
 _SHELL_NO_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
     "awk": frozenset(),
-    "bat": frozenset({"-n", "--number", "-p", "--plain", "--paging=never"}),
-    "cat": frozenset(
-        {
-            "-A",
-            "--show-all",
-            "-b",
-            "--number-nonblank",
-            "-e",
-            "-E",
-            "--show-ends",
-            "-n",
-            "--number",
-            "-s",
-            "--squeeze-blank",
-            "-t",
-            "-T",
-            "--show-tabs",
-            "-u",
-            "-v",
-            "--show-nonprinting",
-        }
-    ),
     "diff": frozenset({"-q", "--brief", "-s", "--report-identical-files", "-u", "-y"}),
-    "nl": frozenset({"-p", "--no-renumber"}),
     "grep": frozenset(
         {
             "-E",
@@ -368,10 +345,7 @@ _SHELL_NO_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
             "--line-regexp",
         }
     ),
-    "head": frozenset({"-q", "--quiet", "-v", "--verbose"}),
-    "less": frozenset({"-F", "-R", "-S", "-X"}),
     "ls": frozenset({"-a", "-A", "-d", "-F", "-h", "-l", "-R", "-r", "-t"}),
-    "more": frozenset({"-d", "-f", "-p", "-s", "-u"}),
     "rg": frozenset(
         {
             "-F",
@@ -394,7 +368,6 @@ _SHELL_NO_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
             "--word-regexp",
         }
     ),
-    "sed": frozenset({"-E", "-n", "--quiet", "--silent"}),
     "tail": frozenset({"-q", "--quiet", "-v", "--verbose"}),
     "tree": frozenset({"-a", "-d", "-f", "-i"}),
     "wc": frozenset({"-c", "--bytes", "-l", "--lines", "-m", "--chars", "-w", "--words"}),
@@ -402,7 +375,6 @@ _SHELL_NO_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
 
 _SHELL_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
     "awk": frozenset({"-F", "-v", "-f"}),
-    "bat": frozenset({"-l", "--language", "--style"}),
     "diff": frozenset({"-C", "--context", "-U", "--unified"}),
     "grep": frozenset(
         {
@@ -418,29 +390,6 @@ _SHELL_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
             "--file",
             "-m",
             "--max-count",
-        }
-    ),
-    "head": frozenset({"-c", "--bytes", "-n", "--lines"}),
-    "nl": frozenset(
-        {
-            "-b",
-            "--body-numbering",
-            "-f",
-            "--footer-numbering",
-            "-h",
-            "--header-numbering",
-            "-i",
-            "--line-increment",
-            "-l",
-            "--join-blank-lines",
-            "-n",
-            "--number-format",
-            "-s",
-            "--separator",
-            "-v",
-            "--starting-line-number",
-            "-w",
-            "--width",
         }
     ),
     "rg": frozenset(
@@ -463,7 +412,6 @@ _SHELL_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
             "--type",
         }
     ),
-    "sed": frozenset({"-e", "--expression", "-f", "--file"}),
     "tail": frozenset({"-c", "--bytes", "-n", "--lines"}),
     "tree": frozenset({"-L", "--filelimit"}),
 }
@@ -736,23 +684,6 @@ def _has_dynamic_shell_syntax(command: str) -> bool:
     return any(ord(char) < 32 for char in command)
 
 
-def _safe_argv(command: str) -> list[str] | None:
-    if _has_dynamic_shell_syntax(command):
-        return None
-    try:
-        argv = shlex.split(command)
-    except ValueError:
-        return None
-    if (
-        not argv
-        or len(argv) > _MAX_COMMAND_TOKENS
-        or any(len(token) > _MAX_PATH_CHARS for token in argv)
-        or any(token.startswith("~") for token in argv)
-    ):
-        return None
-    return argv
-
-
 def _option_positionals(
     args: list[str],
     *,
@@ -800,18 +731,20 @@ def _option_positionals(
     return positional, consumed_value_option
 
 
-def _shell_operands(command: str) -> list[str] | None:
-    argv = _safe_argv(command)
-    if argv is None or argv[0] not in _READ_COMMANDS:
-        return None
+def _audit_operands(argv: list[str]) -> list[str] | None:
+    """Reads without a known span, searches and listings still belong in the audit."""
+    from mergecraft.evidence.diff_coverage import reader_operands
+
+    read = reader_operands(argv)
+    if read is not None:
+        return list(read.operands)
     tool = argv[0]
-    if tool == "find":
+    if tool not in _SHELL_NO_VALUE_OPTIONS:
         return None
     pattern_options = {
         "awk": frozenset({"-f"}),
         "grep": frozenset({"-e", "--regexp", "-f", "--file"}),
         "rg": frozenset({"-e", "--regexp", "-f", "--file"}),
-        "sed": frozenset({"-e", "--expression", "-f", "--file"}),
     }.get(tool, frozenset())
     parsed = _option_positionals(
         argv[1:],
@@ -827,7 +760,7 @@ def _shell_operands(command: str) -> list[str] | None:
             if not positional:
                 return []
             positional = positional[1:]
-    elif tool in {"awk", "sed"} and not pattern_from_option:
+    elif tool == "awk" and not pattern_from_option:
         if not positional:
             return []
         positional = positional[1:]
@@ -886,7 +819,9 @@ def _git_invocation(arguments: dict[str, Any]) -> tuple[str, list[str], list[str
     elif command.lower().startswith("git "):
         command = command[4:].strip()
     if had_git_prefix and command:
-        parsed_command = _safe_argv(f"git {command}")
+        from mergecraft.evidence.diff_coverage import read_command_argv
+
+        parsed_command = read_command_argv(f"git {command}")
         if parsed_command is None:
             return None
         cmd_tokens = parsed_command[1:]
@@ -1062,10 +997,14 @@ def _read_paths_for_call(
     root = posixpath.normpath(primary_repo_state(state).dir)
     if tool == "shell":
         command = values.get("command")
-        if not isinstance(command, str):
+        from mergecraft.evidence.diff_coverage import parse_file_read, read_command_argv
+
+        if not isinstance(command, str) or len(command) > _MAX_COMMAND_CHARS:
             return []
-        argv = _safe_argv(command)
-        if argv is not None and argv[0] == "git":
+        argv = read_command_argv(command)
+        if argv is None or len(argv) > _MAX_COMMAND_TOKENS:
+            return []
+        if argv[0] == "git":
             return (
                 _git_paths(
                     root,
@@ -1074,7 +1013,8 @@ def _read_paths_for_call(
                 )
                 or []
             )
-        operands = _shell_operands(command)
+        read = parse_file_read(command)
+        operands = list(read.operands) if read is not None else _audit_operands(argv)
         if operands is None:
             return []
         return _resolve_repo_operands(root, values.get("working_directory"), operands)
@@ -1324,14 +1264,16 @@ def record_tool_call(
     duration_ms: int | None = None,
     failure_class: FailureClass | None = None,
     shown_lines: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
+    output: object = None,
 ) -> ToolCallRecord:
     """Append one mediated tool call to the run's trajectory (D8).
 
     Called from ``mcp/server.py``'s ``tools/call`` handler — the one door
     every agent tool call goes through — so the record is populated on every
     run without configuration. Mutates ``state`` and returns the row it
-    appended. Its only I/O resolves the revision of a ``git show REV:path``, and a
-    revision that cannot be resolved covers no line instead of failing the call.
+    appended. The returned text is checked against the reviewed version before
+    recording a span. It never enters the trajectory.
 
     Command text and error text are redacted through
     :func:`mergecraft.analyzers.redact.redact_secrets` and truncated before
@@ -1391,6 +1333,18 @@ def record_tool_call(
     elif shown_lines is not None and row.intent == "read":
         span = _shown_read_span(row, command_raw or "", shown_lines)
         row = row.model_copy(update={"diff_read": span})
+    if row.intent == "read" and ok and outcome_ok is not False:
+        from mergecraft.evidence.read_proof import certify_read
+
+        row = certify_read(
+            state,
+            row,
+            command=command_raw or "",
+            returned=returned,
+            output=output,
+            shown=shown_lines,
+            arguments=arguments or {},
+        )
     state.tool_calls.append(row)
     return row
 
@@ -1400,6 +1354,7 @@ def record_driver_read(
     *,
     path: object,
     span: tuple[int, int] | None = None,
+    returned: list[str] | None = None,
 ) -> ToolCallRecord | None:
     """Record one driver-native file read on the run's trajectory.
 
@@ -1417,6 +1372,7 @@ def record_driver_read(
         return record_tool_call(
             state,
             tool=DRIVER_READ_TOOL,
+            returned=returned,
             arguments={"path": _driver_read_operand(state, path), "span": span},
             ok=True,
             outcome_ok=True,
@@ -1618,6 +1574,7 @@ def record_driver_exec(
             failure_class=failure_class,
             # A read that failed may have printed only its error.
             shown_lines=(1, 0) if output_cut or exit_code else None,
+            output=output,
         )
     except Exception as exc:  # an audit trail never breaks a tool call
         logger.debug("trajectory: failed to record driver exec — {}", exc)

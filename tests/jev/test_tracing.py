@@ -64,9 +64,11 @@ async def test_jev_specific_attrs_live_under_mergecraft_not_gen_ai(
     assert attrs["mergecraft.jev.ratchet_applied"] is True
     gen_ai_keys = [key for key in attrs if key.startswith("gen_ai.")]
     assert gen_ai_keys
-    assert not any(
+    matches = [
         marker in key for key in gen_ai_keys for marker in ("unit_id", "pack", "trust", "ratchet")
-    ), gen_ai_keys
+    ]
+    assert matches
+    assert not any(matches), gen_ai_keys
 
 
 async def test_unreported_usage_does_not_zero_gen_ai_usage_attrs(

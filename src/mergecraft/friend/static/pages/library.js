@@ -286,7 +286,7 @@ export async function render({ api, session, reload }) {
       );
       await api(`/api/library/${encodeURIComponent(copy)}`, {
         method: "PUT",
-        body: { document: opened.document, overwrite: true },
+        body: { document: opened.document, overwrite: false },
       });
       await load();
     } catch (error) {

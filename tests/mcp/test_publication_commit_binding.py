@@ -94,6 +94,7 @@ def _read_the_scope_diff(ctx: ToolContext) -> None:
         ctx.tool_state,
         tool="shell",
         arguments={"command": f"cat {diff_path}"},
+        output=APP_DIFF,
         ok=True,
     )
 

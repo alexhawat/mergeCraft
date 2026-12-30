@@ -6,6 +6,7 @@ driver cases feed each harness's own event shape to its recorder.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -167,9 +168,13 @@ async def test_a_git_show_preview_covers_the_lines_it_shows(tmp_path: Path) -> N
     assert _unread(ctx) == [(121, _LINES)]
 
 
-@pytest.mark.parametrize("ending", ["\r", "\r\n"], ids=["lone-cr", "crlf"])
-async def test_a_git_show_preview_counts_lines_as_git_does(tmp_path: Path, ending: str) -> None:
-    """A lone carriage return breaks the preview's line but not Git's."""
+@pytest.mark.parametrize(
+    ("ending", "last_pair"), [("\r", 120), ("\r\n", 60)], ids=["lone-cr", "crlf"]
+)
+async def test_a_git_show_preview_counts_lines_as_git_does(
+    tmp_path: Path, ending: str, last_pair: int
+) -> None:
+    """A lone CR stays inside one Git line. CRLF starts the tail on its own line."""
     ctx = _ctx(tmp_path)
     body = "".join(f"line {n:04}{ending}tail {n:04}\n" for n in range(1, _LINES + 1))
     _commit_body(tmp_path / "repo", body.encode())
@@ -177,10 +182,14 @@ async def test_a_git_show_preview_counts_lines_as_git_does(tmp_path: Path, endin
 
     output = await _call(ctx, "git", {"command": "show", "args": ["HEAD:big.py"]})
 
-    # The preview holds 120 of its own lines, which is 60 pairs either way.
     assert "tail 0060" in output
-    assert "line 0061" not in output
-    assert _unread(ctx) == [((61 if ending == "\r" else 121), _LINES)]
+    assert f"tail {last_pair:04}" in output
+    assert f"line {last_pair + 1:04}" not in output
+    preview = json.loads(output)
+    assert preview["totalLines"] == body.count("\n")
+    assert preview["shownLines"] == [1, 120]
+    assert "offset=121" in output
+    assert _unread(ctx) == [(121, _LINES)]
 
 
 def _codex(state: Any, output: str) -> None:
@@ -242,7 +251,15 @@ def test_a_failed_harness_read_earns_nothing(tmp_path: Path) -> None:
 def test_a_file_that_mentions_the_cut_marker_keeps_its_credit(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
 
-    _claude(ctx.tool_state, 'text = "... [1500 lines truncated] ..."\n')
+    repo = tmp_path / "repo"
+    text = 'text = "... [1500 lines truncated] ..."\n'
+    body = (repo / "big.py").read_text().replace("line 0001\n", text)
+    _commit_body(repo, body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(repo)
+    diff = ctx.tool_state.coverage.authoritative_diff
+    assert diff is not None
+    ctx.tool_state.coverage.authoritative_diff = diff.replace("line 0001\n", text)
+    _claude(ctx.tool_state, body)
 
     assert _unread(ctx) == []
 
@@ -255,6 +272,19 @@ def test_a_harness_that_returned_the_whole_file_keeps_its_credit(
 ) -> None:
     ctx = _ctx(tmp_path)
 
-    record(ctx.tool_state, "x" * 20_000)
+    body = (tmp_path / "repo/big.py").read_text()
+    assert len(body) == 20_000
+    record(ctx.tool_state, body)
 
     assert _unread(ctx) == []
+
+
+async def test_shell_read_preserves_indentation_and_trailing_spaces(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    repo = tmp_path / "repo"
+    body = "first\n    second\n\tthird  \n" + "more\n" * (_LINES - 3)
+    _commit_body(repo, body.encode())
+    primary_repo_state(ctx.tool_state).checkout_sha = _head(repo)
+    output = await _shell(ctx, "sed -n '2,3p' big.py")
+    assert json.loads(output)["output"] == "    second\n\tthird  \n"
+    assert _unread(ctx) == [(1, 1), (4, _LINES)]

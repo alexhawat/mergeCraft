@@ -529,7 +529,9 @@ def test_http_error_text_does_not_carry_url_userinfo() -> None:
     assert "401 Unauthorized" in attrs["error"]
     assert "alice:<redacted>@api.example.com" in attrs["error"]
     for secret in ("hunter2pw", "SECRETKEY123456"):
-        assert all(secret not in str(value) for value in attrs.values()), secret
+        checked_values = list(attrs.values())
+        assert checked_values
+        assert all(secret not in str(value) for value in checked_values), secret
 
 
 def test_tool_error_output_does_not_carry_url_userinfo() -> None:

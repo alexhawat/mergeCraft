@@ -75,8 +75,9 @@ def test_review_names_tool_version(tool_id: str, adapter_fixture_repo: Path) -> 
 
     path, _line = C1_LANGUAGE_TOOLS[tool_id]
     result = _run(tool_id, adapter_fixture_repo, [path])
+    assert bool(result.skip_reason) is result.skipped, tool_id
     if result.skipped:
-        pytest.skip(result.skip_reason or "adapter skipped in this environment")
+        pytest.skip(str(result.skip_reason))
 
     import mergecraft.analyzers.pipeline as pipeline
 

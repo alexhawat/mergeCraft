@@ -80,6 +80,7 @@ class NativeReads:
                 self.pending.pop(key)
 
     def finish(self, key: str, content: object, *, success: bool, gemini: bool = False) -> None:
+        from mergecraft.evidence.read_proof import numbered_lines
         from mergecraft.evidence.trajectory import record_driver_read
 
         path = self.pending.pop(key, None)
@@ -92,4 +93,9 @@ class NativeReads:
         if receipt == _WHOLE_FILE:
             record_driver_read(self.state, path=path)
         elif receipt is not None:
-            record_driver_read(self.state, path=path, span=receipt)
+            record_driver_read(
+                self.state,
+                path=path,
+                span=receipt,
+                returned=None if gemini else numbered_lines(content, start=receipt[0]),
+            )

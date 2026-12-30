@@ -1,7 +1,7 @@
 """An Action run must upload the verdict-capture file with the evidence packet.
 
 An Action run with capture enabled writes ``judge-verdicts.jsonl`` into the
-run's evidence directory. The three review rungs each upload their evidence
+run's evidence directory. The review rungs each upload their evidence
 packet; if no upload step also names the capture file, the file is discarded
 with the runner — the operator turns capture on, the run looks healthy, and the
 calibration data never arrives. That is a dead control: enabled, unreachable.
@@ -25,7 +25,6 @@ _RUNG_NAMES = frozenset(
     {
         "mergecraft-evidence-opencode-go",
         "mergecraft-evidence-codex",
-        "mergecraft-evidence-claude",
     }
 )
 
@@ -59,7 +58,7 @@ def test_each_review_rung_uploads_the_capture_file_alongside_its_packet() -> Non
     uploads = _evidence_uploads(load_workflow(_WORKFLOW))
     names = {str(step["with"]["name"]) for step in uploads}
     assert names == set(_RUNG_NAMES), (
-        f"the evidence upload steps changed: {sorted(names)!r}; the three review "
+        f"the evidence upload steps changed: {sorted(names)!r}; the review "
         "rungs must each upload their own evidence"
     )
     assert uploads

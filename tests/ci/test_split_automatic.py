@@ -887,7 +887,6 @@ def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> Non
         "review",
         "review-codex",
         "review-backstop",
-        "review-sonnet",
         "split-plan",
         "split-part",
         "split-integration",
@@ -977,7 +976,9 @@ def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts(
         for name, block in doc["jobs"].items()
         if name.startswith("split-")
     }
-    assert all("id-token" not in permissions for permissions in split_permissions.values())
+    checked_permissions = list(split_permissions.values())
+    assert checked_permissions
+    assert all("id-token" not in permissions for permissions in checked_permissions)
     review = job(doc, "review")
     assert review["permissions"].get("id-token") == "write"
     assert "split_admissions" in review["outputs"]
@@ -985,7 +986,7 @@ def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts(
     upload = next(step for step in steps if step.get("id") == "auto_upload")
     assert "admissions" not in json.dumps(upload)
     assert upload["with"]["path"].endswith("split-plan/split-plan.json")
-    for name in ("review-codex", "review-backstop", "review-sonnet"):
+    for name in ("review-codex", "review-backstop"):
         condition = " ".join(str(job(doc, name).get("if", "")).split())
         assert "needs.review.outputs.split_selected != 'true'" in condition
     auto_steps = [
@@ -1259,21 +1260,7 @@ def test_permissions_match_the_base_workflow_exactly() -> None:
             "checks": "write",
             "id-token": "write",
         },
-        "review-backstop": {
-            "contents": "read",
-            "actions": "read",
-            "pull-requests": "write",
-            "issues": "write",
-            "checks": "write",
-            "id-token": "write",
-        },
-        "review-sonnet": {
-            "contents": "read",
-            "actions": "read",
-            "pull-requests": "write",
-            "issues": "write",
-            "id-token": "write",
-        },
+        "review-backstop": {"contents": "read", "actions": "read"},
         "split-plan": {
             "contents": "read",
             "actions": "read",
@@ -1555,7 +1542,9 @@ def test_offline_end_to_end_auto_route_reserves_runs_in_run_retry_and_rejects_re
     output_text = output.read_text(encoding="utf-8")
     plan_text = (Path.cwd() / "plan.json").read_text(encoding="utf-8")
     surfaces = [output_text, plan_text]
-    assert all(token not in surface for surface in surfaces for token in client.seen)
+    checks = [token not in surface for surface in surfaces for token in client.seen]
+    assert checks
+    assert all(checks)
     lease_files = [lease, retry_lease, Path.cwd() / "integration-lease.json"]
     assert all(oct(path.stat().st_mode & 0o777) == "0o600" for path in lease_files)
 

@@ -304,7 +304,9 @@ async def test_declared_failed_mutation_check_emits_finding_never_substitution(
         check_runs=[check_run],
     )
     assert result.findings
-    assert all(item.source == "ci" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "ci" for item in checked_items)
     assert result.substitutions == []
 
 
@@ -336,7 +338,9 @@ async def test_declared_successful_mutmut_artifact_gate_action_and_reaches_by_mo
         check_runs=[{"name": "mutmut-json", "conclusion": "success", "status": "completed"}],
     )
     assert any(item.rule_id == "survivor" and item.source == "ci" for item in result.findings)
-    assert all(item.scope == expected_scope for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.scope == expected_scope for item in checked_items)
     assert result.reaches_has_blockers is reaches
 
 
@@ -393,7 +397,9 @@ async def test_mismatched_failed_job_name_does_not_download_mutation(
     )
     assert github.download_calls == 0
     assert result.findings
-    assert all(item.rule_id == "check-run/failure" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.rule_id == "check-run/failure" for item in checked_items)
     assert result.substitutions == []
 
 

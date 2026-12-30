@@ -104,9 +104,11 @@ def assert_third_party_uses_sha_pinned(workflow_name: str) -> None:
 
 # The self-review cascade in ``mergecraft.yml`` runs as three jobs, in rung
 # order: OpenCode Go (plus prep and the Codex routing decision), the Codex rung
-# alone in the ``codex-subscription-auth`` group (#1026), then the Claude
-# backstop and the recorded verdict.
+# alone in the ``codex-subscription-auth`` group (#1026), then the recorded
+# verdict, which runs no model.
 SELF_REVIEW_JOBS = ("review", "review-codex", "review-backstop")
+# The cascade jobs that run a review.
+SELF_REVIEW_RUNG_JOBS = ("review", "review-codex")
 
 
 def self_review_steps(doc: dict[str, Any] | None = None) -> list[dict[str, Any]]:

@@ -295,14 +295,11 @@ async def test_get_commit_info_invalid_diff_keeps_init_scope(
     ctx.tool_state.review_phase = "INIT"
 
     if not empty_files:
-        original_write_text = Path.write_text
-
-        def _write_text(self: Path, data: str, *args: Any, **kwargs: Any) -> int | None:
-            if self.name.startswith("commit-") and self.suffix == ".diff":
-                data = "not-a-diff"
-            return original_write_text(self, data, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "write_text", _write_text)
+        # Inject invalid content at the renderer boundary. Exercise the real
+        # artifact writer and the independent on-disk validator together.
+        monkeypatch.setattr(
+            "mergecraft.mcp.commit_info.render_review_patch", lambda _: ("not-a-diff", ())
+        )
 
     result = await get_commit_info_tool(ctx).execute({"sha": head_sha})
     text = tool_error_text(result)
@@ -404,7 +401,7 @@ async def test_git_show_immutable_read_returns_cached_on_repeat(
 
 
 @pytest.mark.asyncio
-async def test_api_only_diff_follows_pull_files_pagination() -> None:
+async def test_api_only_diff_follows_pull_files_pagination(tmp_path: Path) -> None:
     """The api-only diff must page; a short first page is not the whole PR.
 
     ``pulls/{n}/files`` returns at most 100 per page and defaults to 30. This
@@ -412,8 +409,6 @@ async def test_api_only_diff_follows_pull_files_pagination() -> None:
     reach an approvable verdict from it, so stopping at page one would approve a
     PR whose later files were never read.
     """
-    from types import SimpleNamespace
-
     from mergecraft.mcp.checkout import _PULL_FILES_PAGE_SIZE, _diff_from_pull_files
 
     total = _PULL_FILES_PAGE_SIZE + 7
@@ -423,18 +418,16 @@ async def test_api_only_diff_follows_pull_files_pagination() -> None:
     ]
     requested_pages: list[int] = []
 
-    async def _get(_path: str, *, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        page = int((params or {}).get("page", 1))
-        per_page = int((params or {}).get("per_page", 30))
-        requested_pages.append(page)
-        start = (page - 1) * per_page
-        return all_files[start : start + per_page]
+    class PaginatedGitHub(_StubGitHub):
+        async def get(self, path: str, **kwargs: Any) -> Any:
+            params = kwargs.get("params") or {}
+            page = int(params.get("page", 1))
+            per_page = int(params.get("per_page", 30))
+            requested_pages.append(page)
+            start = (page - 1) * per_page
+            return all_files[start : start + per_page]
 
-    ctx = SimpleNamespace(
-        scm=SimpleNamespace(get=_get),
-        repo=SimpleNamespace(owner="acme", name="demo"),
-    )
-
+    ctx = _ctx(tmp_path, PaginatedGitHub(head_sha="1" * 40))
     diff = await _diff_from_pull_files(ctx, pull_number=546)
 
     assert requested_pages == [1, 2], "must request the second page after a full first page"

@@ -42,7 +42,9 @@ def test_list_get_put_delete(client: Any, auth: dict[str, str], library_dir: Pat
     body = opened.json()
     assert body["workspace"]["kind"] == "library"
     assert body["document"]["agents"]
-    assert all(stage["editable"] is False for stage in body["view"]["stages"])
+    checked_stages = list(body["view"]["stages"])
+    assert checked_stages
+    assert all(stage["editable"] is False for stage in checked_stages)
 
     deleted = client.delete("/api/library/two-eyes", headers=auth)
     assert deleted.status_code == 200

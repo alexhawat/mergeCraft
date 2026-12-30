@@ -142,6 +142,11 @@
       {
         "freeTier": false,
         "provider": "openai",
+        "slug": "openai/gpt-6.1-terra"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
         "slug": "openai/gpt-5.4"
       },
       {

@@ -96,7 +96,7 @@ def test_lcov_disambiguates_duplicate_method_by_start_line() -> None:
         source="ci",
         mode="shadow",
     )
-    assert all(finding.start_line != 2 for finding in result.findings)
+    assert list(result.findings) == []
 
 
 def test_mutation_skips_survivor_on_unchanged_duplicate_method() -> None:

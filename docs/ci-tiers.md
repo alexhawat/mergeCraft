@@ -13,17 +13,13 @@ column says where it runs today.
 
 ## Current state
 
-- **Tier 1 is fail-fast.** `Verify (rules py3.14)` runs `make lint`,
-  `make typecheck` and `make lockcheck`. The expensive jobs `needs:` it, so a
-  lint error stops integration, the image build, the scans and the E2E from
-  starting.
-- **Tier 2 keeps the full unit lane on PRs.** Both py3.11 shards and the py3.14
-  coverage gate run the whole unit suite on every code PR. `Changed tests
-  (py3.11, fast feedback)` additionally runs just the tests that
-  `scripts/ci_select_tests.py` maps from the changed paths, as an early signal.
-  It is not a required check, it does not run when the base is `main` (the
-  promotion shards cover it), and it does no work when the change cannot be
-  narrowed (a dependency change, or nothing that maps to an existing test).
+- **Promotion checks run in parallel.** The rules job runs lint, type and
+  lockfile checks. Unit, integration and coverage jobs can start as soon as the
+  change classifier finishes. The coverage gate waits for its three shards.
+- **Promotions run full units.** Python 3.11 runs two shards and Python 3.14
+  measures coverage. On eligible non-main pull requests an extra fast-feedback
+  job runs a narrowed selection when possible.
+
 - **One coverage-delta measurement per PR.** `Verify (coverage gate py3.14)` owns
   both the changed-line check ("Patch coverage") and the check against the base
   branch ("Coverage delta vs main"). `integration.yml` no longer measures the
@@ -89,27 +85,24 @@ column says where it runs today.
   `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
   released or published (`ci-cd.yml` and `release.yml` do not run for it); see
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
-- **The `test` integration branch runs the promotion gates before `test`.**
-  Every change lands on `test` first. A pull request into `test` runs the
-  `mergecraft.yml` review and `ci-test.yml`'s four parallel work jobs:
-  - `unit-314`: the unit suite on Python 3.14.
-  - `unit-311`: the unit suite on Python 3.11.
-  - `static`: `make docs-check` and the docs tests on every change; on a code
-    change also `make lint`, `make typecheck`, `make security-bandit`,
-    `make workflow-lint` (actionlint and zizmor), the test-code type ratchet,
-    `make evals-check`, `make pyright-new-tests` against the pull request's
-    base, and `make security-deps` when `uv.lock` changed.
-  - `mutation-gate`: the blocking mutation run of the approval gate, only when
-    `scripts/ci_touches_mutation_gate.py` (read from the base) says the gate,
-    its mapped tests or the mutation harness changed.
-
-  The required `Verify (test tier)` aggregate succeeds only when all of them did
-  (the unit jobs may be skipped for a documentation-only change), so none of
-  them is a required check of its own. The tier runs none of the `ci.yml`
-  jobs below, and a push to `test` runs nothing. The full tiers run once, on
-  the promotion pull request from `test` into `main`. `Verify (test tier)` and
-  `mergecraft review` are the required checks of `protect-test`; see
-  [The `test` integration branch](workflows.md#the-test-integration-branch).
+- **Pull requests into `test` use the lighter tier retained on 2026-12-29.**
+  The change classifier feeds two jobs. Static checks include docs checks and
+  tests on every change, plus lint, types, bandit, workflow lint, evals and
+  the test ratchets on code changes. A lockfile change triggers the dependency
+  audit. Changed tests run on Python 3.14 for code changes. The selector maps
+  paths and follows Python imports without executing the modules. An unmapped
+  input or failed selection runs the full unit suite. The job summary explains
+  the selection. Documentation-only changes skip unit work.
+  `Verify (test tier)` aggregates these jobs. Promotion can still find failures
+  in skipped tests, Python 3.11, coverage or the approval-gate mutation run.
+- **Early compatibility and nightly checks.** The static job compiles and
+  collects on Python 3.11 in a separate environment. `test-nightly.yml` runs
+  at 02:17 UTC or on demand from main. It pins the current test commit, runs
+  3.11 units, 3.14 units under coverage and approval-gate mutations. Only a
+  successful previous run for the same commit permits a skip. Failures retry
+  on the next run. The test tier summary links the latest failure or
+  timeout among the last 30 completed runs when the API is available.
+  Nightly checks are advisory and cannot replace promotion results.
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.
@@ -137,8 +130,8 @@ these twelve checks on the head commit, all green, on an up-to-date branch
 `protect-main` requires a pull request and resolved review threads. No approving
 review is required (`required_approving_review_count: 0`,
 `require_code_owner_review: false`), and the repository's **admin role can still
-bypass** that pull-request requirement (`bypass_mode: always`) until the
-operator removes it as the ruleset policy requires. The twelve checks above,
+bypass** that pull-request requirement (`bypass_mode: always`) by the operator's decision
+of 2026-12-28 for occasional administrative use. The twelve checks above,
 which have no bypass, are what actually gate a merge.
 
 `Merge source (test only)` comes from `merge-source.yml`. It passes only when
@@ -150,7 +143,9 @@ are gated by `protect-test`, which requires a pull request, a passing
 Actions, on a branch that need not be up to date, and no approving review.
 `protect-test` has no bypass actor, so an administrator cannot merge into `test`
 past a failed check. The committed `.github/rulesets.policy.json` requires
-`protect-test` and `protect-main` to allow merge only and have no bypass actor;
+`protect-test` and `protect-main` to allow merge only. Only `protect-main`
+allows a bypass, exactly the admin role in `always` mode.
+
 `scripts/check_ruleset_drift.py --check` compares the expectation's allowed
 merge methods against that policy and, when the API returns `bypass_actors`,
 the live payload too.
@@ -165,12 +160,46 @@ stays green. It is not a required check. An operator checks the bypass lists wit
 token cannot read them, or reads one ruleset with
 `gh api repos/<owner>/<repo>/rulesets/<id>`.
 
-## Job inventory: `ci.yml`
+## Job inventory: `ci.yml` and `ci-test.yml`
+
+The workflow job IDs and display names below are generated before matrix expansion.
+
+<!-- BEGIN:ci-jobs -->
+| Workflow | Job ID | Name |
+|---|---|---|
+| `ci-test.yml` | `changes` | `changes` |
+| `ci-test.yml` | `changed-tests` | `Changed tests (py3.14, test tier)` |
+| `ci-test.yml` | `static` | `Lint and static checks` |
+| `ci-test.yml` | `verify` | `Verify (test tier)` |
+| `ci.yml` | `changes` | `changes` |
+| `ci.yml` | `verify-rules` | `Verify (rules py3.14)` |
+| `ci.yml` | `deployment-candidate` | `Verify changed deployment candidates` |
+| `ci.yml` | `toolchain` | `Verify (toolchain py${{ matrix.python }})` |
+| `ci.yml` | `test` | `Verify (tests py${{ matrix.python }} ${{ matrix.group }}/2)` |
+| `ci.yml` | `changed-tests` | `Changed tests (py3.11, fast feedback)` |
+| `ci.yml` | `coverage-gate-shard` | `Coverage shard (py3.14 ${{ matrix.group }}/3)` |
+| `ci.yml` | `coverage-gate` | `Verify (coverage gate py3.14)` |
+| `ci.yml` | `deterministic-integration` | `Required integration (py${{ matrix.python }})` |
+| `ci.yml` | `privileged-proofs` | `Privileged boundary proofs` |
+| `ci.yml` | `slim-image` | `Build slim image (shared)` |
+| `ci.yml` | `action-e2e` | `action-e2e` |
+| `ci.yml` | `image-scan-slim` | `image-scan-slim` |
+| `ci.yml` | `image-scan-analyzers` | `image-scan-analyzers` |
+| `ci.yml` | `static-checks` | `Static checks (py${{ matrix.python }})` |
+| `ci.yml` | `static` | `Verify (static + build py${{ matrix.python }})` |
+| `ci.yml` | `security` | `Verify (security audit py${{ matrix.python }})` |
+| `ci.yml` | `privilege-root` | `Verify (root container privilege py3.14)` |
+| `ci.yml` | `mutation-gate` | `Mutation (approval gate py3.14)` |
+| `ci.yml` | `mutation-advisory` | `Verify (mutation advisory py3.14)` |
+| `ci.yml` | `eval-gate` | `Eval gate (structural replay, not live detection)` |
+| `ci.yml` | `eval-rescore-delta` | `Eval rescore delta (advisory, reviewer surface)` |
+| `ci.yml` | `shadow-comparison` | `Shadow fixture replay (advisory, keyless)` |
+<!-- END:ci-jobs -->
 
 | Job | Tier | Runs on | Reason |
 |-----|------|---------|--------|
 | `changes` | 1 | All CI events | Classifies code and image-only changes |
-| `Verify (rules py3.14)` | 1 | PR, merge group, push | Cheapest signal; gates the expensive jobs |
+| `Verify (rules py3.14)` | 1 | PR, merge group, push | Early lint, type and lock checks |
 | `Verify (toolchain py*)` | 2 | PR, merge group, push | Lockfile and toolchain match on both Pythons |
 | `Verify (tests …)` | 2 | PR, merge group, push | Full unit lane on py3.11 |
 | `Changed tests (py3.11, fast feedback)` | 2 | PR (not base `main`) | Early signal from the tests mapped to the changed paths; not required |
@@ -202,8 +231,12 @@ in the workflow so that changes can be checked against this inventory.
 
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
+| `merge-source.yml` | `merge-source` | 1 | Require promotions to come from this repository's test branch |
+| `dependabot-approve.yml` | `candidates`, `approve` | 2 | Find and approve eligible Dependabot pull requests |
+| `deps-lowest.yml` | `lowest` | 3 | Audit and test the minimum dependency versions on Python 3.11 |
+| `test-nightly.yml` | `resolve`, `verify`, `record` | 3 | Resolve the test commit, run advisory checks and record success for that commit |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
-| `ci-test.yml` | `changes`, `unit-314`, `unit-311`, `static`, `mutation-gate`, `verify` | 1 | Unit suite on Python 3.11 and 3.14, docs check, lint, type check, bandit, workflow lint, `evals-check`, `pyright-new-tests`, the lockfile audit when `uv.lock` changed, and the approval-gate mutation run when its surface changed, for a pull request into `test`; `verify` is the `Verify (test tier)` aggregate |
+| `ci-test.yml` | `changes`, `changed-tests`, `static`, `verify` | 1 | Python 3.14 selected tests and static checks feed the test tier aggregate |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
 | `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |
@@ -218,11 +251,13 @@ in the workflow so that changes can be checked against this inventory.
 | `codeql.yml` | `changes` | 1 | Select CodeQL jobs |
 | `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
 | `mergecraft.yml` | `changes` | 1 | Identify changes for review |
-| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
+| `mergecraft.yml` | `split-plan`, `split-part`, `split-integration`, `split-verdict` | 2 | Plan split reviews, review each part and combine the results |
+| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `approval-gate` | 2 | Review each PR and enforce its verdict |
 | `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Start on `CI` completion for a push to `main` or wait for it on another branch push; verify and scan images |
 | `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
 | `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
 | `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
+| `agents-sdk-smoke.yml` | `model-access` | Manual evaluation | Check access to model endpoints without inference |
 | `agents-sdk-smoke.yml` | `harvest` | Manual evaluation | Collect public failure candidates under a single $10 allowance |
 | `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
@@ -233,6 +268,7 @@ in the workflow so that changes can be checked against this inventory.
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
 | `catalog-pins.yml` | `catalog-pins` | 3 | Check the catalog's generated copies of locked tool versions on `main` |
 | `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
+| `quickstart-smoke.yml` | `keyless` | 4 | Install the local wheel and verify setup without credentials |
 | `quickstart-smoke.yml` | `smoke` | 4 | Validate the source or published install against a real scratch PR |
 
 ## Baseline before enabling a merge queue
@@ -308,7 +344,8 @@ result for the same tree. The static checks and the integration suite are reused
 only when both of their Python legs passed. A skipped work step supplies no
 evidence, with one exception: the mutation gate's verdict that no approval-gate
 file changed also counts, because it holds for the same tree. Scans expire after
-24 hours. If the slim artifact cannot be restored, CI rebuilds it for the
+24 hours to keep vulnerability data fresh. Merging later repeats the image scan.
+If the slim artifact cannot be restored, CI rebuilds it for the
 downstream jobs. CodeQL, the security audit and the root-container proofs run
 again on every push. Published images still undergo independent scanning,
 signing and verification in `ci-cd.yml`.
@@ -323,7 +360,7 @@ the run it reuses, or says why every job runs.
 
 Every step that downloads an artifact has a time limit: 5 minutes, or 15 for the
 slim image. A failed or stalled download is tried once more. The exception is the
-`split-plan` job of `mergecraft.yml`, which an operator starts by hand: its
-download has the time limit and no second attempt. The base coverage lookup in
+manually started `split-plan` job in
+`mergecraft.yml`, which has a time limit and no second attempt. The base coverage lookup in
 `Verify (coverage gate py3.14)` makes up to six attempts of one minute each, and
 a miss is a warning.

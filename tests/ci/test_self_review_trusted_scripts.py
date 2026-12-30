@@ -25,14 +25,13 @@ from tests.ci.support_self_review_cascade import (
     step_by_id,
     write_gh_mock,
 )
-from tests.ci.workflow_support import REPO_ROOT, SELF_REVIEW_JOBS, job, load_workflow
+from tests.ci.workflow_support import REPO_ROOT, SELF_REVIEW_RUNG_JOBS, job, load_workflow
 
 _WORKFLOW = "mergecraft.yml"
 _REVIEW_JOB = "review"
-# Each cascade job that runs a decide script stages its own trusted copy: the
-# jobs run on separate runners, so a copy staged in one is not visible in the
-# next (#1026). The Codex job runs no decide script.
-_DECIDING_JOBS = {"review": "fallback", "review-backstop": "claude_fallback"}
+# The cascade job that runs a decide script. The Codex job runs none; it stages
+# its own copy for the login write-back (#1026).
+_DECIDING_JOBS = {"review": "fallback"}
 _MERGECRAFT_ACTION = "alexhawat/mergeCraft@"
 _TRUSTED_MARKER = "mergecraft-trusted-"
 
@@ -75,7 +74,7 @@ def _trusted_copy_step(
     )
 
 
-@pytest.mark.parametrize("job_name", SELF_REVIEW_JOBS)
+@pytest.mark.parametrize("job_name", SELF_REVIEW_RUNG_JOBS)
 def test_no_workspace_relative_script_runs_after_a_mergecraft_step(job_name: str) -> None:
     """Once a rung has switched the workspace to the PR head, stop reading it."""
     steps = _review_steps(job_name)
@@ -93,7 +92,7 @@ def test_no_workspace_relative_script_runs_after_a_mergecraft_step(job_name: str
 
 @pytest.mark.parametrize("job_name", sorted(_DECIDING_JOBS))
 def test_a_trusted_copy_is_staged_before_the_first_mergecraft_step(job_name: str) -> None:
-    """Copy the three scripts out of the trusted checkout, hash them, hide them."""
+    """Copy the scripts out of the trusted checkout, hash them, hide them."""
     steps = _review_steps(job_name)
     copy_index, copy_step = _trusted_copy_step(steps)
     assert copy_index < _first_mergecraft_index(steps), (
@@ -176,15 +175,6 @@ def test_no_workflow_comment_claims_the_job_never_checks_out() -> None:
             {
                 "OPENCODE_GO_OUTCOME": "success",
                 "OPENCODE_GO_PACKET": evidence_packet(verdict="failure"),
-            },
-        ),
-        (
-            "scripts/decide_claude_fallback.sh",
-            {
-                "OPENCODE_GO_OUTCOME": "failure",
-                "CODEX_OUTCOME": "failure",
-                "OPENCODE_GO_PACKET": "",
-                "CODEX_PACKET": "",
             },
         ),
     ],

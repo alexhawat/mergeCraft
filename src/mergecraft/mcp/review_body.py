@@ -141,6 +141,7 @@ def _deterministic_review_block(
         run_url=github_run_url(ctx),
         run_outcome=run_outcome,
         verdict_diagnostic=verdict_diagnostic,
+        opaque_files=tool_state.coverage.opaque_files,
         analyzer_summary=analyzer_summary(tool_state.analyzer_run),
         agent_summary=None,
         trust_tier=ctx.trust_tier,

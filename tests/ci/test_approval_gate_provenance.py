@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from tests.ci.support_self_review_cascade import (
     RUN_ATTEMPT,
@@ -71,7 +71,7 @@ _FAIL_OPEN_WHEN_CHECK_ABSENT = {_HARDENED.name, _DOGFOOD.name}
 
 
 def _gate_doc(target: GateTarget) -> dict[str, Any]:
-    loaded = yaml.safe_load((REPO_ROOT / target.relative).read_text(encoding="utf-8"))
+    loaded = load_workflow_file(REPO_ROOT / target.relative)
     assert isinstance(loaded, dict), f"{target.relative} did not parse as a mapping"
     return loaded
 
@@ -443,13 +443,12 @@ def test_routing_prefers_the_packet_verdict_over_a_foreign_check(
     )
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_routing_skips_fallback_on_an_untrusted_tier_neutral(tmp_path: Path, provider: str) -> None:
+def test_routing_skips_fallback_on_an_untrusted_tier_neutral(tmp_path: Path) -> None:
     """#1078 — D14 inertness: a fallback rung cannot make an untrusted run green."""
     root = stage_trusted_copy(tmp_path)
     outputs, completed = run_decide_script(
         tmp_path,
-        root / f"scripts/decide_{provider}_fallback.sh",
+        root / "scripts/decide_codex_fallback.sh",
         env={
             "OPENCODE_GO_OUTCOME": "failure",
             "OPENCODE_GO_FAILOVER_ELIGIBLE": "true",

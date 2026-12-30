@@ -125,7 +125,7 @@ function agentsByLevel(agents) {
   return container;
 }
 
-export async function render({ api, session, workspaceId, reload }) {
+export async function render({ api, session, workspaceId, reload }, recovered = null) {
   if (!workspaceId) {
     return notice(
       "No local workspace is open. Start `mergecraft friend` inside a git checkout.",
@@ -139,8 +139,44 @@ export async function render({ api, session, workspaceId, reload }) {
     : null;
 
   let store = stores.get(workspaceId);
-  if (!store || (data.document && !store.isDirty())) {
-    store = createStore(data.document ?? (store && store.current()) ?? {});
+  const previous = hashesFor(workspaceId);
+  const versions = data.hashes || {};
+  const changed = previous &&
+    (previous.config !== versions.config || previous.workflow !== versions.workflow);
+  if (store?.isDirty() && changed && recovered !== store) {
+    const offer = element("section", "card page-head");
+    offer.appendChild(element("h1", null, "Pipeline"));
+    offer.appendChild(notice("Files changed on disk. Recover this tab’s unsaved draft or reload the files."));
+    const recover = element("button", null, "Recover draft");
+    recover.type = "button";
+    recover.addEventListener("click", async () => {
+      recover.disabled = true;
+      try {
+        offer.replaceWith(await render({ api, session, workspaceId, reload }, store));
+      } catch (error) {
+        offer.appendChild(notice(error.message));
+        recover.disabled = false;
+      }
+    });
+    const discard = element("button", "secondary", "Reload from disk");
+    discard.type = "button";
+    discard.addEventListener("click", () => {
+      forgetStore(workspaceId);
+      reload();
+    });
+    offer.appendChild(recover);
+    offer.appendChild(discard);
+    return offer;
+  }
+  if (store?.isDirty()) {
+    const checked = await api(`${pipelinePath}/check`, {
+      method: "POST",
+      body: { document: store.current() },
+    });
+    data.view = checked.view;
+    data.issues = checked.issues;
+  } else {
+    store = createStore(data.document ?? {});
     stores.set(workspaceId, store);
     rememberHashes(workspaceId, data.hashes || {});
   }
@@ -350,6 +386,7 @@ export async function render({ api, session, workspaceId, reload }) {
     }
     diffTimer = setTimeout(() => {
       diffTimer = null;
+      if (!section.isConnected) return;
       refreshDiff();
     }, DIFF_DEBOUNCE_MS);
   }
@@ -366,14 +403,19 @@ export async function render({ api, session, workspaceId, reload }) {
     return files.find((file) => file.path === DIFF_PATH) || files[0];
   }
 
+  let diffSequence = 0;
   async function refreshDiff() {
+    const sequence = ++diffSequence;
+    const draft = store.current();
     try {
       const preview = await previewDocument();
+      if (sequence !== diffSequence || draft !== store.current()) return;
       const warning = (preview.issues || []).find(
         (issue) => issue.code === "comments-removed",
       );
       renderDiff(diffBox, configFile(preview), warning);
     } catch (error) {
+      if (sequence !== diffSequence || draft !== store.current()) return;
       diffBox.replaceChildren(element("p", "error", error.message));
     }
   }

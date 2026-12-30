@@ -87,6 +87,8 @@ def _write_ca_key_cert(tmp: Path, stem: str) -> tuple[Path, Path]:
         "basicConstraints=critical,CA:TRUE",
         "-addext",
         "keyUsage=critical,keyCertSign,cRLSign",
+        "-addext",
+        "subjectKeyIdentifier=hash",
     )
     return key, cert
 
@@ -116,7 +118,12 @@ def _sign_csr(
         "-subj",
         subject,
     )
-    ext.write_text(ca_ext, encoding="utf-8")
+    # Strict TLS clients require the issuer key ID even when the local
+    # OpenSSL configuration does not add these extensions by default.
+    ext.write_text(
+        ca_ext + "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n",
+        encoding="utf-8",
+    )
     _openssl(
         "x509",
         "-req",

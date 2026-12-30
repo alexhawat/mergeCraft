@@ -23,7 +23,7 @@ import re
 from typing import Any
 
 import pytest
-import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from tests.ci.workflow_support import WORKFLOWS
 
@@ -36,11 +36,18 @@ def _workflow_paths() -> list[str]:
     return sorted(path.name for path in WORKFLOWS.glob("*.yml"))
 
 
+def _workflow(name: str) -> dict[str, Any]:
+    doc = load_workflow_file(WORKFLOWS / name)
+    assert doc is not None, name
+    assert doc["jobs"], name
+    return doc
+
+
 def _consumer_jobs() -> list[tuple[str, str, dict[str, Any]]]:
     """Return ``(workflow, job id, job)`` for every job that receives the secret."""
     found: list[tuple[str, str, dict[str, Any]]] = []
     for name in _workflow_paths():
-        doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+        doc = _workflow(name)
         for job_id, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -54,7 +61,7 @@ def _codex_step_jobs() -> set[tuple[str, str]]:
     """Return ``(workflow, job id)`` for every job with a step that receives the secret."""
     found: set[tuple[str, str]] = set()
     for name in _workflow_paths():
-        doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+        doc = _workflow(name)
         for job_id, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -68,7 +75,7 @@ def _group_holders() -> list[tuple[str, str]]:
     """Return ``(workflow, scope)`` for every workflow or job holding the group."""
     holders: list[tuple[str, str]] = []
     for name in _workflow_paths():
-        doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+        doc = _workflow(name)
         concurrency = doc.get("concurrency")
         if isinstance(concurrency, dict) and concurrency.get("group") == _GROUP:
             holders.append((name, "<workflow>"))
@@ -92,9 +99,7 @@ def test_the_codex_rung_job_is_the_only_self_review_consumer() -> None:
     assert self_review == {"review-codex"}, (
         f"only the Codex rung's job may receive CODEX_AUTH_JSON in mergecraft.yml: {self_review}"
     )
-    steps = yaml.safe_load((WORKFLOWS / "mergecraft.yml").read_text(encoding="utf-8"))["jobs"][
-        "review-codex"
-    ]["steps"]
+    steps = _workflow("mergecraft.yml")["jobs"]["review-codex"]["steps"]
     assert any(step.get("id") == "mergecraft_codex" for step in steps), (
         "review-codex must hold the Codex review step"
     )
@@ -112,7 +117,7 @@ def test_the_group_is_held_only_by_the_jobs_running_the_codex_step() -> None:
 
 def test_the_review_job_no_longer_serialises_on_the_credential() -> None:
     """#1026 — the OpenCode Go job and the backstop job must not queue on the group."""
-    jobs = yaml.safe_load((WORKFLOWS / "mergecraft.yml").read_text(encoding="utf-8"))["jobs"]
+    jobs = _workflow("mergecraft.yml")["jobs"]
     for job_id in ("review", "review-backstop", "approval-gate"):
         concurrency = jobs[job_id].get("concurrency")
         group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
@@ -145,8 +150,7 @@ def test_the_group_queues_and_never_cancels_a_running_consumer() -> None:
 @pytest.mark.parametrize("name", _workflow_paths())
 def test_no_workflow_hands_the_secret_to_a_reusable_workflow_unserialised(name: str) -> None:
     """``secrets: inherit`` would forward the credential to a callee this scan cannot see."""
-    text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    doc = yaml.safe_load(text)
+    doc = _workflow(name)
     forwarded = [
         (job_id, job)
         for job_id, job in (doc.get("jobs") or {}).items()

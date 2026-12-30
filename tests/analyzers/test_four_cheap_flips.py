@@ -217,8 +217,7 @@ def test_phpstan_with_neon_does_not_force_level_zero() -> None:
         managed_available=False,
         container_available=False,
     )
-    if plan.mode == "skip":
-        pytest.skip(plan.reason or "phpstan unresolved")
+    assert plan.mode != "skip", plan.reason
     argv = resolve.expand_analyzer_argv(plan.argv, repo_root=repo, changed_files=["hello.php"])
     assert not _argv_has_level_zero(argv), (
         f"D12: phpstan.neon present must use the neon, not --level=0; got {argv!r}"
@@ -261,8 +260,7 @@ def test_flipped_tool_plan_carries_manifest_timeout(tool_id: str, tmp_path: Path
         managed_available=True,
         container_available=False,
     )
-    if plan.mode == "skip":
-        pytest.skip(plan.reason or f"{tool_id} unresolved")
+    assert plan.mode != "skip", plan.reason
     assert plan.timeout_s == manifest.timeout_s
 
 

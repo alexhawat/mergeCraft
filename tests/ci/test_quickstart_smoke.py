@@ -342,7 +342,9 @@ def test_cleanup_keeps_going_after_a_failed_step_and_reports_it(smoke: Any) -> N
 def test_secrets_never_reach_argv(smoke: Any) -> None:
     runner = _FakeRunner()
     smoke.cleanup(_ctx(smoke, runner), "c" * 40)
-    assert all("tok-value" not in a and "key-value" not in a for argv in runner.calls for a in argv)
+    checks = ["tok-value" not in a and "key-value" not in a for argv in runner.calls for a in argv]
+    assert checks
+    assert all(checks)
 
 
 def test_discover_root_sha_needs_exactly_one_root(smoke: Any) -> None:
@@ -510,7 +512,9 @@ def test_run_scenario_follows_the_quickstart_in_order(smoke: Any, tmp_path: Path
     # the key reaches the CLI on stdin only; neither secret is ever on argv
     auth_stdin = next(s for a, s in runner.calls if "provider" in a and "auth" in a)
     assert auth_stdin == "key-value\n"
-    assert all("tok-value" not in x and "key-value" not in x for a, _s in runner.calls for x in a)
+    checks = ["tok-value" not in x and "key-value" not in x for a, _s in runner.calls for x in a]
+    assert checks
+    assert all(checks)
     assert (tmp_path / "work" / "repo" / "smoke_math.py").is_file()
 
 
@@ -554,7 +558,9 @@ def test_workflow_hardening_and_secret_gate() -> None:
     assert job["timeout-minutes"] <= 60
     # budget arithmetic from the workflow comment: step limits must sum to under the job limit
     limits = [st.get("timeout-minutes", 0) for st in job["steps"]]
-    assert all(st.get("timeout-minutes") for st in job["steps"][3:]), (
+    checked_statuses = list(job["steps"][3:])
+    assert checked_statuses
+    assert all(st.get("timeout-minutes") for st in checked_statuses), (
         "every smoke/cleanup step is bounded"
     )
     assert sum(limits) + 3 < job["timeout-minutes"]

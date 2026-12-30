@@ -53,7 +53,13 @@ def _hit(line: int = 2, message: str = "unused import", severity: str = "Minor")
 def _ctx(tmp_path: Path) -> ToolContext:
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     state.pr_number = 7
-    primary_repo_state(state).checkout_sha = "cafebabecafebabecafebabecafebabecafebabe"
+    from tests.evidence.test_revision_read_credit import _git
+
+    (tmp_path / "demo.py").write_text("added 1\nadded 2\nadded 3\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "demo.py")
+    _git(tmp_path, "commit", "-qm", "fixture")
+    primary_repo_state(state).checkout_sha = _git(tmp_path, "rev-parse", "HEAD")
     return ToolContext(
         agent_id="claude",
         repo=RepoIdentity(owner="acme", name="demo"),
@@ -125,7 +131,9 @@ def test_packet_persists_the_ledger_counts_entries_and_audit_rows(tmp_path: Path
         hit_id_for(kept[0]),
         hit_id_for(dropped),
     }
-    assert all(entry.reason.strip() for entry in section.entries)
+    checked_entries = list(section.entries)
+    assert checked_entries
+    assert all(entry.reason.strip() for entry in checked_entries)
     assert [row.decision for row in section.suppression_audit] == ["suppressed"]
     assert section.orphaned_hit_ids == []
 
@@ -180,7 +188,9 @@ def test_a_closed_ledger_does_not_degrade_a_successful_run(tmp_path: Path) -> No
     from tests.support.publication import unified_diff
 
     ctx.tool_state.coverage.authoritative_diff = unified_diff("demo.py", start=1, count=3)
-    record_driver_read(ctx.tool_state, path="demo.py")
+    record_driver_read(
+        ctx.tool_state, path="demo.py", returned=(tmp_path / "demo.py").read_text().splitlines()
+    )
     record_tool_call(ctx.tool_state, tool="submit_review_verdict", arguments={}, ok=True)
     record_accepted(ctx)
 
@@ -226,7 +236,9 @@ def test_the_cached_re_finalization_keeps_a_closed_ledger_successful(tmp_path: P
     from tests.support.publication import unified_diff
 
     ctx.tool_state.coverage.authoritative_diff = unified_diff("demo.py", start=1, count=3)
-    record_driver_read(ctx.tool_state, path="demo.py")
+    record_driver_read(
+        ctx.tool_state, path="demo.py", returned=(tmp_path / "demo.py").read_text().splitlines()
+    )
     record_tool_call(ctx.tool_state, tool="submit_review_verdict", arguments={}, ok=True)
     record_accepted(ctx)
 

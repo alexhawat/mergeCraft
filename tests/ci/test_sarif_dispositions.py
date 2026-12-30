@@ -46,7 +46,9 @@ def test_every_sarif_hit_ends_kept_or_merged_with_a_reason(tmp_path: Path) -> No
     assert summary.orphaned == []
     assert summary.raw == len({hit_id_for(first), hit_id_for(other)})
     assert summary.kept == summary.raw
-    assert all(entry.reason.strip() for entry in ledger.entries())
+    checked_entries = list(ledger.entries())
+    assert checked_entries
+    assert all(entry.reason.strip() for entry in checked_entries)
 
 
 def test_sarif_hits_that_never_reach_the_evidence_are_orphans(tmp_path: Path) -> None:
@@ -56,7 +58,9 @@ def test_sarif_hits_that_never_reach_the_evidence_are_orphans(tmp_path: Path) ->
     hit = _sarif_hit(3)
     record_sarif_findings(state, [hit])
 
-    ledger = state.ci_evidence.sarif_dispositions  # type: ignore[union-attr]
+    assert state.ci_evidence is not None
+    ledger = state.ci_evidence.sarif_dispositions
+    assert ledger is not None
     ledger.register_raw([_sarif_hit(77, message="registered but never recorded")])
 
     assert len(ledger.orphans()) == 1

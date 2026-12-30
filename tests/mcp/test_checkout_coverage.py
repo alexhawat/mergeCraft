@@ -28,14 +28,29 @@ if TYPE_CHECKING:
 
 def _mark_read(ctx: Any, path: str) -> None:
     """Record one successful read so the run has observed coverage evidence."""
+    from pathlib import Path
+
     from mergecraft.evidence.trajectory import record_tool_call
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    repo = primary_repo_state(ctx.tool_state)
 
     record_tool_call(
         ctx.tool_state,
         tool="shell",
         arguments={"command": f"cat {path}"},
+        output=(Path(repo.dir) / path).read_text(encoding="utf-8"),
         ok=True,
     )
+
+
+def _read_delivered(ctx: Any) -> None:
+    """The files API supplies a patch for small.py outside the checkout."""
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    path = primary_repo_state(ctx.tool_state).diff_path
+    assert path is not None
+    _mark_read(ctx, path)
 
 
 def _patched_file(name: str) -> dict[str, Any]:
@@ -93,7 +108,7 @@ async def test_a_file_with_line_changes_and_no_patch_is_recorded_as_unreviewable
 
     assert is_error is False
     assert ctx.tool_state.coverage.unreviewable_paths == ["huge.py"]
-    _mark_read(ctx, "small.py")
+    _read_delivered(ctx)
     section = coverage_section_for_state(ctx.tool_state)
     assert section is not None
     assert [(r.path, r.cause) for r in section.uncovered] == [("huge.py", "no_inline_patch")]
@@ -118,7 +133,7 @@ async def test_a_binary_header_with_no_line_changes_is_not_an_uncovered_hunk(
 
     await _checkout(ctx)
 
-    _mark_read(ctx, "small.py")
+    _read_delivered(ctx)
     section = coverage_section_for_state(ctx.tool_state)
     assert section is not None
     assert section.complete is True

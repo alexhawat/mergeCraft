@@ -339,6 +339,85 @@ Keep the marker, planted files, marker files and raw logs private. Put only the
 command, exit status, CLI version and run date in the operator notes or pull
 request body.
 
+## Supervised campaign automation
+
+Use one clean, approved checkout and one private directory outside the checkout
+for the whole run. Install dependencies with `make install`. Only the operator
+may write approvals. Keep the directory on a local filesystem supporting POSIX
+locks and atomic renames, with mode 0700. Keep credentials in the environment.
+Never run manual draw, freeze, review or publication commands beside automation.
+
+```bash
+ROOT=$(mktemp -d)
+make -C evals campaign-advance ROOT="$ROOT"
+make -C evals campaign-status ROOT="$ROOT"
+```
+
+The default run rehearses a synthetic matrix and requires publication refusal.
+It cannot start a real draw, distribute work, pay a provider or open a PR.
+The read-only status command shows a gate, next action and available counts.
+Preserve `.run`, `journal.json`, approvals and evidence together. The journal
+binds effects to the run, checkout and inputs. A receipt records completion.
+
+For an authorized live run, follow [preflight and HITL setup](../evals/README.md).
+Use the opaque identifier in `$ROOT/.run` for HITL custody. Save
+`$ROOT/campaign.json` with these fields.
+
+| Field | Value |
+|---|---|
+| `models` | Two immutable `provider/model` versions on distinct providers |
+| `reviewers` | Object mapping two distinct publication aliases to verified numeric GitHub IDs |
+| `mode` | Defaults to `hitl`. Use `file` only with separate approval |
+| `endpoint`, `workflow_digest` | Approved HITL origin and pinned workflow SHA-256 from `evals/campaign_hitl.py`. Omit for file mode |
+| `timeout_seconds`, `token_limit` | Optional per-review settings, defaulting to 1800 and 2000000 |
+
+Run `make -C evals campaign-advance ROOT="$ROOT" LIVE=1` to continue through the
+next decision. Repeat after submissions, approvals and changes in PR status.
+Passing `LIVE=1` enables external actions up to the approved scope. Only use
+the exact value `1`. A gate requesting approval includes a digest. After
+reviewing its scope, the operator creates `$ROOT/approvals/<gate>.json` with
+`{"gate":"<gate>","digest":"<digest>","approved":true}`. Keep each approval
+unchanged. Filesystem custody establishes authority. A digest alone cannot
+authenticate an operator.
+
+1. **G1** covers the ready preflight proposal, six-language policy, campaign
+   configuration, identities, disclosure of aliases and fixed line tolerance
+   of three. Check the date window, repository exposure, provider versions and
+   HITL deployment before authorizing the draw and distribution. The cohort has
+   36 mechanically clean and 48 mechanically defective cases.
+2. **G2** confirms independent submissions and human settlement. HITL shows
+   progress counts and flags a stall after a day. In file mode distribute
+   `inputs/sheet.md` independently. Store originals in
+   `submissions/labels/reviewer-a.json` and `submissions/labels/reviewer-b.json`.
+   Copy `submissions/template.json` to `submissions/resolution.json` and have
+   humans settle it. Supply any unresolved IDs and allowed reasons as an object
+   in `submissions/exclusions.json`. Both modes require **G2-exclusions** for
+   exclusions. An open or malformed settlement, a disallowed reason or too many
+   exclusions is refused before anything is approved or sealed, so correct the
+   input and advance again. Review the retained files in `inputs/`. Fewer than 30 cases in
+   either adjudicated class stops spending.
+3. **G3-pilot** covers four reviews on two distinct non-campaign PRs. Supply
+   `pilot/a/` and `pilot/b/`, each with `source.json` containing `pull_url`,
+   the complete `task.patch` and the pre-change tree under `repo/`. Verify the
+   snapshots against the PRs. Set provider-side caps and quota before approval.
+   In `pilot/limits.json` record positive USD amounts `per_review` and `ceiling`
+   plus `"external_limits":true` confirming enforcement. Inspect the four
+   private pilot receipts. The proposal doubles the largest measured cost.
+4. **G3-full** covers a separate `full.json` with the same limits fields. Plan
+   six reviews per retained case plus retry headroom. The driver validates and
+   freezes the inputs, then reserves a full per-review cap before each attempt.
+   It stops on missing billing, version drift or three consecutive distinct
+   failures. Investigate before recording **G3-recover-N** for the displayed
+   attempt count. Successful slots are retained. Three attempts exhaust a slot.
+   An uncertain pilot, missing runner receipt or unaccounted attempt blocks
+   replay. Preserve all records for reconciliation. Never delete an intent,
+   replace a label or discard a weak result to force continuation.
+5. **G4** covers the exact staged pair. Review disclosures, redistribution rights,
+   report, confidence intervals and `results/quality-targets.json`. A valid
+   measurement can miss the quality targets. Authorization opens one evidence PR
+   into `test`. Humans approve merge and promotion. After promotion, advance to
+   verify the published pair and gate, then deliver `handoff.json` to 0059.
+
 ## Detection campaign
 
 ### Prerequisites
@@ -467,8 +546,9 @@ reviewer output. `adjudication-compare` prints the agreement before discussion
 raters discuss each disagreement and record the discussion, the final label,
 both raters in `agreed_by` and the date; a decision by one rater alone is
 refused. `agreed_by` is a JSON list with one name per entry, such as
-`["rater-a", "rater-b"]`, never a sentence. Names are compared without regard to
-letter case or surrounding spaces. `resolved_by` names the resolver: when it is
+`["rater-a", "rater-b"]`, never a sentence. Names compare without case, invisible formatting or a leading `@`.
+Spaces, dots, underscores and hyphens count as the same separator.
+Each resolver must have at least two letters. Placeholders such as `TBD` and `n/a` are refused. `resolved_by` names the resolver: when it is
 a rater (or names both), both raters must be in `agreed_by` and
 `adjudication-freeze` records `label_status: jointly_adjudicated`; any other
 resolver is a third person, is listed in `agreed_by` (or both raters are) and

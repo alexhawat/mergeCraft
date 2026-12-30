@@ -61,11 +61,8 @@ def test_mergecraft_wait_script_uses_required_list() -> None:
     assert "ci_required_verify_checks.txt" in workflow
 
 
-@pytest.mark.skipif(
-    os.environ.get("GITHUB_ACTIONS") == "true",
-    reason="runner-token ruleset reads are unverified here; ruleset-drift.yml covers live drift",
-)
-def test_required_verify_checks_file_matches_live_ruleset() -> None:
+@pytest.fixture
+def live_ruleset() -> set[str]:
     if shutil.which("gh") is None:
         pytest.skip("gh CLI not installed")
     result = subprocess.run(
@@ -83,9 +80,15 @@ def test_required_verify_checks_file_matches_live_ruleset() -> None:
     )
     if result.returncode != 0:
         pytest.skip(f"gh rulesets API unavailable: {result.stderr.strip()}")
-    ruleset = _verify_contexts(
-        {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    )
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+@pytest.mark.skipif(
+    os.environ.get("GITHUB_ACTIONS") == "true",
+    reason="runner-token ruleset reads are unverified here; ruleset-drift.yml covers live drift",
+)
+def test_required_verify_checks_file_matches_live_ruleset(live_ruleset: set[str]) -> None:
+    ruleset = _verify_contexts(live_ruleset)
     listed = _listed_checks()
     assert listed == ruleset, json.dumps(
         {"listed_only": sorted(listed - ruleset), "ruleset_only": sorted(ruleset - listed)},

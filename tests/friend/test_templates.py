@@ -41,9 +41,11 @@ def test_four_templates_with_cards_exist() -> None:
 
     cards = {card["id"]: card for card in list_templates()}
     assert set(cards) == set(IDS)
+    checked_cards = list(cards.values())
+    assert checked_cards
     assert all(
         card["title"] and card["summary"] and isinstance(card["shape"], list) and card["shape"]
-        for card in cards.values()
+        for card in checked_cards
     )
 
 

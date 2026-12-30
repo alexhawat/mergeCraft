@@ -199,6 +199,14 @@ async def test_the_recorded_packet_says_what_was_uncovered(
 
 def _native_read(path: str, *, start: int = 1, end: int = 200) -> dict[str, object]:
     """One ``tool_use`` event as OpenCode 2.x's ``run --format json`` emits it."""
+    from pathlib import Path
+
+    lines = (
+        Path(path).read_text().splitlines()
+        if Path(path).is_absolute() and Path(path).is_file()
+        else [f"added {i}" for i in range(1, end + 1)]
+    )
+    body = "\n".join(f"{i}: {line}" for i, line in enumerate(lines[start - 1 : end], start))
     return {
         "type": "tool_use",
         "sessionID": "ses_1",
@@ -208,7 +216,7 @@ def _native_read(path: str, *, start: int = 1, end: int = 200) -> dict[str, obje
             "state": {
                 "status": "completed",
                 "input": {"path": path},
-                "output": f"Read file {path}, lines {start}-{end}\n{start}: x",
+                "output": f"Read file {path}, lines {start}-{end}\n{body}",
                 "metadata": {"metadata": {"truncated": False}},
             },
         },
@@ -227,6 +235,7 @@ def _set_delivered_diff(ctx: ToolContext, diff_text: str) -> None:
     assert path is not None
     Path(path).write_text(diff_text, encoding="utf-8")
     ctx.tool_state.coverage.authoritative_diff = diff_text
+    ctx.tool_state.coverage.delivered_diffs[path] = diff_text
 
 
 def _opencode_ctx(tmp_path: Path) -> ToolContext:
@@ -286,7 +295,15 @@ async def test_a_native_read_of_a_changed_source_file_counts_as_the_runs_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     ctx = _opencode_ctx(tmp_path)
+    from tests.evidence.test_revision_read_credit import _git
+
     checkout = primary_repo_state(ctx.tool_state).dir
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("added 1\nadded 2\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "src/app.py")
+    _git(tmp_path, "commit", "-qm", "fixture")
+    primary_repo_state(ctx.tool_state).checkout_sha = _git(tmp_path, "rev-parse", "HEAD")
     _opencode_stream(ctx, monkeypatch, _native_read(f"{checkout}/src/app.py"))
     ctx.tool_state.diff_coverage_nudge_sent = True
     await submit_verdict(ctx, "approve", [])
@@ -404,7 +421,9 @@ async def test_diff_budget_omissions_withhold_approval_even_with_warn_coverage(
     assert record.outcome is RunOutcome.inconclusive
     assert record.failure_reason == ctx.tool_state.diff_budget_reason
     assert github.review_payloads
-    assert all(payload["event"] != "APPROVE" for payload in github.review_payloads)
+    checked_payloads = list(github.review_payloads)
+    assert checked_payloads
+    assert all(payload["event"] != "APPROVE" for payload in checked_payloads)
 
 
 async def test_incremental_progress_only_cannot_bypass_diff_budget(

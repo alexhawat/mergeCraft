@@ -41,4 +41,4 @@ def test_killed_background_child_is_reaped_not_left_as_a_zombie() -> None:
 def test_reap_tolerates_pids_that_are_not_our_children() -> None:
     # Not our child: waitpid raises ChildProcessError, which must be swallowed.
     # Only the reap step runs here, so no signal reaches a foreign process group.
-    server._reap_background_pids({1})
+    assert server._reap_background_pids({1}) is None

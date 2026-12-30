@@ -8,12 +8,14 @@ import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from mergecraft.config.io import config_has_yaml_comments
 from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.document import (
     DocumentHasErrors,
     DocumentWriteFailed,
+    EditorDocument,
     NoWorkflowFile,
     StaleDocument,
     WorkspaceNotWritable,
@@ -42,7 +44,7 @@ class DocumentRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    document: dict[str, Any]
+    document: EditorDocument
 
 
 class PreviewRequest(DocumentRequest):
@@ -95,7 +97,10 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
+        versions = file_hashes(workspace)
         document = load_document(workspace)
+        if file_hashes(workspace) != versions:
+            return _error(409, "stale", "a file changed while loading the pipeline")
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     except YamlLimitError:
@@ -105,7 +110,7 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
     state: FriendState = request.app.state.friend
     return {
         "document": document,
-        "hashes": file_hashes(workspace),
+        "hashes": versions,
         "commented": _config_has_comments(workspace),
         "view": view(workspace, document, state=state),
         "issues": check(workspace, document),
@@ -154,7 +159,10 @@ def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any
     except BadOperation as exc:
         return _error(400, "bad-op", str(exc))
     except OperationRefused as exc:
-        return _error(422, "op-refused", str(exc))
+        message = str(exc)
+        if message.startswith("unknown after agent"):
+            message = "after: unknown agent, choose an existing agent"
+        return _error(422, "op-refused", message)
     state: FriendState = request.app.state.friend
     return {
         "document": document,
@@ -164,7 +172,15 @@ def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any
 
 
 @router.put("/workspaces/{workspace_id}/pipeline")
-def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any:
+async def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any:
+    """Hold the run manager's save slot throughout validation and writing."""
+    async with request.app.state.friend.runs.save_slot() as available:
+        if not available:
+            return _error(409, "busy", "Wait for the active run to finish before saving.")
+        return await run_in_threadpool(_save_pipeline, request, workspace_id, body)
+
+
+def _save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any:
     """Write the document when the hashes match and the checks pass."""
     workspace = _workspace(request, workspace_id)
     if workspace is None:

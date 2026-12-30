@@ -257,7 +257,9 @@ async def test_non_anchor_422_without_comments_is_unchanged(tmp_path: Path) -> N
 
     assert response["success"] is True
     assert [payload["event"] for payload in github.review_payloads] == ["COMMENT", "COMMENT"]
-    assert all("comments" not in payload for payload in github.review_payloads)
+    checked_payloads = list(github.review_payloads)
+    assert checked_payloads
+    assert all("comments" not in payload for payload in checked_payloads)
 
 
 @pytest.mark.asyncio

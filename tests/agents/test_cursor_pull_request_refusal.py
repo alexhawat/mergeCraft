@@ -101,6 +101,7 @@ def _resolved_ctx(
 def _cursor_key(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("CURSOR_API_KEY", "placeholder-cursor-key")
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
 
 
 def _assert_refused(
@@ -216,15 +217,11 @@ async def test_cursor_refuses_when_trust_tier_is_unknown(
     ("event", "prompt"),
     [
         (
-            {"trigger": "workflow_dispatch", "is_pr": None, "authorPermission": "write"},
-            "Review the latest branch.",
-        ),
-        (
             {"trigger": "unknown", "is_pr": None, "authorPermission": "write"},
             "Review this push.",
         ),
     ],
-    ids=["dispatch-without-pr", "push-schedule-native"],
+    ids=["push-schedule-native"],
 )
 async def test_cursor_starts_without_a_pull_request(
     tmp_path: Path,
@@ -380,7 +377,7 @@ async def test_cursor_refuses_a_dispatch_prompt_that_names_a_pull_request(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prompt", _OTHER_WORDS)
-async def test_cursor_runs_a_dispatch_prompt_without_a_pull_request(
+async def test_cursor_refuses_dispatch_even_without_a_pull_request(
     tmp_path: Path, monkeypatch: MonkeyPatch, prompt: str
 ) -> None:
     calls = _install_fake_client(monkeypatch)
@@ -388,8 +385,8 @@ async def test_cursor_runs_a_dispatch_prompt_without_a_pull_request(
 
     result = await cursor_module._run(_dispatch_ctx(tmp_path, prompt=prompt))
 
-    assert result.success is True
-    assert "create" in calls
+    assert calls == []
+    _assert_refused(result)
 
 
 @pytest.mark.asyncio
@@ -448,3 +445,54 @@ async def test_cursor_reads_every_part_of_a_dispatch(
 
     assert calls == []
     _assert_refused(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger", ["workflow_dispatch", "repository_dispatch"])
+@pytest.mark.parametrize("override", [True, False])
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        *(
+            {"prompt": prompt}
+            for prompt in (
+                "Review a/b#7",
+                "look at #7",
+                "PR (#7)",
+                "PR (7)",
+                "PR, #7",
+                "PR nr 7",
+                "MR !7",
+                "pull request with number 7",
+                "gh pr diff --repo a/b 7",
+                "the latest PR",
+            )
+        ),
+        {"pull": "7"},
+        {"number": "7"},
+        {"target": "#7"},
+        {"targetPR": 7},
+        {"pr_ref": "7"},
+        {"mr": "7"},
+        {},
+    ],
+)
+async def test_dispatch_requires_trusted_context(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    trigger: str,
+    override: bool,
+    inputs: dict[str, object],
+) -> None:
+    calls = _install_fake_client(monkeypatch)
+    _write_dispatch_event(tmp_path, monkeypatch, {**inputs, "not_a_pull_request": override})
+    monkeypatch.setenv("GITHUB_EVENT_NAME", trigger)
+    ctx = _dispatch_ctx(
+        tmp_path,
+        prompt=str(inputs.get("prompt", "Review main.")),
+        event={"trigger": "unknown", "authorPermission": "write", "is_pr": False},
+    )
+    result = await cursor_module._run(ctx)
+    assert calls == []
+    _assert_refused(result)
+    assert result.error == "cursor run refused: unverified_dispatch"
