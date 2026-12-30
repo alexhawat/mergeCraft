@@ -2,32 +2,10 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import math
-from typing import Any
 
 import pytest
-
-
-class _Lazy:
-    """Load the module on first use, so a missing one fails an assertion."""
-
-    def __init__(self, dotted: str) -> None:
-        self._dotted = dotted
-
-    def __getattr__(self, name: str) -> Any:
-        assert _exists(self._dotted), f"{self._dotted} is not implemented"
-        return getattr(importlib.import_module(self._dotted), name)
-
-
-def _exists(dotted: str) -> bool:
-    package, _, _ = dotted.rpartition(".")
-    return bool(importlib.util.find_spec(package) and importlib.util.find_spec(dotted))
-
-
-metrics: Any = _Lazy("evals.history_retrieval.metrics")
-pytestmark = pytest.mark.xfail(reason="pending: retrieval metrics", strict=False)
+from evals.history_retrieval import metrics
 
 RELEVANT = {"1#aa": 2, "2#bb": 1, "3": 1}
 
@@ -83,7 +61,8 @@ def test_repeated_result_is_an_error() -> None:
 
 
 def test_bootstrap_interval_is_seeded_and_contains_the_mean() -> None:
-    values = [0.0, 0.25, 0.5, 1.0, 1.0, 0.0, 0.75, 0.5]
+    # Uneven values, so two resamplings almost never share a percentile.
+    values = [0.0, 0.13, 0.29, 0.31, 0.47, 0.58, 0.71, 0.83, 0.97, 1.0]
     mean = math.fsum(values) / len(values)
     low, high = metrics.bootstrap_mean_interval(values, seed=7)
     assert low < mean < high

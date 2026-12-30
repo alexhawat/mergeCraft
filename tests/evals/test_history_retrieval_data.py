@@ -2,37 +2,20 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 from collections import Counter
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pytest
+from evals.history_retrieval import harness, schema
 from tests.ci.workflow_support import REPO_ROOT
 
 from mergecraft.analyzers.redact import redact_secrets
 from mergecraft.history.record import HistoryRecord
 
+if TYPE_CHECKING:
+    from evals.history_retrieval.schema import Baseline, Question
 
-class _Lazy:
-    """Load the module on first use, so a missing one fails an assertion."""
-
-    def __init__(self, dotted: str) -> None:
-        self._dotted = dotted
-
-    def __getattr__(self, name: str) -> Any:
-        assert _exists(self._dotted), f"{self._dotted} is not implemented"
-        return getattr(importlib.import_module(self._dotted), name)
-
-
-def _exists(dotted: str) -> bool:
-    package, _, _ = dotted.rpartition(".")
-    return bool(importlib.util.find_spec(package) and importlib.util.find_spec(dotted))
-
-
-harness: Any = _Lazy("evals.history_retrieval.harness")
-schema: Any = _Lazy("evals.history_retrieval.schema")
 pytestmark = pytest.mark.xfail(reason="pending: committed retrieval data", strict=False)
 
 DATA = REPO_ROOT / "evals" / "history_retrieval"
@@ -47,10 +30,14 @@ def _records() -> list[HistoryRecord]:
     return [HistoryRecord.model_validate_json(line) for line in SNAPSHOT.read_bytes().splitlines()]
 
 
-def _questions() -> list[Any]:
+def _questions() -> list[Question]:
     assert QUESTIONS.is_file(), "the question set is not committed"
-    questions: list[Any] = schema.load_questions(QUESTIONS)
-    return questions
+    return schema.load_questions(QUESTIONS)
+
+
+def _baseline() -> Baseline:
+    assert BASELINE.is_file(), "the baseline is not committed"
+    return schema.Baseline.model_validate_json(BASELINE.read_bytes())
 
 
 def test_questions_validate_and_meet_class_minimums() -> None:
@@ -80,7 +67,7 @@ def test_snapshot_has_no_human_reply_text() -> None:
 
 
 def test_snapshot_passes_redactor_unchanged() -> None:
-    lines = SNAPSHOT.read_text(encoding="utf-8").splitlines() if SNAPSHOT.is_file() else []
+    lines = SNAPSHOT.read_bytes().splitlines() if SNAPSHOT.is_file() else []
     assert lines, "the snapshot is not committed"
     for line in lines:
         stored = json.loads(line)
@@ -89,22 +76,19 @@ def test_snapshot_passes_redactor_unchanged() -> None:
         assert [redact_secrets(text) for text in texts] == texts
 
 
-def test_baseline_hashes_match_committed_inputs() -> None:
-    assert BASELINE.is_file(), "the baseline is not committed"
-    baseline = schema.Baseline.model_validate_json(BASELINE.read_bytes())
+def test_baseline_hashes_match_committed_inputs() -> None:  # honesty: allow text-only data
+    baseline = _baseline()
     assert baseline.snapshot.sha256 == harness.file_sha256(SNAPSHOT)
     assert baseline.questions.sha256 == harness.file_sha256(QUESTIONS)
 
 
-def test_baseline_reproduces_from_committed_inputs() -> None:
-    assert BASELINE.is_file(), "the baseline is not committed"
-    committed = schema.Baseline.model_validate_json(BASELINE.read_bytes())
+def test_baseline_reproduces_from_committed_inputs() -> None:  # honesty: allow text-only data
+    committed = _baseline()
     again = harness.evaluate(SNAPSHOT, QUESTIONS, commit=committed.commit, seed=committed.seed)
     assert again == committed
 
 
-def test_baseline_is_provisional_until_every_label_is_checked() -> None:
-    assert BASELINE.is_file(), "the baseline is not committed"
-    baseline = schema.Baseline.model_validate_json(BASELINE.read_bytes())
+def test_baseline_is_provisional_until_checked() -> None:  # honesty: allow text-only data
+    baseline = _baseline()
     drafted = [item.id for item in _questions() if item.label_status == "agent-drafted"]
     assert baseline.provisional is bool(drafted)

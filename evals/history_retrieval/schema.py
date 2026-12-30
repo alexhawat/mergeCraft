@@ -155,7 +155,7 @@ def load_questions(path: Path) -> list[Question]:
         ValueError: A line is invalid or repeats an id; the message names the line.
     """
     questions: dict[str, Question] = {}
-    for position, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for position, line in enumerate(path.read_bytes().splitlines(), start=1):
         try:
             question = Question.model_validate_json(line)
         except ValidationError as err:

@@ -425,7 +425,7 @@ def freeze_snapshot(source: Path, target: Path) -> None:
     wrote the source.
     """
     lines: list[str] = []
-    for line in source.read_text(encoding="utf-8").splitlines():
+    for line in source.read_bytes().splitlines():
         record = HistoryRecord.model_validate_json(line)
         for finding in record.findings:
             finding.replies = [item for item in finding.replies if item.author_kind == "publisher"]

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from evals.history_retrieval import harness, schema
 
 from mergecraft.history.record import (
     FindingReply,
@@ -19,27 +18,6 @@ from mergecraft.history.record import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-
-class _Lazy:
-    """Load the module on first use, so a missing one fails an assertion."""
-
-    def __init__(self, dotted: str) -> None:
-        self._dotted = dotted
-
-    def __getattr__(self, name: str) -> Any:
-        assert _exists(self._dotted), f"{self._dotted} is not implemented"
-        return getattr(importlib.import_module(self._dotted), name)
-
-
-def _exists(dotted: str) -> bool:
-    package, _, _ = dotted.rpartition(".")
-    return bool(importlib.util.find_spec(package) and importlib.util.find_spec(dotted))
-
-
-harness: Any = _Lazy("evals.history_retrieval.harness")
-schema: Any = _Lazy("evals.history_retrieval.schema")
-pytestmark = pytest.mark.xfail(reason="pending: retrieval harness", strict=False)
 
 COMMIT = "c" * 40
 CLASSES = ("why-blocked", "file-history", "decision", "similar-finding")
@@ -311,6 +289,18 @@ def test_freeze_drops_human_replies_and_keeps_the_rest(snapshot: Path, tmp_path:
     first = _record(1)
     first.findings[0].replies = first.findings[0].replies[1:]
     assert frozen[0] == first
+
+
+def test_line_separator_inside_a_text_does_not_split_a_record(tmp_path: Path) -> None:
+    record = _record(1)
+    record.findings[0].text = "The retry\u2028budget is never reset."
+    source, target = tmp_path / "records.jsonl", tmp_path / "frozen.jsonl"
+    source.write_text(f"{record.model_dump_json()}\n", encoding="utf-8")
+    harness.freeze_snapshot(source, target)
+    row = _question("u", "decision", "Is the retry\u2028budget reset?", {_key(1): 2})
+    questions = tmp_path / "q.jsonl"
+    questions.write_text(f"{json.dumps(row, ensure_ascii=False)}\n", encoding="utf-8")
+    assert _evaluate(target, questions).systems["lexical-bm25"].overall.mrr.mean == 1.0
 
 
 def test_command_writes_the_result(
