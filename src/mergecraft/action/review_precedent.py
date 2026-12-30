@@ -73,6 +73,8 @@ async def _record(run: RunContext) -> None:
     # restore leaves the status empty.
     checked = RunInputsEnv().history_status == "valid"
     review = ctx.tool_state.review
+    # Collected before the file exists, so a failure here leaves nothing to upload.
+    secrets = _run_sink_scan_secret_values(run)
     result = await asyncio.to_thread(
         record_precedent,
         PrecedentRequest(
@@ -87,9 +89,7 @@ async def _record(run: RunContext) -> None:
         ),
     )
     # The other uploads were scanned before publication; this file is newer.
-    if scan_local_sinks_for_secrets(
-        None, secrets=_run_sink_scan_secret_values(run), explicit_paths=[result.path]
-    ):
+    if scan_local_sinks_for_secrets(None, secrets=secrets, explicit_paths=[result.path]):
         result.path.unlink(missing_ok=True)
         logger.warning("precedent record removed: it held a credential of this run")
         return
