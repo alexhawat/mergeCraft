@@ -48,7 +48,10 @@ search over past reviews, not the reviews: a frozen snapshot of this repository'
 public review records and labelled questions about them. Its
 [README](../evals/history_retrieval/README.md) holds the layout, the labelling rule
 and the numbers. The first baseline has an overall Recall@10 of 0.75. It is provisional:
-an agent drafted the labels and no person has checked them.
+an agent drafted the labels and no person has checked them. A person checks them one
+record at a time in HITL; the README's
+[steps](../evals/history_retrieval/README.md#check-the-labels) load the screen and import
+the answers.
 
 APIs: `mergecraft.evals.corpora`, `mergecraft.evals.quality_metrics`.
 

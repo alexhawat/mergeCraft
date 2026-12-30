@@ -6,7 +6,8 @@ import json
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from evals.history_retrieval import harness, schema
+from evals.history_retrieval import harness, label_review, schema
+from jsonschema import Draft202012Validator
 from tests.ci.workflow_support import REPO_ROOT
 
 from mergecraft.analyzers.redact import redact_secrets
@@ -87,7 +88,11 @@ def test_baseline_reproduces_from_committed_inputs() -> None:  # honesty: allow 
 
 def test_baseline_is_provisional_until_checked() -> None:  # honesty: allow text-only data
     baseline = _baseline()
-    drafted = [item.id for item in _questions() if item.label_status == "agent-drafted"]
+    drafted = [
+        item.id
+        for item in _questions()
+        if item.retired is None and item.label_status == "agent-drafted"
+    ]
     assert baseline.provisional is bool(drafted)
 
 
@@ -105,3 +110,46 @@ def test_readme_table_shows_the_baseline() -> None:  # honesty: allow text-only 
     text = (DATA / "README.md").read_text(encoding="utf-8")
     assert len(rows) == 10
     assert [row for row in rows if row not in text] == []
+
+
+def test_label_check_sources_match_committed_inputs() -> None:  # honesty: allow text-only data
+    names = sorted(CLASSES)
+    expected = {
+        name: label_review.build_source(QUESTIONS, SNAPSHOT, question_class=name) for name in names
+    }
+    committed = {
+        name: json.loads((label_review.HITL_DIR / f"{name}.source.json").read_bytes())
+        for name in names
+    }
+    stale = [name for name in names if committed[name] != expected[name]]
+    assert stale == [], "run make -C evals history-labels-export"
+    labels = Counter(
+        item.question_class for item in _questions() if item.retired is None for _ in item.relevant
+    )
+    assert {name: len(source["items"]) for name, source in expected.items()} == labels
+
+
+def test_label_check_items_fit_the_workflow() -> None:
+    validator = Draft202012Validator(label_review.load_workflow()["item"]["schema"])
+    items = label_review.build_source(QUESTIONS, SNAPSHOT)["items"]
+    assert len(items) >= 60
+    assert [error.message for item in items for error in validator.iter_errors(item)] == []
+
+
+def test_label_check_links_open_this_repository() -> None:
+    items = label_review.build_source(QUESTIONS, SNAPSHOT)["items"]
+    similar = [item for item in items if item["question_class"] == "similar-finding"]
+    assert len(similar) >= 12
+    assert [item["item_id"] for item in similar if not item["source"]] == []
+    links = [
+        link
+        for item in items
+        for link in (
+            item["record"]["url"],
+            item["record"]["pull_request_url"],
+            *([item["source"]["url"]] if item["source"] else []),
+        )
+    ]
+    prefix = "https://github.com/alexhawat/mergeCraft/pull/"
+    assert len(links) >= 2 * len(items)
+    assert [link for link in links if not link.startswith(prefix)] == []
