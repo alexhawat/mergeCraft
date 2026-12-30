@@ -6,7 +6,6 @@ import json
 from collections import Counter
 from typing import TYPE_CHECKING
 
-import pytest
 from evals.history_retrieval import harness, schema
 from tests.ci.workflow_support import REPO_ROOT
 
@@ -15,8 +14,6 @@ from mergecraft.history.record import HistoryRecord
 
 if TYPE_CHECKING:
     from evals.history_retrieval.schema import Baseline, Question
-
-pytestmark = pytest.mark.xfail(reason="pending: committed retrieval data", strict=False)
 
 DATA = REPO_ROOT / "evals" / "history_retrieval"
 SNAPSHOT = DATA / "snapshot" / "records.jsonl"
@@ -92,3 +89,19 @@ def test_baseline_is_provisional_until_checked() -> None:  # honesty: allow text
     baseline = _baseline()
     drafted = [item.id for item in _questions() if item.label_status == "agent-drafted"]
     assert baseline.provisional is bool(drafted)
+
+
+def test_readme_table_shows_the_baseline() -> None:  # honesty: allow text-only data
+    rows = [
+        f"| `{name}` | {group} | {scores.questions} | "
+        + " | ".join(
+            f"{item.mean:.2f} ({item.low:.2f}–{item.high:.2f})"
+            for item in (scores.recall_at_5, scores.recall_at_10, scores.ndcg_at_10, scores.mrr)
+        )
+        + " |"
+        for name, system in _baseline().systems.items()
+        for group, scores in [("overall", system.overall), *system.classes.items()]
+    ]
+    text = (DATA / "README.md").read_text(encoding="utf-8")
+    assert len(rows) == 10
+    assert [row for row in rows if row not in text] == []
