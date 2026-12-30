@@ -1083,7 +1083,9 @@ jobs:
           # only diagnostic is lost. Job timeout-minutes is composed from the same
           # per-attempt budget (D8) so both attempts can finish before the ceiling.
           timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m
-          model: openai/gpt-terra
+          # Named directly, not through the `openai/gpt-terra` alias. The alias resolves
+          # to gpt-5.6-terra, which Codex refuses with a ChatGPT login (2026-12-29).
+          model: openai/gpt-6.1-terra
           # Run exactly the model named above; this rung carries only OpenAI
           # credentials, so a configured tail it cannot authenticate is never a
           # slot it was meant to run.
@@ -1102,7 +1104,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           # Same per-rung judge pin as the Nous rung — see that step's comment.
-          MERGECRAFT_JUDGE_MODEL: openai/gpt-terra
+          MERGECRAFT_JUDGE_MODEL: openai/gpt-6.1-terra
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
           # Codex rotates the subscription's refresh token on use and rewrites

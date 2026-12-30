@@ -147,6 +147,11 @@ PROVIDERS: dict[str, ProviderConfig] = {
                     open_router_resolve="openrouter/openai/gpt-5.1-codex-mini",
                     fallback="openai/gpt-mini",
                 ),
+                "gpt-6.1-terra": ModelDef(
+                    display_name="GPT 6.1 Terra",
+                    resolve="openai/gpt-6.1-terra",
+                    open_router_resolve="openrouter/openai/gpt-6.1-terra",
+                ),
                 "gpt-5.4": ModelDef(
                     display_name="GPT 5.4",
                     resolve="openai/gpt-5.4",

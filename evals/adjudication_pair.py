@@ -69,6 +69,11 @@ def blank_sheet(cases_path: Path, rater: str) -> str:
     included = [
         entry for entry in document["cases"] if entry["provenance"]["excluded_reason"] is None
     ]
+    return render_sheet(included, rater)
+
+
+def render_sheet(included: list[dict[str, Any]], rater: str) -> str:
+    """Render the canonical blank form, also used to verify a blind transfer."""
     lines = [
         f"# Adjudication sheet — {rater}",
         "",

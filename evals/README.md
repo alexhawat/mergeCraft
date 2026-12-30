@@ -220,6 +220,45 @@ Pin the printed receipt hash in the manifest. A receipt with one rater, a label
 file written after the first campaign run, or a resolution that disagrees with
 the frozen baseline is refused.
 
+### Independent review through HITL
+
+Before a draw, approve either the file handoff above or a dedicated HITL run.
+Use a private campaign root outside the checkout. Verify two distinct GitHub
+subjects and publication aliases. If the operator is a reviewer, someone else
+must control the coordinator token and private storage. Rehearse on a disposable
+HITL instance with synthetic data before using real cases. Require the exact
+[workflow](mergecraft-independent.json) digest, blind review v1 and settlement
+revisions. Older servers must wait for an upgrade.
+
+The coordinator supplies a run-scoped blind credential through
+`HITL_BLIND_TOKEN` and an approved HTTPS origin (HTTP only on loopback).
+`CampaignHitl.check()` tests the authenticated capability before drawing.
+After verifying the frozen patches, pass the approved sheet SHA-256, campaign
+root and pinned line slack to `CampaignHitl.advance()` under the campaign
+lock. It checks capabilities again and transfers just the 84 blank rows,
+their IDs and routing. A retry uses the same body and idempotency key.
+Never switch delivery mode or create a replacement batch on a timeout.
+Use `poll_seconds` for a bounded wait, up to 60 seconds. Polling reports
+counts and locks, with one alert after 24 hours of unchanged progress.
+
+**Reviewer guide.** Use the assigned account and independent review screen.
+Work alone without AI assistance. Inspect only the change between the listed
+base and head. Avoid comments, subsequent fixes and tool output. Keep notes
+private and local. Save clean with no locations, or defective with every
+distinct added-line location as `path:line`. Defer uncertain items and return
+before finishing. Finish locks the whole submission. After both locks,
+review only the disputed pairs. Choose one original answer and explain why,
+or give a permitted exclusion reason. Both reviewers must confirm the same
+revision. Editing clears the earlier confirmations.
+
+The private `hitl/` directory holds both read-only originals, hashes, comparison
+and agreement before discussion, and the confirmed settlement. Keep it out of
+publication. For exclusions, inspect `hitl/exclusions.json` and authorize its
+exact SHA-256 before continuing. The adapter applies the existing limits to
+staged copies and preserves the original draw. Freeze the resulting
+`inputs/labels/reviewer-a.json`, `inputs/labels/reviewer-b.json` and
+`inputs/resolution.json` with the standard receipt validator.
+
 ## Scoring
 
 Score a run's findings against a baseline:
@@ -564,3 +603,77 @@ See the [1.0 exit criteria](release-criteria.md) for the publication bar and
 the rules the gate checks, and the
 [operator runbook](../docs/live-captures-and-campaign.md) for the exact
 commands.
+
+### Publication review
+
+After the matrix completes, the coordinator recomputes the summary and report.
+It records the deduplicated finding count and number of clean attempts per
+provider in `results/quality-targets.json`. A provider meets the target when it
+has clean attempts and ten times the finding count is at most the number of
+those attempts. An honest miss can pass the integrity gate.
+
+Review the exact files under `inputs/` and `results/` before G4. Only
+`inputs/cases/*/repo/` is omitted. The automatic screen rejects links,
+unexpected file types, known credential patterns and literal configured tokens.
+Personally check licences, redistribution rights, identifying details and patch
+contents. Stop on any concern and preserve the sealed originals.
+
+After approval, Git and the authenticated GitHub CLI publish the verified pair
+on one `evidence/<digest>` branch into `test`. A lost response triggers a lookup
+by branch. If creation remains uncertain, inspect GitHub and the private request
+marker before recovery. Never retry by changing the digest. The coordinator
+waits for checks, operator merge and promotion. It compares both promoted trees
+with the approved bytes and rechecks the release gate before writing
+`handoff.json` for 0059. It performs no merge or promotion.
+
+## Private six-language campaign preflight
+
+Use a private directory outside the checkout with mode 0700. Keep it under
+independent custody when the operator also reviews. Prepare `$ROOT/preflight.json`
+with the actual candidate and exposure records. This small example deliberately
+falls short of a full cohort.
+
+```json
+{
+  "campaign_id": "example-01",
+  "repositories": ["example/project"],
+  "merged_from": "2024-01-01",
+  "merged_to": "2024-03-31",
+  "clear": ["example/project"],
+  "reviewed": [],
+  "excluded": [],
+  "discover": true
+}
+```
+
+With a GitHub CLI login that can read public repositories, issues and pull requests,
+run `make -C evals campaign-preflight ROOT="$ROOT"`. This reads GitHub and creates
+bare clones. It never runs project code or draws cases. Optional `discover` adds
+up to ten recently updated public projects per language to the seed list. Check
+the private `preflight/proposal.json` for names awaiting exposure review. Record
+independent clearance in `clear`. Prior reviews and exclusions always take precedence.
+An unknown licence or unknown exposure keeps the project out. Retry after resolving
+permissions, incomplete searches or missing history. Successful probes are cached
+by project, revision, window, context limit and language policy.
+
+Allow 180 full UTC days after the window closes. Only Python, JavaScript, TypeScript,
+Rust, Java and Go qualify. The entire change is checked before repository caps,
+including tests, deleted files and both sides of renames. Unknown file types are
+skipped conservatively. Mixed changes count once by most changed source lines,
+then alphabetical order. The proposal minimizes cohort size within 10–14 projects,
+then maximizes coverage, then prefers alphabetical names. It requires four candidate
+languages and 72 clean and 96 defective candidates after caps of eight and eleven
+per project. These sampling signals never establish a human answer.
+
+Only the coordinator should pass the approved proposal digest to the draw after
+G1. It selects 36 and 48 cases once. For a standalone approved draw, run
+`uv run python -m evals.campaign_preflight "$ROOT" --draw "$G1_DIGEST"`
+from the repository root. Resume with the same root and approved digest after
+interruption. Use `uv run python -m evals.campaign_preflight "$ROOT" --verify`
+to recheck the sealed draw without probing. Both commands print the sheet hash.
+Use the coordinator throughout a supervised run instead of mixing these modes.
+Keep `preflight/`, including the journal, clones and `coverage.json`, private.
+Only `inputs/sheet.md` supplies case data for blind handoff. Verify the frozen
+patches and contexts again before transfer and publication. Keep the language
+breakdown private until both reviewers finish, even if fewer than four languages
+appear in the draw. Never redraw to change representation.
