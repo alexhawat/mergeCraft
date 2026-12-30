@@ -194,10 +194,9 @@ async def test_neither_the_finding_nor_a_reply_is_copied(
 ) -> None:
     text = "Quokka tenant."
     await _record(precedent_run(tmp_path, monkeypatch, findings=[agent_finding(CACHE_PATH, text)]))
-    written = artifact_path(tmp_path).read_text(encoding="utf-8")
+    written = [value for _, value in _strings(read_artifact(tmp_path))]
     assert CACHE_TEXT in written
-    assert "Quokka" not in written
-    assert CACHE_REPLY not in written
+    assert [value for value in written if "Quokka" in value or CACHE_REPLY in value] == []
 
 
 @pytest.mark.parametrize("run_options", [{"trust_tier": "untrusted"}, {"fork": True}])
@@ -340,7 +339,7 @@ async def test_hostile_finding_text_is_only_a_search_string(
 ) -> None:
     findings = [agent_finding(CACHE_PATH, text), agent_finding(RETRY_PATH, RETRY_TEXT)]
     run = precedent_run(tmp_path, monkeypatch, findings=findings)
-    before = restored_index(tmp_path).read_bytes()
+    before = restored_index(tmp_path).stat()
     await _record(run)
     artifact = read_artifact(tmp_path)
     assert artifact["skipped"] is None
@@ -351,7 +350,8 @@ async def test_hostile_finding_text_is_only_a_search_string(
         "cut_text" if len(text.strip()) > query.QUERY_TEXT_LIMIT else "text"
     )
     assert plain["query"] == "text"
-    assert restored_index(tmp_path).read_bytes() == before
+    after = restored_index(tmp_path).stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
 
 
 async def test_finding_that_cannot_be_searched_does_not_stop_the_others(

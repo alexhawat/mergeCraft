@@ -86,7 +86,7 @@ def _importers(package: str) -> dict[str, set[str]]:
     return found
 
 
-def test_only_the_call_site_the_commands_and_the_public_tools_import_history() -> None:
+def test_history_has_four_importers() -> None:  # honesty: allow text-only lazy imports
     importers = _importers("mergecraft.history")
     assert set(importers) == {
         _CALL_SITE,
@@ -98,5 +98,5 @@ def test_only_the_call_site_the_commands_and_the_public_tools_import_history() -
     assert {item.split(".")[2] for item in importers["mergecraft.cli.init_cmd"]} == {"location"}
 
 
-def test_only_the_entry_point_imports_the_call_site() -> None:
+def test_call_site_has_one_importer() -> None:  # honesty: allow text-only lazy imports
     assert set(_importers(_CALL_SITE)) == {"mergecraft.main"}
