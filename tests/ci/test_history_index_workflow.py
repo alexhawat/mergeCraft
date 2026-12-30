@@ -9,7 +9,6 @@ one scheduled workflow saves the index, and the review job only restores it.
 from __future__ import annotations
 
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -198,11 +197,11 @@ def test_only_the_writer_saves_this_prefix() -> None:
 
 def test_no_workflow_asks_for_cache_writes_its_trigger_does_not_have() -> None:
     _writer()
-    offenders = [
-        path.name
-        for path in sorted(WORKFLOWS.glob("*.y*ml"))
-        if re.search(r"^\s*cache-mode:\s*['\"]?write", path.read_text(encoding="utf-8"), re.M)
-    ]
+    offenders = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        doc = load_workflow(path.name)
+        modes = [block.get("cache-mode") for block in (doc, *(doc.get("jobs") or {}).values())]
+        offenders += [path.name for mode in modes if str(mode).startswith("write")]
     assert offenders == []
 
 
@@ -273,11 +272,11 @@ def test_nothing_in_the_review_job_reads_the_index_yet() -> None:
 def test_cache_actions_use_the_repository_pins() -> None:
     _writer()
     pins = {
-        str(match)
+        step["uses"].split("@")[1]
         for name in ("ci.yml", "ci-cd.yml", _WRITER, _REVIEW)
-        for match in re.findall(
-            r"actions/cache(?:/\w+)?@(\S+)", (WORKFLOWS / name).read_text(encoding="utf-8")
-        )
+        for block in load_workflow(name)["jobs"].values()
+        for step in block.get("steps") or []
+        if str(step.get("uses", "")).startswith("actions/cache")
     }
     assert len(pins) == 1
     assert_third_party_uses_sha_pinned(_WRITER)
