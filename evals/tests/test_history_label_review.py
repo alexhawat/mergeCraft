@@ -431,6 +431,34 @@ def test_a_bad_question_is_retired_with_its_reason(
     )
 
 
+def test_a_label_for_a_retired_question_is_refused(
+    questions: Path, snapshot: Path, tmp_path: Path
+) -> None:
+    items = _items(questions, snapshot)
+    retired = [
+        row | {"retired": "Names no defect."} if row["id"] == "s1" else row for row in QUESTIONS
+    ]
+    questions.write_text("".join(f"{json.dumps(row)}\n" for row in retired), encoding="utf-8")
+    answers = [
+        _raw_row(items[f"s1/{_key(5)}"], "related"),
+        _raw_row(items[f"s1/{_key(6)}"], "not_related"),
+    ]
+    plan = _plan(questions, snapshot, _sink_file(tmp_path, answers))
+    assert plan.text == questions.read_text(encoding="utf-8")
+    assert sorted(item.pair_id for item in plan.refused) == sorted(
+        item["item_id"] for name, item in items.items() if name.startswith("s1/")
+    )
+    assert plan.counts["similar-finding"] == label_review.ClassCounts()
+
+    # Calling it bad again is not an error and changes nothing.
+    again = _raw_row(
+        items[f"s1/{_key(5)}"], "bad_question", question_problem="Still names no defect."
+    )
+    repeat = _plan(questions, snapshot, _sink_file(tmp_path, [again]))
+    assert repeat.text == questions.read_text(encoding="utf-8")
+    assert repeat.refused == []
+
+
 def test_a_bad_question_without_a_reason_is_refused(
     questions: Path, snapshot: Path, tmp_path: Path
 ) -> None:

@@ -503,6 +503,9 @@ def _refusal(answer: Answer, pairs: Mapping[str, tuple[Row, str, str]]) -> str |
     if answer.choice == BAD_QUESTION:
         if not _one_line(answer.question_problem, REASON_LIMIT):
             return "says the question is bad and gives no reason"
+    elif row.get("retired") is not None:
+        # A retired question is not exported; only saying again that it is bad is harmless.
+        return "labels a question that is retired; a retired question keeps its labels"
     elif answer.choice not in _choices(row["class"]):
         return f"gives the answer {answer.choice!r}, which this class of question does not offer"
     return None
@@ -561,7 +564,8 @@ def plan_import(questions: Path, snapshot: Path, answers: Sequence[Answer]) -> I
     question called bad gets its ``retired`` reason and keeps its labels, and a
     question becomes ``human-checked`` only when every one of its records was
     answered. Nothing is ever added. An answer that does not match the current
-    question file and snapshot is refused and listed.
+    question file and snapshot, or that labels a retired question, is refused and
+    listed.
 
     Args:
         questions (Path): Labelled questions as JSON lines.

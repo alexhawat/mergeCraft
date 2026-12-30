@@ -168,6 +168,7 @@ What the import does:
   alone.
 - It adds no label. A record named as missing goes to `label_follow_ups.jsonl`, for a
   person to add by hand.
+- It refuses a label for a question that is already retired.
 - It refuses an answer that does not match the current files. An item's id ends in a
   hash of its question and record, so an answer given before either changed is listed
   and not applied.
