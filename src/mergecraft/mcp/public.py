@@ -548,10 +548,9 @@ def get_pr_history_tool(ctx: ToolContext) -> ToolSpec:
     """Return the tool that shows one pull request's review history."""
 
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        def ask(index: Path) -> HistoryResult:
-            return pull_request_history(index, PullRequestQuery.model_validate(params).pull_number)
-
-        return _history_answer(ctx, ask)
+        return _history_answer(
+            ctx, lambda index: pull_request_history(index, PullRequestQuery.model_validate(params))
+        )
 
     return tool(
         name="get_pr_history",

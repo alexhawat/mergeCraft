@@ -275,7 +275,12 @@ def test_incomplete_record_is_flagged(index_path: Path) -> None:
         1: True,
         2: False,
     }
-    assert query.pull_request_history(index, 1).pull_request.incomplete is True
+    assert (
+        query.pull_request_history(
+            index, query.PullRequestQuery(pull_number=1)
+        ).pull_request.incomplete
+        is True
+    )
 
 
 def test_every_record_is_cited(demo: Path) -> None:
@@ -350,14 +355,14 @@ def test_response_size_cap(index_path: Path) -> None:
     assert 0 < len(result.records) < 50
     assert size <= 32_000
     assert (result.truncated, result.more_records) == (True, True)
-    whole = query.pull_request_history(index, 1)
+    whole = query.pull_request_history(index, query.PullRequestQuery(pull_number=1))
     assert len(json.dumps(whole.payload(), indent=2)) <= 32_000
     assert whole.more_records is True
 
 
 def test_unknown_pull_request_is_typed_error(demo: Path) -> None:
     with pytest.raises(query.HistoryQueryError) as caught:
-        query.pull_request_history(demo, 404)
+        query.pull_request_history(demo, query.PullRequestQuery(pull_number=404))
     assert caught.value.code == "unknown_pull_request"
     assert "404" in str(caught.value)
 
@@ -371,7 +376,7 @@ def test_long_history_keeps_its_newest_rounds(index_path: Path) -> None:
     index = build_index(
         index_path, [record(1, finding("a.py", "Text.", pull=1, comment=1), rounds=many)]
     )
-    history = query.pull_request_history(index, 1)
+    history = query.pull_request_history(index, query.PullRequestQuery(pull_number=1))
     assert [item.round_index for item in history.rounds] == list(range(31, 81))
     assert history.earlier_rounds == 30
     assert history.truncated is True

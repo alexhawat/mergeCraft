@@ -202,6 +202,8 @@ def test_missing_index_exit_code_and_message(
     ("args", "message"),
     [
         (["show", "--pr", "404"], "404"),
+        (["show", "--pr", str(2**64)], "pull_number"),
+        (["search", "--pr", str(2**64)], "pull_number"),
         (["similar", "--fingerprint", "0" * 24], "0" * 24),
         (["similar"], "--fingerprint"),
         (["similar", "--path", RETRY_PATH], "--text"),

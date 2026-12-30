@@ -45,6 +45,7 @@ from mergecraft.history.query import (
     HistoryQuery,
     HistoryQueryError,
     HistoryResult,
+    PullRequestQuery,
     SimilarQuery,
     describe_invalid_query,
     pull_request_history,
@@ -313,7 +314,7 @@ def show(
     """Show one pull request's rounds, verdicts and findings from the local index."""
     _answer(
         ctx,
-        lambda location: pull_request_history(location, pr),
+        lambda location: pull_request_history(location, PullRequestQuery(pull_number=pr)),
         index=index,
         json_output=json_output,
     )

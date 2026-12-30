@@ -223,6 +223,8 @@ _FilterPath = Annotated[
     str, BeforeValidator(_query_text), Field(max_length=1_000), AfterValidator(_query_path)
 ]
 _Date = Annotated[date, BeforeValidator(_query_date)]
+# SQLite cannot bind an integer wider than 64 bits.
+_PullNumber = Annotated[int, Field(ge=1, le=2**63 - 1)]
 _Limit = Annotated[int, Field(ge=1, le=MAX_LIMIT)]
 
 
@@ -242,7 +244,7 @@ class HistoryQuery(_Question):
 
     text: _Text = ""
     any_word: bool = False
-    pull_number: Annotated[int, Field(ge=1)] | None = None
+    pull_number: _PullNumber | None = None
     path: _FilterPath | None = None
     category: Annotated[str, _one_of(FINDING_CATEGORIES)] | None = None
     severity: Annotated[str, _one_of(FINDING_SEVERITIES)] | None = None
@@ -272,7 +274,7 @@ class SimilarQuery(_Question):
     fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{1,64}$")] | None = None
     path: _FilterPath | None = None
     text: _Text = ""
-    pull_number: Annotated[int, Field(ge=1)] | None = None
+    pull_number: _PullNumber | None = None
     include_same_pull: bool = False
     limit: _Limit = DEFAULT_LIMIT
 
@@ -290,7 +292,7 @@ class SimilarQuery(_Question):
 class PullRequestQuery(_Question):
     """The pull request to show."""
 
-    pull_number: Annotated[int, Field(ge=1)]
+    pull_number: _PullNumber
 
 
 class _Answer(BaseModel):
@@ -740,12 +742,12 @@ def similar_findings(index_path: Path, query: SimilarQuery) -> SimilarResult:
     return fit_records(result, _json_size)
 
 
-def pull_request_history(index_path: Path, pull_number: int) -> PullRequestHistory:
+def pull_request_history(index_path: Path, query: PullRequestQuery) -> PullRequestHistory:
     """Return one pull request's rounds and findings in the order they happened.
 
     Args:
         index_path (Path): The index file.
-        pull_number (int): The pull request.
+        query (PullRequestQuery): The pull request.
 
     Returns:
         PullRequestHistory: The newest rounds and the first findings within the bounds.
@@ -756,6 +758,7 @@ def pull_request_history(index_path: Path, pull_number: int) -> PullRequestHisto
     """
     with history_connection(index_path) as connection:
         reader = _Reader(connection)
+        pull_number = query.pull_number
         pull = reader.pull(pull_number)
         rounds = reader.rounds(pull_number)
         rows, more = reader.hits(_ORDERED, {"pull_number": pull_number}, limit=MAX_LIMIT)
