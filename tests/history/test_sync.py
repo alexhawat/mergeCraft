@@ -139,6 +139,16 @@ async def test_since_reads_again_what_changed_without_a_timestamp(index_path: Pa
     assert summary.watermark == _day(9)
 
 
+async def test_listing_cut_short_never_moves_the_watermark(
+    index_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mergecraft.history.sources._PAGE_SIZE", 2)
+    monkeypatch.setattr("mergecraft.history.sources._MAX_LISTING_PAGES", 2)
+    summary = await run_sync(_many(6), index_path)
+    assert summary.listing_incomplete is True
+    assert (summary.synced, summary.watermark) == (4, None)
+
+
 async def test_incomplete_record_is_reported(scm: FakeHistoryScm, index_path: Path) -> None:
     scm.pulls[8].threads_total = 500
     summary = await run_sync(scm, index_path)

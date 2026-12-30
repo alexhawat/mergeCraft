@@ -174,6 +174,15 @@ async def test_unreadable_index_is_rebuilt(scm: FakeHistoryScm, index_path: Path
     assert _rows(index_path, "SELECT COUNT(*) FROM pull_request") == [(3,)]
 
 
+async def test_undecodable_metadata_counts_as_damage(scm: FakeHistoryScm, index_path: Path) -> None:
+    await run_sync(scm, index_path)
+    with closing(sqlite3.connect(index_path)) as connection:
+        connection.execute("UPDATE meta SET value = CAST(x'ff' AS TEXT) WHERE key = 'repository'")
+        connection.commit()
+    with pytest.raises(index.IndexUnreadableError, match="not a readable"):
+        index.open_index(index_path)
+
+
 async def test_index_of_another_repository_is_refused(
     scm: FakeHistoryScm, index_path: Path
 ) -> None:

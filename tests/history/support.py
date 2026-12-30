@@ -340,7 +340,12 @@ def demo_repository() -> FakeHistoryScm:
             FakePull(number=9, title="Bump docs", updated_at="2026-01-01T08:00:00Z"),
         ],
         issues=[
-            {"number": 20, "updated_at": "2026-01-06T10:00:00Z", "body": "An ordinary issue."},
+            {
+                # Anybody can open an issue holding a marker; only a labelled one counts.
+                "number": 20,
+                "updated_at": "2026-01-06T10:00:00Z",
+                "body": f"Pasted.\n<!-- mergecraft-carryover:v1:7:{RETRY_FP} -->",
+            },
             {
                 "number": 21,
                 "updated_at": "2026-01-03T11:00:00Z",

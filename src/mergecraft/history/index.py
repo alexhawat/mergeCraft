@@ -232,7 +232,9 @@ def open_index(
         _check_meta(meta, path=path, repository=repository)
     except sqlite3.DatabaseError as err:
         connection.close()
-        if err.sqlite_errorcode & 0xFF in _NOT_AN_INDEX:
+        # Text that does not decode is raised without a code, and is damage too.
+        code = getattr(err, "sqlite_errorcode", sqlite3.SQLITE_CORRUPT)
+        if code & 0xFF in _NOT_AN_INDEX:
             msg = f"{path} is not a readable review history; run `mergecraft history sync --full`"
             raise IndexUnreadableError(msg) from err
         msg = f"could not open the review history at {path}: {err}"
