@@ -1,0 +1,282 @@
+{
+  "schema_version": "1",
+  "id": "mergecraft-history-labels",
+  "version": 1,
+  "title": "mergeCraft history retrieval: check the labels",
+  "description": "Each screen pairs one question of the history retrieval evaluation with one record an agent labelled as part of its answer. Read the record and say how it relates to the question, judging only from the record and its page on GitHub. Example: the question is a finding that a retry counter is never reset after a success. An earlier finding about the same counter that is never reset is the Same issue; an earlier finding about a wrong retry delay in the same module is Related.",
+
+  "item": {
+    "id_field": "item_id",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id", "content_sha256", "question_id", "question_class", "class_name", "position",
+        "headline", "question", "scope", "source", "record", "current_label", "label_origin"
+      ],
+      "properties": {
+        "item_id": { "type": "string", "pattern": "^.+\\.[1-9][0-9]*(-[0-9a-f]{1,64})?\\.[0-9a-f]{12}$" },
+        "content_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "question_id": { "type": "string", "minLength": 1 },
+        "question_class": { "enum": ["why-blocked", "file-history", "decision", "similar-finding"] },
+        "class_name": { "type": "string", "minLength": 1 },
+        "position": { "type": "string", "minLength": 1 },
+        "headline": { "type": "string", "minLength": 1 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "scope": { "type": ["string", "null"] },
+        "source": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["pull_request", "location", "url"],
+          "properties": {
+            "pull_request": { "type": "string" },
+            "location": { "type": ["string", "null"] },
+            "url": { "type": "string", "pattern": "^https://github\\.com/" }
+          }
+        },
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key", "kind", "pull_request", "pull_request_state", "location", "tags", "text",
+            "text_missing", "outcome", "raised", "url", "pull_request_url"
+          ],
+          "properties": {
+            "key": { "type": "string", "pattern": "^[1-9][0-9]*(#[0-9a-f]{1,64})?$" },
+            "kind": { "enum": ["Finding", "Pull request title"] },
+            "pull_request": { "type": "string" },
+            "pull_request_state": { "type": "string" },
+            "location": { "type": ["string", "null"] },
+            "tags": { "type": ["string", "null"] },
+            "text": { "type": ["string", "null"], "maxLength": 2000 },
+            "text_missing": { "type": "boolean" },
+            "outcome": { "type": ["string", "null"] },
+            "raised": { "type": ["string", "null"] },
+            "url": { "type": "string", "pattern": "^https://github\\.com/" },
+            "pull_request_url": { "type": "string", "pattern": "^https://github\\.com/" }
+          }
+        },
+        "current_label": { "type": "string" },
+        "label_origin": { "type": "string" }
+      }
+    }
+  },
+
+  "display": {
+    "eyebrow": "{class_name} · {question_id} · {position}",
+    "blocks": [
+      {
+        "type": "callout",
+        "tone": "neutral",
+        "show_if": { "field": "question_class", "equals": "similar-finding" },
+        "text": "A reviewer wrote the finding below on one pull request. The record under it is a finding from another pull request. Decide whether the record raises the same defect, so that it would have been a useful precedent. Example: the finding says a retry counter is never reset after a success. A record about the same counter that is never reset, in this module or another, is the Same issue. A record about a wrong retry delay in the same module is Related."
+      },
+      {
+        "type": "callout",
+        "tone": "neutral",
+        "show_if": { "field": "question_class", "not_equals": "similar-finding" },
+        "text": "Someone asks the question below about this repository's past reviews. Decide whether the record under it belongs in the answer. Example: the question asks why a pull request got change requests. A finding raised in a round that requested changes Answers the question. The pull request's title, or a finding from a round that only commented, is Related background."
+      },
+      { "type": "heading", "field": "headline" },
+      {
+        "type": "text",
+        "label": "The finding (its opening 400 characters)",
+        "field": "question",
+        "show_if": { "field": "question_class", "equals": "similar-finding" }
+      },
+      {
+        "type": "facts",
+        "show_if": { "field": "source", "present": true },
+        "items": [
+          { "label": "The finding came from", "field": "source.pull_request" },
+          { "label": "Its location", "field": "source.location", "style": "mono" }
+        ]
+      },
+      {
+        "type": "link",
+        "label": "Open the finding on GitHub",
+        "field": "source.url",
+        "show_if": { "field": "source", "present": true }
+      },
+      {
+        "type": "facts",
+        "show_if": { "field": "scope", "present": true },
+        "items": [
+          { "label": "The question searches", "field": "scope" }
+        ]
+      },
+      {
+        "type": "facts",
+        "items": [
+          { "label": "Record to judge", "field": "record.kind", "style": "badge" },
+          { "label": "Pull request state", "field": "record.pull_request_state" }
+        ]
+      },
+      {
+        "type": "facts",
+        "items": [
+          { "label": "Pull request", "field": "record.pull_request" }
+        ]
+      },
+      {
+        "type": "facts",
+        "show_if": { "field": "record.location", "present": true },
+        "items": [
+          { "label": "File and line", "field": "record.location", "style": "mono" }
+        ]
+      },
+      {
+        "type": "facts",
+        "show_if": { "field": "record.kind", "equals": "Finding" },
+        "items": [
+          { "label": "Raised", "field": "record.raised" },
+          { "label": "What became of it", "field": "record.outcome" }
+        ]
+      },
+      {
+        "type": "facts",
+        "show_if": { "field": "record.tags", "present": true },
+        "items": [
+          { "label": "Reviewer's tags", "field": "record.tags" }
+        ]
+      },
+      {
+        "type": "text",
+        "label": "What the reviewer wrote",
+        "field": "record.text",
+        "show_if": { "field": "record.text", "present": true }
+      },
+      {
+        "type": "callout",
+        "tone": "warning",
+        "show_if": { "field": "record.text_missing", "equals": true },
+        "text": "No text was posted for this finding. The review's ledger names it and nothing else is recorded. Open the pull request to judge it, or choose the label you can support from the facts above."
+      },
+      { "type": "link", "label": "Open this record on GitHub", "field": "record.url" },
+      {
+        "type": "link",
+        "label": "Open its pull request",
+        "field": "record.pull_request_url",
+        "show_if": { "field": "record.kind", "equals": "Finding" }
+      },
+      {
+        "type": "facts",
+        "items": [
+          { "label": "Label now", "template": "{current_label} ({label_origin})" }
+        ]
+      }
+    ]
+  },
+
+  "question": {
+    "text": "How does this record relate to the question?",
+    "help": "Judge from what the record says, not from where a search would rank it. Correct a label because the record shows it is wrong, never to raise a score."
+  },
+
+  "form": {
+    "fields": [
+      {
+        "name": "label_similar",
+        "label": "This record is",
+        "type": "choice",
+        "required": true,
+        "show_if": { "field": "question_class", "equals": "similar-finding" },
+        "options": [
+          {
+            "value": "same_issue",
+            "label": "Same issue",
+            "help": "The same defect raised again. It would be a useful precedent for the finding."
+          },
+          {
+            "value": "related",
+            "label": "Related",
+            "help": "The same area or cause, but a different defect."
+          },
+          {
+            "value": "not_related",
+            "label": "Not related",
+            "help": "It does not belong with this finding. The label is removed."
+          },
+          {
+            "value": "bad_question",
+            "label": "The question itself is bad",
+            "help": "The finding text cannot be judged against any record. The question is retired and keeps its row."
+          }
+        ]
+      },
+      {
+        "name": "label_answer",
+        "label": "This record",
+        "type": "choice",
+        "required": true,
+        "show_if": { "field": "question_class", "not_equals": "similar-finding" },
+        "options": [
+          {
+            "value": "answers",
+            "label": "Answers the question",
+            "help": "A reader who gets this record has the answer, or a necessary part of it."
+          },
+          {
+            "value": "background",
+            "label": "Related background",
+            "help": "On the same subject and worth seeing, but it does not answer the question."
+          },
+          {
+            "value": "not_relevant",
+            "label": "Not relevant",
+            "help": "It does not belong in the answer. The label is removed."
+          },
+          {
+            "value": "bad_question",
+            "label": "The question itself is bad",
+            "help": "Unclear, or the records cannot answer it. The question is retired and keeps its row."
+          }
+        ]
+      },
+      {
+        "name": "question_problem",
+        "label": "What is wrong with the question?",
+        "help": "This sentence is stored with the question as the reason it was retired.",
+        "type": "textarea",
+        "required": true,
+        "min_length": 10,
+        "max_length": 300,
+        "show_if": {
+          "any": [
+            { "answer": "label_similar", "equals": "bad_question" },
+            { "answer": "label_answer", "equals": "bad_question" }
+          ]
+        }
+      },
+      {
+        "name": "missing_record",
+        "label": "A matching record is missing",
+        "help": "Optional. Name a pull request or finding that belongs in this question's answer and is not among its records. It is noted for follow-up. Nothing is added automatically.",
+        "type": "textarea",
+        "max_length": 500
+      }
+    ]
+  },
+
+  "output": {
+    "format": "json",
+    "include": "answered",
+    "envelope": {
+      "schema_version": { "const": "1" },
+      "source_id": { "source_meta": "source_id" },
+      "snapshot_sha256": { "source_meta": "snapshot_sha256" }
+    },
+    "records_key": "labels",
+    "record": {
+      "pair_id": { "item": "item_id" },
+      "content_sha256": { "item": "content_sha256" },
+      "question_id": { "item": "question_id" },
+      "record_key": { "item": "record.key" },
+      "label_similar": { "answer": "label_similar" },
+      "label_answer": { "answer": "label_answer" },
+      "question_problem": { "answer": "question_problem" },
+      "missing_record": { "answer": "missing_record" }
+    }
+  }
+}
