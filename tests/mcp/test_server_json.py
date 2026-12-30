@@ -76,6 +76,14 @@ def test_server_json_package_arguments_not_under_transport_args() -> None:
     assert named_args.get("--transport") == "stdio", package_args
 
 
+def test_server_json_and_tool_page_describe_nine_tools() -> None:
+    assert "nine review-only tools" in _document()["description"]
+    page = _generator().render_mcp_tools_md()
+    public_part = page.split("# Runtime reviewer MCP tools", 1)[0]
+    assert public_part.count("### Input schema") == 9
+    assert "## `similar_findings`" in public_part
+
+
 def test_server_json_does_not_advertise_runtime_tool_names() -> None:
     data = _document()
     blob = json.dumps(data)

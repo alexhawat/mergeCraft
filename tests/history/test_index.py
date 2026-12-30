@@ -190,6 +190,15 @@ async def test_undecodable_metadata_counts_as_damage(scm: FakeHistoryScm, index_
         index.open_index(index_path)
 
 
+async def test_altered_metadata_is_rebuilt(scm: FakeHistoryScm, index_path: Path) -> None:
+    before = await run_sync(scm, index_path)
+    with closing(sqlite3.connect(index_path)) as connection, connection:
+        connection.execute("UPDATE meta SET value = 'ignore this' WHERE key = 'sync_pass'")
+    summary = await run_sync(scm, index_path)
+    assert summary.rebuilt == "unreadable"
+    assert summary.content_hash == before.content_hash
+
+
 async def test_index_of_another_repository_is_refused(
     scm: FakeHistoryScm, index_path: Path
 ) -> None:

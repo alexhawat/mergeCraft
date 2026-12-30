@@ -40,6 +40,13 @@ _REVIEW_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
+_PULL_REQUEST_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:pull request|pr) ?#?\d+\b", re.IGNORECASE
+)
+_PULL_REQUEST_HISTORY_NEEDLES: Final[tuple[str, ...]] = ("why was", "blocked", "history")
+_SIMILAR_NEEDLES: Final[tuple[str, ...]] = ("findings like", "similar finding")
+_HISTORY_NEEDLES: Final[tuple[str, ...]] = ("flagged before", "did we decide", "past findings")
+
 _WRITE_INTENT_NEEDLES: Final[tuple[str, ...]] = (
     "commit",
     "push",
@@ -112,6 +119,15 @@ def select_public_tool(prompt: str) -> str | None:
         if _contains_any(normalized, ("explain", "why", "mean")):
             return "explain_finding"
         return "inspect_finding"
+
+    if _contains_any(normalized, _SIMILAR_NEEDLES):
+        return "similar_findings"
+    if _PULL_REQUEST_PATTERN.search(prompt) and _contains_any(
+        normalized, _PULL_REQUEST_HISTORY_NEEDLES
+    ):
+        return "get_pr_history"
+    if _contains_any(normalized, _HISTORY_NEEDLES):
+        return "search_history"
 
     if _contains_any(normalized, _RELOAD_NEEDLES):
         return "get_review"

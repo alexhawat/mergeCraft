@@ -15,7 +15,7 @@ can drive mergeCraft, and mergeCraft can run on OpenCode.
 | Commands | `.opencode/commands/mergecraft/*.md` | `/mergecraft/review`, `/mergecraft/review-deep`, … |
 | Reviewer subagent | `.opencode/agents/mergecraft/reviewer.md` | Read-only native review, no mergecraft CLI required |
 | Fixer subagent | `.opencode/agents/mergecraft/fixer.md` | Applies findings; mergecraft re-reviews (review-only preserved) |
-| MCP server | `opencode.jsonc` → `mcp.servers.mergecraft` | Six review-only tools over stdio |
+| MCP server | `opencode.jsonc` → `mcp.servers.mergecraft` | Nine review-only tools over stdio |
 | Plugin | `.opencode/plugins/mergecraft/index.ts` | Auto-registers MCP, commands, agent, skill; hooks |
 | CLI installer | `mergecraft opencode install` / `doctor` (experimental) | One-step copy, config patch, and diagnosis |
 
@@ -97,8 +97,9 @@ opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport st
 opencode mcp list
 ```
 
-The six tools are `review_change`, `get_review`, `inspect_finding`,
-`explain_finding`, `get_capabilities`, and `get_policy`.
+The nine tools are `review_change`, `get_review`, `inspect_finding`,
+`explain_finding`, `search_history`, `get_pr_history`, `similar_findings`,
+`get_capabilities`, and `get_policy`.
 
 ## JEV and Logfire
 

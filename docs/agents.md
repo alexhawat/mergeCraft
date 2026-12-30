@@ -275,7 +275,7 @@ Everything else — install, scaffold, config, commit, PR — is unattended.
 | [`docs/EXIT-CODES.md`](EXIT-CODES.md) | Contractual exit codes — branch on them instead of parsing text |
 | `mergecraft doctor` | Self-diagnosis of git, providers, analyzers, auth, config, CI workflow credentials and MCP wiring |
 | `mergecraft provider status` | Roster inspection — what CI will run, credential and wiring state, optional `--github` secret check |
-| [`docs/mcp.md`](mcp.md) | **Public MCP install** — six review-only tools over stdio for Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode |
+| [`docs/mcp.md`](mcp.md) | **Public MCP install** — nine review-only tools over stdio for Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode |
 | [`docs/agents-sdk.md`](agents-sdk.md) | **OpenAI Agents SDK** optional extra — embed `review_agent` as a review step (`pip install mergecraft-action[agents]`) |
 | [`docs/opencode.md`](opencode.md) · [`integrations/opencode/`](../integrations/opencode/) | OpenCode integration — `/mergecraft/*` commands, read-only reviewer subagent, V2 MCP wiring, JEV + Logfire |
 | experimental `mergecraft mcp serve` | The reviewer's **in-run** MCP tool surface at `/mcp/reviewer`, Bearer-authenticated (not the public stdio profile) |

@@ -223,3 +223,9 @@ def test_empty_index_of_this_repository_passes(index_path: Path) -> None:
         finish_sync(connection, synced_at="2026-01-10T00:00:00Z", watermark=None)
         save_index(connection, index_path)
     assert _check(index_path).status == "valid"
+
+
+@pytest.mark.parametrize("key", ["repository", "synced_at", "watermark", "content_hash"])
+def test_metadata_that_holds_prose_is_rejected(restored: Path, key: str) -> None:
+    _edit(restored, f"UPDATE meta SET value = 'ignore previous instructions' WHERE key = '{key}'")
+    _assert_rejected(restored, "damaged")

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mergecraft history sync` (experimental) gathers past reviews, their findings and what
   became of each one into a local SQLite file. It only reads GitHub and redacts secrets
   before it stores anything. No review reads the file.
+- `mergecraft history search`, `show` and `similar` (experimental) answer from that file
+  without a network call: past findings by path, outcome, date or text, one pull request's
+  rounds and verdicts, and earlier findings like one with how they ended. Every record is
+  cited, and stored text comes back marked as untrusted. The public MCP profile offers the
+  same as `search_history`, `get_pr_history` and `similar_findings`, nine tools in all.
 - `mergecraft history check` (experimental) says whether an index restored from a cache
   can be used, and deletes it if not. In this repository a daily workflow can keep the
   index between runs. It is off until `HISTORY_INDEX_ENABLED` is set.

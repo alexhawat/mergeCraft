@@ -95,6 +95,84 @@ without its packet loses its category, severity and rule.
 **Records file.** `--records-out FILE` also writes every indexed record as one JSON
 object per line.
 
+## Asking questions
+
+A question is answered from the index alone. Nothing is read from GitHub, and
+nothing starts a sync: with no index, or one this version cannot read, the answer is
+an `index_missing` error that names the experimental `mergecraft history sync`.
+
+```bash
+# experimental commands
+mergecraft history search "retry" --path src/mergecraft/mcp
+mergecraft history search --outcome rejected --since 2026-01-01
+mergecraft history show --pr 161
+mergecraft history similar --fingerprint 3f2a9c0b71de4856a1b0c9d2
+mergecraft history similar --path src/retry.py --text "The retry budget is never reset."
+```
+
+**Filters come first, text second.** A search can be narrowed by pull request, path,
+category, severity, state, outcome and date. A path is a file or a directory. A date is
+the day a pull request was merged, or last updated when it was not. The text then ranks
+what is left by how well it matches the path, the title, the finding and the replies.
+Without text, the newest come first.
+
+**A text is only words.** Every word must occur in a record, unless you pass `--any`.
+Quotes, `*`, `OR`, `NEAR` and `column:` have no special meaning. Words match whole:
+`retry` does not find `retries`. A pull request whose title matches is returned too,
+unless a filter asks about findings.
+
+**Findings like this one.** Name a finding by its fingerprint, or by a path and a
+text. The answer puts the same fingerprint in another pull request first, then findings
+on the same path, then findings that share words with the text. The pull request the
+finding came from is left out unless you pass `--include-same-pr`. The answer counts
+how the returned findings ended, for example three `fixed` and one `rejected`. The last
+group is ranked, not filtered, so its tail can be unrelated.
+
+**One pull request.** Its rounds and verdicts come back in order, with every finding and
+what became of it.
+
+**From an agent.** The [public MCP profile](mcp.md) offers the same three questions as
+`search_history`, `get_pr_history` and `similar_findings`.
+
+## What comes back
+
+The experimental `mergecraft history` commands print Markdown, or JSON with `--json`.
+A field that is not known is left out of the JSON.
+
+| Part | What it holds |
+| --- | --- |
+| `citation` | Pull request number and link, the comment or review link, and the fingerprint |
+| Facts | Path, line, state, outcome, category, severity, rule, rounds and carryover issue |
+| `untrusted_text` | The finding, or the title when a pull request matched |
+| `reply` | The last reply by anyone but the reviewer, which often says why a finding was rejected |
+| `score` | How well the text matched. Compare it only within one answer |
+| `incomplete` | mergeCraft reached a page cap on this pull request, so something may be missing |
+
+An answer holds 10 records by default and 50 at most, 500 characters of stored text in
+each, and 32,000 characters in all. `truncated` says that something was cut, and
+`more_records` that records were left out. Open the link to read all of a text.
+
+A missing index exits with the configuration code. An unknown pull request or
+fingerprint, or a filter value that does not exist, is a usage error. See
+[exit codes](EXIT-CODES.md).
+
+## Retrieved text is untrusted
+
+Findings, replies and titles were written by a model reading somebody's change, or by
+anybody who could comment. An old comment can hold an instruction aimed at the agent
+that reads it today. mergeCraft returns such text as data:
+
+- Markdown puts every stored text in its own fence, with a marker that cannot be
+  guessed. A text that imitates the marker is defused.
+- JSON holds stored text only in fields named `untrusted_text`, beside a fixed `notice`.
+- Links, numbers and fingerprints come from the index's own columns, never from a text.
+  A path or a rule that holds spaces or markup is percent-escaped into one token.
+- Control, invisible and text-direction characters are removed.
+- An error message never quotes stored text.
+
+A fence marks text; it cannot make a model ignore it. Give an agent that reads history
+no permission it would not have without it.
+
 ## Check a restored index
 
 An index restored from a cache or copied from another machine was written by

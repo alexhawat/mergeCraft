@@ -104,9 +104,9 @@ Two profiles — do not confuse them:
 | **Runtime harness** | experimental `mergecraft mcp serve` (default `--role reviewer`) | HTTP on ephemeral port | Per-serve Bearer required |
 
 **Public install (Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode):** see
-[`docs/mcp.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/docs/mcp.md) for copy-paste `mcpServers` JSON. Six tools only
+[`docs/mcp.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/docs/mcp.md) for copy-paste `mcpServers` JSON. Nine tools only
 (`review_change`, `get_review`, `inspect_finding`, `explain_finding`,
-`get_capabilities`, `get_policy`). Registry: `mcp-name: io.github.alexhawat/mergecraft`.
+`search_history`, `get_pr_history`, `similar_findings`, `get_capabilities`, `get_policy`). Registry: `mcp-name: io.github.alexhawat/mergecraft`.
 
 **Runtime harness HTTP:** the experimental `mergecraft mcp serve` mints a Bearer token on an
 ephemeral port; omitting `Authorization: Bearer …` returns HTTP 401 / JSON-RPC
