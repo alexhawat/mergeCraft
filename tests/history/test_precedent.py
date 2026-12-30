@@ -25,7 +25,7 @@ from tests.history.precedent_support import (
     artifact_path,
     module,
     precedent_run,
-    publish,
+    publish_on,
     read_artifact,
     restored_index,
 )
@@ -135,7 +135,7 @@ async def test_only_findings_posted_inline_are_looked_up(
     assert run.tool_context is not None
     posted = agent_finding(CACHE_PATH, CACHE_TEXT)
     left_out = agent_finding(RETRY_PATH, RETRY_TEXT)
-    publish(run.tool_context, posted, left_out, inline=[posted.identity()])
+    publish_on(run.tool_context.tool_state, posted, left_out, inline=[posted.identity()])
     await _record(run)
     assert [row["fingerprint"] for row in read_artifact(tmp_path)["findings"]] == [CACHE_FP]
 
@@ -148,7 +148,7 @@ async def test_analyzer_findings_posted_inline_are_looked_up_once(
     run = precedent_run(tmp_path, monkeypatch, findings=[])
     assert run.tool_context is not None
     agent = agent_finding(RETRY_PATH, RETRY_TEXT)
-    publish(run.tool_context, agent, inline=[agent.identity(), CACHE_FP])
+    publish_on(run.tool_context.tool_state, agent, inline=[agent.identity(), CACHE_FP])
     rows: list[Any] = [
         {"finding": {"fingerprint": CACHE_FP, "path": CACHE_PATH, "message": CACHE_TEXT}},
         {"finding": {"fingerprint": RETRY_FP, "path": RETRY_PATH, "message": RETRY_TEXT}},
@@ -331,7 +331,7 @@ async def test_unwritable_directory_is_only_a_warning(
         'tenant" OR path:src NEAR(',
         "'; DROP TABLE finding; --",
         "tenant * ^ {a b} : -x",
-        "\x00tenant\udcff",
+        "\x00tenant\u202e",
         "tenant " * 2_000,
     ],
 )
@@ -417,3 +417,13 @@ async def test_artifact_holding_a_credential_of_the_run_is_removed(
     assert not artifact_path(tmp_path).exists()
     assert len(warnings) == 1
     assert run.job_token not in warnings[0]
+
+
+def test_file_planted_before_publication_is_scanned_like_the_other_uploads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upload step runs with the mode off too, so the name itself is covered."""
+    from mergecraft.action import review_sinks
+
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner-temp"))
+    assert artifact_path(tmp_path) in review_sinks._runner_temp_artifact_sources()

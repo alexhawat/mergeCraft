@@ -18,14 +18,13 @@ from mergecraft.action.review_state import RunContext
 from mergecraft.agents.verifier import AgentFinding
 from mergecraft.config.settings import RepoSettings
 from mergecraft.mcp.tool_state import ReviewRecord, TerminalSubmission
-from mergecraft.review_taxonomy import finding_fingerprint
 from tests.history.query_support import RETRY_PATH, RETRY_TEXT, build_index, demo_records
 from tests.support.tool_context import make_tool_context
 
 if TYPE_CHECKING:
     import pytest
 
-    from mergecraft.mcp.context import ToolContext
+    from mergecraft.mcp.tool_state import ToolState
     from mergecraft.scm.protocol import ScmProvider
 
 REPOSITORY = "acme/demo"
@@ -61,9 +60,8 @@ def pull_request_event(*, fork: bool = False) -> dict[str, Any]:
     }
 
 
-def publish(ctx: ToolContext, *findings: AgentFinding, inline: list[str] | None = None) -> None:
+def publish_on(state: ToolState, *findings: AgentFinding, inline: list[str] | None = None) -> None:
     """Record ``findings`` as submitted and, unless ``inline`` says less, posted inline."""
-    state = ctx.tool_state
     state.selected_mode = "Review"
     state.pr_number = PULL
     state.terminal_submission = TerminalSubmission(
@@ -118,7 +116,9 @@ def precedent_run(
     work = tmp_path / "work"
     work.mkdir()
     ctx = make_tool_context(work, trust_tier=cast("Any", trust_tier))
-    publish(ctx, *([agent_finding(RETRY_PATH, RETRY_TEXT)] if findings is None else findings))
+    publish_on(
+        ctx.tool_state, *([agent_finding(RETRY_PATH, RETRY_TEXT)] if findings is None else findings)
+    )
     return RunContext(
         settings=settings,
         tool_context=ctx,
@@ -177,10 +177,9 @@ __all__ = [
     "agent_finding",
     "artifact_path",
     "base_config_scm",
-    "finding_fingerprint",
     "module",
     "precedent_run",
-    "publish",
+    "publish_on",
     "pull_request_event",
     "read_artifact",
     "restored_index",

@@ -22,6 +22,7 @@ _SINK_SCAN_ARTIFACT_SOURCES: tuple[str, ...] = (
     "packet-codex.json",
     "packet-claude.json",
     "mergecraft/run-packet.json",
+    "mergecraft/precedent-shadow.json",
     "shadow-compare.jsonl",
 )
 """Artifact sources the evidence/trace uploads are assembled from (SX-D10).
