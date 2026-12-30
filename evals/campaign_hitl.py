@@ -271,6 +271,17 @@ def _settle(
     return exclusions
 
 
+def _check_exclusions(source: Path, private: Path, exclusions: dict[str, str]) -> None:
+    """Apply the draw's exclusion rules to a copy of its records, before anything is sealed."""
+    with tempfile.TemporaryDirectory(dir=private) as temp:
+        stage = Path(temp)
+        for name in ("cases.json", "selection.json"):
+            shutil.copyfile(source / name, stage / name)
+        for case, reason in sorted(exclusions.items()):
+            (stage / "cases" / case).mkdir(parents=True)
+            exclude_case(stage, case, reason)
+
+
 def _materialize(
     inputs: Path, private: Path, resolution: Document, exclusions: dict[str, str]
 ) -> None:
@@ -559,6 +570,7 @@ class CampaignHitl:
         _require(progress["state"] == "complete")
         decisions = get("settlement", "decisions")["decisions"]
         exclusions = _settle(template, decisions, aliases, finished, source, validators)
+        _check_exclusions(source, private, exclusions)
         _seal(private / "settlement.json", _encode(decisions))
         if exclusions:
             data = _encode(exclusions)

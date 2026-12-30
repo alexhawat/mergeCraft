@@ -244,8 +244,6 @@ def _file_mode(book: Journal, config: Config) -> None:
         book.pause("resolving", "settle the comparison and supply resolution", locked=2)
     exclusions = folder / "exclusions.json"
     omitted = _read(exclusions) if exclusions.exists() else {}
-    if omitted:
-        book.approve("G2-exclusions", [_sha(template), omitted])
     if not omitted.keys() <= {k for k, v in _read(template)["cases"].items() if v["final"] is None}:
         raise ValueError("only unresolved cases may be excluded")
     with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -257,6 +255,10 @@ def _file_mode(book: Journal, config: Config) -> None:
             shutil.copyfile(source, target)
         for case_id, reason in omitted.items():
             campaign_builder.exclude_case(stage, case_id, reason)
+        # An approval or a sealed settlement cannot be corrected, so refuse bad input first.
+        _rehearse_freeze(stage, config, Path(temp) / "check")
+        if omitted:
+            book.approve("G2-exclusions", [_sha(template), omitted])
         if original.exists():
             if _settlement(stage) != _settlement(inputs):
                 raise ValueError("file settlement changed")
@@ -314,6 +316,13 @@ def _freeze(inputs: Path, config: Config, limits: Limits) -> dict[str, int]:
     )
     adjudication_pair.pin_receipt(manifest, inputs / "protocol.json", receipt)
     return counts
+
+
+def _rehearse_freeze(inputs: Path, config: Config, scratch: Path) -> dict[str, int]:
+    """Exercise the production receipt validators on a private copy of ``inputs``."""
+    shutil.copytree(inputs, scratch)
+    slots = 6 * len(_read(scratch / "resolution.json")["cases"])
+    return _freeze(scratch, config, Limits(per_review=1, ceiling=slots, external_limits=True))
 
 
 def _pilot_review(case: Path, output: Path, model: str, config: Config, cap: float) -> Record:
@@ -629,12 +638,10 @@ def _qualify(book: Journal, config: Config) -> int:
     ]
     if min(counts) < RELEASE_BAR_CASES_PER_CLASS:
         book.pause("below_release_bar", "stop before spending and preserve the cohort")
-    # Exercise the production receipt validators on a private copy before any paid review.
+    # Repeat the validation on the committed inputs before any paid review.
     with tempfile.TemporaryDirectory(dir=book.root) as tmp:
-        staged = shutil.copytree(inputs, Path(tmp) / "inputs")
-        checked = _freeze(
-            staged, config, Limits(per_review=1, ceiling=6 * len(rows), external_limits=True)
-        )
+        staged = Path(tmp) / "inputs"
+        checked = _rehearse_freeze(inputs, config, staged)
         if min(checked.values()) < RELEASE_BAR_CASES_PER_CLASS:
             book.pause("below_release_bar", "preserve the cohort")
         runner._load_campaign(staged / "protocol.json")
