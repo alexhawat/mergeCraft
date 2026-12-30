@@ -194,6 +194,7 @@ default, not a comparative quality measurement or live test result.
 | `openai/gpt-mini` | `openai` | — |
 | `openai/gpt-codex` | `openai` | — |
 | `openai/gpt-codex-mini` | `openai` | — |
+| `openai/gpt-6.1-terra` | `openai` | — |
 | `openai/gpt-5.4` | `openai` | — |
 | `openai/o3` | `openai` | — |
 | `google/gemini-pro` | `google` | preferred |
