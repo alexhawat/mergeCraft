@@ -84,10 +84,15 @@ every scored row says `human-checked`.
   to raise a number. A question that turns out to be bad gets a `retired` reason and
   keeps its row.
 
-To check the labels, read each row against the pull requests it names, set
-`label_status` to `human-checked`, and run `harness score --out baseline.json`. A
-label that is wrong is corrected in the same commit, and the change is recorded with
-the numbers before and after.
+To check the labels, read each row against the pull requests it names and set
+`label_status` to `human-checked`. Correct a wrong label on what the records say, not on
+the scores, and record the numbers before and after. Then write the baseline again and
+update the tables below:
+
+```bash
+uv run python -m evals.history_retrieval.harness score \
+  --out evals/history_retrieval/baseline.json
+```
 
 Known weaknesses of this set:
 
@@ -118,8 +123,8 @@ Provisional scores of the committed baseline, with 95% intervals:
 | `lexical-bm25` | decision | 18 | 0.66 (0.50–0.80) | 0.75 (0.59–0.90) | 0.76 (0.61–0.90) | 0.91 (0.77–1.00) |
 | `lexical-bm25` | similar-finding | 19 | 0.80 (0.65–0.92) | 0.88 (0.79–0.96) | 0.85 (0.75–0.93) | 0.89 (0.76–1.00) |
 
-Three conditions are written down here before anybody argues from the numbers. The
-harness prints them. It enforces none.
+Three conditions say what the numbers may decide. The harness prints them and enforces
+none.
 
 | Condition | Requires | Measured | Holds |
 | --- | --- | --- | --- |
