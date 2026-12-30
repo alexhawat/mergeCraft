@@ -1,0 +1,287 @@
+{
+  "schema_version": "1",
+  "provisional": true,
+  "commit": "40bbd8817da40804b43919af3c751c2e4d4e6d05",
+  "seed": 1379,
+  "snapshot": {
+    "sha256": "4af2a628b39e398a60c87d2fdfd1351d283449dc4e9479ed8f8a48269fa5afa9",
+    "repository": "alexhawat/mergeCraft",
+    "first_pull": 1600,
+    "last_pull": 2104,
+    "pull_requests": 477,
+    "findings": 342,
+    "findings_with_category": 0.0
+  },
+  "questions": {
+    "sha256": "ce600164eb77c5cc7be7ffe24e129245de4a75e4b66accc3d6ecd4804bdb7c7f",
+    "scored": 73,
+    "retired": 0,
+    "human_checked": 0
+  },
+  "systems": {
+    "filters-newest": {
+      "overall": {
+        "questions": 73,
+        "recall_at_5": {
+          "mean": 0.0534,
+          "low": 0.0137,
+          "high": 0.1027
+        },
+        "recall_at_10": {
+          "mean": 0.0927,
+          "low": 0.0365,
+          "high": 0.1598
+        },
+        "ndcg_at_10": {
+          "mean": 0.0621,
+          "low": 0.0234,
+          "high": 0.1127
+        },
+        "mrr": {
+          "mean": 0.059,
+          "low": 0.0217,
+          "high": 0.1078
+        }
+      },
+      "classes": {
+        "why-blocked": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.0556,
+            "low": 0.0,
+            "high": 0.1389
+          },
+          "recall_at_10": {
+            "mean": 0.1667,
+            "low": 0.0,
+            "high": 0.3333
+          },
+          "ndcg_at_10": {
+            "mean": 0.0825,
+            "low": 0.0,
+            "high": 0.1756
+          },
+          "mrr": {
+            "mean": 0.0527,
+            "low": 0.0031,
+            "high": 0.1173
+          }
+        },
+        "file-history": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.1333,
+            "low": 0.0,
+            "high": 0.2889
+          },
+          "recall_at_10": {
+            "mean": 0.1815,
+            "low": 0.0333,
+            "high": 0.3481
+          },
+          "ndcg_at_10": {
+            "mean": 0.1472,
+            "low": 0.0169,
+            "high": 0.297
+          },
+          "mrr": {
+            "mean": 0.1523,
+            "low": 0.0188,
+            "high": 0.3095
+          }
+        },
+        "decision": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "recall_at_10": {
+            "mean": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg_at_10": {
+            "mean": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "mrr": {
+            "mean": 0.0035,
+            "low": 0.0,
+            "high": 0.0093
+          }
+        },
+        "similar-finding": {
+          "questions": 19,
+          "recall_at_5": {
+            "mean": 0.0263,
+            "low": 0.0,
+            "high": 0.0789
+          },
+          "recall_at_10": {
+            "mean": 0.0263,
+            "low": 0.0,
+            "high": 0.0789
+          },
+          "ndcg_at_10": {
+            "mean": 0.021,
+            "low": 0.0,
+            "high": 0.063
+          },
+          "mrr": {
+            "mean": 0.029,
+            "low": 0.0,
+            "high": 0.0818
+          }
+        }
+      }
+    },
+    "lexical-bm25": {
+      "overall": {
+        "questions": 73,
+        "recall_at_5": {
+          "mean": 0.6498,
+          "low": 0.568,
+          "high": 0.7277
+        },
+        "recall_at_10": {
+          "mean": 0.7521,
+          "low": 0.6739,
+          "high": 0.8257
+        },
+        "ndcg_at_10": {
+          "mean": 0.6904,
+          "low": 0.6146,
+          "high": 0.7596
+        },
+        "mrr": {
+          "mean": 0.8727,
+          "low": 0.8046,
+          "high": 0.9355
+        }
+      },
+      "classes": {
+        "why-blocked": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.3858,
+            "low": 0.2544,
+            "high": 0.5288
+          },
+          "recall_at_10": {
+            "mean": 0.5256,
+            "low": 0.369,
+            "high": 0.6829
+          },
+          "ndcg_at_10": {
+            "mean": 0.3904,
+            "low": 0.259,
+            "high": 0.5206
+          },
+          "mrr": {
+            "mean": 0.9209,
+            "low": 0.7906,
+            "high": 1.0
+          }
+        },
+        "file-history": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.7519,
+            "low": 0.5741,
+            "high": 0.9037
+          },
+          "recall_at_10": {
+            "mean": 0.8444,
+            "low": 0.6778,
+            "high": 0.9778
+          },
+          "ndcg_at_10": {
+            "mean": 0.7463,
+            "low": 0.5832,
+            "high": 0.8814
+          },
+          "mrr": {
+            "mean": 0.7651,
+            "low": 0.5869,
+            "high": 0.9178
+          }
+        },
+        "decision": {
+          "questions": 18,
+          "recall_at_5": {
+            "mean": 0.6552,
+            "low": 0.4972,
+            "high": 0.8037
+          },
+          "recall_at_10": {
+            "mean": 0.7542,
+            "low": 0.5872,
+            "high": 0.9019
+          },
+          "ndcg_at_10": {
+            "mean": 0.7619,
+            "low": 0.6111,
+            "high": 0.8965
+          },
+          "mrr": {
+            "mean": 0.9102,
+            "low": 0.7676,
+            "high": 1.0
+          }
+        },
+        "similar-finding": {
+          "questions": 19,
+          "recall_at_5": {
+            "mean": 0.7982,
+            "low": 0.6535,
+            "high": 0.9211
+          },
+          "recall_at_10": {
+            "mean": 0.8772,
+            "low": 0.7851,
+            "high": 0.9561
+          },
+          "ndcg_at_10": {
+            "mean": 0.8538,
+            "low": 0.753,
+            "high": 0.9314
+          },
+          "mrr": {
+            "mean": 0.8935,
+            "low": 0.7594,
+            "high": 1.0
+          }
+        }
+      }
+    }
+  },
+  "misses": {
+    "no_shared_word": 27,
+    "no_text": 2,
+    "filtered_out": 0,
+    "ranked_lower": 63
+  },
+  "conditions": [
+    {
+      "name": "precedent-shadow",
+      "requires": "similar-finding Recall@5 of the lexical index is at least 0.60",
+      "measured": "0.7982",
+      "holds": true
+    },
+    {
+      "name": "hybrid-proposal",
+      "requires": "overall Recall@10 below 0.85, or similar-finding nDCG@10 below 0.70; and at least half of the misses share no content word with their record",
+      "measured": "0.7521; 0.8538; 27 of 92 misses",
+      "holds": false
+    },
+    {
+      "name": "hybrid-candidate",
+      "requires": "a candidate raises overall Recall@10 by at least 5 points, with the paired interval above zero, on the host and sending no text out",
+      "measured": "no candidate exists",
+      "holds": null
+    }
+  ]
+}
