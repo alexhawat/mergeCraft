@@ -89,7 +89,7 @@ async def _bind(
         gh_event=_comment_event(),
         pr_number=7,
         payload={"push": "restricted", "shell": "restricted"},
-        scm=GitHubScmAdapter(_PullClient(pull)),  # type: ignore[arg-type]
+        scm=GitHubScmAdapter(_PullClient(pull)),  # type: ignore[arg-type] — stub client, only get_pull is used
     )
     await review_prep._bind_action_trust(ctx)
     return ctx

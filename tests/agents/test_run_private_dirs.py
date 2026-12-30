@@ -460,6 +460,7 @@ def test_codex_review_profile_denies_every_private_directory(
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(shutil.which("codex") is None, reason="codex CLI not installed")
 def test_the_real_codex_sandbox_refuses_every_private_directory(tmp_path: Path) -> None:
     """``codex sandbox`` under the driver-written config cannot read a private file.
 
@@ -467,8 +468,7 @@ def test_the_real_codex_sandbox_refuses_every_private_directory(tmp_path: Path) 
     container that is already namespaced). Nothing reaches the network.
     """
     cli = shutil.which("codex")
-    if cli is None:
-        pytest.skip("codex CLI not installed")
+    assert cli is not None
     ctx = _ctx(tmp_path)
     home = codex._codex_home(ctx)
     config_path = Path(codex.write_mcp_config(ctx))

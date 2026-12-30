@@ -189,6 +189,7 @@ class _HeaderLog(http.server.BaseHTTPRequestHandler):
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX CLI")
+@pytest.mark.skipif(shutil.which("gemini") is None, reason="gemini CLI not installed")
 def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
     """The Gemini CLI resolves ``${VAR}`` in an MCP server header of its settings.
 
@@ -196,8 +197,7 @@ def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
     ``CONNECT``, so no request leaves the machine.
     """
     cli = shutil.which("gemini")
-    if cli is None:
-        pytest.skip("gemini CLI not installed")
+    assert cli is not None
     _HeaderLog.seen = []
     _HeaderLog.mcp_called = threading.Event()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HeaderLog)

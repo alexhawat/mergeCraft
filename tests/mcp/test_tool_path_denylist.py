@@ -351,6 +351,12 @@ def _shell_refusal(command: str, root: Path, tmp_path: Path) -> str | None:
         "cat 0<.git/c?nfig",
         "cat .git/modules/sub/config",
         "cd .git/modules && cat sub/config",
+        "echo\\ #; cat .git/modules/sub/config",
+        "cat .gi\\\nt/config",
+        "cat .git/mod\\\nules/sub/config",
+        'cat ".gi\\\nt/config"',
+        "# note \\\ncat .git/modules/sub/config",
+        "echo a \\\n# note\ncat .git/modules/sub/config",
     ],
 )
 def test_shell_check_expands_what_it_can_evaluate(
@@ -419,6 +425,8 @@ def test_shell_check_refuses_reading_a_git_directory(tmp_path: Path, command: st
         "ls src # not the .git directory",
         "echo 'a # b' && ls .git",
         "ls src \\\n  README.md",
+        "cat README.md \\\n# not the .git directory",
+        "echo '.gi\\\nt/config'",
     ],
 )
 def test_shell_check_keeps_ordinary_git_directory_uses(tmp_path: Path, command: str) -> None:

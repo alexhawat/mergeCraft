@@ -272,7 +272,7 @@ def _antislop_findings(tmp_path: Path, tier: str) -> list[str]:
         tool_id="antislop",
         repo_root=repo,
         changed_files=["app.py"],
-        tier=tier,  # type: ignore[arg-type]
+        tier=tier,  # type: ignore[arg-type] — parametrized str, one of the tier literals
         event_name="pull_request",
         event=pr_event(base_sha),
     )

@@ -857,11 +857,14 @@ class _ShellWord:
     exclusion: bool = False
 
 
-def _without_shell_comments(command: str) -> str:
-    """Drop ``#`` comments from *command*, keeping the newline that ends each.
+def _logical_shell_text(command: str) -> str:
+    """Join continued lines of *command* and drop its ``#`` comments, as the shell does.
 
-    A ``#`` starts a comment only at the start of a word and outside quotes.
-    The newline is kept because it separates commands.
+    A backslash-newline is removed, so the text on both sides forms one word.
+    It is kept inside single quotes, and it does not continue a comment. A
+    ``#`` starts a comment only at the start of a word and outside quotes; an
+    escaped space belongs to its word. The newline that ends a comment is kept
+    because it separates commands.
     """
     kept: list[str] = []
     quote = ""
@@ -875,9 +878,18 @@ def _without_shell_comments(command: str) -> str:
             in_comment = False
         if escaped:
             escaped = False
-        elif char == "\\" and quote != "'":
+            if char == "\n":
+                # ``word_start`` still describes the text before the backslash.
+                kept.pop()
+                continue
+            kept.append(char)
+            word_start = False
+            continue
+        if char == "\\" and quote != "'":
             escaped = True
-        elif quote:
+            kept.append(char)
+            continue
+        if quote:
             if char == quote:
                 quote = ""
         elif char in "'\"":
@@ -886,13 +898,13 @@ def _without_shell_comments(command: str) -> str:
             in_comment = True
             continue
         kept.append(char)
-        word_start = not quote and not escaped and (char.isspace() or char in _SHELL_PUNCTUATION)
+        word_start = not quote and (char.isspace() or char in _SHELL_PUNCTUATION)
     return "".join(kept)
 
 
 def _shell_tokens(command: str) -> list[str]:
     """Split *command* into words and operator tokens (newlines included)."""
-    text = _without_shell_comments(command.replace("\\\n", " "))
+    text = _logical_shell_text(command)
     try:
         lexer = shlex.shlex(text, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
         lexer.whitespace_split = True

@@ -533,7 +533,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shared credential-path denylist covers the config files of every git directory, including
   submodule and worktree git directories, and credential store files. `upload_file` resolves a
   relative path against the checkout and reads the file it checked. The shell credential-path
-  check expands braces, known variables and unspaced redirections, and refuses content-reading
+  check expands braces, known variables and unspaced redirections, reads continued lines,
+  comments and escaped spaces as the shell does, and refuses content-reading
   commands given a git directory.
 - Finding ledger rows are read only from a review's ledger block, and only when `recorded_at` is
   in the `YYYY-MM-DDTHH:MM:SSZ` form the writer emits; rows are ordered by that instant. A body
