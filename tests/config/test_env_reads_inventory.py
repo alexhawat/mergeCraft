@@ -198,6 +198,7 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("MERGECRAFT_STICKY_ONLY_NEUTRAL", "PS8", None),
     # Operational knobs: the remaining packages.
     InScope("MERGECRAFT_EVIDENCE_DIR", "PS9", "PathsEnv"),
+    InScope("MERGECRAFT_HISTORY_DIR", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_KEEP_TMP", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_ANALYZERS", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_CI_WAIT_STATE", "PS9", "RunInputsEnv"),

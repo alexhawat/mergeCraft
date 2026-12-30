@@ -144,6 +144,7 @@ class PathsEnv(EnvSettings):
     cache_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_CACHE_DIR")
     temp_parent: _Stripped = Field(default=None, validation_alias="MERGECRAFT_TEMP_PARENT")
     evidence_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_EVIDENCE_DIR")
+    history_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_HISTORY_DIR")
     keep_tmp: str | None = Field(default=None, validation_alias="MERGECRAFT_KEEP_TMP")
 
 

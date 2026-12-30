@@ -81,6 +81,9 @@ These markers are hidden in GitHub's rendered review. A withdrawn fingerprint
 remains in the ledger for later runs, but its finding is absent from the visible
 review body and inline comments.
 
+To search ledgers and threads across pull requests, build the local
+[review history](review-history.md).
+
 The ledger survives ephemeral Action checkouts. Review history is folded across
 runs, and legacy progress comments are read during migration. Read it with:
 

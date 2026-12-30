@@ -547,5 +547,17 @@
       "src/mergecraft/config/settings.py:variable:sizing",
       "src/mergecraft/config/settings.py:variable:split_review"
     ]
+  },
+  {
+    "reason": "Review history: Typer dispatches the command and its callback, sqlite3 reads row_factory, the record fields are written to and read from SQLite by name, and build_index_from_records is the library entry that fixtures and retrieval evaluation use to build an index offline.",
+    "symbols": [
+      "src/mergecraft/cli/history_cmd.py:function:_history_root",
+      "src/mergecraft/cli/history_cmd.py:function:sync",
+      "src/mergecraft/history/index.py:attribute:row_factory",
+      "src/mergecraft/history/index.py:function:build_index_from_records",
+      "src/mergecraft/history/record.py:variable:author_kind",
+      "src/mergecraft/history/record.py:variable:carryover_issue",
+      "src/mergecraft/history/record.py:variable:outcome_reason"
+    ]
   }
 ]
