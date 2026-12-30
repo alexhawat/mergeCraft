@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
+from mergecraft.history.record import HistoryRecord
+from mergecraft.history.sources import fetch_carryover_issues
 from tests.history.support import (
     DEFERRED_FP,
     FIRST_HEAD,
@@ -22,9 +24,9 @@ from tests.history.support import (
     WEB,
     FakeHistoryScm,
     FakePull,
+    as_provider,
     blocked_then_fixed,
     comment,
-    history_module,
     read_record,
     record_body,
     retry_comment,
@@ -47,12 +49,11 @@ async def test_record_is_versioned_and_forbids_extra(scm: FakeHistoryScm) -> Non
     assert record.schema_version == "1"
     assert record.repository == REPOSITORY
     payload = record.model_dump(mode="json")
-    model = history_module("record").HistoryRecord
-    assert model.model_validate(payload) == record
+    assert HistoryRecord.model_validate(payload) == record
     with pytest.raises(ValidationError, match="unexpected"):
-        model.model_validate({**payload, "unexpected": 1})
+        HistoryRecord.model_validate({**payload, "unexpected": 1})
     with pytest.raises(ValidationError, match="schema_version"):
-        model.model_validate({**payload, "schema_version": "2"})
+        HistoryRecord.model_validate({**payload, "schema_version": "2"})
 
 
 async def test_pull_request_and_rounds_are_recorded_in_order(scm: FakeHistoryScm) -> None:
@@ -230,7 +231,7 @@ async def test_repeated_finding_keeps_the_latest_thread_and_every_reply() -> Non
 
 
 async def test_carryover_issue_is_linked_by_its_marker(scm: FakeHistoryScm) -> None:
-    issues = await history_module("sources").fetch_carryover_issues(scm, "acme", "demo")
+    issues = await fetch_carryover_issues(as_provider(scm), "acme", "demo")
     record = await read_record(scm, carryover_issues=issues)
     assert _finding(record, DEFERRED_FP).carryover_issue == 21
     assert _finding(record, RETRY_FP).carryover_issue is None

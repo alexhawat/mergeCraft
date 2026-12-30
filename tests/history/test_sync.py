@@ -9,19 +9,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from mergecraft.history.sync import writer_lock
 from tests.history.support import (
     RETRY_FP,
     FakeHistoryScm,
     FakePull,
-    history_module,
     run_sync,
     write_packet,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.xfail(reason="pending: history sync", strict=False)
 
 
 def _day(day: int, hour: int = 0) -> str:
@@ -178,10 +176,9 @@ def _try_lock(path: str, queue: multiprocessing.Queue[bool]) -> None:
 
 
 async def test_only_one_writer_at_a_time(index_path: Path) -> None:
-    sync = history_module("sync")
     context = multiprocessing.get_context("spawn")
     queue: multiprocessing.Queue[bool] = context.Queue()
-    with sync.writer_lock(index_path) as lock_path:
+    with writer_lock(index_path) as lock_path:
         process = context.Process(target=_try_lock, args=(str(lock_path), queue))
         process.start()
         assert queue.get(timeout=60) is True

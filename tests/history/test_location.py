@@ -5,36 +5,32 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-import pytest
-
+from mergecraft.history.location import history_index_path
 from mergecraft.utils.offline_diff import materialize_diff
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
-from tests.history.support import history_module
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(reason="pending: index location", strict=False)
+    import pytest
 
 
 def test_default_dir_local_and_under_actions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    location = history_module("location")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     repo = tmp_path / "repo"
-    assert location.history_index_path(repo) == repo / ".mergecraft/history/index.sqlite3"
+    assert history_index_path(repo) == repo / ".mergecraft/history/index.sqlite3"
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert location.history_index_path(repo) == tmp_path / "runner/mergecraft/history/index.sqlite3"
+    assert history_index_path(repo) == tmp_path / "runner/mergecraft/history/index.sqlite3"
 
 
 def test_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    location = history_module("location")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     monkeypatch.setenv("MERGECRAFT_HISTORY_DIR", str(tmp_path / "elsewhere"))
-    assert location.history_index_path(tmp_path) == tmp_path / "elsewhere/index.sqlite3"
+    assert history_index_path(tmp_path) == tmp_path / "elsewhere/index.sqlite3"
 
 
 def test_untracked_history_dir_is_runtime_artifact() -> None:

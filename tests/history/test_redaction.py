@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from mergecraft.history.record import HistoryRecord, clean_text
 from tests.history.support import (
     PLANTED_SECRET,
     RETRY_FP,
     FakeHistoryScm,
     FakePull,
     comment,
-    history_module,
     read_record,
     thread,
 )
@@ -64,7 +64,7 @@ async def test_model_redacts_text_the_builder_never_saw() -> None:
     record = await read_record(_leaky_repository())
     payload = record.model_dump(mode="json")
     payload["pull_request"]["title"] = f"Again {PLANTED_SECRET}"
-    loaded = history_module("record").HistoryRecord.model_validate(payload)
+    loaded = HistoryRecord.model_validate(payload)
     assert loaded.pull_request.title == "Again <redacted>"
 
 
@@ -73,7 +73,7 @@ async def test_validation_error_does_not_echo_the_value() -> None:
     payload = record.model_dump(mode="json")
     payload["findings"][0]["fingerprint"] = PLANTED_SECRET
     with pytest.raises(ValidationError, match="fingerprint") as caught:
-        history_module("record").HistoryRecord.model_validate(payload)
+        HistoryRecord.model_validate(payload)
     assert PLANTED_SECRET not in str(caught.value)
 
 
@@ -87,13 +87,12 @@ async def test_ordinary_paths_stay_searchable() -> None:
 
 async def test_text_cleaning_is_stable() -> None:
     """Cleaning a stored text again changes nothing, so a reloaded record is equal."""
-    clean = history_module("record").clean_text
     for text in (
         f"https://user:pa55w0rd@example.com/{PLANTED_SECRET}",
         f'["--token", "{PLANTED_SECRET}"]',
         "lone surrogate \ud800 and nul \x00",
         "word " * 900 + PLANTED_SECRET,
     ):
-        once = clean(text, limit=2_000)
-        assert clean(once, limit=2_000) == once
+        once = clean_text(text, limit=2_000)
+        assert clean_text(once, limit=2_000) == once
         once.encode("utf-8")

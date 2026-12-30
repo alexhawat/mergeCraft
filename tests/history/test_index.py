@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mergecraft.history import index, sources, sync
+from mergecraft.history.record import HistoryRecord
 from tests.history.support import (
     DEFERRED_FP,
     PLANTED_SECRET,
@@ -17,9 +19,9 @@ from tests.history.support import (
     RETRY_TEXT,
     FakeHistoryScm,
     FakePull,
+    as_provider,
     comment,
     demo_repository,
-    history_module,
     read_record,
     run_sync,
     thread,
@@ -28,7 +30,6 @@ from tests.history.support import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(reason="pending: history index", strict=False)
 
 _DATA_TABLES = ("pull_request", "review_round", "finding", "thread_reply", "packet_ref")
 
@@ -146,7 +147,6 @@ async def test_pull_request_replaced_in_one_transaction(
         connection.commit()
     scm.pulls[7].title = "Half written"
     record = await read_record(scm)
-    index = history_module("index")
     with (
         closing(index.open_index(index_path, repository=REPOSITORY, read_only=False)) as writer,
         pytest.raises(sqlite3.IntegrityError, match="synthetic failure"),
@@ -179,11 +179,9 @@ async def test_index_of_another_repository_is_refused(
 ) -> None:
     await run_sync(scm, index_path)
     before = _bytes(index_path)
-    index = history_module("index")
-    sync = history_module("sync")
     with pytest.raises(index.IndexRepositoryError, match="acme/demo"):
         await sync.sync_history(
-            scm, "other", "repo", index_path=index_path, options=sync.SyncOptions()
+            as_provider(scm), "other", "repo", index_path=index_path, options=sync.SyncOptions()
         )
     assert before is not None
     assert _bytes(index_path) == before
@@ -236,7 +234,7 @@ async def test_index_from_records_file_equals_synced_index(
     summary = await run_sync(scm, index_path, records_out=records)
     assert len(records.read_text(encoding="utf-8").splitlines()) == 3
     copy = tmp_path / "copy" / "index.sqlite3"
-    content_hash = history_module("index").build_index_from_records(records, copy)
+    content_hash = index.build_index_from_records(records, copy)
     assert content_hash == summary.content_hash
     assert _dump(copy) == _dump(index_path)
 
@@ -250,12 +248,12 @@ async def test_records_file_holds_the_whole_index_after_an_incremental_run(
     summary = await run_sync(scm, index_path, records_out=records)
     # 10 is new; 8 was updated at the watermark itself, so the overlap reads it again.
     assert summary.synced == 2
-    model = history_module("record").HistoryRecord
     loaded = [
-        model.model_validate_json(line) for line in records.read_text(encoding="utf-8").splitlines()
+        HistoryRecord.model_validate_json(line)
+        for line in records.read_text(encoding="utf-8").splitlines()
     ]
     assert [item.pull_request.number for item in loaded] == [7, 8, 9, 10]
-    issues = await history_module("sources").fetch_carryover_issues(scm, "acme", "demo")
+    issues = await sources.fetch_carryover_issues(as_provider(scm), "acme", "demo")
     fresh = await read_record(scm, carryover_issues=issues)
     assert loaded[0].findings == fresh.findings
     assert loaded[0].rounds == fresh.rounds
@@ -275,7 +273,6 @@ async def test_records_file_that_is_not_one_repository_is_refused(
         "json": "{",
     }[damage]
     _write(records, "\n".join(lines).encode())
-    index = history_module("index")
     copy = tmp_path / "copy.sqlite3"
     with pytest.raises(index.HistoryIndexError, match="line 2"):
         index.build_index_from_records(records, copy)
@@ -307,7 +304,6 @@ async def test_hostile_text_is_stored_as_text(index_path: Path) -> None:
 
 
 async def test_open_index_names_what_is_wrong(scm: FakeHistoryScm, index_path: Path) -> None:
-    index = history_module("index")
     with pytest.raises(index.IndexMissingError, match="mergecraft history sync"):
         index.open_index(index_path)
     assert _bytes(index_path) is None

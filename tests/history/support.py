@@ -7,11 +7,9 @@ trimmed to the fields the code reads. All names and texts are synthetic.
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from mergecraft.evidence.packet import (
     PACKET_SCHEMA_VERSION,
@@ -24,6 +22,8 @@ from mergecraft.findings.ledger import (
     FindingLedger,
     merge_ledger_into_comment,
 )
+from mergecraft.history.sources import read_history_record
+from mergecraft.history.sync import SyncOptions, sync_history
 from mergecraft.review_taxonomy import finding_fingerprint, stamp_finding_fingerprint
 from tests.findings.support import make_finding
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from mergecraft.findings.lifecycle import LifecycleState
+    from mergecraft.scm.protocol import ScmProvider
 
 OWNER = "acme"
 REPO = "demo"
@@ -383,11 +384,9 @@ def write_packet(
     return target
 
 
-def history_module(name: str) -> Any:
-    """Import ``mergecraft.history.<name>``, failing on an assertion while it is absent."""
-    for dotted in ("mergecraft.history", f"mergecraft.history.{name}"):
-        assert importlib.util.find_spec(dotted) is not None, f"{dotted} is not implemented"
-    return importlib.import_module(f"mergecraft.history.{name}")
+def as_provider(scm: FakeHistoryScm) -> ScmProvider:
+    """Present the fake as the full provider; an unlisted call still fails the test."""
+    return cast("ScmProvider", scm)
 
 
 SYNCED_AT = "2026-01-10T00:00:00Z"
@@ -395,15 +394,13 @@ SYNCED_AT = "2026-01-10T00:00:00Z"
 
 async def read_record(scm: FakeHistoryScm, number: int = 7, **kwargs: Any) -> Any:
     """Build one record through the production reader."""
-    sources = history_module("sources")
-    return await sources.read_history_record(
-        scm, OWNER, REPO, number, synced_at=SYNCED_AT, **kwargs
+    return await read_history_record(
+        as_provider(scm), OWNER, REPO, number, synced_at=SYNCED_AT, **kwargs
     )
 
 
 async def run_sync(scm: FakeHistoryScm, index_path: Path, **options: Any) -> Any:
     """Run one sync with ``options`` and return its summary."""
-    sync = history_module("sync")
-    return await sync.sync_history(
-        scm, OWNER, REPO, index_path=index_path, options=sync.SyncOptions(**options)
+    return await sync_history(
+        as_provider(scm), OWNER, REPO, index_path=index_path, options=SyncOptions(**options)
     )

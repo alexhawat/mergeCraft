@@ -12,6 +12,7 @@ from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
+from mergecraft.cli.command_catalog import COMMAND_TIERS
 from mergecraft.cli.exits import (
     CLI_CONFIGURATION_EXIT_CODE,
     CLI_INFRA_EXIT_CODE,
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
 
     from typer.testing import Result
 
-pytestmark = pytest.mark.xfail(reason="pending: history command group", strict=False)
 
 _SYNC = ["history", "sync", "--repo", "acme/demo"]
 
@@ -31,13 +31,10 @@ _SYNC = ["history", "sync", "--repo", "acme/demo"]
 @pytest.fixture
 def scm(monkeypatch: pytest.MonkeyPatch) -> FakeHistoryScm:
     """Serve the demo repository to the command instead of GitHub."""
-    from mergecraft.cli.command_catalog import COMMANDS
-
     fake = demo_repository()
     monkeypatch.delenv("MERGECRAFT_REVIEWER_BOT_LOGIN", raising=False)
     monkeypatch.setattr("mergecraft.findings.ledger_io._publisher_login_from_config", "")
-    if "history" in COMMANDS:
-        monkeypatch.setattr("mergecraft.cli.history_cmd._scm", lambda: fake)
+    monkeypatch.setattr("mergecraft.cli.history_cmd._scm", lambda: fake)
     return fake
 
 
@@ -46,8 +43,6 @@ def _invoke(*args: str) -> Result:
 
 
 def test_history_group_is_experimental() -> None:
-    from mergecraft.cli.command_catalog import COMMAND_TIERS
-
     assert COMMAND_TIERS.get("history") == "experimental"
     result = CliRunner().invoke(app, ["history", "--help"], env={"NO_COLOR": "1"})
     assert result.exit_code == 0, result.output

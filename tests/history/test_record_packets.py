@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from loguru import logger
 
+from mergecraft.history.sources import load_packets
 from tests.history.support import (
     DEFERRED_FP,
     FIRST_HEAD,
@@ -15,7 +16,6 @@ from tests.history.support import (
     REPOSITORY,
     RETRY_FP,
     FakeHistoryScm,
-    history_module,
     read_record,
     write_packet,
 )
@@ -35,7 +35,7 @@ def warnings() -> Iterator[list[str]]:
 
 
 async def _record(scm: FakeHistoryScm, directory: Path) -> Any:
-    packets = history_module("sources").load_packets(directory, repository=REPOSITORY)
+    packets = load_packets(directory, repository=REPOSITORY)
     return await read_record(scm, packets=packets)
 
 

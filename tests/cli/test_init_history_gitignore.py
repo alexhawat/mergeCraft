@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
 from tests.cli.support_init_audit_jsonl import git_check_ignores, gitignore_path
 from tests.cli.test_init_audit_jsonl_gitignore import _init_git_repo
 from typer.testing import CliRunner
@@ -14,7 +13,7 @@ from mergecraft.cli.app import app
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(reason="pending: history ignore line", strict=False)
+    import pytest
 
 
 def test_init_adds_history_ignore_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
