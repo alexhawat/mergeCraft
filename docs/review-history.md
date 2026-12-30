@@ -6,7 +6,8 @@ file, so it can be searched across pull requests.
 
 The file is a copy. GitHub stays the source of truth: delete the file and one
 command builds it again. mergeCraft never reads it to decide a verdict, a
-severity, a finding's state or an approval.
+severity, a finding's state or an approval. The one thing a review can do with it is
+[record precedent](#precedent-in-shadow-mode), after it is published, for you to read.
 
 **Audience:** consumer
 
@@ -234,7 +235,8 @@ Treat a copy of it like the repository it came from.
 ## Keeping the index in GitHub Actions
 
 mergeCraft's own repository keeps its index in the Actions cache. It is off until an
-operator turns it on, and so far nothing reads the restored index.
+operator turns it on. The restored index is read only to
+[record precedent](#precedent-in-shadow-mode), which has a switch of its own.
 
 | Part | What it does |
 | --- | --- |
@@ -344,6 +346,84 @@ jobs:
           path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
           key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
 ```
+
+## Precedent in shadow mode
+
+Precedent means earlier findings like a new one, and how they ended. Shadow mode
+records it for each finding a review published. Neither the reviewer nor the author is
+shown it. The record exists so you can judge whether precedent would be worth showing
+to anybody.
+
+```yaml
+# .mergecraft/config.yaml
+review:
+  precedent:
+    mode: shadow # off (default) or shadow
+    limit: 3     # earlier findings per finding, 1 to 10
+```
+
+Upgrade the pinned Action before you add these keys. An older version refuses a
+setting it does not know.
+
+**When it runs.** After the review, its checks and its evidence packet are out. Then
+mergeCraft looks up each finding that GitHub shows inline, and leaves out findings from
+the same pull request. The whole step stops after 20 seconds. With `off`, the history is
+not even loaded.
+
+**The record** is `precedent-shadow.json`, beside the
+[evidence packet](evidence-packet.md#where-the-packet-lands):
+
+| Part | What it holds |
+| --- | --- |
+| Header | Schema version, repository, pull request, reviewed commit and when the index was synced |
+| `skipped` | Why nothing was looked up, or null |
+| `findings` | Per published finding: its fingerprint, its precedents and a count of how they ended |
+| Precedent | Citation, relation, state, outcome, score and up to 500 characters of `untrusted_text` |
+
+The new finding's own text is not copied, and neither are replies. `query` is `cut_text`
+when a finding was longer than 2,000 characters. Only its start was searched for, so the
+same finding elsewhere counts as being on the same path, not as the same.
+
+| `skipped` | Meaning |
+| --- | --- |
+| `untrusted_tier` | The run was untrusted, or the pull request came from a fork. No file was opened |
+| `index_unavailable` | There was no index, or it failed the check |
+| `no_findings` | The review posted no finding inline |
+| `lookup_error` | The lookup failed or took too long. The run log has a warning |
+
+**Which runs get one.** A `pull_request_target` run is untrusted unless
+[`trust.selfReview`](trust-policy.md#three-levels-trustselfreview) is `analyzers` or
+`full`. mergeCraft also needs `MERGECRAFT_HISTORY_STATUS` to be `valid`. The workflow
+sets it from the check that follows the restore, so a skipped restore means
+`index_unavailable`. mergeCraft then checks the index again before it reads it, and
+deletes it if it is no longer usable.
+
+In mergeCraft's own repository, the `review` job uploads the record as
+`mergecraft-precedent-shadow-<head sha>` and keeps it for 14 days. Only the first review
+attempt can have one: the fallback runs in another job, which restores no index.
+
+**How to read it.** The nearest finding is not always a similar one. The same
+fingerprint comes first, then the same path, then shared words, and nothing is dropped
+for being too far away. Use `relation`, and compare `score` only within one finding's
+list. The [measured search quality](#how-search-quality-is-measured) is for a search by
+words alone. It does not measure this order, and its labels are still unchecked.
+
+### What precedent can never do
+
+- It never hides, removes, merges or downgrades a finding. "This was rejected before" is
+  something for you to know, not a reason to drop it.
+- It never changes a verdict, a check, an approval or an exit code. A failed lookup is a
+  warning in the log.
+- It never reaches the reviewer, the verifier, a comment, a summary or the evidence
+  packet. All of them are the same with `off` and `shadow`.
+- A pull request cannot turn it on. The setting comes from the
+  [base side](trust-policy.md#base-snapshot-rule).
+- A fork or an untrusted run gets nothing.
+- There is no setting that shows precedent to anybody. `advisory` is a configuration
+  error.
+
+Text in the record is as untrusted as [any other retrieved text](#retrieved-text-is-untrusted).
+Do not give the file to an agent as instructions.
 
 ## How search quality is measured
 

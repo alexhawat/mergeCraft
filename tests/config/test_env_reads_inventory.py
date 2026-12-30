@@ -205,6 +205,7 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("CI_STATE", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_CI_FAILED_COUNT", "PS9", "RunInputsEnv"),
     InScope("CI_FAILED_COUNT", "PS9", "RunInputsEnv"),
+    InScope("MERGECRAFT_HISTORY_STATUS", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_ACTION_SHA", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_BUILD_COMMIT", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_PERMANENT_CURRENT_DECISION", "PS9", "RunInputsEnv"),

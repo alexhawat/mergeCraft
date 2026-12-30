@@ -406,6 +406,27 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Empty unless this job restored the review history index. The index is
+          # opened only when this says `valid`, only after the review is published,
+          # and only when base `review.precedent.mode` is `shadow`.
+          MERGECRAFT_HISTORY_STATUS: ${{ steps.history.outputs.status }}
+
+      # Written after the review is published, and only when base
+      # `review.precedent.mode` is `shadow`. An operator reads it. No step here does,
+      # and it is not shown to the reviewer or the author.
+      - name: Upload the shadow precedent record
+        if: >-
+          always() &&
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-precedent-shadow-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/mergecraft/precedent-shadow.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
       - name: mergeCraft review incomplete (non-fatal)
         if: env.HAS_AUTH == 'true' && steps.mergecraft.outcome != 'success'

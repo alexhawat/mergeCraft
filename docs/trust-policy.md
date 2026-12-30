@@ -215,6 +215,11 @@ Implementation:
 - `resolve_trust_policy()` reads `trust.selfReview` only from that snapshot.
 - A mismatch during the run fails closed (same primitive as other snapshot guards).
 
+`review.precedent` follows the same rule. On `pull_request_target` it comes from this
+snapshot, and on other pull request events from the config at the base commit. If that
+cannot be read, the mode is `off`. See
+[Precedent in shadow mode](review-history.md#precedent-in-shadow-mode).
+
 Inspect the live posture from the resolved `trust.selfReview` setting in the
 committed `.mergecraft/config.yaml`; open a pull request against the default
 branch for changes that `pull_request_target` must see.

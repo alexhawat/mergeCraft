@@ -263,15 +263,15 @@ def test_restore_happens_before_any_step_that_handles_the_pull_request() -> None
     assert restored < min(actions)
 
 
-def test_nothing_in_the_review_job_reads_the_index_yet() -> None:
+def test_only_the_review_step_learns_whether_the_index_can_be_used() -> None:
     names = {_RESTORE, _CHECK}
     _named(_review_steps(), _CHECK)
     readers = [
-        step.get("name")
-        for step in _review_steps()
-        if step.get("name") not in names and "history" in str(step)
+        step for step in _review_steps() if step.get("name") not in names and "history" in str(step)
     ]
-    assert readers == []
+    assert [str(step.get("uses", "")).split("@")[0] for step in readers] == ["alexhawat/mergeCraft"]
+    named = {key: value for key, value in readers[0]["env"].items() if "history" in str(value)}
+    assert named == {"MERGECRAFT_HISTORY_STATUS": "${{ steps.history.outputs.status }}"}
 
 
 def test_cache_actions_use_the_repository_pins() -> None:
