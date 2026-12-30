@@ -1,7 +1,8 @@
 """``mergecraft history`` — a local index of past reviews.
 
 ``sync`` reads GitHub and writes one local SQLite file. It never writes to
-GitHub, and nothing that decides a review reads the file.
+GitHub, and nothing that decides a review reads the file. ``search``, ``show``
+and ``similar`` answer from that file alone.
 
 Module: mergecraft.cli.history_cmd
 Depends: typer, httpx, mergecraft.history
@@ -9,6 +10,9 @@ Depends: typer, httpx, mergecraft.history
 Exports:
     Functions:
         sync — Build or update the index.
+        search — Filter findings and rank them by text.
+        show — One pull request's rounds and findings.
+        similar — Earlier findings like one, and how they ended.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import httpx
 import typer
+from pydantic import ValidationError
 
 from mergecraft.cli.errors import cli_bail
 from mergecraft.cli.exits import (
@@ -34,12 +39,27 @@ from mergecraft.cli.target_dir import implicit_repo_root
 from mergecraft.cli.typer_group import MergecraftTyperGroup
 from mergecraft.history.index import HistoryIndexError
 from mergecraft.history.location import history_index_path
+from mergecraft.history.query import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    HistoryQuery,
+    HistoryQueryError,
+    HistoryResult,
+    SimilarQuery,
+    describe_invalid_query,
+    pull_request_history,
+    search_history,
+    similar_findings,
+)
+from mergecraft.history.render import render_markdown, render_payload
 from mergecraft.history.sync import DEFAULT_MAX_PRS, SyncOptions, SyncSummary, sync_history
 from mergecraft.scm.github import GitHubScmAdapter
 from mergecraft.utils.github import GitHubClient, parse_repo_context
 from mergecraft.utils.token import get_job_token
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mergecraft.scm.protocol import ScmProvider
 
 app = typer.Typer(
@@ -187,3 +207,155 @@ def sync(
         emit_cli_json(asdict(summary))
         return
     typer.echo(_render(summary))
+
+
+_IndexOption = Annotated[
+    Path | None,
+    typer.Option("--index", dir_okay=False, help="Index file to use instead of the default."),
+]
+_LimitOption = Annotated[
+    int, typer.Option("--limit", min=1, max=MAX_LIMIT, help="Most records to return.")
+]
+_JsonOption = Annotated[bool, typer.Option("--json", help="Emit JSON.")]
+
+
+def _answer(
+    ctx: typer.Context,
+    ask: Callable[[Path], HistoryResult],
+    *,
+    index: Path | None,
+    json_output: bool,
+) -> None:
+    """Print the answer to one question, or exit with a stable code and message."""
+    try:
+        result = ask(index or history_index_path(implicit_repo_root()))
+    except ValidationError as err:
+        cli_bail(describe_invalid_query(err), code=CLI_USAGE_EXIT_CODE)
+    except HistoryQueryError as err:
+        missing = err.code == "index_missing"
+        cli_bail(
+            f"{err.code}: {err}",
+            code=CLI_CONFIGURATION_EXIT_CODE if missing else CLI_USAGE_EXIT_CODE,
+        )
+    if wants_json_output(ctx, json_flag=json_output):
+        emit_cli_json(render_payload(result))
+        return
+    typer.echo(render_markdown(result), nl=False)
+
+
+@app.command("search")
+def search(
+    ctx: typer.Context,
+    text: Annotated[
+        str, typer.Argument(help="Words to look for. Quote several words as one argument.")
+    ] = "",
+    any_word: Annotated[
+        bool, typer.Option("--any", help="Match records holding any of the words, not all.")
+    ] = False,
+    pr: Annotated[int | None, typer.Option("--pr", min=1, help="Only this pull request.")] = None,
+    path: Annotated[
+        str | None, typer.Option("--path", help="Only this file, or files under this directory.")
+    ] = None,
+    category: Annotated[
+        str | None, typer.Option("--category", help="Only this finding category.")
+    ] = None,
+    severity: Annotated[
+        str | None, typer.Option("--severity", help="Critical, Major, Minor or Trivial.")
+    ] = None,
+    state: Annotated[
+        str | None, typer.Option("--state", help="Ledger state, such as open or disputed.")
+    ] = None,
+    outcome: Annotated[
+        str | None,
+        typer.Option("--outcome", help="fixed, rejected, intentional, ignored, stale or unknown."),
+    ] = None,
+    since: Annotated[
+        str | None,
+        typer.Option("--since", help="Merged, or else last updated, on this UTC day or later."),
+    ] = None,
+    until: Annotated[
+        str | None, typer.Option("--until", help="The same, on this UTC day or earlier.")
+    ] = None,
+    limit: _LimitOption = DEFAULT_LIMIT,
+    index: _IndexOption = None,
+    json_output: _JsonOption = False,
+) -> None:
+    """Search past findings in the local index. Makes no network call."""
+    filters = {
+        "text": text,
+        "any_word": any_word,
+        "pull_number": pr,
+        "path": path,
+        "category": category,
+        "severity": severity,
+        "state": state,
+        "outcome": outcome,
+        "since": since,
+        "until": until,
+        "limit": limit,
+    }
+    _answer(
+        ctx,
+        lambda location: search_history(location, HistoryQuery.model_validate(filters)),
+        index=index,
+        json_output=json_output,
+    )
+
+
+@app.command("show")
+def show(
+    ctx: typer.Context,
+    pr: Annotated[int, typer.Option("--pr", min=1, help="Pull request number.")],
+    index: _IndexOption = None,
+    json_output: _JsonOption = False,
+) -> None:
+    """Show one pull request's rounds, verdicts and findings from the local index."""
+    _answer(
+        ctx,
+        lambda location: pull_request_history(location, pr),
+        index=index,
+        json_output=json_output,
+    )
+
+
+@app.command("similar")
+def similar(
+    ctx: typer.Context,
+    fingerprint: Annotated[
+        str | None, typer.Option("--fingerprint", help="Fingerprint of an indexed finding.")
+    ] = None,
+    path: Annotated[
+        str | None, typer.Option("--path", help="Path of a finding, together with --text.")
+    ] = None,
+    text: Annotated[
+        str, typer.Option("--text", help="Text of a finding, together with --path.")
+    ] = "",
+    pr: Annotated[
+        int | None,
+        typer.Option("--pr", min=1, help="Pull request the finding belongs to; it is left out."),
+    ] = None,
+    include_same_pr: Annotated[
+        bool,
+        typer.Option("--include-same-pr", help="Also return other findings of that pull request."),
+    ] = False,
+    limit: _LimitOption = DEFAULT_LIMIT,
+    index: _IndexOption = None,
+    json_output: _JsonOption = False,
+) -> None:
+    """Find earlier findings like one, and count how they ended. Makes no network call."""
+    if not fingerprint and not (path and text):
+        cli_bail("give --fingerprint, or --path together with --text", code=CLI_USAGE_EXIT_CODE)
+    source = {
+        "fingerprint": fingerprint,
+        "path": path,
+        "text": text,
+        "pull_number": pr,
+        "include_same_pull": include_same_pr,
+        "limit": limit,
+    }
+    _answer(
+        ctx,
+        lambda location: similar_findings(location, SimilarQuery.model_validate(source)),
+        index=index,
+        json_output=json_output,
+    )

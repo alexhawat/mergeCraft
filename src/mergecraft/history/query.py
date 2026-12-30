@@ -309,7 +309,7 @@ class Citation(_Answer):
 
 
 class HistoryReply(_Answer):
-    """The last reply a person gave in a finding's thread."""
+    """The last reply in a finding's thread by anyone but the reviewer."""
 
     author_login: str
     created_at: str
@@ -643,7 +643,7 @@ def _known(value: str | None, choices: tuple[str, ...]) -> str | None:
 
 
 def _bounded_texts(finding: HistoryFinding) -> tuple[str, HistoryReply | None, bool]:
-    """Return a finding's text and the last reply of a person within one bound.
+    """Return a finding's text and the last reply to it within one bound.
 
     The reply says why a finding was rejected or kept, so a long finding does
     not push it out: up to ``REPLY_SHARE`` characters are set aside for it.

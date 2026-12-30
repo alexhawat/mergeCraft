@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.history.index import build_index_from_records
@@ -35,17 +33,6 @@ CACHE_PATH = "src/cache.py"
 CACHE_TEXT = "The cache key ignores the tenant."
 CACHE_FP = finding_fingerprint(path=CACHE_PATH, body=CACHE_TEXT)
 CACHE_REPLY = "This is a false positive, the tenant is in the prefix."
-
-
-class LazyModule:
-    """Import a module on first use, so a missing one fails an assertion in the test."""
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    def __getattr__(self, attribute: str) -> Any:
-        assert importlib.util.find_spec(self._name) is not None, f"{self._name} is missing"
-        return getattr(importlib.import_module(self._name), attribute)
 
 
 def finding(path: str, text: str, *, pull: int, comment: int, **fields: Any) -> HistoryFinding:
