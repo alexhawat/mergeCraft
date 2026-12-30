@@ -35,8 +35,6 @@ from tests.history.support import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-pytestmark = pytest.mark.xfail(reason="pending: history record builder", strict=False)
-
 
 def _finding(record: Any, fingerprint: str) -> Any:
     matches = [item for item in record.findings if item.fingerprint == fingerprint]

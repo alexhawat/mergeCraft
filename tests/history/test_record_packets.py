@@ -24,8 +24,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-pytestmark = pytest.mark.xfail(reason="pending: evidence packet fields", strict=False)
-
 
 @pytest.fixture
 def warnings() -> Iterator[list[str]]:

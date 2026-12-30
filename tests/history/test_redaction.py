@@ -16,8 +16,6 @@ from tests.history.support import (
     thread,
 )
 
-pytestmark = pytest.mark.xfail(reason="pending: history record builder", strict=False)
-
 
 def _leaky_repository() -> FakeHistoryScm:
     marker = f"<!-- mergecraft-finding:v1:{RETRY_FP} -->"
