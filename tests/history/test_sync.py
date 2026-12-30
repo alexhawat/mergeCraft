@@ -85,14 +85,50 @@ async def test_max_prs_bound_reports_remaining(index_path: Path) -> None:
     assert third.pull_requests == 7
 
 
-async def test_overlap_never_starves_new_pull_requests(index_path: Path) -> None:
+async def test_overlap_never_starves_and_is_never_dropped(index_path: Path) -> None:
+    """New work goes first; the overlap follows, and holds the watermark until it is read."""
     scm = FakeHistoryScm([FakePull(n, updated_at=_day(1, n)) for n in range(1, 6)])
     await run_sync(scm, index_path)
     scm.pulls[6] = FakePull(6, updated_at=_day(1, 6))
     scm.calls.clear()
-    summary = await run_sync(scm, index_path, max_prs=1)
-    assert scm.pulls_read() == [6]
-    assert summary.watermark == _day(1, 6)
+    runs = [await run_sync(scm, index_path, max_prs=2) for _ in range(3)]
+    assert scm.pulls_read() == [6, 5, 4, 3, 2, 1]
+    assert [run.remaining for run in runs] == [4, 2, 0]
+    assert [run.watermark for run in runs] == [_day(1, 5), _day(1, 5), _day(1, 6)]
+    scm.calls.clear()
+    # The pass is over, so the next run starts the overlap again.
+    again = await run_sync(scm, index_path, max_prs=2)
+    assert scm.pulls_read() == [6, 5]
+    assert again.watermark == _day(1, 6)
+
+
+async def test_bounded_since_reaches_everything_when_run_again(index_path: Path) -> None:
+    scm = _many(6)
+    await run_sync(scm, index_path)
+    scm.calls.clear()
+    runs = [await run_sync(scm, index_path, since=_day(1), max_prs=2) for _ in range(3)]
+    assert scm.pulls_read() == [6, 5, 4, 3, 2, 1]
+    assert [run.remaining for run in runs] == [4, 2, 0]
+
+
+async def test_plain_run_between_bounded_since_runs_does_not_restart_them(
+    index_path: Path,
+) -> None:
+    scm = _many(6)
+    await run_sync(scm, index_path)
+    await run_sync(scm, index_path, since=_day(1), max_prs=2)
+    await run_sync(scm, index_path)
+    scm.calls.clear()
+    await run_sync(scm, index_path, since=_day(1), max_prs=4)
+    assert scm.pulls_read() == [4, 3, 2, 1]
+
+
+async def test_since_inside_the_overlap_does_not_drop_its_older_part(index_path: Path) -> None:
+    scm = FakeHistoryScm([FakePull(n, updated_at=_day(1, n)) for n in range(1, 6)])
+    await run_sync(scm, index_path)
+    scm.pulls[6] = FakePull(6, updated_at=_day(1, 6))
+    summary = await run_sync(scm, index_path, since=_day(1, 4))
+    assert summary.watermark == _day(1, 5)
 
 
 async def test_interrupted_run_keeps_what_it_read(index_path: Path) -> None:

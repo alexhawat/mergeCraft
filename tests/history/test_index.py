@@ -66,7 +66,14 @@ async def test_schema_has_tables_and_fts5(scm: FakeHistoryScm, index_path: Path)
     meta = dict(_rows(index_path, "SELECT key, value FROM meta"))
     assert meta["schema_version"] == "1"
     assert meta["repository"] == REPOSITORY
-    assert set(meta) == {"schema_version", "repository", "synced_at", "watermark", "content_hash"}
+    assert set(meta) == {
+        "schema_version",
+        "repository",
+        "synced_at",
+        "watermark",
+        "content_hash",
+        "sync_pass",
+    }
     hits = _rows(
         index_path,
         "SELECT kind, pr_number, fingerprint, path, text FROM history_fts "
@@ -222,6 +229,38 @@ async def test_failed_full_rebuild_keeps_the_previous_index(
         await run_sync(scm, index_path, full=True)
     assert before is not None
     assert _bytes(index_path) == before
+
+
+@pytest.mark.parametrize("narrowed", ["max_prs", "since", "page_cap"])
+async def test_partial_full_rebuild_never_replaces_a_usable_index(
+    scm: FakeHistoryScm, index_path: Path, monkeypatch: pytest.MonkeyPatch, narrowed: str
+) -> None:
+    await run_sync(scm, index_path)
+    before = _bytes(index_path)
+    options: dict[str, Any] = {
+        "max_prs": {"max_prs": 2},
+        "since": {"since": "2026-01-02T00:00:00Z"},
+        "page_cap": {},
+    }[narrowed]
+    if narrowed == "page_cap":
+        monkeypatch.setattr("mergecraft.history.sources._PAGE_SIZE", 2)
+        monkeypatch.setattr("mergecraft.history.sources._MAX_LISTING_PAGES", 1)
+    scm.calls.clear()
+    with pytest.raises(index.HistoryIndexError, match="is unchanged"):
+        await run_sync(scm, index_path, full=True, **options)
+    assert before is not None
+    assert _bytes(index_path) == before
+    assert scm.pulls_read() == []
+
+
+async def test_bounded_full_run_without_a_usable_index_continues_step_by_step(
+    scm: FakeHistoryScm, index_path: Path
+) -> None:
+    """With nothing to protect, a bounded first build keeps what it read."""
+    first = await run_sync(scm, index_path, full=True, max_prs=2)
+    assert (first.synced, first.remaining, first.rebuilt) == (2, 1, "requested")
+    second = await run_sync(scm, index_path)
+    assert (second.synced, second.pull_requests) == (1, 3)
 
 
 async def test_rebuild_is_not_undone_by_an_interrupted_write(

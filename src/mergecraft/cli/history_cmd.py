@@ -92,7 +92,7 @@ def _render(summary: SyncSummary) -> str:
     if summary.listing_incomplete:
         lines.append("Older pull requests were not listed: the listing reached its page cap.")
     if summary.remaining:
-        lines.append("Run it again to continue.")
+        lines.append("Run `mergecraft history sync` again, without --full, to continue.")
     if summary.pull_requests and not summary.rounds:
         lines.append(
             "No review by mergeCraft's own account was found. Set reviewerBotLogin or "
@@ -144,9 +144,10 @@ def sync(
     json_output: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
     """Read reviews and findings from GitHub into the local index. Never writes to GitHub."""
-    if full and pr:
+    if full and (pr or since):
         cli_bail(
-            "--full rebuilds everything; do not combine it with --pr", code=CLI_USAGE_EXIT_CODE
+            "--full rebuilds everything; do not combine it with --pr or --since",
+            code=CLI_USAGE_EXIT_CODE,
         )
     options = SyncOptions(
         pulls=tuple(pr or ()),
