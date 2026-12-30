@@ -273,6 +273,12 @@ issues-showcase-readiness follow-up. -->
   ``GITHUB_TOKEN`` / provider keys / askpass) remains the binding control.
   Trusted-tier shell does not force ``--net`` so provider CLIs can still
   reach their APIs.
+- **The review job restores a cache only when told to, and never saves one.** In
+  this repository `mergecraft.yml` sets `cache-mode: read`. With the
+  `HISTORY_INDEX_ENABLED` variable set, the review job restores the review history
+  index that `history-index.yml` saves, never for a fork pull request, and deletes a
+  file that fails `mergecraft history check` (experimental). What that trusts is in
+  [Review history](review-history.md#who-may-write-it).
 
 Report vulnerabilities via [SECURITY.md](../SECURITY.md). What a review does and
 never does: [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md).
@@ -531,6 +537,10 @@ The `env:` indirection is mandatory — interpolating the packet directly into a
 `run:` body puts it in the process table and re-renders it into the log. The
 packet is also written to `$GITHUB_OUTPUT` by the Action and consumed in-process
 for fallback routing; the artifact is what survives after the runner is recycled.
+
+The review history index is not an artifact. It lives in the Actions cache, which
+`history-index.yml` updates once a day, with read permissions only
+([Review history](review-history.md#keeping-the-index-in-github-actions)).
 
 When you gate pin copies against each other, read the workflow side from the
 **default branch** (`git show origin/main:.github/workflows/mergecraft.yml`), not

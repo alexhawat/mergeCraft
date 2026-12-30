@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rounds and verdicts, and earlier findings like one with how they ended. Every record is
   cited, and stored text comes back marked as untrusted. The public MCP profile offers the
   same as `search_history`, `get_pr_history` and `similar_findings`, nine tools in all.
+- `mergecraft history check` (experimental) says whether an index restored from a cache
+  can be used, and deletes it if not. In this repository a daily workflow can keep the
+  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set.
 - GPT-6.1 Terra is in the model catalog as `openai/gpt-6.1-terra`, so it can be set as
   the judge model. mergeCraft previously ignored that setting as an unknown model.
 - Detection campaigns can collect two independent reviews through a pinned HITL

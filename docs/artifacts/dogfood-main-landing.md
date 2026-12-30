@@ -53,6 +53,12 @@ automatic route or split jobs; consumer configs only accept the
 `review.splitReview` policy and do not install automatic split planning.
 Regenerate the dogfood artifact only when the shared hardened template changes.
 
+## Review history index
+
+The steps that restore and check the [review history index](../review-history.md#keeping-the-index-in-github-actions),
+and `cache-mode: read`, are in the dogfood artifact but not in the hardened template.
+Add them again after you regenerate it.
+
 ## Explicit non-actions (W10)
 
 - Do **not** commit `.github/workflows/mergecraft.yml` on `pre-0.0.1` from the batch worktree unless the operator decides this repo should also run mergeCraft from the staging branch (inert under current default-branch policy).

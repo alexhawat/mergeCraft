@@ -1,6 +1,10 @@
 # actionlint 1.7.12 predates GitHub's concurrency.queue property.
 # The promotion contract tests assert its value and concurrency group.
+# It also predates the cache-mode key, which the history index tests assert.
 paths:
   ".github/workflows/ci-cd.yml":
     ignore:
       - '^unexpected key "queue" for "concurrency" section\.'
+  ".github/workflows/mergecraft.yml":
+    ignore:
+      - '^unexpected key "cache-mode" for "workflow" section\.'

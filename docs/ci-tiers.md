@@ -262,6 +262,7 @@ in the workflow so that changes can be checked against this inventory.
 | `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
 | `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
+| `history-index.yml` | `index` | 3 | Update the review history index in the Actions cache; the schedule is off until an operator enables it |
 | `ruleset-drift.yml` | `drift` | 3 | Compare the live rulesets with the committed expectation; bypass actors are not visible to it |
 | `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
 | `test-durations.yml` | `durations` | 3 | Measure the full suite, validate the 95% rule, and save the shard cache on `main` |

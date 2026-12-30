@@ -267,6 +267,7 @@ needs a new review.
 | `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
 | `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
+| `mergecraft history check` | Experimental. Check an index copied from elsewhere. Deletes the file when it cannot be used. |
 | `mergecraft history search <text>` | Experimental. Search past findings in the local index. Makes no network call. |
 | `mergecraft history show --pr N` | Experimental. Show one pull request's rounds, verdicts and findings from the local index. |
 | `mergecraft history similar` | Experimental. Find earlier findings like one, and count how they ended. Makes no network call. |
