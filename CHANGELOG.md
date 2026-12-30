@@ -281,6 +281,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An OpenCode review that stops before doing anything is now told once to start. Such
+  a review previously ended without a verdict and needed a manual re-run.
 - A review on macOS keeps credit for lines after an empty row in the output
   of `nl` when the text matches the reviewed commit.
 
