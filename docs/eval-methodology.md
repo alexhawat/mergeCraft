@@ -47,7 +47,8 @@ surface; it is not live-provider rescoring unless you opt into a separate bench 
 search over past reviews, not the reviews: a frozen snapshot of this repository's
 public review records and labelled questions about them. Its
 [README](../evals/history_retrieval/README.md) holds the layout, the labelling rule
-and the numbers.
+and the numbers. The first baseline has an overall Recall@10 of 0.75. It is provisional:
+an agent drafted the labels and no person has checked them.
 
 APIs: `mergecraft.evals.corpora`, `mergecraft.evals.quality_metrics`.
 
