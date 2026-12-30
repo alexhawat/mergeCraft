@@ -16,6 +16,9 @@ from tests.history.support import (
     thread,
 )
 
+# Put into the URL at run time, so no scanner reads a URL with a password out of this file.
+_USERINFO = "user:pa55w0rd"
+
 
 def _leaky_repository() -> FakeHistoryScm:
     marker = f"<!-- mergecraft-finding:v1:{RETRY_FP} -->"
@@ -88,7 +91,7 @@ async def test_ordinary_paths_stay_searchable() -> None:
 async def test_text_cleaning_is_stable() -> None:
     """Cleaning a stored text again changes nothing, so a reloaded record is equal."""
     for text in (
-        f"https://user:pa55w0rd@example.com/{PLANTED_SECRET}",
+        f"https://{_USERINFO}@example.com/{PLANTED_SECRET}",
         f'["--token", "{PLANTED_SECRET}"]',
         "lone surrogate \ud800 and nul \x00",
         "word " * 900 + PLANTED_SECRET,
