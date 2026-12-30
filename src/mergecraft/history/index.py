@@ -20,6 +20,7 @@ Exports:
     Functions:
         open_index — Open and check an existing index, read-only by default.
         create_index — Create an empty index in memory.
+        recovery_files — List SQLite recovery entries beside an index.
         save_index — Replace the index file atomically.
         replace_record — Replace one pull request's rows in one transaction.
         finish_sync — Store the sync's metadata and the content hash.
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -98,6 +100,7 @@ CREATE INDEX finding_outcome ON finding (outcome);
 CREATE INDEX pull_request_merged_at ON pull_request (merged_at);
 """
 
+_RECOVERY_SUFFIXES: Final[tuple[str, ...]] = ("-journal", "-wal", "-shm")
 _DELETE_PULL: Final[tuple[str, ...]] = (
     "DELETE FROM pull_request WHERE number = ?",
     "DELETE FROM review_round WHERE pr_number = ?",
@@ -293,12 +296,21 @@ def create_index(repository: str) -> sqlite3.Connection:
     return connection
 
 
+def recovery_files(path: Path) -> list[Path]:
+    """Return what lies where SQLite looks for changes to replay into ``path``.
+
+    A link counts even when its target is missing: SQLite would create the target.
+    """
+    candidates = [path.with_name(path.name + suffix) for suffix in _RECOVERY_SUFFIXES]
+    return [item for item in candidates if os.path.lexists(item)]
+
+
 def save_index(connection: sqlite3.Connection, path: Path) -> None:
     """Replace the index file with the content of ``connection``.
 
-    A reader sees the old file or the new one. A rollback journal left by an
-    interrupted write belongs to the old file and is removed first: SQLite would
-    otherwise replay it into the new one.
+    A reader sees the old file or the new one. Recovery files left by an
+    interrupted write belong to the old file and are removed first: SQLite would
+    otherwise replay them into the new one.
 
     Args:
         connection (sqlite3.Connection): Usually an index from :func:`create_index`.
@@ -306,7 +318,8 @@ def save_index(connection: sqlite3.Connection, path: Path) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     data = connection.serialize()
-    path.with_name(f"{path.name}-journal").unlink(missing_ok=True)
+    for leftover in recovery_files(path):
+        leftover.unlink()
     write_bytes_atomically(path, data)
 
 

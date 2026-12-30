@@ -23,7 +23,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
-from mergecraft.history.index import create_index, read_meta
+from mergecraft.history.index import create_index, read_meta, recovery_files
 from mergecraft.history.record import HISTORY_SCHEMA_VERSION
 
 if TYPE_CHECKING:
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 MAX_INDEX_BYTES: Final[int] = 200 * 1024 * 1024
 _SQLITE_HEADER: Final[bytes] = b"SQLite format 3\x00"
-_RECOVERY_SUFFIXES: Final[tuple[str, ...]] = ("-journal", "-wal", "-shm")
 # FTS5 creates these itself, and their SQL may differ between SQLite versions.
 _FTS_SHADOW_PREFIX: Final[str] = "history_fts_"
 
@@ -65,8 +64,8 @@ class IndexCheck:
 def check_index(path: Path, *, repository: str, max_bytes: int = MAX_INDEX_BYTES) -> IndexCheck:
     """Check the index at ``path`` and remove it unless it can be used.
 
-    A valid file is never written to. A rejected one is removed together with any
-    SQLite recovery file beside it.
+    A valid file is never written to. A rejected one is removed. SQLite recovery
+    files are removed with it, and also when there is no index.
 
     Args:
         path (Path): The index file.
@@ -77,24 +76,25 @@ def check_index(path: Path, *, repository: str, max_bytes: int = MAX_INDEX_BYTES
         IndexCheck: What was found.
 
     Raises:
-        OSError: A rejected file could not be removed, so the path is not safe to read.
+        OSError: A rejected or recovery file could not be removed, so the path is not safe to read.
     """
     try:
         found = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
+        _remove_recovery_files(path)
         return IndexCheck("absent", None, str(path))
     reason = _reject_reason(path, found.st_mode, found.st_size, repository, max_bytes)
     if reason is None:
         return IndexCheck("valid", None, str(path))
     path.unlink()
-    for sibling in _recovery_files(path):
-        sibling.unlink(missing_ok=True)
+    _remove_recovery_files(path)
     return IndexCheck("rejected", reason, str(path))
 
 
-def _recovery_files(path: Path) -> list[Path]:
-    """Return where SQLite would look for changes to replay into ``path``."""
-    return [path.with_name(path.name + suffix) for suffix in _RECOVERY_SUFFIXES]
+def _remove_recovery_files(path: Path) -> None:
+    """Remove what SQLite would replay into the next index at ``path``."""
+    for leftover in recovery_files(path):
+        leftover.unlink()
 
 
 def _reject_reason(
@@ -109,7 +109,7 @@ def _reject_reason(
         with path.open("rb") as handle:
             if handle.read(len(_SQLITE_HEADER)) != _SQLITE_HEADER:
                 return "not_sqlite"
-        if any(sibling.exists() for sibling in _recovery_files(path)):
+        if recovery_files(path):
             return "recovery_file"
         # ``immutable`` keeps SQLite from locking the file or creating one beside it.
         uri = f"{path.absolute().as_uri()}?mode=ro&immutable=1"

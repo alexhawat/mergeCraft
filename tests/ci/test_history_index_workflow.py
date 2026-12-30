@@ -246,6 +246,11 @@ def test_restore_is_followed_by_history_check(workflow: str) -> None:
     assert "mergecraft history check --json" in steps[at + 1]["run"]
 
 
+def test_writer_and_review_job_run_the_same_check_script() -> None:
+    writer = _named(_steps(_writer_job()), _CHECK)
+    assert writer["run"] == _named(_review_steps(), _CHECK)["run"]
+
+
 def test_restore_happens_before_any_step_that_handles_the_pull_request() -> None:
     steps = _review_steps()
     restored = steps.index(_named(steps, _CHECK))
@@ -375,12 +380,15 @@ def test_check_step_succeeds_whatever_was_restored(
     assert index.exists() is kept
 
 
-@pytest.mark.parametrize("uv", ["exit 3", 'echo \'{"status": "unknown"}\'', "exit 0"])
-def test_index_that_could_not_be_checked_is_removed(tmp_path: Path, uv: str) -> None:
+@pytest.mark.parametrize("workflow", [_WRITER, _REVIEW])
+@pytest.mark.parametrize(
+    "uv", ["exit 3", 'echo \'{"status": "unknown"}\'', "exit 0", "echo not json", "echo '[1]'"]
+)
+def test_index_that_could_not_be_checked_is_removed(tmp_path: Path, workflow: str, uv: str) -> None:
     index = tmp_path / "mergecraft" / "history" / INDEX_FILE_NAME
     index.parent.mkdir(parents=True)
     _good(index)
-    done, output, summary = _run_check(tmp_path, workflow=_REVIEW, uv=uv)
+    done, output, summary = _run_check(tmp_path, workflow=workflow, uv=uv)
     assert done.returncode == 0, done.stderr
     assert output == "status=rejected\n"
     assert "could not be checked" in summary

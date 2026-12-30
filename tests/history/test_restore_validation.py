@@ -175,6 +175,34 @@ def test_index_with_a_recovery_file_is_rejected(restored: Path, suffix: str) -> 
     _assert_rejected(restored, "recovery_file")
 
 
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_dangling_recovery_link_is_rejected(restored: Path, tmp_path: Path, suffix: str) -> None:
+    """A later writer would create the link's target, outside the index directory."""
+    target = tmp_path / "outside"
+    restored.with_name(restored.name + suffix).symlink_to(target)
+    _assert_rejected(restored, "recovery_file")
+    assert not target.exists()
+
+
+def test_recovery_files_without_an_index_are_removed(index_path: Path, tmp_path: Path) -> None:
+    """They would otherwise be replayed into the index the next sync creates."""
+    index_path.parent.mkdir(parents=True)
+    index_path.with_name(f"{index_path.name}-wal").write_bytes(b"planted")
+    index_path.with_name(f"{index_path.name}-shm").symlink_to(tmp_path / "outside")
+    result = _check(index_path)
+    assert (result.status, result.reason) == ("absent", None)
+    assert list(index_path.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_saving_an_index_removes_old_recovery_files(index_path: Path, suffix: str) -> None:
+    index_path.parent.mkdir(parents=True)
+    index_path.with_name(index_path.name + suffix).write_bytes(b"left over")
+    with closing(create_index(REPOSITORY)) as connection:
+        save_index(connection, index_path)
+    assert list(index_path.parent.iterdir()) == [index_path]
+
+
 def test_missing_file_is_absent(index_path: Path) -> None:
     result = _check(index_path)
     assert (result.status, result.reason) == ("absent", None)

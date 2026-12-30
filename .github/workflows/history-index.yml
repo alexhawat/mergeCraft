@@ -74,9 +74,14 @@ jobs:
           set -uo pipefail
           status=""
           reason=""
-          if result="$(uv run --frozen --no-dev mergecraft history check --json)"; then
-            status="$(jq -r '.status // ""' <<< "${result}")"
-            reason="$(jq -r '.reason // ""' <<< "${result}")"
+          # Every command is part of the condition: this shell stops at a failure
+          # elsewhere, and would then leave an unchecked file in place.
+          if ! {
+            result="$(uv run --frozen --no-dev mergecraft history check --json)" &&
+              status="$(jq -r '.status // ""' <<< "${result}")" &&
+              reason="$(jq -r '.reason // ""' <<< "${result}")"
+          }; then
+            status=""
           fi
           case "${status}" in
             valid | absent | rejected) ;;
