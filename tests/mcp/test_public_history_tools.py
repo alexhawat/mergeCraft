@@ -29,12 +29,11 @@ from tests.mcp.public_mcp_support import (
 
 import mergecraft.mcp.public as public_mod
 from mergecraft.cli.mcp_serve import build_mcp_tool_context
+from mergecraft.history.query import HistoryQuery, PullRequestQuery, SimilarQuery
 from mergecraft.mcp.shared import ToolClass
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.xfail(strict=True, reason="green after W4")
 
 _TOOLS = ("search_history", "get_pr_history", "similar_findings")
 _CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
@@ -106,6 +105,16 @@ def test_history_tools_only_read_and_say_when_not_to_use_them(tmp_path: Path, na
     assert (spec.tool_class, spec.mutates) == (ToolClass.REVIEW_READ, False)
     assert "Do not use" in spec.description
     assert "untrusted" in spec.description
+
+
+def test_schema_offers_every_field_of_the_question(tmp_path: Path) -> None:
+    specs = _specs(tmp_path)
+    offered = {name: set(specs[name].input_schema["properties"]) for name in _TOOLS}
+    assert offered == {
+        "search_history": set(HistoryQuery.model_fields),
+        "get_pr_history": set(PullRequestQuery.model_fields),
+        "similar_findings": set(SimilarQuery.model_fields),
+    }
 
 
 @pytest.mark.parametrize(

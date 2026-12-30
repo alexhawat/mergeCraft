@@ -130,6 +130,9 @@ not filtered, so its tail can be unrelated.
 **One pull request.** Its rounds and verdicts come back in order, with every finding and
 what became of it.
 
+**From an agent.** The [public MCP profile](mcp.md) offers the same three questions as
+`search_history`, `get_pr_history` and `similar_findings`.
+
 ## What comes back
 
 The experimental `mergecraft history` commands print Markdown, or JSON with `--json`.

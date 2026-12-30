@@ -476,7 +476,6 @@ def test_internal_findings_json_path_closes_mkstemp_fd(
     assert closed == [42]
 
 
-@pytest.mark.xfail(strict=True, reason="green after W4")
 def test_public_catalog_is_the_nine_review_only_tools() -> None:
     assert (
         frozenset(

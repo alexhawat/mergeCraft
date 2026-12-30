@@ -43,7 +43,6 @@ def test_forbidden_capabilities_remain_forbidden_in_get_capabilities_payload() -
         assert capability in forbidden
 
 
-@pytest.mark.xfail(strict=True, reason="green after W4")
 @pytest.mark.parametrize(
     ("case_id", "tool_name"),
     [

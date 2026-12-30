@@ -58,7 +58,7 @@ def build_server_json() -> dict[str, Any]:
     return {
         "$schema": SCHEMA_URI,
         "name": REGISTRY_NAME,
-        "description": ("Public mergeCraft MCP: six review-only tools over completed-review IR."),
+        "description": "Public mergeCraft MCP: nine review-only tools over stored reviews and history.",
         "version": version,
         "packages": [
             {
