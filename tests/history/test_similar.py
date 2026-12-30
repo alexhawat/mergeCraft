@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
+from mergecraft.history import query
 from tests.history.query_support import (
     CACHE_FP,
     LOOP_FP,
@@ -14,7 +15,6 @@ from tests.history.query_support import (
     RETRY_PATH,
     RETRY_TEXT,
     TIMEOUT_FP,
-    LazyModule,
     build_index,
     demo_records,
     keys,
@@ -22,9 +22,6 @@ from tests.history.query_support import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-query = LazyModule("mergecraft.history.query")
-pytestmark = pytest.mark.xfail(strict=True, reason="green after W2")
 
 
 @pytest.fixture

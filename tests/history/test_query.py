@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
+from mergecraft.history import query
 from tests.history.query_support import (
     CACHE_FP,
     LOOP_FP,
@@ -20,7 +21,6 @@ from tests.history.query_support import (
     SYNC_COMMAND,
     TIMEOUT_FP,
     WEB,
-    LazyModule,
     build_index,
     demo_records,
     finding,
@@ -32,9 +32,6 @@ from tests.history.query_support import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-query = LazyModule("mergecraft.history.query")
-pytestmark = pytest.mark.xfail(strict=True, reason="green after W2")
 
 
 @pytest.fixture
@@ -349,12 +346,12 @@ def test_response_size_cap(index_path: Path) -> None:
     # Escaped as JSON, one of these characters takes twelve.
     index = _many(index_path, 50, "\U0001f600 " * 250)
     result = _search(index, limit=50)
-    size = len(json.dumps(result.model_dump(mode="json"), indent=2))
+    size = len(json.dumps(result.payload(), indent=2))
     assert 0 < len(result.records) < 50
     assert size <= 32_000
     assert (result.truncated, result.more_records) == (True, True)
     whole = query.pull_request_history(index, 1)
-    assert len(json.dumps(whole.model_dump(mode="json"), indent=2)) <= 32_000
+    assert len(json.dumps(whole.payload(), indent=2)) <= 32_000
     assert whole.more_records is True
 
 

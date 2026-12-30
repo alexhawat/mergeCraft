@@ -92,6 +92,33 @@ without its packet loses its category, severity and rule.
 **Records file.** `--records-out FILE` also writes every indexed record as one JSON
 object per line.
 
+## Asking questions
+
+A question is answered from the index alone. Nothing is read from GitHub, and
+nothing starts a sync: with no index, or one this version cannot read, the answer is
+an `index_missing` error that names the experimental `mergecraft history sync`.
+
+**Filters come first, text second.** A search can be narrowed by pull request, path,
+category, severity, state, outcome and date. A path is a file or a directory. A date is
+the day a pull request was merged, or last updated when it was not. The text then ranks
+what is left by how well it matches the path, the title, the finding and the replies.
+Without text, the newest come first.
+
+**A text is only words.** Every word must occur in a record, unless you ask for any of
+them. Quotes, `*`, `OR`, `NEAR` and `column:` have no special meaning. Words match
+whole: `retry` does not find `retries`. A pull request whose title matches is returned
+too, unless a filter asks about findings.
+
+**Findings like this one.** Name a finding by its fingerprint, or by a path and a
+text. The answer puts the same fingerprint in another pull request first, then findings
+on the same path, then findings that share words with the text. The pull request the
+finding came from is left out unless you ask for it. The answer counts how the returned
+findings ended, for example three `fixed` and one `rejected`. The last group is ranked,
+not filtered, so its tail can be unrelated.
+
+**One pull request.** Its rounds and verdicts come back in order, with every finding and
+what became of it.
+
 ## Where the index lives
 
 The index is one file, `index.sqlite3`. mergeCraft uses the first match:

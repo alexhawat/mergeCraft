@@ -23,7 +23,7 @@ REPOSITORY = "acme/demo"
 WEB = f"https://github.com/{REPOSITORY}"
 SYNC_COMMAND = "mergecraft history sync"
 
-RETRY_PATH = "src/mcp/retry.py"
+RETRY_PATH = "src/mcp/client.py"
 RETRY_TEXT = "The retry budget is never reset, so the second call fails at once."
 RETRY_FP = finding_fingerprint(path=RETRY_PATH, body=RETRY_TEXT)
 TIMEOUT_TEXT = "The timeout is read twice."
