@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 from loguru import logger
 
 from mergecraft.history.index import (
+    IncompleteRebuildError,
     IndexMissingError,
     IndexSchemaError,
     IndexUnreadableError,
@@ -46,7 +47,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from mergecraft.history.sources import ListedPull
+    from mergecraft.history.index import IndexMeta
+    from mergecraft.history.sources import ListedPull, PullListing
     from mergecraft.scm.protocol import ScmProvider
 
 DEFAULT_MAX_PRS: Final[int] = 200
@@ -59,8 +61,10 @@ class SyncOptions:
 
     Attributes:
         pulls: Read exactly these pull requests and list nothing.
-        since: Read again everything updated since this time (ISO 8601, UTC).
-        full: Rebuild the index from nothing; the old file stays until that succeeds.
+        since: Read again everything updated since this time (ISO 8601, UTC). A
+            bounded run continues where the one before stopped.
+        full: Rebuild the index from nothing. A usable old file is replaced only by a
+            complete rebuild, so one that would not fit in this run is refused.
         max_prs: Most pull requests to read in this run.
         packets_dir: Directory of evidence packets.
         records_out: Also write every stored record here as JSON lines.
@@ -113,10 +117,10 @@ class _Plan:
     """The pull requests to read, in order, and the watermark to store after them."""
 
     pulls: list[tuple[int, str | None]] = field(default_factory=list)
-    must_read: int = 0
     watermark: str | None = None
     reached: str | None = None
     listing_incomplete: bool = False
+    ends_pass: bool = False
 
 
 @contextmanager
@@ -138,29 +142,51 @@ def writer_lock(index_path: Path) -> Iterator[Path]:
 
 def _open_for_sync(
     index_path: Path, *, repository: str, full: bool
-) -> tuple[sqlite3.Connection, str | None]:
-    """Return a writable index and the reason it was rebuilt, if it was.
+) -> tuple[sqlite3.Connection, str | None, bool]:
+    """Return a writable index, why it was rebuilt if it was, and whether it is in memory.
 
-    A requested rebuild happens in memory, so the old index survives a failure.
-    An index that cannot be used is replaced by an empty one at once: there is
-    nothing to keep, and each pull request read is then kept if the run stops.
+    A requested rebuild of a usable index happens in memory, so the old one stays
+    until it is replaced. An index that is missing or cannot be used is replaced
+    by an empty one at once: there is nothing to keep, and each pull request read
+    is then kept if the run stops.
     """
-    if full:
-        return create_index(repository), "requested"
     reason: str | None = None
     try:
-        return open_index(index_path, repository=repository, read_only=False), None
+        # A rebuild may replace the index of another repository, once it is complete.
+        current = open_index(index_path, repository=None if full else repository, read_only=False)
     except IndexMissingError:
-        pass
+        reason = "requested" if full else None
     except IndexSchemaError as err:
         reason = "schema_version"
         logger.warning("history sync: rebuilding: {}", err)
     except IndexUnreadableError as err:
         reason = "unreadable"
         logger.warning("history sync: rebuilding: {}", err)
+    else:
+        if not full:
+            return current, None, False
+        current.close()
+        return create_index(repository), "requested", True
     with closing(create_index(repository)) as empty:
         save_index(empty, index_path)
-    return open_index(index_path, repository=repository, read_only=False), reason
+    return open_index(index_path, repository=repository, read_only=False), reason, False
+
+
+def _require_complete_rebuild(plan: _Plan, *, options: SyncOptions, index_path: Path) -> None:
+    """Refuse, before reading anything, a rebuild that would leave pull requests out."""
+    if options.since is not None or options.pulls:
+        problem = "a full rebuild cannot be limited to a date or to named pull requests"
+    elif plan.listing_incomplete:
+        problem = "the repository has more pull requests than one listing can return"
+    elif len(plan.pulls) > options.max_prs:
+        problem = (
+            f"a full rebuild reads {len(plan.pulls)} pull requests in one run; "
+            f"pass --max-prs {len(plan.pulls)}, or delete the file to build it in steps"
+        )
+    else:
+        return
+    msg = f"{problem}. The review history at {index_path} is unchanged"
+    raise IncompleteRebuildError(msg)
 
 
 def _utc(moment: datetime) -> str:
@@ -169,38 +195,54 @@ def _utc(moment: datetime) -> str:
 
 
 def _plan(
-    listed: list[ListedPull],
+    listing: PullListing,
     *,
-    stored: dict[int, str],
-    watermark: str | None,
+    stored: dict[int, tuple[str, int]],
+    meta: IndexMeta,
+    floor: str | None,
     since: str | None,
 ) -> _Plan:
-    """Decide what to read from the listing, newest first.
+    """Decide what to read from the listing.
 
-    A pull request whose stored update time differs from the listed one must be
-    read. One that is current is read again only when it was updated before the
-    watermark, inside the overlap, or when the caller named a start date:
-    resolving a thread does not move a pull request's update time.
+    A pull request whose stored update time differs from the listed one comes
+    first, newest first. One that is current is read again when it was updated
+    before the watermark, inside the overlap, or when the caller named a start
+    date: resolving a thread does not move a pull request's update time. Those
+    read longest ago come first, and one already read in this pass is left out,
+    so bounded runs work through all of them instead of repeating the newest.
 
-    The watermark moves only when nothing older is left out. A start date later
-    than the watermark leaves such a gap.
+    The watermark moves only once nothing listed is left, and never when a start
+    date left out changes a plain run would have listed.
     """
-    changed = [pull for pull in listed if stored.get(pull.number) != pull.updated_at]
-    current = [pull for pull in listed if stored.get(pull.number) == pull.updated_at]
+
+    def current(pull: ListedPull) -> bool:
+        return pull.number in stored and stored[pull.number][0] == pull.updated_at
+
+    changed = [pull for pull in listing.pulls if not current(pull)]
     again = [
         pull
-        for pull in current
-        if since is not None or (watermark is not None and pull.updated_at <= watermark)
+        for pull in listing.pulls
+        if current(pull)
+        and stored[pull.number][1] < meta.sync_pass
+        and (
+            since is not None or (meta.watermark is not None and pull.updated_at <= meta.watermark)
+        )
     ]
-    gap = since is not None and (watermark is None or since > watermark)
+    again.sort(key=lambda pull: stored[pull.number][1])
     newest = max(
-        [pull.updated_at for pull in listed] + ([watermark] if watermark else []), default=None
+        (
+            *(pull.updated_at for pull in listing.pulls),
+            *([meta.watermark] if meta.watermark else []),
+        ),
+        default=None,
     )
+    gap = since is not None and (floor is None or since > floor)
     return _Plan(
         pulls=[(pull.number, pull.updated_at) for pull in [*changed, *again]],
-        must_read=len(changed),
-        watermark=watermark,
-        reached=watermark if gap else newest,
+        watermark=meta.watermark,
+        reached=meta.watermark if gap or listing.incomplete else newest,
+        listing_incomplete=listing.incomplete,
+        ends_pass=True,
     )
 
 
@@ -213,23 +255,27 @@ async def _plan_run(
     options: SyncOptions,
 ) -> _Plan:
     """List pull requests unless some are named, and plan the run."""
-    watermark = read_meta(connection).watermark
+    meta = read_meta(connection)
     if options.pulls:
         return _Plan(
             pulls=[(number, None) for number in dict.fromkeys(options.pulls)],
-            watermark=watermark,
-            reached=watermark,
+            watermark=meta.watermark,
+            reached=meta.watermark,
         )
-    floor = options.since
-    if floor is None and watermark is not None:
-        floor = _utc(datetime.fromisoformat(watermark) - _OVERLAP)
-    listing = await list_pull_requests(scm, owner, repo, since=floor)
-    stored = dict(connection.execute("SELECT number, updated_at FROM pull_request").fetchall())
-    plan = _plan(listing.pulls, stored=stored, watermark=watermark, since=options.since)
-    plan.listing_incomplete = listing.incomplete
-    if listing.incomplete:
-        plan.reached = watermark
-    return plan
+    floor = (
+        _utc(datetime.fromisoformat(meta.watermark) - _OVERLAP)
+        if meta.watermark is not None
+        else None
+    )
+    listing = await list_pull_requests(scm, owner, repo, since=options.since or floor)
+    stored = {
+        number: (updated_at, sync_pass)
+        for number, updated_at, sync_pass in connection.execute(
+            "SELECT number, updated_at, sync_pass FROM pull_request "
+            "JOIN last_read ON pr_number = number"
+        )
+    }
+    return _plan(listing, stored=stored, meta=meta, floor=floor, since=options.since)
 
 
 async def sync_history(
@@ -256,14 +302,19 @@ async def sync_history(
         SyncSummary: What was read, what is left and what the index holds.
 
     Raises:
+        IncompleteRebuildError: A full rebuild would not read everything.
         HistoryIndexError: The index describes another repository or cannot be opened.
     """
     repository = f"{owner}/{repo}"
     synced_at = _utc(datetime.now(UTC))
     with writer_lock(index_path):
-        connection, rebuilt = _open_for_sync(index_path, repository=repository, full=options.full)
+        connection, rebuilt, in_memory = _open_for_sync(
+            index_path, repository=repository, full=options.full
+        )
         with closing(connection):
             plan = await _plan_run(scm, owner, repo, connection=connection, options=options)
+            if in_memory:
+                _require_complete_rebuild(plan, options=options, index_path=index_path)
             batch = plan.pulls[: options.max_prs]
             packets = (
                 load_packets(options.packets_dir, repository=repository)
@@ -287,10 +338,15 @@ async def sync_history(
                 if record.pull_request.incomplete:
                     incomplete.append(number)
                 logger.debug("history sync: stored PR #{}", number)
-            caught_up = len(batch) >= plan.must_read
-            watermark = plan.reached if caught_up else plan.watermark
-            content_hash = finish_sync(connection, synced_at=synced_at, watermark=watermark)
-            if options.full:
+            finished = len(batch) == len(plan.pulls)
+            watermark = plan.reached if finished else plan.watermark
+            content_hash = finish_sync(
+                connection,
+                synced_at=synced_at,
+                watermark=watermark,
+                pass_finished=finished and plan.ends_pass,
+            )
+            if in_memory:
                 save_index(connection, index_path)
             if options.records_out:
                 write_records(connection, options.records_out)

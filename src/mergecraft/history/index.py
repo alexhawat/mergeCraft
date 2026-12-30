@@ -14,6 +14,7 @@ Exports:
         IndexMissingError — No index file exists.
         IndexUnreadableError — The file is not a history index.
         IndexSchemaError — The index was written by another schema version.
+        IncompleteRebuildError — A full rebuild would not read everything.
         IndexRepositoryError — The index describes another repository.
         IndexMeta — The index's own metadata.
     Functions:
@@ -84,6 +85,7 @@ CREATE TABLE packet_ref (
     schema_version TEXT NOT NULL, decision TEXT, source TEXT NOT NULL,
     PRIMARY KEY (pr_number, reviewed_head_sha)
 );
+CREATE TABLE last_read (pr_number INTEGER PRIMARY KEY, sync_pass INTEGER NOT NULL);
 CREATE VIRTUAL TABLE history_fts USING fts5(
     title, path, text, replies, kind UNINDEXED, pr_number UNINDEXED, fingerprint UNINDEXED,
     tokenize = 'unicode61'
@@ -103,6 +105,7 @@ _DELETE_PULL: Final[tuple[str, ...]] = (
     "DELETE FROM thread_reply WHERE pr_number = ?",
     "DELETE FROM packet_ref WHERE pr_number = ?",
     "DELETE FROM history_fts WHERE pr_number = ?",
+    "DELETE FROM last_read WHERE pr_number = ?",
 )
 _INSERT_PULL: Final[str] = """
 INSERT INTO pull_request VALUES (:number, :title, :state, :merged, :merged_at, :base_ref,
@@ -125,12 +128,15 @@ _INSERT_PACKET: Final[str] = """
 INSERT INTO packet_ref VALUES (:pr_number, :position, :reviewed_head_sha, :schema_version,
     :decision, :source)
 """
+_INSERT_LAST_READ: Final[str] = """
+INSERT INTO last_read SELECT ?, CAST(value AS INTEGER) FROM meta WHERE key = 'sync_pass'
+"""
 _INSERT_FTS: Final[str] = """
 INSERT INTO history_fts VALUES (:title, :path, :text, :replies, :kind, :pr_number, :fingerprint)
 """
 
-# The data tables in a fixed order. ``meta`` is left out of the content hash:
-# it holds the time of the sync, which differs between two equal indexes.
+# The data tables in a fixed order. ``meta`` and ``last_read`` are left out of the
+# content hash: they describe the syncs, which differ between two equal indexes.
 _CONTENT_QUERIES: Final[tuple[tuple[str, str], ...]] = (
     ("pull_request", "SELECT * FROM pull_request ORDER BY number"),
     ("review_round", "SELECT * FROM review_round ORDER BY pr_number, round_index, review_id"),
@@ -159,6 +165,10 @@ class IndexSchemaError(HistoryIndexError):
     """The index was written by another schema version."""
 
 
+class IncompleteRebuildError(HistoryIndexError):
+    """A full rebuild would replace a usable index with a partial one."""
+
+
 class IndexRepositoryError(HistoryIndexError):
     """The index describes another repository."""
 
@@ -174,6 +184,8 @@ class IndexMeta:
         watermark: Every pull request updated up to this time has been read;
             ``None`` until a sync has caught up once.
         content_hash: Hash over the data tables; ``None`` while a sync is unfinished.
+        sync_pass: Number of the current pass. A pass ends when a run leaves nothing
+            unread, and ``last_read`` says in which pass each pull request was read.
     """
 
     schema_version: str
@@ -181,6 +193,7 @@ class IndexMeta:
     synced_at: str
     watermark: str | None
     content_hash: str | None
+    sync_pass: int
 
 
 def _connect(target: str, *, uri: bool = False) -> sqlite3.Connection:
@@ -199,6 +212,7 @@ def read_meta(connection: sqlite3.Connection) -> IndexMeta:
         synced_at=str(values.get("synced_at") or ""),
         watermark=values.get("watermark"),
         content_hash=values.get("content_hash"),
+        sync_pass=int(values.get("sync_pass") or 0),
     )
 
 
@@ -273,6 +287,7 @@ def create_index(repository: str) -> sqlite3.Connection:
             ("synced_at", None),
             ("watermark", None),
             ("content_hash", None),
+            ("sync_pass", "0"),
         ],
     )
     return connection
@@ -335,6 +350,7 @@ def replace_record(connection: sqlite3.Connection, record: HistoryRecord) -> Non
             ],
         )
         connection.executemany(_INSERT_FTS, _fts_rows(record))
+        connection.execute(_INSERT_LAST_READ, (number,))
         connection.execute("UPDATE meta SET value = NULL WHERE key = 'content_hash'")
         connection.execute("COMMIT")
     except BaseException:
@@ -377,13 +393,20 @@ def _content_hash(connection: sqlite3.Connection) -> str:
     return digest.hexdigest()
 
 
-def finish_sync(connection: sqlite3.Connection, *, synced_at: str, watermark: str | None) -> str:
+def finish_sync(
+    connection: sqlite3.Connection,
+    *,
+    synced_at: str,
+    watermark: str | None,
+    pass_finished: bool = False,
+) -> str:
     """Store the metadata of a finished sync.
 
     Args:
         connection (sqlite3.Connection): A writable index.
         synced_at (str): ISO 8601 time of the sync.
         watermark (str | None): The new watermark.
+        pass_finished (bool, optional): Start a new pass. Defaults to False.
 
     Returns:
         str: The content hash, equal for two syncs of the same GitHub state.
@@ -396,6 +419,7 @@ def finish_sync(connection: sqlite3.Connection, *, synced_at: str, watermark: st
             (synced_at, "synced_at"),
             (watermark, "watermark"),
             (content_hash, "content_hash"),
+            (str(read_meta(connection).sync_pass + int(pass_finished)), "sync_pass"),
         ],
     )
     connection.execute("COMMIT")

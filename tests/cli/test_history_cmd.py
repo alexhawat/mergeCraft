@@ -103,6 +103,7 @@ def test_default_index_is_under_the_history_directory(
     ("args", "message"),
     [
         (["--full", "--pr", "7"], "--full"),
+        (["--full", "--since", "2026-01-01"], "--full"),
         (["--since", "yesterday"], "--since"),
         (["--max-prs", "0"], "--max-prs"),
         (["--packets", "no/such/dir"], "--packets"),
@@ -114,6 +115,15 @@ def test_bad_options_are_usage_errors(tmp_path: Path, args: list[str], message: 
     assert result.exit_code == CLI_USAGE_EXIT_CODE, result.output
     assert message in compact_cli_text(result.output)
     assert not index.exists()
+
+
+@pytest.mark.usefixtures("scm")
+def test_full_rebuild_over_the_bound_says_how_to_go_on(tmp_path: Path) -> None:
+    index = tmp_path / "index.sqlite3"
+    assert _invoke("--index", str(index)).exit_code == 0
+    result = _invoke("--index", str(index), "--full", "--max-prs", "2")
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.output
+    assert "--max-prs 3" in compact_cli_text(result.output)
 
 
 @pytest.mark.usefixtures("scm")
