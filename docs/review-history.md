@@ -72,11 +72,14 @@ check. That costs two more requests, and finds nothing once GitHub has dropped t
 check.
 
 - **One run reads at most 200 pull requests.** Change that with `--max-prs`. The
-  command says how many remain. Run it again to continue with older ones.
+  command says how many remain. Run it again to continue where it stopped.
 - **Later runs read only what changed**, plus everything updated in the day before
   the last sync.
-- **A stopped run loses nothing.** Each pull request is stored on its own. Only
-  `--full` starts over; the old index stays in place until the new one is complete.
+- **A stopped run loses nothing.** Each pull request is stored on its own.
+- **`--full` starts over**, and the old index stays in place until the new one is
+  complete. It must read every pull request in one run. When there are more than
+  `--max-prs`, it stops before reading and names the number to pass. To rebuild in
+  steps instead, delete the file and sync without `--full`.
 - **Two syncs of the same GitHub state give the same `content_hash`.** Add `--json`
   to read it with the counts and the time everything has been read up to.
 
