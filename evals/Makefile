@@ -8,11 +8,12 @@ export UV_PROJECT_ENVIRONMENT
 LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
 LANGFUSE_BANK := evals/langfuse_bank
 STATS := evals/stats
+HISTORY_RETRIEVAL := evals/history_retrieval
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS)
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) $(HISTORY_RETRIEVAL) evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) $(HISTORY_RETRIEVAL) evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/campaign_builder.py evals/campaign_selection.py evals/campaign_preflight.py evals/campaign_hitl.py evals/campaign_coordinator.py evals/campaign_publish.py evals/campaign_dry_run.py evals/synthetic_campaign.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS) $(HISTORY_RETRIEVAL)
 	@found=0; for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
 		[ -f "$$summary" ] || continue; \
 		found=1; \
