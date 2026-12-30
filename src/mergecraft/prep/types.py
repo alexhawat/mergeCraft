@@ -71,7 +71,6 @@ class PrepDefinition(Protocol):
 
 
 __all__ = [
-    "DEFAULT_PREP_TIMEOUT_S",
     "NodePackageManager",
     "PrepDefinition",
     "PrepLanguage",
