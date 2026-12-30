@@ -521,6 +521,9 @@ def build_record(
                 merged=merged,
             )
             for fingerprint in sorted(rows.keys() | published.keys())
+            # A marker quoted in a review can hold any run of hex digits. One that
+            # is not a fingerprint must not stop the whole sync.
+            if _shaped(fingerprint, _FINGERPRINT_PATTERN)
         ],
         packets=[
             PacketRef(

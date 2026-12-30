@@ -130,6 +130,17 @@ async def test_marker_pasted_by_user_is_not_a_finding() -> None:
     assert [item.review_id for item in record.rounds] == [9001, 9002]
 
 
+async def test_malformed_marker_is_skipped_instead_of_stopping_the_sync() -> None:
+    pull = blocked_then_fixed()
+    pull.threads.append(
+        thread(
+            comment(f"Quoted <!-- mergecraft-finding:v1:{'a' * 90} -->"), thread_id="PRRT_quoted"
+        )
+    )
+    record = await read_record(FakeHistoryScm([pull]))
+    assert {item.fingerprint for item in record.findings} == {RETRY_FP, DEFERRED_FP}
+
+
 async def test_shared_actions_bot_review_is_excluded() -> None:
     row = (FORGED_FP, "waived", 1, "2026-01-02T11:00:00Z")
     pull = FakePull(
