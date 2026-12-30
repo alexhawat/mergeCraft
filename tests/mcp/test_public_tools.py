@@ -1,4 +1,4 @@
-"""MP1.2 — six public semantic tools.
+"""MP1.2 — public semantic tools.
 
 Pins D3-D11: dedicated ``build_public_tools``, completed-review persistence,
 MC- short ids, capabilities/policy read-only contracts, and explain payload keys.
@@ -474,6 +474,26 @@ def test_internal_findings_json_path_closes_mkstemp_fd(
     path = public_mod._internal_findings_json_path(ctx, tmp_path)
     assert path.name == "mergecraft-mcp-findings-test.json"
     assert closed == [42]
+
+
+@pytest.mark.xfail(strict=True, reason="green after W4")
+def test_public_catalog_is_the_nine_review_only_tools() -> None:
+    assert (
+        frozenset(
+            {
+                "review_change",
+                "get_review",
+                "inspect_finding",
+                "explain_finding",
+                "search_history",
+                "get_pr_history",
+                "similar_findings",
+                "get_capabilities",
+                "get_policy",
+            }
+        )
+        == public_mod.PUBLIC_TOOL_NAMES
+    )
 
 
 def test_public_tools_are_not_filtered_orchestrator_tools(

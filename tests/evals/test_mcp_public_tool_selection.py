@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from tests.evals.support_mcp_public import case_by_id, require_callable
+import pytest
+from tests.evals.support_mcp_public import case_by_id, load_cases, require_callable
 
 from mergecraft.capabilities.manifest import FORBIDDEN_CAPABILITIES, capabilities_manifest
 
@@ -40,3 +41,27 @@ def test_forbidden_capabilities_remain_forbidden_in_get_capabilities_payload() -
     assert FORBIDDEN_CAPABILITIES
     for capability in FORBIDDEN_CAPABILITIES:
         assert capability in forbidden
+
+
+@pytest.mark.xfail(strict=True, reason="green after W4")
+@pytest.mark.parametrize(
+    ("case_id", "tool_name"),
+    [
+        ("why-was-pr-blocked", "get_pr_history"),
+        ("file-flagged-before", "search_history"),
+        ("past-decision", "search_history"),
+        ("findings-like-this", "similar_findings"),
+    ],
+)
+def test_history_questions_select_the_history_tools(case_id: str, tool_name: str) -> None:
+    select_tool = require_callable("select_public_tool")
+    corpus = {case["id"]: case for case in load_cases()}
+    assert case_id in corpus
+    assert corpus[case_id]["expected_tool"] == tool_name
+    assert select_tool(corpus[case_id]["prompt"]) == tool_name
+
+
+def test_every_corpus_case_passes_the_selector() -> None:
+    passed, total, failed = require_callable("score_mcp_public_corpus")()
+    assert failed == []
+    assert passed == total > 0

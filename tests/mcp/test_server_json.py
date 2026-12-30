@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+import pytest
 from tests.ci.workflow_support import REPO_ROOT
 from tests.docs.support import ci_steps, load_script_module
-
-if TYPE_CHECKING:
-    import pytest
 
 _SERVER_JSON = REPO_ROOT / "server.json"
 _RUNTIME_TOOL_SAMPLES = ("push_branch", "checkout_pr")
@@ -74,6 +72,15 @@ def test_server_json_package_arguments_not_under_transport_args() -> None:
     assert positional_values == ["mcp", "serve"], package_args
     assert named_args.get("--role") == "public", package_args
     assert named_args.get("--transport") == "stdio", package_args
+
+
+@pytest.mark.xfail(strict=True, reason="green after W4")
+def test_server_json_and_tool_page_describe_nine_tools() -> None:
+    assert "nine review-only tools" in _document()["description"]
+    page = _generator().render_mcp_tools_md()
+    public_part = page.split("# Runtime reviewer MCP tools", 1)[0]
+    assert public_part.count("### Input schema") == 9
+    assert "## `similar_findings`" in public_part
 
 
 def test_server_json_does_not_advertise_runtime_tool_names() -> None:
