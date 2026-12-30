@@ -199,16 +199,20 @@ class DependencyScans:
     scanned: list[dict[str, str]] = field(default_factory=list)
 
     def __call__(self, spawn: Spawn) -> str:
-        root = spawn.cwd or Path.cwd()
+        # The working directory and the arguments may spell the temp dir differently
+        # (macOS links ``/var`` to ``/private/var``), so compare resolved paths.
+        root = (spawn.cwd or Path.cwd()).resolve()
         payload = spawn.payload
         if spawn.tool == "osv-scanner":
-            targets = [Path(part) for part in payload if part.startswith(f"{root}/")]
+            absolute = [Path(part) for part in payload if part.startswith("/")]
+            targets = [path for path in absolute if path.resolve().is_relative_to(root)]
         else:
             targets = sorted(path for path in Path(payload[-1]).rglob("*") if path.is_file())
-        files = {str(path.relative_to(root)): path.read_text(encoding="utf-8") for path in targets}
+        given = {str(path.resolve().relative_to(root)): path for path in targets}
+        files = {rel: path.read_text(encoding="utf-8") for rel, path in given.items()}
         self.scanned.append(files)
         if spawn.tool == "osv-scanner":
-            return json.dumps({"results": [_osv_result(root / rel, files[rel]) for rel in files]})
+            return json.dumps({"results": [_osv_result(given[rel], files[rel]) for rel in files]})
         return json.dumps(
             {"SchemaVersion": 2, "Results": [_trivy_result(rel, files[rel]) for rel in files]}
         )
