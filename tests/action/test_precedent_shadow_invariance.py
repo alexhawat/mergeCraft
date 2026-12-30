@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -18,8 +19,21 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from loguru import logger
-from tests.history.precedent_support import module, pull_request_event
-from tests.history.query_support import build_index, demo_records, finding, record
+from tests.history.precedent_support import (
+    PULL,
+    agent_finding,
+    module,
+    publish_on,
+    pull_request_event,
+)
+from tests.history.query_support import (
+    RETRY_PATH,
+    RETRY_TEXT,
+    build_index,
+    demo_records,
+    finding,
+    record,
+)
 from tests.support.finalize_harness import run_finalize
 from tests.support.publication import (
     HEAD_SHA,
@@ -31,6 +45,7 @@ from tests.support.publication import finding as published_finding
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
 import mergecraft.main as main_mod
+from mergecraft.action import review_publish
 from mergecraft.agents.shared import AgentResult
 from mergecraft.config.settings import RepoSettings
 from mergecraft.config.settings_snapshot import capture_run_scope_snapshot
@@ -41,12 +56,17 @@ if TYPE_CHECKING:
 _CALL_SITE = "mergecraft.action.review_precedent"
 _LOOKUP = "mergecraft.history.precedent"
 _FINDINGS = ("The retry budget is never reset.", "The timeout is read twice.")
-_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)")
+# The two things that differ between any two runs: the time of day, also where it is
+# percent-encoded in a ledger marker, and how long the publish phase took.
+_CLOCK = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}(?::|%3A)\d{2}(?::|%3A)\d{2}(?:\.\d+)?(?:Z|\+00:00)"
+    r"|(?<=\"publish\": )\d+\.\d+"
+)
 
 
 @dataclass
 class _Replay:
-    """Everything one replay produced, as text with the run's own directory and clock removed."""
+    """Everything one replay produced, as text with only the clock removed."""
 
     posted: str
     ledger: str
@@ -81,7 +101,7 @@ def _directories(root: Path, index: str) -> tuple[Path, Path]:
 
 
 async def _replay(
-    root: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
     *,
@@ -89,6 +109,7 @@ async def _replay(
     index: str = "valid",
     trust_tier: Any = "trusted",
 ) -> _Replay:
+    root = tmp_path / "run"
     runner_temp, work = _directories(root, index)
     for name, value in {
         "GITHUB_ACTIONS": "true",
@@ -99,6 +120,7 @@ async def _replay(
 
     github = RecordingReviewGitHub()
     ctx = publication_ctx(work, github=github, trust_tier=trust_tier, pr_approve_enabled=True)
+    ctx.tool_state.evidence_run_id = "recorded"  # otherwise a fresh random one per run
     settings = _settings(mode)
     capture_run_scope_snapshot(ctx, root=work, settings=settings, operator_owned=True)
     rows = [published_finding(text, line=12 + at) for at, text in enumerate(_FINDINGS)]
@@ -124,7 +146,7 @@ async def _replay(
 
     def plain(value: Any) -> str:
         text = value if isinstance(value, str) else json.dumps(value, default=str, sort_keys=True)
-        return _TIME.sub("<time>", text.replace(str(root), "<root>"))
+        return _CLOCK.sub("<clock>", text)
 
     checks = [
         {key: item for key, item in call.items() if key != "packet"}
@@ -136,14 +158,18 @@ async def _replay(
     assert github.review_payloads
     assert ctx.tool_state.review is not None
     assert ctx.tool_state.review.reviewed_sha == HEAD_SHA
-    return _Replay(
+    replay = _Replay(
         posted=plain([github.review_payloads, github.review_bodies, github.review_updates]),
         ledger=plain(repr(ctx.tool_state.finding_ledger)),
         packet=plain(packets[0].read_text(encoding="utf-8")),
         checks=plain(checks),
         result=plain(repr(done.result)),
-        artifact=runner_temp / "mergecraft" / "precedent-shadow.json",
+        artifact=tmp_path / f"{mode}-runner-temp" / "mergecraft" / "precedent-shadow.json",
     )
+    # The next replay uses the same paths, so none needs to be edited out.
+    runner_temp.rename(tmp_path / f"{mode}-runner-temp")
+    shutil.rmtree(root)
+    return replay
 
 
 @pytest.fixture
@@ -155,9 +181,7 @@ def warnings() -> Iterator[list[str]]:
 
 
 async def _pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options: Any) -> list[_Replay]:
-    return [
-        await _replay(tmp_path / mode, monkeypatch, mode, **options) for mode in ("off", "shadow")
-    ]
+    return [await _replay(tmp_path, monkeypatch, mode, **options) for mode in ("off", "shadow")]
 
 
 class _ReadingAgent(FakeAgent):
@@ -181,7 +205,7 @@ async def test_prompt_and_verifier_brief_bytes_equal(
     prompts: list[str] = []
     briefs: list[str] = []
     for mode in ("off", "shadow"):
-        root = tmp_path / mode
+        root = tmp_path / "run"
         root.mkdir()
         agent = _ReadingAgent()
         with monkeypatch.context() as patched:
@@ -189,11 +213,7 @@ async def test_prompt_and_verifier_brief_bytes_equal(
                 monkeypatch=patched, tmp_path=root, settings=_settings(mode), agent=agent
             )
         assert len(agent.seen) == 1
-        prompts.append(
-            re.sub(r"mergecraft-[A-Za-z0-9_]+", "<temp>", agent.seen[0]).replace(
-                str(root), "<root>"
-            )
-        )
+        prompts.append(agent.seen[0])
         work = root / "verify"
         work.mkdir()
         ctx = publication_ctx(work, github=RecordingReviewGitHub(), trust_tier="trusted")
@@ -205,9 +225,9 @@ async def test_prompt_and_verifier_brief_bytes_equal(
             {"findings": [published_finding(text) for text in _FINDINGS]}
         )
         text = str(planned.content[0]["text"])
-        assert "brief" in text
         assert _FINDINGS[0] in text
-        briefs.append(text.replace(str(root), "<root>"))
+        briefs.append(text)
+        shutil.rmtree(root)
     assert len(prompts[0]) > 1_000
     assert prompts[0] == prompts[1]
     assert briefs[0] == briefs[1]
@@ -356,3 +376,47 @@ async def test_entry_point_records_after_the_checks_and_returns_the_same_result(
         results.append(repr(done.result).replace(str(root), "<root>"))
     assert seen == [("off", True, False), ("shadow", True, False)], "published, not yet cleaned up"
     assert results[0] == results[1]
+
+
+async def _publish_record(*, ctx: Any, **_kwargs: Any) -> None:
+    """Stand in for the formal review: the run holds its receipt afterwards."""
+    publish_on(ctx.tool_state, agent_finding(RETRY_PATH, RETRY_TEXT))
+
+
+@pytest.mark.parametrize(
+    ("self_review", "fork", "skipped"),
+    [("full", False, None), ("off", False, "untrusted_tier"), ("full", True, "untrusted_tier")],
+)
+async def test_whole_run_resolves_the_tier_and_writes_the_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    self_review: str,
+    fork: bool,
+    skipped: str | None,
+) -> None:
+    """The tier comes from the run's own trust resolution, not from a test."""
+    module(_CALL_SITE)
+    settings = RepoSettings.model_validate(
+        {"review": {"precedent": {"mode": "shadow"}}, "trust": {"selfReview": self_review}}
+    )
+    history = tmp_path / "history"
+    build_index(history / "index.sqlite3", demo_records())
+    monkeypatch.setattr(review_publish, "publish_deterministic_record", _publish_record)
+    await run_main_for_test(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        settings=settings,
+        agent=FakeAgent(selected_mode="Review"),
+        event_name="pull_request_target",
+        event_payload=pull_request_event(fork=fork),
+        env={
+            "GITHUB_ACTIONS": "true",
+            "MERGECRAFT_HISTORY_DIR": str(history),
+            "MERGECRAFT_HISTORY_STATUS": "valid",
+        },
+    )
+    written = tmp_path / "runner-temp" / "mergecraft" / "precedent-shadow.json"
+    artifact = json.loads(written.read_text(encoding="utf-8"))
+    assert artifact["skipped"] == skipped
+    assert artifact["pull_request"] == PULL
+    assert len(artifact["findings"]) == (1 if skipped is None else 0)

@@ -542,6 +542,12 @@ The review history index is not an artifact. It lives in the Actions cache, whic
 `history-index.yml` updates once a day, with read permissions only
 ([Review history](review-history.md#keeping-the-index-in-github-actions)).
 
+With `review.precedent.mode: shadow` on the base, the `review` job also uploads
+`mergecraft-precedent-shadow-<head sha>` and keeps it for 14 days. It lists earlier
+findings like the published ones, for the operator only. No step reads it, and a failed
+upload does not fail the job. A pull request from a fork gets none
+([Precedent in shadow mode](review-history.md#precedent-in-shadow-mode)).
+
 When you gate pin copies against each other, read the workflow side from the
 **default branch** (`git show origin/main:.github/workflows/mergecraft.yml`), not
 the working tree. Bump order is default branch first, local pin second.

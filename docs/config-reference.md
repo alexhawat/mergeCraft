@@ -141,6 +141,9 @@ A surviving mutant is evidence of a weak test. Finding zero survivors is not pro
 | `review.splitReview.maxRuns` | integer | `24` | Total run limit including retries and integration. |
 | `review.splitReview.carry` | off / unchangedFiles | `"off"` | Reuse evidence for unchanged files across revisions. |
 | `review.splitReview.sizing` | string | `".mergecraft/split-sizing.json"` | Repository-relative path to split sizing data. |
+| `review.precedent` | object | `see below` | Record earlier findings like the published ones. |
+| `review.precedent.mode` | off / shadow | `"off"` | Record earlier findings like the published ones in an artifact after the review. No review reads it. Honoured only from the PR base. |
+| `review.precedent.limit` | integer | `3` | Maximum earlier findings recorded for each published finding. |
 | `review.rosterRequired` | all / marked | `"all"` | Which secondary reviewers the run needs. `all` (default): every configured reviewer is required, and any one that fails or times out makes the run inconclusive. `marked`: only reviewers with `required: true` under `agents:` count; any other failure is recorded as a degradation note. |
 | `review.ignorePaths` | list of string | `[]` | Globs (`**` supported) whose changed files are left out of the diff the reviewer sees and listed as not reviewed. Honoured only from the PR base. |
 | `review.ignorePathDefaults` | boolean | `true` | Also ignore the built-in defaults: changelogs, lockfiles, package-lock.json and minified files. `false` reviews them. A `generated/` directory is reviewed unless an `ignorePaths` glob names it. |
