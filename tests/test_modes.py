@@ -247,7 +247,23 @@ def _load_pre_split_snapshot() -> Mapping[str, Mapping[str, str]]:
             "Re-run the snapshot capture step before the modes.py -> modes/ move."
         )
         raise FileNotFoundError(msg)
-    return json.loads(_PRE_SPLIT_PROMPTS_PATH.read_text(encoding="utf-8"))
+    snapshot: dict[str, dict[str, str]] = json.loads(
+        _PRE_SPLIT_PROMPTS_PATH.read_text(encoding="utf-8")
+    )
+    # Keep the historical capture intact. Pin intentional wording changes as
+    # whole lines so reviewers can see each edit without diffing a 50 KB string.
+    changes_path = _PRE_SPLIT_PROMPTS_PATH.with_name("review_prompt_changes.json")
+    changes: dict[str, list[dict[str, str]]] = json.loads(changes_path.read_text(encoding="utf-8"))
+    for mode, edits in changes.items():
+        lines = snapshot[mode]["prompt"].split("\n")
+        for edit in edits:
+            before = edit["before"]
+            if lines.count(before) != 1:
+                msg = f"{mode}: expected one snapshot line matching {before!r}"
+                raise ValueError(msg)
+            lines[lines.index(before)] = edit["after"]
+        snapshot[mode]["prompt"] = "\n".join(lines)
+    return snapshot
 
 
 def test_every_mode_exposes_a_prompt_version() -> None:
@@ -412,7 +428,9 @@ def test_mode_prompt_text_is_byte_identical_after_split() -> None:
 
     VP4 File 3/4 is allowed to change only the Review / IncrementalReview
     terminal-protocol paragraph. Those two modes compare *outside* that
-    paragraph; every other mode, and both descriptions, stay byte-identical.
+    paragraph, with subsequent wording changes pinned in review_prompt_changes.json.
+    Every other mode and both descriptions stay byte-identical except for the
+    Plan scope line below.
     """
     snapshot = _load_pre_split_snapshot()
     current = {m.name: (m.description, m.prompt) for m in compute_modes("opencode")}
