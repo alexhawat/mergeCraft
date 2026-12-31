@@ -46,13 +46,16 @@ _DEFAULT_UI_PATH_GLOBS: Final[tuple[str, ...]] = (
 _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.IGNORECASE)
 _EVIDENCE_HEADING = re.compile(r"^evidence\s*:?\s*$", re.IGNORECASE)
 _KV_LINE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_-]*)\s*:\s*(.+)$")
-_IMAGE_LINK = re.compile(
-    r"!\[[^\]]*\]\([^)]+\)|<img\b|user-images\.githubusercontent\.com|"
-    r"github\.com/.*/assets/",
+_HTTP_URL = re.compile(r"^https?://\S+", re.IGNORECASE)
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*(https?://[^)\s]+)\s*\)", re.IGNORECASE)
+_MARKDOWN_VIDEO_LINK = re.compile(
+    r"\[[^\]]*\]\(\s*(https?://[^)\s]+\.(?:mp4|webm|mov|gif)(?:[?#][^)\s]*)?)\s*\)",
     re.IGNORECASE,
 )
-_VIDEO_LINK = re.compile(
-    r"\.(?:mp4|webm|mov|gif)\b|\.(?:mp4|webm|mov)\)|video/|recording",
+_INLINE_IMAGE_URL = re.compile(
+    r"(?:<img\b[^>]*\bsrc=[\"'](https?://[^\"']+)[\"']|"
+    r"(https?://user-images\.githubusercontent\.com/\S+)|"
+    r"(https?://github\.com/[^/\s]+/[^/\s]+/assets/\S+))",
     re.IGNORECASE,
 )
 
@@ -120,10 +123,14 @@ def ui_paths_in_change(
     return tuple(dict.fromkeys(matched))
 
 
+def _is_http_url(value: str) -> bool:
+    return bool(_HTTP_URL.match(value.strip()))
+
+
 def _collect_visual_urls(key: str, value: str, videos: list[str], screenshots: list[str]) -> None:
     lowered = key.casefold()
     text = value.strip()
-    if not text:
+    if not text or not _is_http_url(text):
         return
     if lowered in {"video", "recording"}:
         videos.append(text)
@@ -136,7 +143,11 @@ def _collect_visual_urls(key: str, value: str, videos: list[str], screenshots: l
 def _block_has_visual(body: str, block: ParsedEvidenceBlock) -> bool:
     if block.videos or block.screenshots:
         return True
-    return bool(_IMAGE_LINK.search(body) or _VIDEO_LINK.search(body))
+    if _MARKDOWN_IMAGE.search(body):
+        return True
+    if _MARKDOWN_VIDEO_LINK.search(body):
+        return True
+    return bool(_INLINE_IMAGE_URL.search(body))
 
 
 def parse_evidence_blocks(text: str) -> list[tuple[ParsedEvidenceBlock, str]]:

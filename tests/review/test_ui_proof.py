@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from mergecraft.agents.gates import blocking_findings
 from mergecraft.config.settings import RepoSettings, UiProofSettings
@@ -15,7 +18,10 @@ from mergecraft.review.ui_proof import (
     ui_proof_finding,
     ui_proof_findings_for_run,
 )
-from mergecraft.review.ui_proof_gate import ensure_ui_proof_evaluated
+from mergecraft.review.ui_proof_gate import (
+    ensure_ui_proof_evaluated,
+    record_ui_proof_comment_sources,
+)
 
 _HEAD = "a" * 40
 _OTHER = "b" * 40
@@ -48,6 +54,45 @@ def test_default_globs_when_paths_empty() -> None:
 def test_sha_match_requires_full_length() -> None:
     assert sha_matches_stored(stored=_HEAD, head_sha=_HEAD.upper())
     assert not sha_matches_stored(stored=_HEAD[:7], head_sha=_HEAD)
+
+
+def test_non_link_video_value_counts_as_missing_proof() -> None:
+    body = f"Evidence:\nhead_sha: {_HEAD}\nvideo: pending\n"
+    evaluation = evaluate_ui_proof(
+        settings=_settings(),
+        changed_paths=["src/components/X.tsx"],
+        head_sha=_HEAD,
+        pr_body=body,
+        comment_bodies=(),
+        labels=(),
+    )
+    assert evaluation.status == "missing"
+
+
+def test_steps_text_without_url_does_not_satisfy_gate() -> None:
+    body = f"Evidence:\nhead_sha: {_HEAD}\nsteps: screen recording of the settings page\n"
+    evaluation = evaluate_ui_proof(
+        settings=_settings(),
+        changed_paths=["ui/page.tsx"],
+        head_sha=_HEAD,
+        pr_body=body,
+        comment_bodies=(),
+        labels=(),
+    )
+    assert evaluation.status == "missing"
+
+
+def test_proof_in_issue_comment_body() -> None:
+    comment = f"Evidence:\nhead_sha: {_HEAD}\nvideo: https://example.com/a.mp4\n"
+    evaluation = evaluate_ui_proof(
+        settings=_settings(),
+        changed_paths=["ui/page.tsx"],
+        head_sha=_HEAD,
+        pr_body="No proof in the description.",
+        comment_bodies=(comment,),
+        labels=(),
+    )
+    assert evaluation.status == "valid"
 
 
 def test_valid_proof_no_finding() -> None:
@@ -167,6 +212,63 @@ def test_parse_evidence_blocks_multiple() -> None:
     blocks = parse_evidence_blocks(text)
     assert len(blocks) == 2
     assert blocks[0][0].screenshots[0].endswith("a.png")
+
+
+@pytest.mark.asyncio
+async def test_record_ui_proof_lists_comments_via_params(monkeypatch, tmp_path: Path) -> None:
+    from mergecraft import main as main_mod
+    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.modes import compute_modes
+
+    calls: list[dict[str, Any]] = []
+
+    class _Scm:
+        async def list_issue_comments(self, *_a: object, **kwargs: Any) -> list[dict[str, Any]]:
+            calls.append(kwargs)
+            page = kwargs.get("params", {}).get("page", 1)
+            if page != 1:
+                return []
+            return [
+                {
+                    "body": (
+                        f"Evidence:\nhead_sha: {_HEAD}\n"
+                        "video: https://example.com/comment-proof.mp4\n"
+                    )
+                }
+            ]
+
+    state = init_tool_state(owner="o", name="r", dir=str(tmp_path))
+    tool_context = ToolContext(
+        agent_id="claude",
+        repo=RepoIdentity(owner="o", name="r"),
+        payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request", issue_number=7)),
+        scm=_Scm(),
+        modes=compute_modes("claude"),
+        tool_state=state,
+        mcp_server_url="",
+        tmpdir=str(tmp_path),
+        trust_tier="trusted",
+    )
+
+    async def _body(_ctx: object) -> str:
+        return ""
+
+    monkeypatch.setattr(
+        "mergecraft.action.review_pull._pull_request_body",
+        _body,
+    )
+    run = main_mod.RunContext(
+        settings=RepoSettings.model_validate({"uiProof": {"enabled": True}}),
+        tool_context=tool_context,
+        tool_state=state,
+        gh_event={"pull_request": {"number": 7}},
+    )
+    await record_ui_proof_comment_sources(run)
+    assert calls
+    assert "params" in calls[0]
+    assert state.pull_request_comment_bodies
+    assert "comment-proof.mp4" in state.pull_request_comment_bodies[0]
 
 
 def test_ensure_ui_proof_evaluated_caches_on_tool_state(tmp_path: Path, monkeypatch) -> None:

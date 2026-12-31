@@ -39,12 +39,21 @@ async def record_ui_proof_comment_sources(ctx: RunContext) -> None:
     except Exception as err:
         logger.warning("ui_proof: could not read pull request body ({})", type(err).__name__)
     try:
-        comments = await ctx.tool_context.scm.list_issue_comments(
-            repo.owner,
-            repo.name,
-            number,
-            per_page=100,
+        from mergecraft.mcp.list_pages import collect_list_pages
+
+        async def _page(query: dict[str, Any]) -> list[dict[str, Any]]:
+            return await ctx.tool_context.scm.list_issue_comments(
+                repo.owner,
+                repo.name,
+                number,
+                headers={"Accept": "application/vnd.github.full+json"},
+                params=query,
+            )
+
+        listing = await collect_list_pages(
+            _page, label=f"PR #{number} ui-proof issue comment"
         )
+        comments = listing.rows
     except Exception as err:
         logger.warning("ui_proof: could not list issue comments ({})", type(err).__name__)
         return
