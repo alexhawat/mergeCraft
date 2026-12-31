@@ -472,8 +472,7 @@
     "reason": "Python invokes these package __getattr__ hooks to resolve documented lazy exports on first access.",
     "symbols": [
       "src/mergecraft/analyzers/__init__.py:function:__getattr__",
-      "src/mergecraft/config/__init__.py:function:__getattr__",
-      "src/mergecraft/utils/__init__.py:function:__getattr__"
+      "src/mergecraft/config/__init__.py:function:__getattr__"
     ]
   },
   {
