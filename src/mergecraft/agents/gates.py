@@ -34,6 +34,7 @@ from mergecraft.mcp.shared import (
     ToolClass,
     admits_readonly_role,
 )
+from mergecraft.review.round_cap import ROUND_CAP_RULE_ID
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -180,6 +181,17 @@ def _packet_has_blockers(packet: MergeEvidencePacket) -> bool:
     ``run_health`` findings are advisory-only and are excluded here.
     """
     return _has_blocker(packet.findings)
+
+
+def _review_attesting_findings(findings: list[Finding]) -> list[Finding]:
+    """Return the findings that count as evidence the review ran.
+
+    The round-cap row is derived from how many reviews the pull request has
+    had, not from this review. It is advisory, so it must not turn an
+    otherwise empty findings list into ``success`` either: the cap never
+    changes the approval in either direction.
+    """
+    return [f for f in findings if f.rule_id != ROUND_CAP_RULE_ID]
 
 
 def _packet_attested_findings(packet: MergeEvidencePacket) -> list[Finding]:
@@ -421,7 +433,7 @@ def _decide_approval_from_findings(
         return "neutral"
     if tier == "untrusted":
         return "neutral"
-    if not findings:
+    if not _review_attesting_findings(findings):
         return "neutral"
     return "success"
 
