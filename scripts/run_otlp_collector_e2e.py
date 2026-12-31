@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Final
 
@@ -58,6 +59,36 @@ def _docker_available() -> bool:
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None) -> None:
     subprocess.run(cmd, check=True, env=env)
+
+
+def _run_pytest_slice(
+    pytest_args: list[str], *, names: tuple[str, ...], env: dict[str, str], report: Path
+) -> None:
+    """Run one slice and fail when a test was skipped or never collected.
+
+    The collector is up by the time a slice runs, so a skip means the harness
+    did not reach the tests, not that a prerequisite is missing.
+    """
+    _run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            *pytest_args,
+            f"--junitxml={report}",
+            "-k",
+            _pytest_k(names),
+        ],
+        env=env,
+    )
+    ran: set[str] = set()
+    # The report is written by the pytest process above, not by a third party.
+    for case in ET.parse(report).getroot().iter("testcase"):
+        if case.find("skipped") is None:
+            ran.add(case.get("name", ""))
+    missing = [name for name in names if name not in ran]
+    if missing:
+        raise RuntimeError(f"live collector tests did not run: {', '.join(missing)}")
 
 
 def _run_quiet(cmd: list[str], *, env: dict[str, str] | None = None) -> None:
@@ -200,8 +231,6 @@ def main(argv: list[str] | None = None) -> int:
         "--tb=short",
         "--runxfail",
     ]
-    pre_seed_tests = _pytest_k(OTLP_PRE_SEED_TESTS)
-    post_seed_tests = _pytest_k(OTLP_POST_SEED_TESTS)
 
     if not _docker_available():
         print("skipped: no docker", file=sys.stderr)
@@ -223,27 +252,27 @@ def main(argv: list[str] | None = None) -> int:
         "OTEL_EXPORTER_OTLP_ENDPOINT",
         os.environ.get("MERGECRAFT_OTEL_ENDPOINT", "http://127.0.0.1:4318/v1/traces"),
     )
-    with tempfile.TemporaryDirectory(prefix="mergecraft-otel-e2e-") as tmp:
+    # Spans are seeded in this process. With no review context bound, only an
+    # operator-supplied endpoint is honoured; one from repository config is ignored.
+    os.environ["MERGECRAFT_OTEL_ENDPOINT"] = endpoint
+    with (
+        tempfile.TemporaryDirectory(prefix="mergecraft-otel-e2e-") as tmp,
+        tempfile.TemporaryDirectory(prefix="mergecraft-otel-e2e-report-") as report_tmp,
+    ):
+        report = Path(report_tmp) / "junit.xml"
         dump_dir = Path(tmp)
         dump_path = _prepare_dump_dir(dump_dir)
         env = os.environ.copy()
         env["MERGECRAFT_OTEL_COLLECTOR_DUMP"] = str(dump_path)
         env["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
-        env["MERGECRAFT_OTEL_ENDPOINT"] = endpoint
         try:
             _start_collector(image=args.collector_image, dump_dir=dump_dir)
-            _run(
-                [sys.executable, "-m", "pytest", *pytest_args, "-k", pre_seed_tests],
-                env=env,
-            )
+            _run_pytest_slice(pytest_args, names=OTLP_PRE_SEED_TESTS, env=env, report=report)
             if not _container_running():
                 raise RuntimeError(f"collector exited during pre-seed tests:\n{_collector_logs()}")
             _seed_spans(endpoint=endpoint)
             _wait_for_dump(dump_path)
-            _run(
-                [sys.executable, "-m", "pytest", *pytest_args, "-k", post_seed_tests],
-                env=env,
-            )
+            _run_pytest_slice(pytest_args, names=OTLP_POST_SEED_TESTS, env=env, report=report)
         except Exception:
             sys.stderr.write(_collector_logs())
             raise

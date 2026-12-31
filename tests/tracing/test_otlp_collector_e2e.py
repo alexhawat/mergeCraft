@@ -19,6 +19,30 @@ _GEN_AI_ATTRS = (
     "gen_ai.usage.output_tokens",
 )
 
+# What scripts/run_otlp_collector_e2e.py passes in. Read at import because the
+# hermetic guard clears MERGECRAFT_* and OTEL_* before each test.
+_HARNESS_ENV = {
+    name: value
+    for name in (
+        "MERGECRAFT_OTEL_COLLECTOR_DUMP",
+        "MERGECRAFT_OTEL_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+    )
+    if (value := os.environ.get(name))
+}
+
+
+@pytest.fixture(autouse=True)
+def _restore_harness_environment(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _isolate_environment: None,
+) -> None:
+    """Hand the harness variables back to the live tests after the scrub."""
+    if request.node.get_closest_marker("integration"):
+        for name, value in _HARNESS_ENV.items():
+            monkeypatch.setenv(name, value)
+
 
 def _dump_path() -> Path:
     raw = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP", "")
@@ -110,21 +134,28 @@ def dump_path() -> Path:
 
 
 @pytest.mark.integration
-def test_wrong_exporter_endpoint_fails_the_job(dump_path: Path) -> None:
+def test_wrong_exporter_endpoint_fails_the_job(
+    dump_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Guard-deletion: exporting only to a closed port must not produce a collector dump."""
     from mergecraft.config import RepoSettings
     from mergecraft.tracing import sink_factory
     from mergecraft.tracing.event import TraceEvent
+    from mergecraft.tracing.exporters import last_otel_endpoint
 
+    closed_port = "http://127.0.0.1:1/v1/traces"
+    # Operator-supplied, so the sink keeps it instead of dropping it as repo config.
+    monkeypatch.setenv("MERGECRAFT_OTEL_ENDPOINT", closed_port)
     settings = RepoSettings.model_validate(
         {
             "tracing": {
                 "enabled": True,
-                "sinks": [{"type": "otel", "endpoint": "http://127.0.0.1:1/v1/traces"}],
+                "sinks": [{"type": "otel", "endpoint": closed_port}],
             }
         }
     ).tracing
     sink = sink_factory(settings)
+    assert last_otel_endpoint() == closed_port
     event = TraceEvent(
         kind="llm.call",
         span_id="1",
@@ -139,6 +170,10 @@ def test_wrong_exporter_endpoint_fails_the_job(dump_path: Path) -> None:
     writer = getattr(sink, "write", None)
     assert callable(writer)
     writer(event)
+    flush = getattr(sink, "flush", None)
+    assert callable(flush)
+    # A span that still reached the collector would also break the post-seed one-trace test.
+    flush()
     blob = dump_path.read_text(encoding="utf-8") if dump_path.is_file() else None
     # honesty: accept a run without any dump file proves the same as a dump without the span
     assert blob is None or "gen_ai.operation.name" not in blob, (
