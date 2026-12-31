@@ -187,6 +187,13 @@ async def test_discovered_makefile_gates_are_not_run_bare_when_shell_disabled(
     checks = payload.get("checks") or []
     assert [check["status"] for check in checks] == ["declared-but-cannot-run"]
     assert checks[0]["name"] == "lint"
+    from mergecraft.mcp.verdict import build_validation_state, validate_submission
+
+    result = validate_submission(
+        {"verdict": "approve", "summary": "clear", "findings": []},
+        state=build_validation_state(static_checks=ctx.tool_state.static_checks),
+    )
+    assert result.accepted, result.rejection_reason
 
 
 @requires_make

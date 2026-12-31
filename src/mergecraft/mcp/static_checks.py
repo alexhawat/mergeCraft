@@ -48,7 +48,12 @@ def _persist_static_checks(ctx: ToolContext, outcomes: list[StaticCheckOutcome])
     earlier failure the session already recorded.
     """
     incoming = {
-        outcome.name: {"name": outcome.name, "status": outcome.status} for outcome in outcomes
+        outcome.name: {
+            "name": outcome.name,
+            "status": outcome.status,
+            "provenance": "declared" if ctx.static_checks else "discovered",
+        }
+        for outcome in outcomes
     }
     retained_failed = [
         row

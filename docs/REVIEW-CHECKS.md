@@ -479,6 +479,12 @@ Each gate returns one of six statuses; only **`failed`** is a finding:
 | `declared-but-cannot-run` | gate is declared in config but this environment cannot execute it (for example `shell: disabled` on a pull-request event) — judged nothing, but the gate is visible instead of silently omitted |
 | `satisfied-by-ci` | the gate did not run here, but a check run your repo **declared** as proof of it passed on this commit — green, with the check run named |
 
+An approval can proceed without a verdict (`unavailable` or
+`declared-but-cannot-run`) only for a gate discovered from the Makefile.
+A gate declared in `staticChecks` still requires a satisfied status.
+Failures, timeouts, unknown statuses and missing or unknown provenance
+always block approval. A skipped gate supplies no evidence about the diff.
+
 When `staticChecks` are configured but every gate is `unavailable` or `declared-but-cannot-run`, `run_static_checks` returns `ran: false` with an explicit reason and one row per configured gate so the **Mechanical gates** pre-merge row can report skipped instead of implying the repo has no gates.
 
 #### Reusing your CI as gate evidence (`ciEvidence`, #36)

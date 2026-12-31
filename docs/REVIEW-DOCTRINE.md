@@ -12,10 +12,13 @@ work builds on these decisions — they are not recoverable from code alone.
 
 **`unavailable` is not `failed`.** A gate whose executable is missing (no `make`, no
 linter on PATH) says nothing about the diff. Reporting it as a failure invents a finding.
-Only a real non-zero exit from an executable gate is evidence. The Action image ships
-`git`, `gh`, `jq`, `node`, and `npm` — not `make` — so every Makefile-discovered target
-lands as `unavailable` there unless the repo declares explicit `staticChecks` with binaries
-that exist in the image.
+Only a real non-zero exit from an executable gate is evidence. Without `make`, discovery skips Makefile targets.
+
+An approval can proceed without a verdict (`unavailable` or
+`declared-but-cannot-run`) only for a gate discovered from the Makefile.
+A gate declared in `staticChecks` still requires a satisfied status.
+Failures, timeouts, unknown statuses and missing or unknown provenance
+always block approval. A skipped gate supplies no evidence about the diff.
 
 ## Finding scope: change vs run
 

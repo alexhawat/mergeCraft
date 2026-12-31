@@ -475,6 +475,27 @@ def retryable_failure_reason(result: AgentResult) -> FallbackReason:
     return FallbackReason.provider_error
 
 
+def _exhausted_failure(result: AgentResult) -> AgentResult:
+    """Identify a provider outage only after the last usable attempt."""
+    from mergecraft.agents.shared import INFRA_REASON_KEY
+    from mergecraft.utils.provider_failure import is_retryable_cli_failure
+
+    if (
+        not result.success
+        and may_advance_chain(result)
+        and not result.metadata.get("idle_timeout")
+        and (
+            (
+                is_retryable_failure(result)
+                and retryable_failure_reason(result) == FallbackReason.provider_error
+            )
+            or is_retryable_cli_failure(returncode=None, stderr=result.error or "")
+        )
+    ):
+        result.metadata.setdefault(INFRA_REASON_KEY, "provider_chain_exhausted")
+    return result
+
+
 def classify_skip_reason(result: AgentResult, chain_index: int) -> FallbackReason | None:
     """Return why ``result`` cannot be the chain winner, or ``None`` when usable."""
     diagnostics = result.diagnostics or {}
@@ -855,7 +876,7 @@ async def run_with_model_chain(
                         fallback_reason=last_skip_reason,
                     )
                     _root.set_status("error", last_result.error or "opencode retries exhausted")
-                    return last_executed_slug, spent
+                    return last_executed_slug, _exhausted_failure(spent)
                 opencode_attempts += 1
             attempts += 1
             prepare_chain_attempt(tool_state, chain_index)
@@ -1066,7 +1087,7 @@ async def run_with_model_chain(
                     _root.set_status("ok")
                     return slug, stamped
                 _root.set_status("error", result.error or "unknown error")
-                return slug, stamped
+                return slug, _exhausted_failure(stamped)
 
             if chain_index < len(chain) - 1:
                 if deadline is not None and time.monotonic() >= deadline:
@@ -1089,7 +1110,7 @@ async def run_with_model_chain(
                         fallback_reason=last_skip_reason,
                     )
                     _root.set_status("error", "chain budget exhausted")
-                    return slug, exhausted
+                    return slug, _exhausted_failure(exhausted)
                 chain_index += 1
                 continue
 

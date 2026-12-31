@@ -305,6 +305,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Allow discovered checks without a verdict and identify exhausted provider outages.
 - Align review instructions with verdicts and publish suggestions only on unchanged anchors.
 - Deliver mode selection and fenced review context to every reviewer harness.
 - `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
