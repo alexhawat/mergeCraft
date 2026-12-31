@@ -59,6 +59,19 @@ def test_sha_match_requires_full_length() -> None:
     assert not sha_matches_stored(stored=_HEAD[:7], head_sha=_HEAD)
 
 
+def test_malformed_video_url_is_not_visual_proof() -> None:
+    body = f"Evidence:\nhead_sha: {_HEAD}\nvideo: https://evil.test/x.mp4) evil text\n"
+    evaluation = evaluate_ui_proof(
+        settings=_settings(),
+        changed_paths=["ui/page.tsx"],
+        head_sha=_HEAD,
+        pr_body=body,
+        comment_bodies=(),
+        labels=(),
+    )
+    assert evaluation.status == "missing"
+
+
 def test_non_link_video_value_counts_as_missing_proof() -> None:
     body = f"Evidence:\nhead_sha: {_HEAD}\nvideo: pending\n"
     evaluation = evaluate_ui_proof(

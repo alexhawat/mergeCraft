@@ -82,6 +82,7 @@ class UiProofEvaluation:
     stale_sha: str | None
     primary_media_url: str | None
     head_sha: str | None
+    gate_findings: tuple[Finding, ...] = ()
 
 
 def _normalize_repo_path(path: str) -> str:
@@ -124,7 +125,10 @@ def ui_paths_in_change(
 
 
 def _is_http_url(value: str) -> bool:
-    return bool(_HTTP_URL.match(value.strip()))
+    text = value.strip()
+    if not _HTTP_URL.match(text):
+        return False
+    return not any(ch in text for ch in " \t\n\r<>\"')")
 
 
 def _collect_visual_urls(key: str, value: str, videos: list[str], screenshots: list[str]) -> None:

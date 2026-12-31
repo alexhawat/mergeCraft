@@ -986,13 +986,18 @@ def withdrawn_fingerprints_for_state(tool_state: ToolState, *, tmpdir: str | Non
 
 
 def _policy_rows_from_state(tool_state: ToolState) -> tuple[Any, ...]:
-    """Return the policy population this run computed, if it computed one."""
+    """Return server-computed rule rows cached on this run, if any."""
     from mergecraft.policy.review import PolicyEvaluation
+    from mergecraft.review.ui_proof import UiProofEvaluation
 
+    rows: list[Any] = []
     evaluation = tool_state.policy_evaluation
     if isinstance(evaluation, PolicyEvaluation):
-        return evaluation.rows
-    return ()
+        rows.extend(evaluation.rows)
+    ui_proof = tool_state.ui_proof_evaluation
+    if isinstance(ui_proof, UiProofEvaluation):
+        rows.extend(ui_proof.gate_findings)
+    return tuple(rows)
 
 
 def validation_state_from_tool_state(
@@ -1044,11 +1049,12 @@ def validation_state_from_tool_context(ctx: ToolContext | AgentRunContext) -> Va
     all this builder reads.
     """
     from mergecraft.policy.review import ensure_policy_evaluated
+    from mergecraft.review.ui_proof_gate import ensure_ui_proof_evaluated
 
     return validation_state_from_tool_state(
         ctx.tool_state,
         tmpdir=ctx.tmpdir,
-        policy_findings=ensure_policy_evaluated(ctx),
+        policy_findings=[*ensure_policy_evaluated(ctx), *ensure_ui_proof_evaluated(ctx)],
     )
 
 
@@ -1570,6 +1576,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             prepare_terminal_submission,
             stamped_findings_for_terminal_submission,
         )
+        from mergecraft.review.ui_proof_gate import ensure_ui_proof_evaluated
 
         raw_findings = [
             item.model_dump() if hasattr(item, "model_dump") else dict(item)
@@ -1616,6 +1623,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
         # rule trigger is not a claim. One population serves this submission,
         # ``validate_submission`` and the packet.
         policy_findings = ensure_policy_evaluated(ctx)
+        ui_proof_findings = ensure_ui_proof_evaluated(ctx)
         # The agent's ``drop`` valve retires its own claims. It cannot retire a
         # policy row from the gate — the validation population keeps every row —
         # but a row it withdrew is not re-appended to its own payload, so the
@@ -1625,8 +1633,12 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
         appended_policy = [
             finding for finding in policy_findings if finding.fingerprint not in withdrawn
         ]
+        appended_ui_proof = [
+            finding for finding in ui_proof_findings if finding.fingerprint not in withdrawn
+        ]
         policy_drafts = [finding_to_agent_draft(finding) for finding in appended_policy]
-        verdict_inputs = [*normalized_findings, *policy_drafts]
+        ui_proof_drafts = [finding_to_agent_draft(finding) for finding in appended_ui_proof]
+        verdict_inputs = [*normalized_findings, *policy_drafts, *ui_proof_drafts]
         # Policy never relaxes a verdict: take the stricter of the two answers
         # so appending a server row cannot turn a ``request_changes`` into an
         # ``approve``. With no policy rows the two answers are identical.
@@ -1664,7 +1676,9 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
         backfilled = _backfill_agent_findings_from_terminal_submission(
             ctx.tool_state,
             verdict_inputs,
-            skip_fingerprints=frozenset(finding.fingerprint for finding in policy_findings),
+            skip_fingerprints=frozenset(
+                finding.fingerprint for finding in (*policy_findings, *ui_proof_findings)
+            ),
         )
         if backfilled:
             logger.warning(

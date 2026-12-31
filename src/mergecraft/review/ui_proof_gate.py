@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -96,7 +97,11 @@ def ensure_ui_proof_evaluated(ctx: Any) -> list[Finding]:
         return []
     cached = tool_state.ui_proof_evaluation
     if isinstance(cached, UiProofEvaluation) and cached.head_sha == head_sha:
-        return ui_proof_findings_for_run(cached, settings=settings)
+        if cached.gate_findings:
+            return list(cached.gate_findings)
+        findings = ui_proof_findings_for_run(cached, settings=settings)
+        tool_state.ui_proof_evaluation = replace(cached, gate_findings=tuple(findings))
+        return findings
 
     labels: list[str] = []
     stored_labels = getattr(tool_state, "pull_request_labels", None)
@@ -111,8 +116,9 @@ def ensure_ui_proof_evaluated(ctx: Any) -> list[Finding]:
         comment_bodies=tool_state.pull_request_comment_bodies,
         labels=labels,
     )
-    tool_state.ui_proof_evaluation = evaluation
-    return ui_proof_findings_for_run(evaluation, settings=settings)
+    findings = ui_proof_findings_for_run(evaluation, settings=settings)
+    tool_state.ui_proof_evaluation = replace(evaluation, gate_findings=tuple(findings))
+    return findings
 
 
 __all__ = ["ensure_ui_proof_evaluated", "record_ui_proof_comment_sources"]
