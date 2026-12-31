@@ -1,5 +1,5 @@
 /** Shared settings validation for the framed and loopback editors. */
-import { applySettingsOperation, checkReply, ownerOf, pipelinesEqual } from "./hosted-model.js";
+import { applySettingsOperation, checkReply, ownerOf, draftChanges } from "./hosted-model.js";
 
 export async function validateSetting({ state, host, commit, draw, sendDirty }, path, value) {
   const operation = { kind: "settings.set", path, value };
@@ -50,11 +50,10 @@ export async function reconcileSave({
   const live = draftNow();
   const baseOps = operationsFor(live.log, origins, "base");
   const myCiOps = operationsFor(live.log, origins, "my-ci");
-  const newerSettings =
-    !pipelinesEqual(live.pipeline, submitted.pipeline) ||
-    JSON.stringify(live.settings) !== JSON.stringify(submitted.settings);
+  const newerSettings = draftChanges(live, submitted).myCi;
+  const changes = draftChanges(live, store.original);
   if (
-    (keep === "my-ci" && myCiOps.length && load.revision !== state.revision) ||
+    (keep === "my-ci" && changes.myCi && load.revision !== state.revision) ||
     (keep === "base" && newerSettings && load.revision !== state.revision)
   ) {
     state.banner = "my-ci's stored data changed elsewhere";
@@ -62,8 +61,8 @@ export async function reconcileSave({
     await draw();
     return;
   }
-  const retainSettings = keep === "my-ci" ? myCiOps.length > 0 : newerSettings;
-  const retainBase = keep === "base" ? baseOps.length > 0 : live.baseText !== submitted.baseText;
+  const retainSettings = keep === "my-ci" ? changes.myCi : newerSettings;
+  const retainBase = keep === "base" ? changes.base : live.baseText !== submitted.baseText;
 
   // Prepare the replay before replacing history. A rejected edit must leave the
   // original draft available, and a late answer cannot replace a newer draft.

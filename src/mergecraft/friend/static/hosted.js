@@ -14,7 +14,7 @@ import {
   createRefresher,
   hideAfterRefusal,
   ownerOf,
-  pipelinesEqual,
+  draftChanges,
   toShape2,
 } from "./hosted-model.js";
 import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
@@ -61,6 +61,7 @@ const state = {
   writing: false,
   reloadAsked: false,
   settingEdits: new Map(),
+  baseEdits: new Map(),
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
@@ -158,7 +159,7 @@ function draftNow() {
 }
 
 function sendDirty() {
-  const dirty = state.store.isDirty() || state.settingEdits.size > 0;
+  const dirty = state.store.isDirty() || state.settingEdits.size > 0 || state.baseEdits.size > 0;
   if (dirty === state.lastDirty) {
     return;
   }
@@ -263,19 +264,33 @@ function commit(next, logEntries) {
 }
 
 async function editBase(operations) {
-  const draft = draftNow();
-  try {
-    const answer = await bridge.request("compute", {
-      name: "edit",
-      body: { configText: draft.baseText, operations },
-    });
-    if (typeof answer.configText !== "string") {
-      throw new Error("my-ci's edit answer did not carry a configuration text");
+  const [op] = operations;
+  const key = JSON.stringify([op.kind, op.path, op.name, op.field, op.slot]);
+  const entry = { operations };
+  state.baseEdits.set(key, entry);
+  sendDirty();
+  // Rebuild from the loaded text so Reset compares against the same YAML
+  // as Review. A correction supersedes the older request for that field.
+  while (state.baseEdits.get(key) === entry) {
+    const draft = draftNow();
+    const previous = operationsFor(draft.log, state.effective.origins, "base");
+    try {
+      const answer = await context.recomputeBase([...previous, ...operations]);
+      if (state.baseEdits.get(key) !== entry) return;
+      if (draft !== draftNow()) continue;
+      if (typeof answer?.configText !== "string" || typeof answer.diff !== "string") {
+        throw new Error("my-ci's edit answer did not carry a configuration text and diff");
+      }
+      state.baseEdits.delete(key);
+      commit({ baseText: answer.configText }, operations);
+    } catch (error) {
+      if (state.baseEdits.get(key) !== entry) return;
+      if (draft !== draftNow()) continue;
+      entry.message = error.message;
+      state.message = error.message;
+      await draw();
+      return;
     }
-    commit({ baseText: answer.configText }, operations);
-  } catch (error) {
-    state.message = error.message;
-    await draw();
   }
 }
 
@@ -427,6 +442,7 @@ function resetGroup(group) {
   if (state.writing) return;
   // validateSetting checks the exact map entry again after each await.
   // Clearing it also retires any responses still in flight.
+  if (group === "base") state.baseEdits.clear();
   if (group === "my-ci") {
     state.settingEdits.clear();
     state.focusInvalidSetting = false;
@@ -765,6 +781,7 @@ async function reloadBase() {
   // Only an explicit reload discards uncommitted input. Save acknowledgements
   // must preserve newer pending validations and rejected text across applyLoad.
   state.settingEdits.clear();
+  state.baseEdits.clear();
   applyLoad(load);
   sendDirty();
   await refresh();
@@ -785,13 +802,7 @@ function applyLoad(load) {
     pipeline: toShape2(load.pipeline),
     log: [],
   };
-  // A changed-back setting or slot may still have operations in the replay log.
-  state.store = createStore(state.draft, (live, original) =>
-    live.baseText === original.baseText &&
-    JSON.stringify(live.settings) === JSON.stringify(original.settings) &&
-    pipelinesEqual(live.pipeline, original.pipeline) &&
-    !operationsFor(live.log, state.effective?.origins || {}, "base").length,
-  );
+  state.store = createStore(state.draft, (live, original) => !draftChanges(live, original).dirty);
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }

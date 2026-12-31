@@ -659,6 +659,14 @@ export function pipelinesEqual(left, right) {
   return deepEqual(toShape2(left), toShape2(right));
 }
 
+/** Compare accepted output, independent of how many operations produced it. */
+export function draftChanges(draft, baseline) {
+  const settings = !deepEqual(draft.settings, baseline.settings);
+  const pipeline = !pipelinesEqual(draft.pipeline, baseline.pipeline);
+  const base = draft.baseText !== baseline.baseText;
+  return { settings, pipeline, base, myCi: settings || pipeline, dirty: settings || pipeline || base };
+}
+
 /** Return the controls a host that lacks the message keeps hidden. */
 export function absentControls() {
   return { preview: false, try: false };

@@ -310,6 +310,13 @@ repositories.** Everything else on the page keeps working.
 
 ## Saving
 
+In the hosted editor, **Review and save** compares the current settings,
+reviewers in order (including each slot’s credential name) and resulting
+base YAML with the loaded version. For example, turn on an inherited
+analyzer and choose **Reset**. If the YAML matches again and nothing else
+changed, the host clears the unsaved warning. **Undo** restores the override
+and **Redo** returns to the inherited setting.
+
 **Review and save** shows the two files' diffs, the issues and the places the
 document can go. Nothing is written until the primary button is pressed, and a
 document with an error cannot be saved. A save checks an agent's timeout, lens
