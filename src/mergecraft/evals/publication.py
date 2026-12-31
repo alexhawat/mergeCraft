@@ -547,6 +547,9 @@ def build_publication(
                 "the campaign."
                 for model in manifest.unversioned_models
             ],
+            "Cost is what the provider's CLI reported or, where it reports none, an estimate "
+            "at published list prices. Neither is a bill for a subscription login. Where no "
+            "estimate is possible, cost stays unknown and is never rendered as zero.",
             "Providers are reported separately; this report does not average or rank them.",
             "Corpus-confirmed precision is a lower bound for open-world cases; unmatched "
             "findings are unadjudicated, not false positives.",
@@ -627,8 +630,6 @@ def render_publication_markdown(summary: BenchmarkPublicationSummary) -> str:
             "## Limits and reproducibility",
             "",
             *[f"- {limitation}" for limitation in summary.limitations],
-            "- Actual cost remains unknown wherever the provider supplied no cost receipt; "
-            "unknown is never rendered as zero.",
             f"- Conservative reserved ceiling: ${summary.conservative_reserved_spend_usd:.4f} "
             f"of ${summary.total_campaign_spend_ceiling_usd:.4f} approved.",
             (
