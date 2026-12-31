@@ -129,6 +129,11 @@ drawn as text; anything from another window, another origin or the wrong shape
 changes nothing. A request with no reply in 20 seconds fails; the two saves,
 `set-key` and `try` wait on a person in the host and do not time out.
 
+The inspector sits beside the graph when there is room. At 760 CSS pixels
+or less in the workspace, selecting a card opens an inspector sheet. Use
+**Back to graph** or **Escape** to return focus to that card. Closing the
+sheet keeps the draft, including input that still needs correction.
+
 What the page shows:
 
 - the pipeline my-ci will run, drawn from the host's `view` answer, with each

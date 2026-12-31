@@ -431,7 +431,8 @@ const presentations = new WeakMap();
 function graphWorkspace(state, context, view) {
   const workspace = element("div", "graph-workspace");
   const graph = element("div", "graph-pane");
-  const inspector = element("aside", "inspector-pane inspector-pane--open");
+  const inspector = element("dialog", "inspector-pane inspector-pane--open");
+  inspector.open = true;
   const feedback = element("p", "key-missing");
   feedback.setAttribute("role", "alert");
   inspector.setAttribute("aria-label", "Edit selection");
@@ -443,6 +444,7 @@ function graphWorkspace(state, context, view) {
   const agents = new Map((view.agents || []).map((agent) => [agent.name, agent]));
   const pipeline = state.draft.pipeline || [];
   const show = (id, expanded) => {
+    presentation.dismissed = null;
     presentation.focus = expanded ? "inspector" : "node";
     context.select(id);
   };
@@ -491,15 +493,46 @@ function graphWorkspace(state, context, view) {
   const focus = presentation.focus;
   presentation.focus = null;
   if (card) {
-    const back = button("Back to graph", () => card.focus());
-    inspector.appendChild(back);
-    if (focus && typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => {
-        if (!workspace.isConnected) return;
-        card.scrollIntoView({ block: "nearest", inline: "nearest" });
-        if (focus === "inspector" || workspace.clientWidth < 760) inspector.focus();
-        else card.focus();
+    const back = () => {
+      if (inspector.matches(":modal")) {
+        presentation.dismissed = selected;
+        inspector.close();
+      }
+      card.focus();
+      card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    inspector.appendChild(button("Back to graph", back));
+    inspector.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      back();
+    });
+
+    // Keep the same fields when the frame rotates. Native modal focus
+    // containment applies only while the inspector replaces the graph.
+    if (typeof ResizeObserver !== "undefined") {
+      let initial = true;
+      const observer = new ResizeObserver(() => {
+        if (!workspace.isConnected) {
+          observer.disconnect();
+          return;
+        }
+        const narrow = workspace.clientWidth <= 760;
+        const active = inspector.contains(document.activeElement) && document.activeElement;
+        if (narrow && !inspector.matches(":modal")) {
+          inspector.open = false;
+          if (presentation.dismissed !== selected || state.focusInvalidSetting || active) {
+            inspector.showModal();
+            active?.focus?.();
+          }
+        } else if (!narrow) {
+          if (inspector.matches(":modal")) inspector.close();
+          inspector.open = true;
+          if (active) active.focus();
+          else if (initial && focus) (focus === "inspector" ? inspector : card).focus();
+        }
+        initial = false;
       });
+      observer.observe(workspace);
     }
   }
   drawInspector(inspector, state, context);
@@ -555,6 +588,13 @@ function graphWorkspace(state, context, view) {
  */
 export async function render(state, context) {
   const section = element("section", "hosted-pipeline");
+  section.addEventListener("focusin", ({ target }) => {
+    if (!target.matches("input, select, textarea, button, a")) return;
+    const box = target.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > window.innerHeight) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  });
   section.appendChild(toolbar(state, context));
   if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
     if (state.setupPanel) {
