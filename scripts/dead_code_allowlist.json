@@ -54,6 +54,7 @@
     "reason": "Pydantic invokes these explicitly decorated validators and serializers during model construction or serialization.",
     "symbols": [
       "src/mergecraft/agents/openai_compatible_gateways.py:method:_validate_base_url",
+      "src/mergecraft/agents/verifier.py:method:_canonical_line_range",
       "src/mergecraft/agents/verifier.py:method:_require_severity_on_downgrade",
       "src/mergecraft/analyzers/dispositions.py:method:_reason_is_not_blank",
       "src/mergecraft/analyzers/finding.py:method:_category_must_be_taxonomy_member",

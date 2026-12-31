@@ -2011,6 +2011,11 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         line = valid_finding_line(row.get("line"))
         if line is not None:
             comment["line"] = line
+            # ``line`` is the last line of the range; a first line makes the
+            # published comment span the lines the finding cites.
+            start_line = valid_finding_line(row.get("start_line"))
+            if start_line is not None and start_line < line:
+                comment["start_line"] = start_line
         comments.append(comment)
     return comments
 

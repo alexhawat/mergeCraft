@@ -299,6 +299,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
+  listed both in its schema and then refused them as unknown fields, so a finding that
+  followed the schema failed the whole submission. A finding over a range is now published
+  as a multi-line review comment.
 - A detection campaign checks the human settlement and its exclusions before it asks
   for approval or seals them. Invalid input previously blocked the run for good.
 - The Action images ship node-tar 8.1.12 inside npm. This clears two high-severity

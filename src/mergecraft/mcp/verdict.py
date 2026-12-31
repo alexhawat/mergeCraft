@@ -1122,6 +1122,7 @@ def validate_submission(
 
 
 _LINE_FIELD_KEYS: tuple[str, ...] = ("line", "start_line", "end_line")
+_OPTIONAL_RANGE_KEYS: frozenset[str] = frozenset({"start_line", "end_line"})
 
 
 def _line_field_error(index: int, key: str, value: object) -> str:
@@ -1137,6 +1138,11 @@ def _validate_finding_line_fields(item: object, index: int) -> None:
         return
     for key in _LINE_FIELD_KEYS:
         if key not in item:
+            continue
+        if item[key] is None and key in _OPTIONAL_RANGE_KEYS:
+            # A recorded finding is dumped with every field, so a single-line
+            # finding comes back with a null range bound. That is "no range",
+            # not a malformed line.
             continue
         if valid_finding_line(item[key]) is None:
             msg = _line_field_error(index, key, item[key])
@@ -1404,7 +1410,7 @@ def _dispatch_row_as_agent_finding(row: dict[str, Any]) -> Any | None:
             fingerprint=typed.fingerprint,
             **provenance,
         )
-    allowed = {"path", "body", "severity", "line", "fingerprint"}
+    allowed = {"path", "body", "severity", "line", "start_line", "end_line", "fingerprint"}
     try:
         return AgentFinding.model_validate(
             {k: v for k, v in row.items() if k in allowed} | provenance
@@ -1714,9 +1720,27 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "start_line": {"type": "integer", "minimum": 1},
-                            "end_line": {"type": "integer", "minimum": 1},
+                            "line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": (
+                                    "Line the finding is on; for a range, its last line. "
+                                    "Omit for a file-level finding."
+                                ),
+                            },
+                            "start_line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "First line of a multi-line range.",
+                            },
+                            "end_line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": (
+                                    "Last line of a range; another spelling of line. "
+                                    "Must equal line when both are sent."
+                                ),
+                            },
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

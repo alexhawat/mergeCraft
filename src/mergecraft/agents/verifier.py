@@ -42,7 +42,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mergecraft.analyzers.scope import withdrawn_fingerprints
 from mergecraft.mcp.shared import VERIFIER_ALLOWED_TOOL_CLASSES
@@ -238,6 +238,13 @@ class AgentFinding(BaseModel):
     before it publishes anything, so it mirrors an inline comment rather than
     a normalized ``Finding``: the agent has a path, a body and a grade at this
     point, not a tool or a rule id.
+
+    A finding may cite a range of lines. ``line`` is the anchor and, as in a
+    GitHub review comment, the **last** line of the range; ``start_line`` is
+    its first line. ``end_line`` is accepted as another spelling of ``line``.
+    After validation the range is in one form: ``line`` is the last line,
+    ``start_line`` is set only when the range spans more than one line, and
+    ``end_line`` is ``None``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -246,10 +253,36 @@ class AgentFinding(BaseModel):
     body: str
     severity: str
     line: int | None = None
+    start_line: int | None = Field(default=None, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
     fingerprint: str = ""
     raised_by: str | list[str] | None = None
     raised_by_model: str | None = None
     raised_by_models: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def _canonical_line_range(self) -> AgentFinding:
+        """Fold ``line`` / ``start_line`` / ``end_line`` into one form."""
+        if self.line is not None and self.end_line is not None and self.line != self.end_line:
+            msg = (
+                f"line ({self.line}) and end_line ({self.end_line}) name different lines; "
+                "line is the last line of the range, so send one of them"
+            )
+            raise ValueError(msg)
+        last = self.line if self.line is not None else self.end_line
+        first = self.start_line
+        if last is None:
+            # Only a first line was given: the finding is on that one line.
+            last, first = first, None
+        if first is not None and last is not None and first > last:
+            msg = f"start_line ({first}) is after the last line of the range ({last})"
+            raise ValueError(msg)
+        if first == last:
+            first = None
+        self.line = last
+        self.start_line = first
+        self.end_line = None
+        return self
 
     def identity(self) -> str:
         """Return this finding's fingerprint, deriving one when absent.
