@@ -638,6 +638,12 @@ available, the operator may keep it under these conditions:
   then discloses it, and the release gate refuses a detection summary that does not.
 - Keep the directory on a machine that neither rater labels on. Someone else, or an
   agent, runs the steps and shows only gates, digests and totals.
+- While the raters label, keep the directory encrypted with a public key whose private
+  half only the other rater holds. After the draw, copy out the sheet, encrypt the
+  directory, check that the encrypted copy restores, then delete the original and any
+  other copy. The other rater releases the key once both label files are final and
+  each rater has the other file's SHA-256. If the other rater cannot hold a key,
+  record that before G1.
 - Until G2 is approved, the operator reads nothing in the directory. They receive
   `inputs/sheet.md` and the template of disagreements as copies, like the other rater.
 - If the operator sees anything else before G2, record it and stop. The affected
