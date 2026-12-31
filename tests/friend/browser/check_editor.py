@@ -276,12 +276,15 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
                     body="""<script>
                 window.messages=[];
                 window.addEventListener("message",async event=>{
+                    const frame=document.querySelector("iframe");
+                    if(event.source!==frame.contentWindow || event.origin!=="null") return;
                     const {id,type,payload}=event.data;
                     messages.push({type,payload});
                     const result=await host(type,payload);
-                    event.source.postMessage({friend:1,id,...result},event.origin);
+                    event.source.postMessage({friend:1,id,...result},"*");
                 });
-                </script><iframe width="1160" height="780" src="https://editor.example/hosted.html"></iframe>""",
+                </script><iframe sandbox="allow-scripts" width="1160" height="780"
+                    src="https://editor.example/hosted.html"></iframe>""",
                 )
                 return
             assert url.startswith(origin + "/")
@@ -405,3 +408,73 @@ def test_picker_and_preview(hosted: Any) -> None:
     assert "gpt-mini" in page.evaluate(
         "JSON.stringify(messages.filter(m=>m.type==='preview').at(-1).payload.pipeline)"
     )
+
+
+def test_clean_return(hosted: Any) -> None:
+    _, frame = hosted
+    review_link = frame.get_by_role("link", name="Review and save")
+    review_link.click()
+    frame.get_by_role("button", name="Back to editor").click()
+    assert review_link.evaluate("link => link === document.activeElement")
+
+
+@pytest.mark.parametrize("traverse", [False, True])
+def test_review_return_keeps_chain(hosted: Any, traverse: bool) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="reviewer-2"]').click()
+    models = frame.locator('.slot-row select[aria-label="Model"]')
+    original = ["anthropic/claude-sonnet", "anthropic/claude-haiku"]
+
+    def order() -> list[str]:
+        models.first.wait_for()
+        return models.evaluate_all("fields => fields.map(field => field.value)")
+
+    assert order() == original
+    frame.locator('.slot-row[data-slot="1"]').get_by_text("Move up").click()
+    frame.get_by_text("p0 anthropic/claude-haiku").first.wait_for()
+    assert order() == original[::-1]
+    pane = frame.locator(".inspector-pane")
+    scroll = pane.evaluate("el => el.scrollTop = 100")
+    review_link = frame.get_by_role("link", name="Review and save")
+    review_link.evaluate("el => window.originalDocument = document")
+    review_link.click()
+    heading = frame.get_by_role("heading", name="Review and save")
+    heading.wait_for()
+
+    def traverse_history() -> None:
+        length = page.evaluate("history.length")
+
+        # Playwright page.go_back waits for a main-frame navigation. Traverse
+        # the same joint history and wait for the child view instead.
+        def round_trip() -> None:
+            page.evaluate("history.back()")
+            assert order() == original[::-1]
+            page.evaluate("history.forward()")
+            heading.wait_for()
+
+        round_trip()
+        round_trip()
+        assert page.evaluate("history.length") == length
+        assert heading.evaluate("() => history.state?.route") == "save"
+        frame.get_by_role("button", name="Back to editor").click()
+        review_link.wait_for()
+        assert page.evaluate("history.length") == length
+        assert review_link.evaluate("() => history.state?.route") == "pipeline"
+
+    if traverse:
+        traverse_history()
+    else:
+        frame.get_by_role("button", name="Back to editor").click()
+    assert order() == original[::-1]
+    assert pane.evaluate("el => el.scrollTop") == scroll
+    assert review_link.evaluate(
+        "el => document === window.originalDocument && el === document.activeElement"
+    )
+    assert "session ended" not in frame.locator("body").inner_text().lower()
+    frame.get_by_text("Undo", exact=True).click()
+    frame.get_by_text("p0 anthropic/claude-sonnet").first.wait_for()
+    assert order() == original
+    assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+    types = page.evaluate("messages.map(m=>m.type)")
+    assert types.count("ready") == types.count("load") == 1
+    assert not {"save-base", "save-my-ci", "try", "set-key"}.intersection(types)
