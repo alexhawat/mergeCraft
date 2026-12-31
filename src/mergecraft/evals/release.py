@@ -132,6 +132,9 @@ class CampaignSummary(BaseModel):
     label_receipt: dict[str, Any] = Field(default_factory=dict)
     providers: list[CampaignProviderSummary]
     unversioned_models: list[str] = Field(default_factory=list)
+    # Stated when a model has no fixed version: the first and last run dates.
+    campaign_date: str | None = None
+    last_run_date: str | None = None
     operator_custody: bool = False
     synthetic: bool = False
 
@@ -546,6 +549,15 @@ def check_published_detection(
         ):
             return _refused(f"published detection run receipt has no matching result set: {name}")
         kept[(run_receipt.model, run_receipt.repetition)] = (name, matched, run_receipt)
+
+    if manifest.unversioned_models:
+        recorded = [result.pins.recorded_at for _, result, _ in kept.values()]
+        run_dates = (min(recorded).date().isoformat(), max(recorded).date().isoformat())
+        if (summary.campaign_date, summary.last_run_date) != run_dates:
+            return _refused(
+                "published detection summary does not state the run dates of its unversioned "
+                f"models: expected {run_dates[0]} to {run_dates[1]}"
+            )
 
     attempt_error, first_attempt_at = _attempt_log_error(directory, manifest, summary, kept)
     if attempt_error is not None:

@@ -20,6 +20,7 @@ from mergecraft.mcp.context import (
     ToolContext,
 )
 from mergecraft.mcp.server import build_common_tools
+from mergecraft.mcp.tool_call import argument_schema_error
 from mergecraft.mcp.tool_state import AnalyzerRunState, init_tool_state
 from mergecraft.mcp.verification import (
     record_finding_verdict_tool,
@@ -389,3 +390,25 @@ async def test_malformed_diff_refuses_verification_dispatch(tmp_path: Path) -> N
     assert payload["ready"] is False
     assert payload["dispatch"] == []
     assert "diff could not establish changed paths" in payload["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_line_range_reaches_the_verifier_and_the_stored_row(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    row = {
+        "path": "src/app.py",
+        "body": "`user` may be None here.",
+        "severity": "Major",
+        "line": 12,
+        "start_line": 10,
+        "end_line": None,
+    }
+    assert argument_schema_error(verify_agent_findings_tool(ctx), {"findings": [row]}, {}) is None
+
+    plan = await _plan(ctx, [row])
+
+    (queued,) = plan["dispatch"]
+    assert (queued["startLine"], queued["line"]) == (10, 12)
+    assert "`src/app.py:10-12`" in queued["prompt"]
+    (stored,) = ctx.tool_state.agent_findings
+    assert (stored["start_line"], stored["end_line"]) == (10, 12)
