@@ -420,8 +420,10 @@ def test_a_scanner_that_fails_after_reporting_is_incomplete(
     repo = _repo(tmp_path, {"requirements.txt": base}, {"requirements.txt": _BAD + _GOOD})
 
     def report(plan: AnalyzerPlan) -> tuple[str, int]:
+        # Only the head side fails; the base side is told apart by what it holds.
         root = Path(str(plan.cwd))
-        return _report(tool_id, root, plan.argv), 0 if (root / ".mergecraft").exists() else 127
+        on_base = _text(root / "requirements.txt") == base
+        return _report(tool_id, root, plan.argv), 0 if on_base else 127
 
     _stub(monkeypatch, tmp_path, tool_id, report)
 

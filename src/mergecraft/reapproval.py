@@ -384,13 +384,16 @@ async def evaluate_reapproval(
     list_reviews: Callable[[], Awaitable[list[dict[str, Any]]]],
     workflow_path: str | None,
     version: str,
+    instruction_extra_filenames: Collection[str] = (),
 ) -> ReapprovalOutcome:
     """Read the evidence for one pull request and decide whether its prior pass carries over.
 
     ``list_reviews`` returns the pull request's mergeCraft-authored reviews, oldest
     first (marker **and** expected publisher, see
     :func:`mergecraft.mcp.checkout.list_mergecraft_reviews`). Total: every failure is
-    a refusal with its reason, never an exception.
+    a refusal with its reason, never an exception. ``instruction_extra_filenames``
+    is the operator's ``review.instructionExtraFilenames``: a qualifying path that
+    is one of those names is an instruction source, never carried-over prose.
     """
     root = f"/repos/{owner}/{repo}"
     stamp: ReviewStamp | None = None
@@ -425,7 +428,11 @@ async def evaluate_reapproval(
             policy_digest=digest,
             qualifying=config.paths,
         )
-        verdict = decide_reapproval(evidence, qualifying_paths=config.paths)
+        verdict = decide_reapproval(
+            evidence,
+            qualifying_paths=config.paths,
+            instruction_extra_filenames=instruction_extra_filenames,
+        )
     except Exception as err:  # any read failure is a reason to review, never to carry over
         reason = (
             str(err)

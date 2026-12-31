@@ -31,6 +31,7 @@ from mergecraft.tracing.tracer import NullTracer, Tracer, get_tracer_from_settin
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from _pytest.monkeypatch import MonkeyPatch
 
@@ -212,3 +213,55 @@ def test_unbound_telemetry_off_builds_no_remote_sink_and_stays_unbound(
     assert exporters.has_active_tracer_provider() is False, (
         "telemetry: off must not build a remote sink"
     )
+
+
+def _sink_types(tracer: Tracer | NullTracer) -> list[str]:
+    inner = getattr(getattr(tracer, "sink", None), "inner", None)
+    return sorted(type(child).__name__ for child in getattr(inner, "sinks", []))
+
+
+def _remote_and_local_settings(monkeypatch: MonkeyPatch, tmp_path: Path) -> RepoSettings:
+    """Tracing to an operator-supplied OTLP endpoint and a local JSONL directory."""
+    _disable_tracing(monkeypatch)
+    monkeypatch.setenv("MERGECRAFT_OTEL_ENDPOINT", _CANARY_ENDPOINT)
+    monkeypatch.chdir(tmp_path)
+    return RepoSettings.model_validate(
+        {
+            "tracing": {
+                "enabled": True,
+                "sinks": [
+                    {"type": "otel", "endpoint": _CANARY_ENDPOINT},
+                    {"type": "jsonl_file", "path": str(tmp_path / "traces")},
+                ],
+            }
+        }
+    )
+
+
+def test_untrusted_context_without_operator_config_builds_no_remote_sink(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A local review of an untrusted tree keeps local tracing and exports nothing remotely."""
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    _ensure_real_tracer_provider()
+    settings = _remote_and_local_settings(monkeypatch, tmp_path)
+
+    with bind_review_context(ReviewContext(source="cli", trust_tier="untrusted")):
+        tracer = get_tracer_from_settings(settings)
+
+    assert _sink_types(tracer) == ["JSONLFileSink"]
+
+
+def test_trusted_context_builds_the_remote_and_local_sinks(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    from mergecraft.tracing.review_context import ReviewContext, bind_review_context
+
+    _ensure_real_tracer_provider()
+    settings = _remote_and_local_settings(monkeypatch, tmp_path)
+
+    with bind_review_context(ReviewContext(source="cli", trust_tier="trusted")):
+        tracer = get_tracer_from_settings(settings)
+
+    assert _sink_types(tracer) == ["JSONLFileSink", "OTLPSink"]

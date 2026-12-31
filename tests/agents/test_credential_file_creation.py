@@ -13,21 +13,31 @@ import os
 import stat
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-from mergecraft.agents import claude, codex
+from mergecraft.agents import claude, codex, gemini
 from mergecraft.agents import opencode as oc
 from mergecraft.security.opencode_auth import build_opencode_zen_auth_json
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 
 _CODEX_AUTH = json.dumps({"tokens": {"access_token": "codex-placeholder-not-a-credential"}})
+_CODEX_LOGIN = json.dumps(
+    {"tokens": {"refresh_token": "rt-placeholder-old", "account_id": "acct-placeholder"}}
+)
+_CODEX_REFRESHED_LOGIN = json.dumps(
+    {"tokens": {"refresh_token": "rt-placeholder-new", "account_id": "acct-placeholder"}}
+)
 
 
 @pytest.fixture
-def creations(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, int]]:
+def creations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Path, int]]]:
     """Record (path, mode) for every ``os.open`` that may create a file."""
     seen: list[tuple[Path, int]] = []
     real_open = os.open
@@ -88,3 +98,42 @@ def test_claude_mcp_config_is_owner_only_at_creation(
     path = Path(claude.write_mcp_config(ctx))
 
     _assert_created_private(path, creations)
+
+
+def test_gemini_settings_are_owner_only_at_creation(
+    tmp_path: Path, creations: list[tuple[Path, int]]
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    ctx.mcp_auth_token = "per-run-placeholder"
+
+    path = Path(gemini.write_mcp_config(ctx))
+
+    _assert_created_private(path, creations)
+
+
+def test_codex_config_and_instructions_are_owner_only_at_creation(
+    tmp_path: Path, creations: list[tuple[Path, int]]
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    ctx.mcp_auth_token = "per-run-placeholder"
+
+    config_path = Path(codex.write_mcp_config(ctx))
+
+    _assert_created_private(config_path, creations)
+    _assert_created_private(config_path.with_name("mergecraft-instructions.md"), creations)
+
+
+def test_codex_login_export_is_owner_only_at_creation(
+    tmp_path: Path, creations: list[tuple[Path, int]]
+) -> None:
+    codex_home = tmp_path / "codex-home"
+    codex_home.mkdir()
+    (codex_home / "auth.json").write_text(_CODEX_REFRESHED_LOGIN, encoding="utf-8")
+    export = tmp_path / "export" / "auth.json"
+
+    written = codex.export_refreshed_codex_auth(
+        codex_home=codex_home, original=_CODEX_LOGIN, export_path=export
+    )
+
+    assert written is True
+    _assert_created_private(export, creations)

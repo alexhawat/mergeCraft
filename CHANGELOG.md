@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft history sync` (experimental) gathers past reviews, their findings and what
+  became of each one into a local SQLite file. It only reads GitHub and redacts secrets
+  before it stores anything. No review reads the file to decide anything.
+- `mergecraft history search`, `show` and `similar` (experimental) answer from that file
+  without a network call: past findings by path, outcome, date or text, one pull request's
+  rounds and verdicts, and earlier findings like one with how they ended. Every record is
+  cited, and stored text comes back marked as untrusted. The public MCP profile offers the
+  same as `search_history`, `get_pr_history` and `similar_findings`, nine tools in all.
+- `mergecraft history check` (experimental) says whether an index restored from a cache
+  can be used, and deletes it if not. In this repository a daily workflow can keep the
+  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set.
+- `review.precedent.mode: shadow` records earlier findings like the ones a review
+  published, and how they ended, in `precedent-shadow.json`. It is for the operator only:
+  no reviewer or author sees it, and no finding, verdict or check changes. Off by default.
 - GPT-6.1 Terra is in the model catalog as `openai/gpt-6.1-terra`, so it can be set as
   the judge model. mergeCraft previously ignored that setting as an unknown model.
 - Detection campaigns can collect two independent reviews through a pinned HITL
@@ -504,6 +518,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The local editor rejects invalid pipeline shapes and excessively nested requests
   before writing. It preserves unreadable configurations and keeps rejected lens
   and dependency values out of errors. YAML integer literals are limited to 512 characters.
+
+- Dependency-scanner findings keep their manifest path after output redaction: osv-scanner and
+  trivy scan a base copy under the manifest's own path, so advisories already present at base are
+  no longer reported as introduced.
+
+### Security
+
+- The MCP `git` tool forwards `-C`, `--git-dir` and `--work-tree` as resolved paths of a
+  registered checkout, refuses one given without a value, and checks before each spawn that the
+  subcommand git runs is the requested one.
+- MCP git spawns override diff and merge driver programs named in a repository's own config (and
+  filter drivers in local review), and refuse remote subcommands when the repository names its
+  own transfer program. The hosted Action keeps its existing filter behavior.
+- `git ls-remote` through the MCP tool always names its repository: `origin` when none is given,
+  and an absolute path when used with `-C`, `--git-dir` or `--work-tree`.
+- The shared credential-path denylist covers the config files of every git directory, including
+  submodule and worktree git directories, and credential store files. `upload_file` resolves a
+  relative path against the checkout and reads the file it checked. The shell credential-path
+  check expands braces, known variables and unspaced redirections, reads continued lines,
+  comments and escaped spaces as the shell does, and refuses content-reading
+  commands given a git directory.
+- Finding ledger rows are read only from a review's ledger block, and only when `recorded_at` is
+  in the `YYYY-MM-DDTHH:MM:SSZ` form the writer emits; rows are ordered by that instant. A body
+  is cleared of ledger rows, row prefixes and the omission note in one bounded pass before the
+  block is appended, as are the run record and the progress text merged into the progress
+  comment. A row is written only for a lowercase-hex fingerprint and a known state, and the block
+  is rebuilt after an inline comment is demoted into the review body.
+- The Gemini run `settings.json` references the MCP bearer by environment variable name and is
+  created owner-only. One shared list names the private run directories (each harness's config,
+  login and session directory, and the git credential helper directory); the OpenCode, Claude and
+  Codex review rules deny all of them, including a relocated Codex home. The refreshed Codex login
+  export, `config.toml` and instructions file are created as fresh owner-only files.
+- On the untrusted tier, analyzer selection and settings (`analyzers.*`, including the pattern
+  backend and the ast-grep opt-in) come from pinned settings, the base revision or built-in
+  defaults, and a change to `.mergecraft/config.yaml` or `.mergecraft/config.local.yaml` is
+  reported as `scanner-config-changed`. osv-scanner and trivy compare each manifest with its copy
+  in the pull-request base the event names; companion base files count only where git names no
+  base revision, and never on the untrusted tier. Impact extraction pins ast-grep's root config, and an untrusted run with no pinned learnings copy reads the
+  withdrawn-findings list from the base revision.
+- Tool span payload bodies are kept only when the run's review context reports the trusted tier;
+  spans closed without a review context are reduced to size and hash, and the MCP server thread
+  runs in a copy of the context that started it. A remote sink built without a bound review
+  context ignores `endpoint`, `tokenRef` and otel `region` from repository config;
+  operator-supplied endpoints are kept.
+- On non-trusted runs, enterprise telemetry, the residency allow-list and retention are resolved
+  from the pull-request base of the bound event or, for Action events without one, from the
+  commit the workflow ran from. When no operator-side config can be established, remote telemetry
+  is off; this includes a local review of an untrusted clone.
+- Instruction discovery decides its scope by rule: hidden directories other than `.github`,
+  `.cursor` and `.windsurf`, dependency, vendored, environment and build-output directories
+  (matched without regard to case or separators), fixture, example, sample and template trees,
+  nested repositories and environments, and anything below a test tree's own directory are not
+  read. An instruction file reached through a symbolic link is read only when the link ends at a
+  file mergeCraft would read as an instruction file under its own path, and a review skill's
+  linked reference must end inside that skill's `references/` directory. **Fix:** move an
+  instruction file that lived in a skipped directory to a path the walk reads, point a link at an
+  instruction file in scope, or use `review.pathInstructions`.
+- Instruction and skill files, a review skill's `references/` files, agent configuration and
+  `.mergecraft/` are never given a `skip` or `lite` review by `review.fastPath`, are never carried
+  over by re-approval, and are never removed from the reviewer's diff by ignore globs.
+  Re-approval honours `review.instructionExtraFilenames`.
 
 ### Internal
 

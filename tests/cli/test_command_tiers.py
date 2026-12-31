@@ -31,6 +31,7 @@ EXPERIMENTAL = (
     "config",
     "findings",
     "friend",
+    "history",
     "mcp",
     "model",
     "models",

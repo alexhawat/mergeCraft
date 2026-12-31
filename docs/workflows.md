@@ -273,6 +273,12 @@ issues-showcase-readiness follow-up. -->
   ``GITHUB_TOKEN`` / provider keys / askpass) remains the binding control.
   Trusted-tier shell does not force ``--net`` so provider CLIs can still
   reach their APIs.
+- **The review job restores a cache only when told to, and never saves one.** In
+  this repository `mergecraft.yml` sets `cache-mode: read`. With the
+  `HISTORY_INDEX_ENABLED` variable set, the review job restores the review history
+  index that `history-index.yml` saves, never for a fork pull request, and deletes a
+  file that fails `mergecraft history check` (experimental). What that trusts is in
+  [Review history](review-history.md#who-may-write-it).
 
 Report vulnerabilities via [SECURITY.md](../SECURITY.md). What a review does and
 never does: [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md).
@@ -532,6 +538,16 @@ The `env:` indirection is mandatory — interpolating the packet directly into a
 packet is also written to `$GITHUB_OUTPUT` by the Action and consumed in-process
 for fallback routing; the artifact is what survives after the runner is recycled.
 
+The review history index is not an artifact. It lives in the Actions cache, which
+`history-index.yml` updates once a day, with read permissions only
+([Review history](review-history.md#keeping-the-index-in-github-actions)).
+
+With `review.precedent.mode: shadow` on the base, the `review` job also uploads
+`mergecraft-precedent-shadow-<head sha>` and keeps it for 14 days. It lists earlier
+findings like the published ones, for the operator only. No step reads it, and a failed
+upload does not fail the job. A pull request from a fork gets none
+([Precedent in shadow mode](review-history.md#precedent-in-shadow-mode)).
+
 When you gate pin copies against each other, read the workflow side from the
 **default branch** (`git show origin/main:.github/workflows/mergecraft.yml`), not
 the working tree. Bump order is default branch first, local pin second.
@@ -608,7 +624,10 @@ default (a `generated/` directory is reviewed unless `**/generated/**` is added)
 globs, and `review.ignorePathDefaults: false` reviews the defaults again. A
 renamed file is ignored only when both its old and new names match. The
 config is read from the base branch only, so a pull request cannot opt its own
-files out of review. If `mergecraft` or `mergecraft-approval` is a required check,
+files out of review. Instruction and skill files, a review skill's `references/`
+files, agent configuration (`.claude/`, `.cursor/`, `.codex/` and the like) and
+`.mergecraft/` are never ignored, whatever glob names them: a pull request that
+changes one is always reviewed. If `mergecraft` or `mergecraft-approval` is a required check,
 rely on `ignore_paths` alone: a run that `paths-ignore` skips never reports either check.
 
 ## GitHub merge queue
@@ -1203,6 +1222,39 @@ neutral evidence packet for the event's head and an attributable check. The
 hardened workflow gate reports that result as not reviewed and leaves approval
 to a human. An unavailable lite review remains inconclusive and does not
 qualify for the policy skip exception.
+
+## Repository instruction files
+
+mergeCraft reads the repository's own guidance into the review prompt:
+`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `SKILL.md` files, Copilot
+instructions, Cursor and Windsurf rules, and the repository-root names listed in
+`review.instructionExtraFilenames`. A file in a subdirectory
+(`services/api/AGENTS.md`) is read too.
+
+Only guidance the repository wrote for itself is read. The walk skips:
+
+- hidden directories other than `.github`, `.cursor` and `.windsurf`;
+- dependency, vendored, environment and build-output directories, such as
+  `node_modules`, `vendor`, `third_party`, `external`, `deps`, `venv`, `env`,
+  `dist`, `build`, `out` and `generated`, under any spelling of the name (case,
+  `_`, `-` and `.` do not count);
+- `fixtures`, `examples`, `samples` and `templates` directories, whose files
+  are specimens rather than guidance for this repository;
+- everything below a test tree's own directory: `tests/AGENTS.md` is read,
+  `tests/unit/AGENTS.md` is not;
+- nested repositories and submodules (a directory holding `.git`) and nested
+  environments (`pyvenv.cfg` or `conda-meta`), whatever they are called.
+
+A symbolic link is read only when it ends at an instruction file the walk reads
+under that file's own path, so `CLAUDE.md -> AGENTS.md` works and a link to any
+other file does not. To give guidance for a path the walk skips, move the file
+to a directory it reads or use `review.pathInstructions` below.
+
+A change to any of these files gets the full review. `review.fastPath` never
+gives it a `skip` or `lite` tier, an ignore glob never removes it from the
+reviewer's diff, and `review.fastPath.reapproval` never carries a pass over
+it. The same holds for a review skill's `references/` files, agent
+configuration and `.mergecraft/`.
 
 ## Path-scoped review instructions
 

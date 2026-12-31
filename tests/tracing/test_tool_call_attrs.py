@@ -105,6 +105,7 @@ def tool_call_spans(recording_sink: Any) -> list[Any]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_mcp_tool_call_span_has_request_attrs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -181,6 +182,7 @@ def test_mcp_tool_call_span_has_request_attrs(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_mcp_tool_call_span_has_error_attrs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -431,6 +433,7 @@ def test_gemini_tool_call_span_has_request_response_attrs(
     assert attrs["tool.output_kind"] in {"text", "json", "image", "list_of_blocks", "unknown"}
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_gemini_tool_events_with_the_fallback_key_names_open_and_close_a_span(
     recording_sink: Any,
 ) -> None:
@@ -582,6 +585,7 @@ def test_unknown_verb_tool_emits_no_verb_sub_event(recording_sink: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_arguments_capped_at_64kb(
     recording_sink: Any,
 ) -> None:
@@ -613,6 +617,7 @@ def test_tool_arguments_capped_at_64kb(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_tool_arguments_redact_secrets(
     recording_sink: Any,
 ) -> None:

@@ -10,6 +10,7 @@ import pytest
 from tests.publication_attribution.support import RecordingGitHub, anchor_422_error
 from tests.support.tool_context import bind_github_client
 
+from mergecraft.findings.ledger import FindingLedger, merge_ledger_into_comment
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.review import (
     ANCHOR_RECOVERY_RETRY_CEILING,
@@ -219,3 +220,102 @@ async def test_non_422_http_status_error_propagates_immediately(tmp_path: Path) 
         )
     assert exc_info.value.response.status_code == 403
     assert github.create_review_calls == 1
+
+
+# ── The ledger block after an inline comment is demoted into the body ────────
+
+_LEDGER_PREFIX = "<!-- mergecraft-ledger:"
+_ROW_TEXT = f"{_LEDGER_PREFIX}v1:ef56ab78:withdrawn -->"
+# A files-API patch that anchors RIGHT-side lines 10-13 only.
+_LINES_10_TO_13_PATCH = "@@ -10,4 +10,4 @@\n line 10\n line 11\n+added 12\n line 13\n"
+
+
+class _PullFilesGitHub(RecordingGitHub):
+    """Refuse a review while it carries a line-20 comment; serve the pull's files."""
+
+    async def create_review(
+        self, owner: str, repo: str, pull_number: int, **payload: Any
+    ) -> dict[str, Any]:
+        del owner, repo, pull_number
+        self.create_review_calls += 1
+        self.review_payloads.append(dict(payload))
+        if any(comment.get("line") == 20 for comment in payload.get("comments") or []):
+            raise anchor_422_error(index=None)
+        return {"id": self.create_review_calls, "state": str(payload.get("event"))}
+
+    async def get(self, path: str, **kwargs: Any) -> Any:
+        del kwargs
+        if path.endswith("/files"):
+            return [{"filename": "src/a.py", "patch": _LINES_10_TO_13_PATCH}]
+        return {}
+
+    async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
+        del owner, repo, pull_number
+        return {"head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}}
+
+
+def _ledger_with_rows(ledger_has_rows: bool) -> FindingLedger:
+    book = FindingLedger()
+    if ledger_has_rows:
+        book.record("ab12cd34", "open", source="inline", round_index=1)
+    return book
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ledger_has_rows", [False, True])
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        {"comment_422_index": 0},
+        {"comment_422_index": 99},
+        {"comment_422_without_index": True},
+    ],
+    ids=["indexed", "index-out-of-range", "no-index-files-unread"],
+)
+async def test_demoted_comment_text_adds_no_ledger_row(
+    tmp_path: Path, rejection: dict[str, Any], ledger_has_rows: bool
+) -> None:
+    github = RecordingGitHub(loop_guard=20, **rejection)
+    ctx = _ctx(tmp_path, github)
+    book = _ledger_with_rows(ledger_has_rows)
+    ctx.tool_state.finding_ledger = book
+    payload: dict[str, Any] = {
+        "event": "COMMENT",
+        "body": merge_ledger_into_comment("Review body", records=book.records()),
+        "comments": [{"path": "src/a.py", "line": 10, "body": f"Inline finding.\n\n{_ROW_TEXT}"}],
+    }
+
+    await _create_github_review_with_anchor_recovery(ctx, pull_number=7, payload=payload)
+
+    body = str(github.review_payloads[-1].get("body") or "")
+    assert "Inline finding." in body
+    assert FindingLedger.from_comment_body(body).records() == book.records()
+    assert body.count(_LEDGER_PREFIX) == len(book.records())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ledger_has_rows", [False, True])
+async def test_comment_demoted_by_reanchoring_adds_no_ledger_row(
+    tmp_path: Path, ledger_has_rows: bool
+) -> None:
+    github = _PullFilesGitHub(loop_guard=20)
+    ctx = _ctx(tmp_path, github)
+    book = _ledger_with_rows(ledger_has_rows)
+    ctx.tool_state.finding_ledger = book
+    payload: dict[str, Any] = {
+        "event": "COMMENT",
+        "body": merge_ledger_into_comment("Review body", records=book.records()),
+        "comments": [
+            {"path": "src/a.py", "line": 12, "body": "Kept inline."},
+            {"path": "src/a.py", "line": 20, "body": f"Moved to the body.\n\n{_ROW_TEXT}"},
+        ],
+    }
+
+    await _create_github_review_with_anchor_recovery(ctx, pull_number=7, payload=payload)
+
+    final = github.review_payloads[-1]
+    body = str(final.get("body") or "")
+    assert [comment["line"] for comment in final["comments"]] == [12]
+    assert "Moved to the body." in body
+    assert FindingLedger.from_comment_body(body).records() == book.records()
+    assert body.count(_LEDGER_PREFIX) == len(book.records())

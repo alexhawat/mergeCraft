@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
@@ -92,3 +93,32 @@ def test_generated_mcp_tools_page_matches_public_tool_names() -> None:
 def test_readme_has_mcp_name_ownership_string() -> None:
     text = _read(_README)
     assert "mcp-name: io.github.alexhawat/mergecraft" in text
+
+
+_COUNTED_PAGES = (
+    "docs/_mcp_reviewer_tools.md",
+    "docs/agent-loop.md",
+    "docs/agents.md",
+    "docs/distribution.md",
+    "docs/mcp-tools.md",
+    "docs/mcp.md",
+    "docs/opencode.md",
+    "integrations/opencode/README.md",
+    "integrations/opencode/commands/mergecraft/mcp.md",
+    "llms.txt",
+    "server.json",
+    "skills/mergecraft/SKILL.md",
+    "skills/shared/mergecraft/SKILL.md",
+)
+
+
+@pytest.mark.parametrize("page", _COUNTED_PAGES)
+def test_pages_that_count_the_public_tools_agree_with_the_catalog(page: str) -> None:
+    words = ("six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+    counted = re.findall(
+        rf"\b({'|'.join(words)})[- ](?:review-only |semantic |public )?tools?\b",
+        _read(REPO_ROOT / page),
+        re.IGNORECASE,
+    )
+    assert counted, "premise: the page states a count"
+    assert {word.lower() for word in counted} == {words[len(PUBLIC_TOOL_NAMES) - 6]}

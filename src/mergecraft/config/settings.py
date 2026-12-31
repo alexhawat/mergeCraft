@@ -1051,6 +1051,37 @@ class MergeAttentionSettings(_OptionalFeatureModel):
     )
 
 
+class PrecedentSettings(BaseModel):
+    """Whether a finished review records earlier findings like the ones it published.
+
+    ``shadow`` writes a file for the operator. No value shows precedent to the
+    reviewer or the author, or lets it change a finding or a verdict.
+    """
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    mode: Literal["off", "shadow"] = Field(
+        default="off",
+        description=(
+            "Record earlier findings like the published ones in an artifact after the "
+            "review. No review reads it. Honoured only from the PR base."
+        ),
+    )
+    limit: int = Field(
+        default=3,
+        strict=True,
+        ge=1,
+        le=10,
+        description="Maximum earlier findings recorded for each published finding.",
+    )
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _yaml_off(cls, value: object) -> object:
+        """Read YAML 1.1's bare ``off``, which arrives as ``False``."""
+        return "off" if value is False else value
+
+
 class ReviewSettings(BaseModel):
     """Review-depth knobs that are separate from analyzer placement (RC3, D2)."""
 
@@ -1118,6 +1149,10 @@ class ReviewSettings(BaseModel):
         description="Control review of large changes in parts.",
         default_factory=SplitReviewSettings,
         alias="splitReview",
+    )
+    precedent: PrecedentSettings = Field(
+        description="Record earlier findings like the published ones.",
+        default_factory=PrecedentSettings,
     )
     roster_required: Literal["all", "marked"] = Field(
         default="all",

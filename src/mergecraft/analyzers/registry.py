@@ -16,12 +16,13 @@ from mergecraft.analyzers.detect import (
 )
 from mergecraft.analyzers.manifest import (
     AnalyzerManifest,
+    TrustTier,
     expand_detect_patterns,
     load_manifest_file,
 )
 from mergecraft.analyzers.pattern import (
     PATTERN_EXCLUSIVE_GROUP,
-    has_astgrep_config,
+    astgrep_opted_in,
     pattern_backend_from_settings,
     pattern_tool_enabled,
 )
@@ -108,7 +109,13 @@ def _settings_enabled(
     return None
 
 
-def _auto_manifest_enabled(manifest: AnalyzerManifest, repo_root: Path) -> bool:
+def _auto_manifest_enabled(
+    manifest: AnalyzerManifest,
+    repo_root: Path,
+    *,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
+) -> bool:
     if manifest.id == "ruff":
         return has_ruff_config(repo_root)
     if manifest.id == "mypy":
@@ -125,7 +132,7 @@ def _auto_manifest_enabled(manifest: AnalyzerManifest, repo_root: Path) -> bool:
         intent = detect_js_linter_intent(repo_root)
         return intent == manifest.id
     if manifest.id == "ast-grep":
-        return has_astgrep_config(repo_root)
+        return astgrep_opted_in(repo_root, tier=tier, event=event)
     return manifest_config_present(manifest.id, repo_root)
 
 
@@ -163,6 +170,7 @@ def _group_preference_order(
     *,
     repo_root: Path,
     settings: dict[str, Any],
+    tier: TrustTier = "trusted",
 ) -> tuple[str, ...]:
     """The id-preference order for one exclusive group, or ``()`` if it has none."""
     if group == "python-lint":
@@ -173,7 +181,7 @@ def _group_preference_order(
         intent = detect_js_linter_intent(repo_root)
         return (intent,) if intent is not None else ()
     if group == PATTERN_EXCLUSIVE_GROUP:
-        backend = pattern_backend_from_settings(repo_root, settings)
+        backend = pattern_backend_from_settings(repo_root, settings, tier=tier)
         return (backend, "semgrep", "opengrep", "ast-grep")
     return ()
 
@@ -189,6 +197,7 @@ def _exclusive_group_winner(
     *,
     repo_root: Path,
     settings: dict[str, Any],
+    tier: TrustTier = "trusted",
 ) -> AnalyzerManifest:
     """Pick one manifest per exclusive group via an ordered chain of named tie-break rules."""
     overrides = (settings.get("analyzers") or {}).get("overrides") or {}
@@ -201,7 +210,7 @@ def _exclusive_group_winner(
     if winner is not None:
         return winner
 
-    preference = _group_preference_order(group, repo_root=repo_root, settings=settings)
+    preference = _group_preference_order(group, repo_root=repo_root, settings=settings, tier=tier)
     winner = _preference_order_winner(candidates, preference)
     if winner is not None:
         return winner
@@ -215,6 +224,8 @@ def _manifest_is_candidate(
     repo_root: Path,
     changed_files: list[str],
     settings: dict[str, Any],
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
 ) -> bool:
     """Per-detector evaluation: does this manifest apply to the current diff/config?
 
@@ -224,7 +235,7 @@ def _manifest_is_candidate(
     else decided it) the ``default_enabled: auto`` repo-config heuristic.
     """
     if manifest.exclusive_group == PATTERN_EXCLUSIVE_GROUP and not pattern_tool_enabled(
-        manifest.id, repo_root=repo_root, settings=settings
+        manifest.id, repo_root=repo_root, settings=settings, tier=tier, event=event
     ):
         return False
     enabled = _settings_enabled(manifest, settings)
@@ -235,7 +246,7 @@ def _manifest_is_candidate(
     return not (
         enabled is None
         and manifest.default_enabled == "auto"
-        and not _auto_manifest_enabled(manifest, repo_root)
+        and not _auto_manifest_enabled(manifest, repo_root, tier=tier, event=event)
     )
 
 
@@ -261,6 +272,7 @@ def _resolve_group_members(
     repo_root: Path,
     settings: dict[str, Any],
     explicit: set[str],
+    tier: TrustTier = "trusted",
 ) -> list[AnalyzerManifest]:
     """Per-detector evaluation for one exclusive group.
 
@@ -273,7 +285,9 @@ def _resolve_group_members(
         return sorted(explicit_members, key=lambda m: m.id)
     if len(explicit_members) == 1:
         return explicit_members
-    return [_exclusive_group_winner(group, members, repo_root=repo_root, settings=settings)]
+    return [
+        _exclusive_group_winner(group, members, repo_root=repo_root, settings=settings, tier=tier)
+    ]
 
 
 def detect_enabled(
@@ -281,15 +295,33 @@ def detect_enabled(
     repo_root: Path,
     changed_files: list[str],
     settings_overrides: dict[str, Any] | None = None,
+    tier: TrustTier = "trusted",
+    event: dict[str, Any] | None = None,
 ) -> list[AnalyzerManifest]:
-    """Return analyzers enabled for this diff, honoring detection and config overrides."""
+    """Return analyzers enabled for this diff, honoring detection and config overrides.
+
+    ``tier`` is the run's execution tier. On the untrusted tier the pattern-scanner
+    choice does not depend on the reviewed tree: the backend comes only from
+    ``settings_overrides`` (the default when it names none), and the
+    ``sgconfig.yml`` that enables ast-grep is read from the base revision named by
+    ``event`` (the run's GitHub event when omitted).
+    """
     repo_root = repo_root.resolve()
     settings = settings_overrides or {}
+    if tier == "untrusted" and event is None:
+        from mergecraft.utils.payload import read_github_event
+
+        event = read_github_event()
     candidates = [
         manifest
         for manifest in load_catalog()
         if _manifest_is_candidate(
-            manifest, repo_root=repo_root, changed_files=changed_files, settings=settings
+            manifest,
+            repo_root=repo_root,
+            changed_files=changed_files,
+            settings=settings,
+            tier=tier,
+            event=event,
         )
     ]
 
@@ -305,7 +337,12 @@ def detect_enabled(
     for group, members in grouped.items():
         selected.extend(
             _resolve_group_members(
-                group, members, repo_root=repo_root, settings=settings, explicit=explicit
+                group,
+                members,
+                repo_root=repo_root,
+                settings=settings,
+                explicit=explicit,
+                tier=tier,
             )
         )
 

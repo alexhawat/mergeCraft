@@ -64,6 +64,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [red-green-receipts](red-green-receipts.md) | consumer | Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch. |
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
 | [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
+| [review-history](review-history.md) | consumer | Experimental local index of past reviews: what is stored, how it syncs, where it lives. |
 | [self-review](self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
 | [split-review-rollout](split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |

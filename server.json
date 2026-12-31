@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.alexhawat/mergecraft",
-  "description": "Public mergeCraft MCP: six review-only tools over completed-review IR.",
+  "description": "Public mergeCraft MCP: nine review-only tools over stored reviews and history.",
   "version": "0.1.0a10.dev0",
   "packages": [
     {

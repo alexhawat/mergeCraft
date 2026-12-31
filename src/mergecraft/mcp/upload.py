@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
     from mergecraft.mcp.shared import ToolSpec
 
 
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
 def _check_upload_path(
     path: Path,
     resolved_repo_root: str,
@@ -27,25 +31,35 @@ def _check_upload_path(
     *,
     checkout_roots: tuple[str, ...] = (),
     run_tmpdir: str = "",
-) -> None:
-    """Raise ToolRefusedError when *path* may not be uploaded (#258 / D8).
+) -> Path:
+    """Return the resolved file *path* names, or refuse it (#258 / D8).
 
-    A path must be a regular file (not a symlink), must not be credential
-    material (the same resolve-then-match denylist the git and shell tools
-    apply: ``.git/config``, ``.git/credentials``, the askpass tree under the
-    session tmpdir and under *run_tmpdir*), and must resolve into the repo checkout, a registered
-    cross-repo checkout, or the session tmpdir. No file:// URI is emitted for a
-    rejected path: the caller raises before reaching URI creation.
+    A relative *path* is anchored to the repo checkout once, here; the symlink
+    test, the denylist, the confinement rule and the returned path all use that
+    one anchored location, so the file read afterwards is the file checked,
+    whatever the process working directory is.
+
+    A path must not be a symlink, must not be credential material (the same
+    resolve-then-match denylist the git and shell tools apply: git directory
+    config files, credential stores, the askpass tree under the session tmpdir
+    and under *run_tmpdir*), and must resolve into the repo checkout, a
+    registered cross-repo checkout, or the session tmpdir. No file:// URI is
+    emitted for a rejected path: the caller raises before reaching URI creation.
+
+    Raises:
+        ToolRefusedError: when the path may not be uploaded.
     """
     from mergecraft.utils.path_confinement import ToolPathError, confine_tool_path
 
-    if path.is_symlink():
+    anchored = path if path.is_absolute() else Path(resolved_repo_root) / path
+    if anchored.is_symlink():
         msg = f"Blocked: '{path}' is a symlink — symlink escapes are not permitted."
         raise ToolRefusedError(msg)
+    resolved = anchored
     try:
         for credentials_tmpdir in dict.fromkeys((resolved_tmpdir, run_tmpdir)):
-            confine_tool_path(
-                str(path),
+            resolved = confine_tool_path(
+                str(anchored),
                 base=resolved_repo_root,
                 tmpdir=credentials_tmpdir,
                 checkout_roots=(resolved_repo_root, *checkout_roots),
@@ -54,6 +68,37 @@ def _check_upload_path(
     except ToolPathError as exc:
         msg = f"Blocked: '{path}' is not an allowed upload path — {exc}"
         raise ToolRefusedError(msg) from exc
+    return resolved
+
+
+def _read_upload(resolved: Path, *, shown: Path) -> bytes:
+    """Read the checked file at *resolved*, without following a final symlink.
+
+    The descriptor is opened once; the regular-file and size checks run on that
+    descriptor, and the bytes come from it.
+
+    Raises:
+        FileNotFoundError: when there is no regular file at the path.
+        ValueError: when the file exceeds the upload size limit.
+    """
+    missing = f"file not found: {shown}"
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        fd = os.open(resolved, flags)
+    except OSError as exc:
+        raise FileNotFoundError(missing) from exc
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise FileNotFoundError(missing)
+        if info.st_size > _MAX_UPLOAD_BYTES:
+            msg = "file exceeds 10MB limit"
+            raise ValueError(msg)
+        buffer = handle.read(_MAX_UPLOAD_BYTES + 1)
+    if len(buffer) > _MAX_UPLOAD_BYTES:
+        msg = "file exceeds 10MB limit"
+        raise ValueError(msg)
+    return buffer
 
 
 def upload_file_tool(ctx: ToolContext) -> ToolSpec:
@@ -62,21 +107,15 @@ def upload_file_tool(ctx: ToolContext) -> ToolSpec:
         resolved_repo_root = str(Path(primary_repo_state(ctx.tool_state).dir).resolve())
         resolved_tmpdir = str(Path(ctx.tmpdir).resolve()) if ctx.tmpdir else ""
         checkout_roots = tuple(state.dir for state in ctx.tool_state.repos.values())
-        _check_upload_path(
+        resolved = _check_upload_path(
             path,
             resolved_repo_root,
             resolved_tmpdir,
             checkout_roots=checkout_roots,
             run_tmpdir=os.environ.get("MERGECRAFT_TEMP_DIR") or "",
         )
-        if not path.is_file():
-            msg = f"file not found: {path}"
-            raise FileNotFoundError(msg)
-        buffer = path.read_bytes()
-        if len(buffer) > 10 * 1024 * 1024:
-            msg = "file exceeds 10MB limit"
-            raise ValueError(msg)
-        filename = path.name
+        buffer = _read_upload(resolved, shown=path)
+        filename = resolved.name
         content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         from mergecraft.config.env import McpEnv
 

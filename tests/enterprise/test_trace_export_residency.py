@@ -65,6 +65,7 @@ def test_logfire_eu_region_allowed_under_eu_allow_list() -> None:
     assert [child.endpoint for child in children] == ["https://logfire-eu.pydantic.dev/v1/traces"]
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_logfire_endpoint_override_refused_under_allow_list() -> None:
     pytest.importorskip("logfire")
     _bind(("eu",))
@@ -77,10 +78,17 @@ def test_otel_without_declared_region_refused_under_allow_list() -> None:
     assert _remote_children({"type": "otel", "endpoint": "https://otel.example.invalid"}) == []
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_otel_with_declared_allowed_region_exports() -> None:
     _bind(("eu",))
     entry = {"type": "otel", "endpoint": "https://otel.example.invalid", "region": "eu"}
     assert [child.endpoint for child in _remote_children(entry)] == ["https://otel.example.invalid"]
+
+
+def test_otel_region_from_repo_config_is_ignored_without_a_review_context() -> None:
+    _bind(("eu",))
+    entry = {"type": "otel", "endpoint": "https://otel.example.invalid", "region": "eu"}
+    assert _remote_children(entry) == []
 
 
 def test_no_allow_list_keeps_default_logfire_region() -> None:

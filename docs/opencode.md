@@ -137,8 +137,9 @@ opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport st
 opencode mcp list
 ```
 
-Six review-only tools: `review_change`, `get_review`, `inspect_finding`,
-`explain_finding`, `get_capabilities`, `get_policy`. None commits, pushes, or
+Nine review-only tools: `review_change`, `get_review`, `inspect_finding`,
+`explain_finding`, `search_history`, `get_pr_history`, `similar_findings`,
+`get_capabilities`, `get_policy`. None commits, pushes, or
 edits the reviewed tree. The Bearer-authenticated runtime harness at
 `/mcp/reviewer` is a different profile and is not for OpenCode.
 

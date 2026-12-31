@@ -220,11 +220,26 @@ apply to trace export:
   allow-list. Model routing keeps its own residency check; analyzer and SCM
   traffic are not covered by this control.
 - On an untrusted run these three values come from the operator side, never
-  from the checkout under review: the PR base's `.mergecraft/config.yaml`
-  (`git show <base>:.mergecraft/config.yaml`), the run-start tree on a
-  `pull_request_target` run, or built-in defaults when there is no PR base. If
-  the PR base exists but its config cannot be read, remote telemetry is off
-  for the run. Proxy and CA settings are never applied on an untrusted run.
+  from the checkout under review. The source is the first of:
+  1. the run-start tree on a `pull_request_target` run;
+  2. the pull-request base of the event the run is bound to
+     (`git show <base>:.mergecraft/config.yaml`), which for a comment or
+     dispatch that names a pull request is that pull request's base;
+  3. for the Action events `issue_comment`, `issues`, `schedule`,
+     `workflow_dispatch`, `push`, `repository_dispatch`, `workflow_run` and
+     `check_suite` — when the event has no pull-request base, or that base is
+     not in the checkout — the commit the workflow ran from
+     (`git show <GITHUB_SHA>:.mergecraft/config.yaml`). Only a full commit id
+     is used, and the commit is read rather than the working tree.
+     Pull-request events never use this source.
+
+  When none of these can be established — the config cannot be read, the
+  commit is not in the checkout (for example a shallow checkout of another
+  ref), or there is no operator-side source at all, as in a local review of an
+  untrusted clone or the experimental `mergecraft mcp serve` on an untrusted
+  workspace — remote telemetry is off for the run: no `logfire` / `otel` sink
+  is built, and local JSONL tracing is unaffected. Proxy and CA settings are
+  never applied on an untrusted run.
 
 ## Limits
 
@@ -278,19 +293,33 @@ the credential or, on an untrusted run, the destination — see below.
   `MERGECRAFT_LOGFIRE_TOKEN`, `LOGFIRE_TOKEN`, or a variable in the
   `MERGECRAFT_TRACING_TOKEN_*` family (case-insensitive). Any other name is
   not resolved: the sink logs a warning naming the reference and becomes a
-  no-op (it does not fall back to `MERGECRAFT_LOGFIRE_TOKEN`).
+  no-op (it does not fall back to `MERGECRAFT_LOGFIRE_TOKEN`). Where a
+  repository `tokenRef` is ignored altogether (untrusted runs and sinks built
+  with no review context, below), the reference is dropped before this check
+  and the sink uses the operator's `MERGECRAFT_LOGFIRE_TOKEN`; the named
+  variable is never read.
 - **Untrusted runs.** On any tier other than `trusted` (fork PRs,
-  `pull_request_target`, offline review of a clone), `endpoint` and
-  `tokenRef` from `.mergecraft/config.yaml` are ignored, as is an `otel`
-  sink's `region`. Destinations the operator supplies outside repository
-  config are kept: `MERGECRAFT_OTEL_ENDPOINT`, `--otel-endpoint`, and the
-  `otel-endpoint` Action input. A Logfire sink then exports to its region's
-  ingest host with the operator's `MERGECRAFT_LOGFIRE_TOKEN`.
+  `pull_request_target`), `endpoint` and `tokenRef` from
+  `.mergecraft/config.yaml` are ignored, as is an `otel` sink's `region`.
+  Destinations the operator supplies outside repository config are kept:
+  `MERGECRAFT_OTEL_ENDPOINT`, `--otel-endpoint`, and the `otel-endpoint`
+  Action input. A Logfire sink then exports to its region's ingest host with
+  the operator's `MERGECRAFT_LOGFIRE_TOKEN`. A remote sink is built at all
+  only when an operator-side source for the enterprise controls exists (see
+  *Enterprise controls on trace export*); a local review of an untrusted
+  clone has none, so it does not export remotely.
 - **Trusted runs on a PR head.** When the run-start tree is the PR head (a
   same-repository `pull_request` run), a sink's `endpoint` / `tokenRef` is
   kept only when the PR base's `.mergecraft/config.yaml` declares a sink of
   the same type with the same values; otherwise it is ignored as above. A
   PR cannot introduce a new destination for its own review.
+
+- **No review context.** A remote sink built with no review context bound —
+  a library caller, an eval run, or the experimental `mergecraft mcp serve` —
+  is treated like an untrusted run: `endpoint`, `tokenRef` and an `otel`
+  sink's `region` from `.mergecraft/config.yaml` are ignored, and
+  operator-supplied endpoints are kept. Supply the destination through
+  `MERGECRAFT_OTEL_ENDPOINT` or `--otel-endpoint` there.
 
 The settings scrub runs in `apply_trust_tier_to_repo_settings`, and sink
 construction applies the same policy from the bound review context
@@ -368,16 +397,21 @@ tracing:
 prompt text to a remote sink is the exfiltration path trust tiers exist
 to close.
 
-**Tool payloads follow the same level.** On a run whose review context
-reports a non-trusted tier, tool span bodies from every driver (claude,
-codex, gemini, and the MCP `tools/call` handler) — `tool.arguments`,
+**Tool payloads follow the same level.** Tool span bodies from every driver
+(claude, codex, gemini, and the MCP `tools/call` handler) — `tool.arguments`,
 `tool.input`, `tool.output`, `tool.error_message`, `gen_ai.tool.input`,
 `gen_ai.tool.output`, `gen_ai.tool.call.arguments`,
-`gen_ai.tool.call.result` — are reduced at span close
+`gen_ai.tool.call.result` — are kept only when the run's review context
+reports the `trusted` tier (redacted as described under *Cap and redaction
+behaviour*). On every other span they are reduced at span close
 (`mergecraft.tracing.tool_payload`): at `metadata` each is replaced by
-`<key>.bytes` and `<key>.sha256` of the original, at `off` it is dropped. The
-same operator-owned sources lift the cap. Trusted runs keep the bodies
-(redacted as described under *Cap and redaction behaviour*). Codex/Claude/Gemini CLI traces stamp the prompt mergeCraft
+`<key>.bytes` and `<key>.sha256` of the original, at `off` it is dropped. That
+covers a non-trusted tier, an empty or unrecognised tier, and a span closed
+with no review context bound at all (a library caller, or the experimental
+`mergecraft mcp serve` run on its own). The same operator-owned sources lift
+the cap. The MCP server thread runs in a copy of the context that started it,
+so its tool spans follow the tier of the run that started the server.
+Codex/Claude/Gemini CLI traces stamp the prompt mergeCraft
 already built (the wire request is not visible to those harnesses);
 OpenCode HTTP still sees the live request.
 

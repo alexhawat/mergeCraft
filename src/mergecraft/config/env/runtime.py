@@ -144,6 +144,7 @@ class PathsEnv(EnvSettings):
     cache_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_CACHE_DIR")
     temp_parent: _Stripped = Field(default=None, validation_alias="MERGECRAFT_TEMP_PARENT")
     evidence_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_EVIDENCE_DIR")
+    history_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_HISTORY_DIR")
     keep_tmp: str | None = Field(default=None, validation_alias="MERGECRAFT_KEEP_TMP")
 
 
@@ -170,6 +171,7 @@ class RunInputsEnv(EnvSettings):
         default=None,
         validation_alias=AliasChoices("MERGECRAFT_CI_FAILED_COUNT", "CI_FAILED_COUNT"),
     )
+    history_status: _Stripped = Field(default=None, validation_alias="MERGECRAFT_HISTORY_STATUS")
     action_sha: _Stripped = Field(default=None, validation_alias="MERGECRAFT_ACTION_SHA")
     build_commit: _Stripped = Field(default=None, validation_alias="MERGECRAFT_BUILD_COMMIT")
     permanent_current_decision: str | None = Field(

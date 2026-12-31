@@ -12,8 +12,9 @@ opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport st
 opencode mcp list
 ```
 
-The six tools are `review_change`, `get_review`, `inspect_finding`,
-`explain_finding`, `get_capabilities`, and `get_policy`. They are review-only:
+The nine tools are `review_change`, `get_review`, `inspect_finding`,
+`explain_finding`, `search_history`, `get_pr_history`, `similar_findings`,
+`get_capabilities`, and `get_policy`. They are review-only:
 none of them commits, pushes, or edits the reviewed tree.
 
 If `opencode mcp list` reports the server as needing authentication, this is the

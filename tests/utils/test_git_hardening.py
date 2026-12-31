@@ -258,3 +258,105 @@ def test_git_argv_pins_colour_prefix_and_relative(args: list[str], subcommand: s
     argv = git_argv(args)
     index = argv.index(subcommand)
     assert tuple(argv[index + 1 : index + 1 + len(_PINNED_DIFF_FLAGS)]) == _PINNED_DIFF_FLAGS
+
+
+def test_driver_config_query_lists_setting_names_in_one_call() -> None:
+    from mergecraft.utils.git_hardening import driver_config_query
+
+    query = driver_config_query()
+    assert query[:5] == ["config", "--includes", "-z", "--name-only", "--get-regexp"]
+    assert len(query) == 6
+
+
+def test_inert_driver_config_overrides_diff_and_merge_drivers() -> None:
+    from mergecraft.utils.git_hardening import inert_driver_config
+
+    names = [
+        "diff.external",
+        "diff.conv.textconv",
+        "diff.cmd.command",
+        "merge.mrg.driver",
+        "filter.flt.clean",
+        "remote.origin.uploadpack",
+    ]
+    assert inert_driver_config(names, filters=False) == (
+        ("diff.external", ""),
+        ("diff.conv.textconv", "cat"),
+        ("diff.conv.cachetextconv", "false"),
+        ("diff.cmd.command", ""),
+        ("merge.mrg.driver", ""),
+    )
+
+
+def test_inert_driver_config_covers_filter_drivers_on_request() -> None:
+    from mergecraft.utils.git_hardening import inert_driver_config
+
+    assert inert_driver_config(["filter.flt.smudge", "filter.flt.clean"], filters=True) == (
+        ("filter.flt.clean", ""),
+        ("filter.flt.smudge", ""),
+        ("filter.flt.process", ""),
+        ("filter.flt.required", "false"),
+    )
+
+
+def test_inert_driver_config_keeps_a_free_text_driver_name() -> None:
+    from mergecraft.utils.git_hardening import inert_driver_config
+
+    assert inert_driver_config(["diff.a=b.c d.cachetextconv"], filters=False) == (
+        ("diff.a=b.c d.textconv", "cat"),
+        ("diff.a=b.c d.cachetextconv", "false"),
+    )
+
+
+def test_remote_program_keys_are_recognised() -> None:
+    from mergecraft.utils.git_hardening import is_remote_program_key
+
+    names = [
+        "remote.origin.uploadpack",
+        "remote.up.stream.receivepack",
+        "remote.origin.url",
+        "diff.remote.command",
+    ]
+    assert [is_remote_program_key(name) for name in names] == [True, True, False, False]
+
+
+def test_subcommand_index_skips_global_options() -> None:
+    from mergecraft.utils.git_hardening import subcommand_index
+
+    assert subcommand_index(["status"]) == 0
+    assert subcommand_index(["-C", "/w", "--git-dir=/w/.git", "log", "-1"]) == 3
+    assert subcommand_index(["--version"]) is None
+    assert subcommand_index([]) is None
+
+
+def test_hardened_command_appends_config_pairs_after_kept_pairs() -> None:
+    from mergecraft.utils.git_hardening import hardened_git_command
+
+    base = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "kept"}
+    _argv, env = hardened_git_command(
+        ["status"], env=base, keep_config_pairs=True, config_pairs=(("c.d", "added"),)
+    )
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("a.b", "kept")
+    assert (env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]) == ("c.d", "added")
+    _argv, replaced = hardened_git_command(["status"], env=base, config_pairs=(("c.d", "added"),))
+    assert replaced["GIT_CONFIG_COUNT"] == "1"
+    assert (replaced["GIT_CONFIG_KEY_0"], replaced["GIT_CONFIG_VALUE_0"]) == ("c.d", "added")
+
+
+def test_every_hardened_log_disables_diff_programs() -> None:
+    from mergecraft.utils.git_hardening import git_argv, hardened_git_command
+
+    argv, _env = hardened_git_command(["log", "-1", "--binary"])
+    at = argv.index("log")
+    assert argv[at:] == ["log", "--no-ext-diff", "--no-textconv", "-1", "--binary"]
+    patch_argv, _env = hardened_git_command(["log", "-1", "-p"])
+    assert "--src-prefix=a/" in patch_argv
+    assert git_argv(["log", "-1", "--binary"])[-3:] == ["log", "-1", "--binary"]
+
+
+def test_hardened_env_sets_an_empty_proxy_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mergecraft.utils.git_hardening import hardened_git_env
+
+    monkeypatch.setenv("GIT_PROXY_COMMAND", "ambient-proxy")
+    assert hardened_git_env()["GIT_PROXY_COMMAND"] == ""

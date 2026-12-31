@@ -440,6 +440,7 @@
       "src/mergecraft/config/env/dotenv.py:variable:env_settings",
       "src/mergecraft/config/env/dotenv.py:variable:file_secret_settings",
       "src/mergecraft/mcp/git_guards.py:attribute:commenters",
+      "src/mergecraft/mcp/git_guards.py:attribute:whitespace",
       "src/mergecraft/mcp/git_guards.py:attribute:whitespace_split",
       "src/mergecraft/mcp/server.py:attribute:should_exit",
       "src/mergecraft/security/broker.py:attribute:close_connection",
@@ -546,6 +547,22 @@
       "src/mergecraft/config/settings.py:variable:max_runs",
       "src/mergecraft/config/settings.py:variable:sizing",
       "src/mergecraft/config/settings.py:variable:split_review"
+    ]
+  },
+  {
+    "reason": "Review history: Typer dispatches the commands and their callback, Pydantic runs the query model validators, sqlite3 reads row_factory, the record fields are written to and read from SQLite by name, the shadow precedent record's fields are serialized to JSON for the operator, and build_index_from_records is the library entry that fixtures and retrieval evaluation use to build an index offline.",
+    "symbols": [
+      "src/mergecraft/cli/history_cmd.py:function:_history_root",
+      "src/mergecraft/cli/history_cmd.py:function:show",
+      "src/mergecraft/cli/history_cmd.py:function:similar",
+      "src/mergecraft/cli/history_cmd.py:function:sync",
+      "src/mergecraft/history/index.py:attribute:row_factory",
+      "src/mergecraft/history/index.py:function:build_index_from_records",
+      "src/mergecraft/history/precedent.py:variable:index_synced_at",
+      "src/mergecraft/history/precedent.py:variable:precedents",
+      "src/mergecraft/history/query.py:method:_one_source",
+      "src/mergecraft/history/query.py:method:_ordered_dates",
+      "src/mergecraft/history/record.py:variable:outcome_reason"
     ]
   }
 ]

@@ -16,6 +16,7 @@ from mergecraft.cli.startup_env import implicit_env_is_tracked
 from mergecraft.cli.target_dir import implicit_repo_root
 from mergecraft.config.io import load_config_dict, patch_config_dict
 from mergecraft.example_workflows import render_minimal_workflow
+from mergecraft.history.location import HISTORY_GITIGNORE_LINE
 from mergecraft.review.completed import COMPLETED_REVIEWS_GITIGNORE_LINE
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.learnings import LEARNINGS_SCAFFOLD
@@ -70,6 +71,10 @@ def _reviews_gitignore_line() -> str:
     return COMPLETED_REVIEWS_GITIGNORE_LINE
 
 
+def _history_gitignore_line() -> str:
+    return HISTORY_GITIGNORE_LINE
+
+
 def _analyzer_cache_gitignore_line() -> str:
     return ".mergecraft/analyzer-cache/"
 
@@ -103,6 +108,7 @@ def _ensure_gitignore(root: Path) -> None:
         root,
         _audit_jsonl_gitignore_line(),
         _reviews_gitignore_line(),
+        _history_gitignore_line(),
         _analyzer_cache_gitignore_line(),
         _analyzers_lock_gitignore_line(),
         _local_env_gitignore_line(),
