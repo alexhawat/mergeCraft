@@ -353,7 +353,7 @@ def run_review_wizard() -> ReviewWizardChoice:
         "Output",
         (
             ("text", "human-readable review on stderr"),
-            ("json file", "write structured findings to a path"),
+            ("json file", "write structured findings to a path (live review only)"),
             ("agent JSONL", "orchestrator protocol on stdout"),
         ),
     )

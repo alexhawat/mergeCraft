@@ -10,7 +10,7 @@ author/runs/PR metadata that the audit tooling expects.
 
 The case schema is markdown + YAML front matter; the front matter is
 validated by ``LearningProvenance.extra="forbid"`` (the locked invariant
-from ``docs/test-plans/cross-file-deps.md``), so the same parser logic
+from ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/cross-file-deps.md``), so the same parser logic
 that guards the learnings file guards the eval bank.
 
 This module is the **pure core**. The CLI in ``mergecraft.cli.eval_cmd``

@@ -606,10 +606,14 @@ def test_removal_strips_four_keys_from_each_step(tmp_path: Path) -> None:
     new = unwire.new_text
     assert OWNED_WITH_KEYS
     for key in OWNED_WITH_KEYS:
-        assert not any(line.strip().startswith(f"{key}:") for line in new.splitlines())
+        checked_lines = new.splitlines()
+        assert checked_lines
+        assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
     assert OWNED_ENV_KEYS
     for key in OWNED_ENV_KEYS:
-        assert not any(line.strip().startswith(f"{key}:") for line in new.splitlines())
+        checked_lines = new.splitlines()
+        assert checked_lines
+        assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
 
 
 def test_removal_idempotent(tmp_path: Path) -> None:
@@ -764,7 +768,9 @@ def test_cli_unwire_workflow_applies_symmetrically(tmp_path: Path) -> None:
     assert result.exit_code == 0
     body = workflow.read_text(encoding="utf-8")
     for key in ("tracing", "tracing-to", "logfire-token", "MERGECRAFT_TRACING_PROJECT"):
-        assert not any(line.strip().startswith(f"{key}:") for line in body.splitlines())
+        checked_lines = body.splitlines()
+        assert checked_lines
+        assert not any(line.strip().startswith(f"{key}:") for line in checked_lines)
 
 
 def test_cli_wire_workflow_default_path_uses_relative_default(
@@ -1281,10 +1287,8 @@ def test_unwire_workflow_handles_env_before_with(tmp_path: Path) -> None:
     step = parsed["jobs"]["review"]["steps"][0]
     assert step["with"]["prompt"] == "hi"
     # The env block may parse to None (empty mapping) or {} after the
-    # last owned key is stripped; either way, MERGECRAFT_TRACING_PROJECT
-    # must not be present.
-    env = step["env"]
-    assert env is None or "MERGECRAFT_TRACING_PROJECT" not in env
+    # last owned key is stripped.
+    assert not step["env"]
     # The file order is preserved: ``env:`` still precedes ``with:``.
     env_pos = new.index("env:")
     with_pos = new.index("with:")

@@ -27,9 +27,9 @@ prApproveEnabled: false
 # cap of 3 a PR reaches the blocking round-cap finding from branch updates alone.
 review:
   maxReviewRounds: 10
-  # Preserve manual split_parts and explicit split_carry on this repository.
+  # Plan large reviews without automatic execution. Keep explicit manual carry.
   splitReview:
-    mode: manual
+    mode: shadow
     carry: unchangedFiles
   # Re-approval fast path (#1285): a pull request mergeCraft already passed,
   # whose only PR-authored change since is prose in CHANGELOG.md (a base merge

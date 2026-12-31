@@ -91,7 +91,7 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
         async def run(self, ctx: Any) -> AgentResult:
             model = ctx.resolved_model
             started.add(model)
-            assert model != "mock/fourth" or finished == {"mock/second", "mock/third"}
+            assert (finished == {"mock/second", "mock/third"}) is (model == "mock/fourth")
             if model != "mock/fourth":
                 if {"mock/second", "mock/third"} <= started:
                     peers_started.set()
@@ -130,11 +130,9 @@ async def test_peers_overlap_and_later_level_runs_after_all_outcomes(
     )
     assert summary.dispatched_agent_ids == expected
     assert (summary.hard_error is not None) == (failure is not None)
-    assert not failure or "reviewer2" in state.reviewer_dispatch_errors
-    assert (
-        not failure
-        or failure == "cancelled"
-        or "second provider failed" in state.reviewer_dispatch_errors["reviewer2"]
+    assert ("reviewer2" in state.reviewer_dispatch_errors) is (failure is not None)
+    assert ("second provider failed" in state.reviewer_dispatch_errors.get("reviewer2", "")) is (
+        failure is not None and failure != "cancelled"
     )
     runs = state.reviewer_dispatch_runs
     assert runs
@@ -173,7 +171,9 @@ async def test_parallel_reviewers_cannot_claim_each_others_unattributed_findings
     assert "reviewer2" in summary.hard_error
     assert "reviewer3" in summary.hard_error
     assert summary.dispatched_agent_ids == ("reviewer4",)
-    assert all(not run.findings for run in state.reviewer_dispatch_runs)
+    checked_runs = list(state.reviewer_dispatch_runs)
+    assert checked_runs
+    assert all(not run.findings for run in checked_runs)
     assert len(state.agent_findings) == 2, "unattributed findings must still reach the packet"
 
 

@@ -52,6 +52,20 @@ class TokenRef:
         await self.aclose()
 
 
+def _report_failed_revocation(exc: Exception) -> None:
+    """Name a failed revocation in the step summary, by error type only."""
+    from mergecraft.utils.step_summary import append_step_summary
+
+    detail = _failure_status(exc)
+    try:
+        append_step_summary(
+            "### Token revocation\n\nA GitHub App installation token could not be revoked "
+            f"({detail}). It stays valid until it expires, at most one hour after it was issued."
+        )
+    except OSError as summary_exc:
+        logger.warning("could not write the step summary: {}", summary_exc)
+
+
 async def revoke_installation_token(token: str) -> None:
     api_url = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     try:
@@ -68,6 +82,7 @@ async def revoke_installation_token(token: str) -> None:
         logger.debug("» installation token revoked")
     except Exception as exc:
         logger.warning("Failed to revoke installation token: {}", exc)
+        _report_failed_revocation(exc)
 
 
 def _app_jwt() -> str | None:
@@ -243,7 +258,7 @@ async def resolve_tokens(
             "» App token mint for {} failed ({}) while requesting {} across {} "
             "repository scope(s); using the existing job-token fallback",
             mint_role,
-            _mint_failure_status(exc),
+            _failure_status(exc),
             ", ".join(f"{name}:{level}" for name, level in mint_permissions.items())
             or "installation defaults",
             len(mint_repositories),
@@ -289,7 +304,7 @@ async def _revoke_distinct_tokens(tokens: list[str]) -> None:
         await revoke_installation_token(token)
 
 
-def _mint_failure_status(exc: Exception) -> str:
+def _failure_status(exc: Exception) -> str:
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(status_code, int):
         return f"HTTP {status_code}"

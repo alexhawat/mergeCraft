@@ -78,11 +78,11 @@ def test_markdown_render_preserves_core_semantics(case_id: str) -> None:
     assert finding.path in rendered
     assert finding.rule_id in rendered
     assert finding.severity in rendered
-    assert (
-        f"{finding.path}:{finding.start_line}" in rendered
-        if finding.start_line is not None
-        else f"{finding.path}:" not in rendered
+    expected_location = (
+        finding.path if finding.start_line is None else f"{finding.path}:{finding.start_line}"
     )
+    assert expected_location in rendered
+    assert (f"{finding.path}:" in rendered) is (finding.start_line is not None)
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -99,7 +99,7 @@ def test_pr_comment_render_preserves_core_semantics(case_id: str) -> None:
         f"{finding.path}:{finding.start_line}" if finding.start_line is not None else finding.path
     )
     assert location_anchor in body
-    assert finding.start_line is not None or f"{finding.path}:" not in body
+    assert (f"{finding.path}:" in body) is (finding.start_line is not None)
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -116,13 +116,10 @@ def test_sarif_export_preserves_core_semantics(case_id: str) -> None:
 
     physical = result["locations"][0]["physicalLocation"]
     assert physical["artifactLocation"]["uri"] == finding.path
-    region = physical.get("region") if finding.start_line is not None else None
     assert ("region" in physical) == (finding.start_line is not None)
-    assert finding.start_line is None or (
-        region is not None
-        and region["startLine"] == finding.start_line
-        and (finding.end_line is None or region["endLine"] == finding.end_line)
-    )
+    region = physical.get("region", {})
+    assert region.get("startLine") == finding.start_line
+    assert region.get("endLine") == finding.end_line
 
 
 @pytest.mark.parametrize(
@@ -145,11 +142,12 @@ def test_hunk_default_export_respects_file_level_drop(
     payload = export_hunk_comments([finding])
     comments = payload["comments"]
     assert len(comments) == (1 if expects_export else 0)
-    comment = comments[0] if comments else {}
-    assert not expects_export or (
-        comment["filePath"] == finding.path
-        and comment["newLine"] == finding.start_line
-        and finding.message in str(comment["rationale"])
+    assert [item["filePath"] for item in comments] == ([finding.path] if expects_export else [])
+    assert [item["newLine"] for item in comments] == (
+        [finding.start_line] if expects_export else []
+    )
+    assert [finding.message in str(item["rationale"]) for item in comments] == (
+        [True] if expects_export else []
     )
 
 

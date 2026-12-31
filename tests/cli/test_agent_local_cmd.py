@@ -25,12 +25,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from _pytest.monkeypatch import MonkeyPatch
+    from typer.testing import Result
 
 runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 
-def _invoke(*argv: str, env: dict[str, str] | None = None) -> object:
+def _invoke(*argv: str, env: dict[str, str] | None = None) -> Result:
     merged = dict(_DUMB_ENV)
     if env:
         merged.update(env)
@@ -102,5 +103,4 @@ def test_github_actions_ignores_local_file(tmp_path: Path, monkeypatch: MonkeyPa
     from mergecraft.config.settings import load_repo_settings
 
     settings = load_repo_settings(root=tmp_path)
-    chain = settings.agents.get("reviewer")
-    assert chain is None or not chain.model_chain or chain.model_chain[0] != slug
+    assert settings.agents.get("reviewer") is None

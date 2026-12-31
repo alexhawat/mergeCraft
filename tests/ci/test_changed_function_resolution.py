@@ -35,6 +35,7 @@ def test_changed_functions_from_diff_returns_only_the_enclosing_function() -> No
     )
     names = [item.name for item in symbols]
     assert names == ["fn_watch"]
+    assert symbols
     assert all(item.path == "src/mod.py" for item in symbols)
 
 
@@ -60,7 +61,6 @@ def test_unresolvable_hunk_emits_nothing_never_file_scope() -> None:
     )
     assert result.findings == []
     assert result.skip_reason == SKIP_ENCLOSING_SYMBOL_UNRESOLVED
-    assert all(getattr(item, "start_line", None) is not None for item in result.findings)
 
 
 def test_empty_diff_yields_no_changed_functions() -> None:

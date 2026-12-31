@@ -161,6 +161,17 @@ appears as an `unavailable` row in the Analyzers pre-merge summary.
   the base revision, never from the PR head, and a PR that changes a scanner
   config, ignore or plugin file produces a `scanner-config-changed` finding
   (`scanner_config_change_findings()`).
+  Analyzer selection and settings (`analyzers.*`, including
+  `analyzers.pattern.backend` and the `sgconfig.yml` that enables ast-grep)
+  come from the run's pinned settings, the base revision or built-in
+  defaults; a change to `.mergecraft/config.yaml` or
+  `.mergecraft/config.local.yaml` is reported as `scanner-config-changed` too.
+  `osv-scanner` and `trivy` compare each dependency manifest with its copy in
+  the pull-request base the event names; companion `*.base.*` files count only
+  where git names no base revision, and never on the untrusted tier. Impact
+  extraction pins ast-grep's root config.
+  The withdrawn-findings list comes from the run's pinned learnings copy or,
+  without one, from the base revision.
 - **Trusted tier** (`workflow_dispatch`, same-repo `pull_request`): analyzers
   run in the orchestrator's trust domain, with no namespace, no network
   isolation and no resource limits (on a root orchestrator the payload still
@@ -276,6 +287,8 @@ Inline review comments from analyzers and the reviewing agent share a single cap
 ## Verification gate
 
 `Critical` and `Major` findings are hypotheses until the read-only `mergecraft-verifier` subagent reads the cited code. That gate applies to analyzer, CI, and agent-authored findings.
+
+An analyzer that did not finish is named in every summary of the review and never blocks it; see [`REVIEW-CHECKS.md`](REVIEW-CHECKS.md).
 
 Verification depth is **independent** of inline placement (`analyzers.inlineBudget`, default 8). The verifier dispatch cap is `review.verificationBudget` (default **24**), **scaled per round by `review.roundBudgets`**. Set it to **`0`** to verify every eligible finding with no cap. Three filters run in order: severity (skip `Minor`/`Trivial`), withdrawn memory (skip fingerprints already refuted under `## Withdrawn review findings`), then the verification budget — so pre-budget skips never consume slots. Over-budget fingerprints surface in `skippedOverBudget` for the open-PR ledger.
 

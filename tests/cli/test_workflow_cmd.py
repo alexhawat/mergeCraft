@@ -37,7 +37,7 @@ from tests.cli.support_provider_registry import (
     workflow_text,
     write_agents_model_chain,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -54,7 +54,7 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str, env: dict[str, str] | None = None) -> object:
+def _invoke(*argv: str, env: dict[str, str] | None = None) -> Result:
     merged = dict(_DUMB_ENV)
     if env:
         merged.update(env)

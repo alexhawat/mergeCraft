@@ -20,6 +20,8 @@ from mergecraft.analyzers.parsers._common import (
     map_confidence,
     map_native_severity,
     read_repo_text,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -32,6 +34,10 @@ if TYPE_CHECKING:
 
 def _diagnostics(raw: str) -> list[Any]:
     payload = load_json(raw)
+    if isinstance(payload, list):
+        require_rows(payload)
+    else:
+        require_fields(payload, diagnostics=list)
     if isinstance(payload, list):
         return payload
     if isinstance(payload, dict) and isinstance(payload.get("diagnostics"), list):

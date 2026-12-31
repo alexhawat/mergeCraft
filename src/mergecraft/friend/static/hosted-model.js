@@ -246,7 +246,7 @@ function isSettings(value) {
   );
 }
 
-function isSlot(value) {
+export function isSlot(value) {
   if (!hasExactKeys(value, ["credential", "label", "model"])) {
     return false;
   }

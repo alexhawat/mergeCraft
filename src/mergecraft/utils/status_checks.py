@@ -553,19 +553,21 @@ async def _complete_approval_check(
 
 
 def _catalog_unavailable_banner(ctx: ToolContext) -> str | None:
-    """Return a one-line catalog banner when the analyzer catalog did not run.
+    """Show coverage gaps without changing the approval decision."""
+    from mergecraft.analyzers.unfinished import unfinished_analyzers, unfinished_line
 
-    D6 / #459: glanceable ``analyzers: unavailable`` on check-run summaries.
-    Omitted when the catalog executed (including mixed passed + skipped).
-    """
     run_state = ctx.tool_state.analyzer_run
     if run_state is None:
         return None
-    from mergecraft.analyzers.pipeline import CatalogScanStatus, catalog_scan_status
-
-    if catalog_scan_status(run_state) != CatalogScanStatus.UNAVAILABLE:
-        return None
-    return "analyzers: unavailable"
+    parts = []
+    if not run_state.ran:
+        parts.append("analyzers: unavailable")
+    if unfinished := unfinished_line(unfinished_analyzers(run_state.analyzers)):
+        parts.append(unfinished)
+    ledger = run_state.dispositions
+    if ledger and ledger.withheld:
+        parts.append(f"withheld findings: {ledger.withheld_summary()}")
+    return "; ".join(parts) or None
 
 
 async def report_status_checks(

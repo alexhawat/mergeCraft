@@ -6,6 +6,12 @@ minified files) applies unless ``review.ignorePathDefaults: false``. A directory
 ``generated`` is not proof of generated output, so it is reviewed unless a glob such as
 ``**/generated/**`` opts it out.
 
+A file that steers reviews is never ignored, whatever glob names it: an instruction
+or skill source, a file a review skill inlines, and agent or ``.mergecraft/``
+configuration (:func:`mergecraft.context.instruction_discovery.steers_review`). The
+matcher checks this before any glob, so such a file stays in the reviewer's diff and
+a pull request that changes one is never an all-ignored skip.
+
 The repo config half is only ever read from the operator's side of the pull request: the
 run-start snapshot on a ``pull_request_target`` run (the base checkout), the base commit
 through the contents API on any other pull request run, and the run-start tree when there
@@ -18,7 +24,8 @@ repository-relative path, ``*`` and ``?`` stop at ``/``, and ``**`` crosses dire
 (``**/`` also matches zero directories).
 
 Module: mergecraft.review_policy.ignore_paths
-Depends: mergecraft.classify.generated_files, mergecraft.config.settings
+Depends: mergecraft.classify.generated_files, mergecraft.config.settings,
+    mergecraft.context.instruction_discovery
 
 Exports:
     DEFAULT_IGNORE_PATHS: The opt-out default globs.
@@ -48,6 +55,7 @@ from mergecraft.classify.generated_files import (
     classify_path,
 )
 from mergecraft.classify.path_globs import path_full_matches_glob
+from mergecraft.context.instruction_discovery import steers_review
 from mergecraft.diff import parse_diff
 
 if TYPE_CHECKING:
@@ -126,12 +134,15 @@ class ReviewIgnore:
         generated_defaults: Whether minified files are ignored too (the defaults are on).
         source: Where the repo-config half came from (for the run log).
         detail: Why the repo-config half was dropped, when it was.
+        instruction_extra_filenames: ``review.instructionExtraFilenames``; these
+            repository-root names are instruction sources, so they are never ignored.
     """
 
     patterns: tuple[str, ...] = ()
     generated_defaults: bool = False
     source: str = "none"
     detail: str | None = None
+    instruction_extra_filenames: tuple[str, ...] = ()
 
     @property
     def active(self) -> bool:
@@ -141,6 +152,8 @@ class ReviewIgnore:
     def is_ignored(self, path: str, *, changed_paths: Sequence[str] = ()) -> bool:
         """Return whether ``path`` is kept out of review.
 
+        A file that steers reviews is never ignored: the check runs before any
+        glob, so neither a default nor an operator's ``**`` takes it out of review.
         The built-in default drops minified bundles (``*.min.js``, ``*.min.css``) by
         name. A path under a ``generated/`` directory is reviewed unless a glob names
         it: the directory name alone does not prove the file is generator output.
@@ -148,6 +161,8 @@ class ReviewIgnore:
         set; the name-only rule does not read it.
         """
         del changed_paths
+        if steers_review(path, extra_filenames=self.instruction_extra_filenames):
+            return False
         if any(glob_matches(pattern, path) for pattern in self.patterns):
             return True
         return self.generated_defaults and classify_path(path) == FileKind.MINIFIED
@@ -177,6 +192,7 @@ def build_review_ignore(
     review: ReviewSettings | None,
     source: str,
     detail: str | None = None,
+    instruction_extra_filenames: Iterable[str] = (),
 ) -> ReviewIgnore:
     """Assemble the matcher: defaults (unless switched off), config globs, input globs.
 
@@ -185,17 +201,22 @@ def build_review_ignore(
         review: The operator-side ``review`` settings, or ``None`` when they were dropped.
         source: Where ``review`` came from.
         detail: Why ``review`` was dropped, when it was.
+        instruction_extra_filenames: Further ``review.instructionExtraFilenames`` names
+            the run reads as instruction sources, added to the ones ``review`` lists.
     """
     defaults = review.ignore_path_defaults if review is not None else True
     patterns: list[str] = list(DEFAULT_IGNORE_PATHS) if defaults else []
     if review is not None:
         patterns.extend(parse_ignore_paths(review.ignore_paths))
     patterns.extend(parse_ignore_paths(input_value))
+    extras = [*(review.instruction_extra_filenames if review is not None else ())]
+    extras.extend(instruction_extra_filenames)
     return ReviewIgnore(
         patterns=tuple(dict.fromkeys(patterns)),
         generated_defaults=defaults,
         source=source,
         detail=detail,
+        instruction_extra_filenames=tuple(dict.fromkeys(extras)),
     )
 
 
@@ -349,6 +370,10 @@ async def resolve_review_ignore(
         run_start_review: ``review`` settings from the run-start tree.
         operator_owned: Whether the run-start tree is the base (``pull_request_target``).
         input_value: The raw ``ignore_paths`` Action input.
+
+    The globs come from the operator's side only. The instruction filenames that are
+    never ignored are taken from both the operator's settings and the run-start
+    settings: adding a name can only keep a file in review.
     """
     pull = event.get("pull_request") if isinstance(event, dict) else None
     review: ReviewSettings | None
@@ -365,7 +390,13 @@ async def resolve_review_ignore(
             review, source, detail = None, "defaults", "the PR base commit is unknown"
     if detail and review is None:
         logger.warning("ignore_paths: review.ignorePaths dropped — {}", detail)
-    return build_review_ignore(input_value=input_value, review=review, source=source, detail=detail)
+    return build_review_ignore(
+        input_value=input_value,
+        review=review,
+        source=source,
+        detail=detail,
+        instruction_extra_filenames=run_start_review.instruction_extra_filenames,
+    )
 
 
 async def list_pull_request_paths(

@@ -254,7 +254,7 @@ def test_opencode_partial_indexed_pair_is_dropped(
     config = _config(tmp_path, "provider_1/some-model")
 
     provider = config.get("provider")
-    assert not isinstance(provider, dict) or "provider_1" not in provider
+    assert provider is None
 
 
 def test_opencode_singleton_alone_emits_default_provider_block(

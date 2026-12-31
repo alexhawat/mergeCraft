@@ -72,7 +72,9 @@ def test_every_row_has_the_spec_keys_and_the_verifier_is_separate(
     assert body["verifier"]["agent"] == "verifier"
     assert body["verifier"]["origin"] == "base"
     assert body["verifier"]["credential"] == "not-applicable"
-    assert all(row["agent"] != "verifier" for row in _rows(body))
+    checked_rows = list(_rows(body))
+    assert checked_rows
+    assert all(row["agent"] != "verifier" for row in checked_rows)
 
 
 def test_first_model_is_the_first_chain_entry(
@@ -223,7 +225,9 @@ def test_the_pull_fields_are_accepted_and_bounded(
     assert response.status_code == 200, response.text
     body = response.json()
     assert "skip" not in body
-    assert all("skip" not in row for row in _rows(body))
+    checked_rows = list(_rows(body))
+    assert checked_rows
+    assert all("skip" not in row for row in checked_rows)
 
 
 def test_a_pull_with_an_unknown_key_is_422(hosted_client: Any, hosted_auth: dict[str, str]) -> None:

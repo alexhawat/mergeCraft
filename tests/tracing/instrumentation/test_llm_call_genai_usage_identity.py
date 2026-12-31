@@ -68,9 +68,8 @@ def _assert_usage_reported_bundle(
         f"llm.call must stamp gen_ai.system explicitly; expected {system!r}, "
         f"got {attrs.get('gen_ai.system')!r}; keys={sorted(attrs)}"
     )
-    assert response_model is None or attrs.get("gen_ai.response.model") == (
-        as_identifier_sink_value(response_model)
-    ), (
+    expected_model = None if response_model is None else as_identifier_sink_value(response_model)
+    assert attrs.get("gen_ai.response.model") == expected_model, (
         f"llm.call must stamp gen_ai.response.model when known; "
         f"expected {response_model!r}, got {attrs.get('gen_ai.response.model')!r}"
     )

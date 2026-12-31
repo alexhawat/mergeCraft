@@ -1,4 +1,17 @@
 {
-  "violation_count": 0,
-  "fingerprints": []
+  "violation_count": 1,
+  "accepted_asserts": 1,
+  "rules": [
+    "early_return",
+    "empty_collection_assert",
+    "fail_only_check",
+    "half_run_assert",
+    "uncalled_assert",
+    "unreachable_assert",
+    "ineffective_check",
+    "unchecked_collection"
+  ],
+  "fingerprints": [
+    "tests/analyzers/test_dispositions.py:half_run_assert:test_generated_path_policy_records_dropped_generated:dropped is None or ( (dropped.disposition, dropped.stage) == (\"dropped:generated\", \"generated\") and bool(dropped.reason.strip()) )#1"
+  ]
 }

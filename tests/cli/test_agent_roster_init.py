@@ -28,12 +28,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from _pytest.monkeypatch import MonkeyPatch
+    from typer.testing import Result
 
 runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 
-def _invoke(*argv: str, stdin: str | None = None) -> object:
+def _invoke(*argv: str, stdin: str | None = None) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV, input=stdin)
 
 
@@ -119,4 +120,4 @@ def test_review_runs_after_init_and_auth_without_third_command(
     review = _invoke("review", "--diff", str(patch), "--cwd", str(tmp_path), "--dry-run")
     output = plain_cli_output(review.stdout + review.stderr).lower()
     assert review.exit_code == CLI_SUCCESS_EXIT_CODE, review.stdout + review.stderr
-    assert "error" not in output or "dry-run" in output
+    assert "error" not in output

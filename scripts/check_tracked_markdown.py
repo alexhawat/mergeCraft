@@ -30,12 +30,10 @@ REPO = Path(__file__).resolve().parents[1]
 
 _ALLOWLIST_PATHS = frozenset(
     {
-        "docs/changelog-archive.md",
         "CHANGELOG.md",
     }
 )
 _ALLOWLIST_PREFIXES = (
-    "docs/test-plans/",
     "evals/",
     ".github/agents/",
     "tests/",
@@ -129,7 +127,7 @@ def scan_markdown(text: str, *, relpath: str) -> list[Offense]:
         ['decision-id']
         >>> [item.kind for item in scan_markdown("See W4.4.\\n", relpath="docs/x.md")]
         ['wave-dot']
-        >>> scan_markdown("See D14.\\n", relpath="docs/changelog-archive.md")
+        >>> scan_markdown("See D14.\\n", relpath="CHANGELOG.md")
         []
     """
     if _is_allowlisted(relpath):

@@ -34,6 +34,8 @@ from pathlib import Path  # noqa: TC003 -- preserve runtime annotation resolutio
 
 import yaml
 
+from mergecraft.config.yaml_unique import safe_load_bounded
+
 DEFAULT_WORKFLOW_RELATIVE_PATH = ".github/workflows/mergecraft.yml"
 ACTION_USES = "alexhawat/mergeCraft"
 
@@ -271,7 +273,7 @@ def parsed_step_identifiers(
     successful mutation.
     """
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise LogfireWorkflowError(f"could not parse workflow to identify steps: {exc}") from exc
     if not isinstance(parsed, dict):
@@ -620,7 +622,7 @@ def mutate_steps(
 def ensure_yaml_loadable(text: str) -> None:
     """Re-parse ``text`` via PyYAML; raise on syntax errors that the surgery could have introduced."""
     try:
-        yaml.safe_load(text)
+        safe_load_bounded(text)
     except yaml.YAMLError as exc:
         raise LogfireWorkflowError(f"mutation produced invalid YAML: {exc}") from exc
 

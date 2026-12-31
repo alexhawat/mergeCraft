@@ -23,6 +23,7 @@ def test_source_checkout_keeps_maintainer_commands() -> None:
 def test_consumer_reference_omits_maintainer_commands() -> None:
     generator = load_script_module("scripts/gen_reference_docs.py")
     paths = {path for path, _ in generator._walk_typer_commands(app)}
+    assert paths
     assert not any(path[0] in {"pipeline", "eval"} for path in paths)
     assert ("review",) in paths
     assert ("findings", "export") in paths

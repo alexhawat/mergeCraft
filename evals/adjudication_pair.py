@@ -33,7 +33,9 @@ from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
     LabelSet,
     compute_label_agreement,
+    label_status_for_resolver,
     load_label_receipt,
+    rater_key,
 )
 from mergecraft.utils.atomic_write import write_text_atomically
 
@@ -67,6 +69,11 @@ def blank_sheet(cases_path: Path, rater: str) -> str:
     included = [
         entry for entry in document["cases"] if entry["provenance"]["excluded_reason"] is None
     ]
+    return render_sheet(included, rater)
+
+
+def render_sheet(included: list[dict[str, Any]], rater: str) -> str:
+    """Render the canonical blank form, also used to verify a blind transfer."""
     lines = [
         f"# Adjudication sheet — {rater}",
         "",
@@ -104,6 +111,8 @@ def compare_labels(
     """Return the resolution template and the computed agreement."""
     first = _load_json(labels_a)
     second = _load_json(labels_b)
+    if rater_key(str(first["rater"])) == rater_key(str(second["rater"])):
+        raise ValueError("label sets must name two distinct raters")
     if set(first["cases"]) != set(second["cases"]):
         raise ValueError("the two label sets cover different case ids")
     agreement = compute_label_agreement(
@@ -149,10 +158,19 @@ def freeze_receipt(
     second = _load_json(labels_b)
     first_set = LabelSet.model_validate(first)
     second_set = LabelSet.model_validate(second)
-    if first_set.rater == second_set.rater:
+    if rater_key(first_set.rater) == rater_key(second_set.rater):
         raise ValueError("label sets must name two distinct raters")
     agreement = compute_label_agreement(
         {first_set.rater: first, second_set.rater: second}, slack=slack
+    )
+    resolution = _load_json(resolution_path)
+    unanimous = all(
+        first_set.cases[case_id] == second_set.cases[case_id] for case_id in first_set.cases
+    )
+    label_status = label_status_for_resolver(
+        resolution.get("resolved_by"),
+        [first_set.rater, second_set.rater],
+        unanimous=unanimous,
     )
     root = manifest_path.parent.resolve()
 
@@ -174,7 +192,7 @@ def freeze_receipt(
             }
             for case in manifest.cases
         },
-        "label_status": "independently_adjudicated",
+        "label_status": label_status,
         "raters": [first_set.rater, second_set.rater],
         "label_sets": {
             first_set.rater: {"path": relative(labels_a), "sha256": _sha256(labels_a)},

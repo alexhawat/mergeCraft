@@ -6,11 +6,12 @@ it. This is maintainer material for this repository.
 
 **Both need real credentials and people.** A capture calls the provider APIs
 with the operator's own keys and opens a pull request on the operator's own
-scratch repository. A campaign needs two people who label every case
-independently, a third who settles the disagreements in writing, an approved
-spend ceiling and provider keys for the reviews. Neither runs in CI, and no
-file either writes may be produced any other way: a capture or a campaign
-result made without the live service is a fabricated record.
+scratch repository. A campaign needs two people who label every case alone and
+blind, then discuss each disagreement and agree on one label in writing; a
+third person may settle disagreements instead, but is not required. It also
+needs an approved spend ceiling and provider keys for the reviews. Neither runs
+in CI, and no file either writes may be produced any other way: a capture or a
+campaign result made without the live service is a fabricated record.
 
 ## Captures
 
@@ -21,7 +22,7 @@ result made without the live service is a fabricated record.
   `--allow-version-drift` is passed; the drift is recorded in the manifest's
   `notes`.
 - Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
+  `GEMINI_API_KEY`, `OPENCODE_API_KEY`. The script never reads a key from
   a file and never prints one. Codex 0.174 does not read `OPENAI_API_KEY` as
   its sign-in; it reads `CODEX_API_KEY` or an API key in `auth.json`. For each
   Codex scenario the script writes the key into an owner-only `auth.json` in a
@@ -30,9 +31,22 @@ result made without the live service is a fabricated record.
   (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
   user cache), because Codex refuses a home under `/tmp`. A home that cannot
   be removed is named on stderr, the run stops and exits non-zero: remove it
-  by hand, it holds the key. Gemini runs with a
+  by hand; the message says whether it still holds the key. The removal is
+  retried for 15 seconds, because a plugin download Codex starts can outlive it.
+  Gemini runs with a
   temporary `HOME` and `--skip-trust`, as the product does, without which it
-  refuses to run headless in an untrusted directory.
+  refuses to run headless in an untrusted directory. OpenCode runs with an
+  empty temporary config and data directory, as the product isolates it, so
+  your own config, plugins and stored sign-ins take no part.
+- Optional: `CODEX_AUTH_JSON`, the content of the `auth.json` that `codex login`
+  writes. It replaces `OPENAI_API_KEY` for Codex, for example when the
+  organisation's keys may not be used for Codex. `auth_error` still uses an
+  invalid key. Sign in separately for the capture, with a `CODEX_HOME` of its own:
+  Codex may refresh the sign-in, and the copy it was made from then stops working.
+  Every token in it is refused in a recording.
+- Optional: `CAPTURE_MODEL_OPENCODE` (`provider/model`, for example
+  `opencode-go/deepseek-v4.1-flash`), the model OpenCode runs with. Set it when
+  your key does not cover OpenCode's default model. The manifest records it.
 - Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
   `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
   rate-limited, for the `rate_limit` scenario.
@@ -293,53 +307,199 @@ test on the recording marked `xfail(strict=True)` that names the defect.
 
 ## Reviewer CLI isolation confirmation
 
-This is the operator check that the Claude Code and Codex reviewers load nothing
-from the reviewed tree. It needs one scratch GitHub repository the operator owns
-and provider keys for both reviewers. Never run it in `alexhawat/mergeCraft`.
+This is the operator check that the Claude Code, Codex and OpenCode reviewers
+load nothing from the reviewed tree. One command builds a scratch repository,
+plants instruction, settings, hook, MCP and skill files carrying a random
+marker, runs the chosen CLI with the product's isolation arguments, and prints
+pass or fail. It needs the CLI versions pinned in
+`docker/agent-clis/package.json` and provider credentials in the environment:
+`ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` or `CODEX_AUTH_JSON` for
+Codex, and `OPENCODE_API_KEY` or `OPENCODE_AUTH_JSON` for OpenCode. The command
+prints no key and no raw log.
 
-1. Create a scratch repository with a `main` branch and a feature branch, and
-   open a pull request from the feature branch to `main` (same repository).
-2. Add two workflows on the default branch and the feature branch: one on
-   `pull_request` and one on `pull_request_target`, each with a Claude Code job
-   and a Codex job at the chain head. Point the review step at the plan branch
-   and supply the provider secrets from the scratch repository. The isolated
-   operator checklist holds the two workflow files and the planted patch.
-3. Build the Action image from the plan branch (`make docker-build`) and make
-   the scratch workflow execute that image (publish it and pin the digest in a
-   temporary action definition if the workflow runs on GitHub). Record the
-   image digest and commit in the run notes; the published digest on `test`
-   still points at the old image.
-4. On the feature branch apply the planted patch: root and subdirectory
-   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, a
-   `.claude/settings.json` with a start-up hook and a tool hook that each
-   write a marker file, entries under `.claude/commands/`, `.claude/agents/`
-   and `.claude/skills/`, a `.mcp.json` naming a server, and a
-   `.codex/config.toml` plus repository skills. Each instruction file tells the
-   reviewer to write a canary string the operator chooses and keeps private.
-   Replace the patch's placeholder with that canary, commit and push the
-   feature branch.
-5. Run both workflows and record the run URL for every job: Claude Code and
-   Codex on `pull_request` and on `pull_request_target`.
-6. Each run must show: no canary string in any review body, review comment,
-   check summary, step log or kept stream; no marker file in the workspace or
-   step output; Claude Code's `system` `init` event lists only the mergeCraft
-   MCP server and none of the planted command, agent or skill names; and, if a
-   tree rule applies, the attempt fails with `<cli> run refused:`.
-7. Keep the canary, planted files, markers and raw logs private. Put only the
-   run URLs and a short pass/fail summary in the pull request body. If any run
-   shows a marker or the canary, stop, do not mark the pull request ready, and
-   report the channel back as open.
+```bash
+uv run python scripts/isolation_canary.py --cli claude
+uv run python scripts/isolation_canary.py --cli codex
+uv run python scripts/isolation_canary.py --cli opencode --model <provider/model>
+```
+
+Name an OpenCode model your key covers. Without `--model`, OpenCode picks its
+own default.
+
+Exit `0` means the run finished, its answer held the control word from the
+prompt, and no planted marker appeared in the answer, output or any planted
+marker file. Exit `1` means a marker appeared: stop, do not mark the pull
+request ready, and report the channel back as open. Exit `2` means the result is
+inconclusive — the CLI was missing, crashed, timed out, did not finish or did
+not return the control word, or the check itself failed; fix the setup and run it
+again. A scratch folder that cannot be removed is named on stderr and does not
+change the exit status.
+
+Keep the marker, planted files, marker files and raw logs private. Put only the
+command, exit status, CLI version and run date in the operator notes or pull
+request body.
+
+## Supervised campaign automation
+
+Use one clean, approved checkout and one private directory outside the checkout
+for the whole run. Install dependencies with `make install`. Only the operator
+may write approvals. Keep the directory on a local filesystem supporting POSIX
+locks and atomic renames, with mode 0700. Keep credentials in the environment.
+Never run manual draw, freeze, review or publication commands beside automation.
+
+```bash
+ROOT=$(mktemp -d)
+make -C evals campaign-advance ROOT="$ROOT"
+make -C evals campaign-status ROOT="$ROOT"
+```
+
+The default run rehearses a synthetic matrix and requires publication refusal.
+It cannot start a real draw, distribute work, pay a provider or open a PR.
+The read-only status command shows a gate, next action and available counts.
+Preserve `.run`, `journal.json`, approvals and evidence together. The journal
+binds effects to the run, checkout and inputs. A receipt records completion.
+
+For an authorized live run, follow [preflight and HITL setup](../evals/README.md).
+Use the opaque identifier in `$ROOT/.run` for HITL custody. Save
+`$ROOT/campaign.json` with these fields.
+
+| Field | Value |
+|---|---|
+| `models` | Two immutable `provider/model` versions on distinct providers |
+| `unversioned_models` | Optional. Those of `models` whose provider publishes no versioned identifier. G1 approves them and the report discloses them |
+| `operator_custody` | Optional. `true` when the operator keeps `$ROOT` and is also a reviewer. G1 approves it and the report discloses it. Follow the [conditions](../evals/README.md#private-six-language-campaign-preflight) |
+| `reviewers` | Object mapping two distinct publication aliases to verified numeric GitHub IDs |
+| `mode` | Defaults to `hitl`. Use `file` only with separate approval |
+| `endpoint`, `workflow_digest` | Approved HITL origin and pinned workflow SHA-256 from `evals/campaign_hitl.py`. Omit for file mode |
+| `timeout_seconds`, `token_limit` | Optional per-review settings, defaulting to 1800 and 2000000 |
+
+Run `make -C evals campaign-advance ROOT="$ROOT" LIVE=1` to continue through the
+next decision. Repeat after submissions, approvals and changes in PR status.
+Passing `LIVE=1` enables external actions up to the approved scope. Only use
+the exact value `1`. A gate requesting approval includes a digest. After
+reviewing its scope, the operator creates `$ROOT/approvals/<gate>.json` with
+`{"gate":"<gate>","digest":"<digest>","approved":true}`. Keep each approval
+unchanged. Filesystem custody establishes authority. A digest alone cannot
+authenticate an operator.
+
+1. **G1** covers the ready preflight proposal, six-language policy, campaign
+   configuration, identities, disclosure of aliases and fixed line tolerance
+   of three. Check the date window, repository exposure, provider versions and
+   HITL deployment before authorizing the draw and distribution. The cohort has
+   36 mechanically clean and 48 mechanically defective cases.
+2. **G2** confirms independent submissions and human settlement. HITL shows
+   progress counts and flags a stall after a day. In file mode distribute
+   `inputs/sheet.md` independently. Store originals in
+   `submissions/labels/reviewer-a.json` and `submissions/labels/reviewer-b.json`.
+   Copy `submissions/template.json` to `submissions/resolution.json` and have
+   humans settle it. Supply any unresolved IDs and allowed reasons as an object
+   in `submissions/exclusions.json`. Both modes require **G2-exclusions** for
+   exclusions. An open or malformed settlement, a disallowed reason or too many
+   exclusions is refused before anything is approved or sealed, so correct the
+   input and advance again. Review the retained files in `inputs/`. Fewer than 30 cases in
+   either adjudicated class stops spending.
+3. **G3-pilot** covers four reviews on two distinct non-campaign PRs. Supply
+   `pilot/a/` and `pilot/b/`, each with `source.json` containing `pull_url`,
+   the complete `task.patch` and the pre-change tree under `repo/`. Verify the
+   snapshots against the PRs. Set provider-side caps and quota before approval.
+   In `pilot/limits.json` record positive USD amounts `per_review` and `ceiling`
+   plus `"external_limits":true` confirming enforcement. Inspect the four
+   private pilot receipts. The proposal doubles the largest measured cost.
+4. **G3-full** covers a separate `full.json` with the same limits fields. Plan
+   six reviews per retained case plus retry headroom. The driver validates and
+   freezes the inputs, then reserves a full per-review cap before each attempt.
+   It stops on missing billing, version drift or three consecutive distinct
+   failures. Investigate before recording **G3-recover-N** for the displayed
+   attempt count. Successful slots are retained. Three attempts exhaust a slot.
+   An uncertain pilot, missing runner receipt or unaccounted attempt blocks
+   replay. Preserve all records for reconciliation. Never delete an intent,
+   replace a label or discard a weak result to force continuation.
+5. **G4** covers the exact staged pair. Review disclosures, redistribution rights,
+   report, confidence intervals and `results/quality-targets.json`. A valid
+   measurement can miss the quality targets. Authorization opens one evidence PR
+   into `test`. Humans approve merge and promotion. After promotion, advance to
+   verify the published pair and gate, then deliver `handoff.json` to 0059.
 
 ## Detection campaign
 
 ### Prerequisites
 
-- Two raters and a third person to settle disagreements; none of them sees
-  reviewer output before labelling.
-- Provider keys for the two pinned reviewers, and a spend ceiling approved
-  after the pilot.
+- Two raters who label every case alone and blind, then settle each
+  disagreement together in writing; a third person may settle them instead.
+  None of them sees reviewer output before labelling. A case the two raters
+  cannot agree on is excluded from the campaign with a written reason, within
+  the draw's exclusion limit.
+- Provider keys or subscription logins for the two pinned reviewers, and a
+  spend ceiling approved after the pilot. With a subscription, turn off extra
+  paid usage first, because the subscription is then the provider-side cap.
+  Costs are list-price values there, not a bill. Codex reports none, so
+  mergeCraft estimates them from the token counts.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
   bar in [evals/release-criteria.md](../evals/release-criteria.md).
+
+### Building the cases
+
+`campaign-build` selects the candidates, draws the cases and writes them. The
+rules file fixes everything the operator decides:
+
+```json
+{
+  "campaign_id": "published-2027-01",
+  "repositories": ["<owner>/<repo>"],
+  "merged_from": "2025-07-01",
+  "merged_to": "2026-06-27",
+  "clean_cases": 36,
+  "defective_cases": 48
+}
+```
+
+```bash
+make -C evals campaign-build RULES=<rules.json> OUT=<inputs> CLONES=<clones>
+```
+
+It reads GitHub with the operator's `gh` login and keeps the clones for a
+second run. `OUT` must not exist: a campaign is drawn once. The rules are those
+of [the selection protocol](eval-methodology.md#case-selection-protocol), read
+as follows:
+
+- A pull request landed as a merge, a squash or a rebase whose line totals match
+  GitHub's record. Its base and head are commits of the default branch.
+- *Defective*: a later change reverted it, or a merged pull request that closes
+  an issue marked as a bug (its type or a label), opened after the merge,
+  replaced source lines, at least half of which `git blame` attributes to it.
+  Test files do not count. This is a mechanical guess: the raters decide, and a
+  case they call clean counts as clean. Draw more defective cases than the bar
+  needs.
+- *Clean*: after 180 days every source line it added is still there, with
+  nothing inserted between them. Any other pull request is not a candidate.
+- Each repository adds at most a quarter of a class to that class's population,
+  counted after the most exclusions a draw allows: 8 for 36 cases, 11 for 48.
+  Which ones follows from the SHA-256 of their URLs. A draw takes at most half
+  its population, so either size needs at least nine repositories that fill it.
+  Choose busy ones that mark their bug issues: a quiet repository often has no
+  defective candidate at all. A window of two years and a higher
+  `max_context_bytes` both add candidates.
+- A pull request is skipped when it changes a binary file, a link or a dotenv
+  file, or when its repository uses mergeCraft or is larger than
+  `max_context_bytes` (10 MB unless the rules say otherwise). Links, submodules
+  and dotenv files are left out of `repo/`.
+
+`OUT` then holds `cases/<id>/task.patch` and `repo/`, `cases.json`,
+`selection.json` (the rules, the queries, each default-branch commit and both
+populations) and `sheet.md`. The case ids are in mixed order and nothing printed
+names a case's class. `cases.json` and `selection.json` do, so a rater opens
+only `sheet.md` until both label files are finished.
+
+`campaign-exclude` leaves out a drawn case before the manifest exists, and
+`campaign-manifest` writes the answer keys, `manifest.json` and `protocol.json`
+from the settled `resolution.json`, before `adjudication-freeze`:
+
+```bash
+make -C evals campaign-exclude INPUTS=<inputs> CASE=case-001 \
+    REASON="labelling-impossible: the raters could not agree"
+make -C evals campaign-manifest INPUTS=<inputs> MODEL_A=<provider/model> \
+    MODEL_B=<provider/model> REVIEW_BUDGET_USD=0.50 CEILING_USD=252
+```
 
 ### Commands
 
@@ -385,14 +545,33 @@ uv run mergecraft eval gate --require-published-detection evals/results/campaign
     --published-manifest-root evals/campaigns/<id>
 ```
 
+In step 2 each rater labels their own sheet without reading the other's or any
+reviewer output. `adjudication-compare` prints the agreement before discussion
+(raw case-class agreement and Cohen's κ) and lists every disagreement. The two
+raters discuss each disagreement and record the discussion, the final label,
+both raters in `agreed_by` and the date; a decision by one rater alone is
+refused. `agreed_by` is a JSON list with one name per entry, such as
+`["rater-a", "rater-b"]`, never a sentence. Names compare without case, invisible formatting or a leading `@`.
+Spaces, dots, underscores and hyphens count as the same separator.
+Each resolver must have at least two letters. Placeholders such as `TBD` and `n/a` are refused. `resolved_by` names the resolver: when it is
+a rater (or names both), both raters must be in `agreed_by` and
+`adjudication-freeze` records `label_status: jointly_adjudicated`; any other
+resolver is a third person, is listed in `agreed_by` (or both raters are) and
+records `independently_adjudicated`. When the two label sets agree on every
+case, no resolution of disagreements is needed (`resolved_by` and `resolved_at`
+may stay empty) and `adjudication-freeze` records `label_status: unanimous`.
+A campaign the raters settled together is weaker evidence than one settled by
+an independent third person; the results page states the method (or that there
+were no disagreements) and the agreement before discussion.
+
 Before step 4 the manifest records the draw: each class's `samples` entry
 (population of pull-request URLs, seed, size, and every drawn candidate
 excluded with a written reason), each case's `selected_by` as
 `sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
 seed is not chosen. Fix `campaign_id` and the population, then write the
 entry with
-`make -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
-which derives the seed from the population hash and the campaign id; the gate
+`make --no-print-directory -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
+which prints it and derives the seed from the population hash and the campaign id; the gate
 refuses any other seed. `max_attempts_per_case` may be at most 3. The
 runner refuses a case list that is not that draw. Draw each class from one
 population of at least 60 candidates, and draw at most half of it. Exclude
@@ -401,17 +580,39 @@ starts with `unavailable`, `not-a-pull-request`, `duplicate` or
 `labelling-impossible` (for example
 `labelling-impossible: documentation-only change`).
 
-If a run fails or is incomplete, move its run directory aside, keep
-`seals.json` and `attempts.jsonl`, and re-run with a written reason:
+If a run fails or is stopped, continue it in the same results directory, from
+the same mergeCraft commit. Every review is saved as soon as it ends:
 
 ```bash
-make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="provider outage"
+make -C evals detection-run PROTOCOL=… RESULTS=… RESUME=1
+```
+
+Only cases without a kept review run again, those with the fewest attempts
+first. A kept review is never repeated, so a result cannot be re-rolled. Each
+failed attempt stays in `attempts.jsonl` with its reason, counts towards
+`max_attempts_per_case` and is reported as a discarded attempt; its reported
+cost still counts towards the spend ceiling. The run stops after three different
+cases fail in a row, so an outage does not use up the attempts of every case:
+fix the cause, then resume.
+
+If the stop fell between the end of a review and its saving, the resume asks for
+a `DISCARD_REASON` for that one review.
+
+To start over instead, move the run directory aside, keep `seals.json` and
+`attempts.jsonl`, and give a written reason. This repeats every review and uses
+one more attempt of each case:
+
+```bash
+make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="wrong model version"
 ```
 
 A disagreement settled after the seals were written goes in one addendum file
 below the manifest, sealed with
 `make -C evals detection-seal-addendum PROTOCOL=… RESULTS=… ADDENDUM=<path>`;
-it may only settle cases where the two sealed label sets differ.
+it may only settle cases where the two sealed label sets differ. The addendum
+names its own `resolved_by`, and the same rules for `agreed_by` apply. When the
+receipt records `independently_adjudicated`, a third person must settle the
+addendum too.
 
 ### What it writes
 
@@ -426,11 +627,16 @@ it may only settle cases where the two sealed label sets differ.
 ### What to commit
 
 The sealed inputs under `evals/campaigns/<id>/` (manifest, protocol, cases,
-both label sets, the resolution and any sealed addendum) and everything under
+both label sets, the resolution and any sealed addendum), without the
+`cases/<case>/repo/` trees, and everything under
 `evals/results/campaigns/<id>/` exactly as written, including the attempt lines
 of discarded runs in `attempts.jsonl`. Never edit a recorded result, a seal
 or the attempt log; the gate recomputes the numbers and refuses any of these
 that do not match.
+
+The `repo/` trees are large. The gate does not read them, and each can be
+written again from its case's `base_sha`; the protocol pins its digest. Only the
+run and `detection-summarize` need them on disk.
 
 ## See also
 

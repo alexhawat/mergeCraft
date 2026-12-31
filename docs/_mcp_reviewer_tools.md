@@ -3,7 +3,7 @@
 Hand-maintained section appended to [`mcp-tools.md`](mcp-tools.md) by
 `scripts/gen_mcp_server_json.py`. Documents the **in-run reviewer harness**
 served at the experimental `mergecraft mcp serve` (role `reviewer`, Bearer on HTTP). Not part of
-the six-tool **public** profile above.
+the nine-tool **public** profile above.
 
 Install surface: [`docs/mcp.md`](mcp.md) (runtime harness vs public stdio).
 
@@ -57,6 +57,11 @@ granted that directory alone, so the path is readable even when the temp
 directory is operator-chosen and not opened as a whole. The preview is the only
 thing truncated; the saved file is always complete.
 
+`offset` and `limit` return a line range of `git show <rev>:<path>` directly: at
+most 500 lines and 40,000 characters, with `shownLines` and, when there is more,
+`nextOffset`. The coverage check credits exactly the lines shown, and only when the
+file is the version under review.
+
 Credential-bearing `config` keys (`credential.*`, `url.*`) are refused. Writes
 (`--set`, `--unset`, …) are refused.
 
@@ -72,6 +77,14 @@ Credential-bearing `config` keys (`credential.*`, `url.*`) are refused. Writes
 `push` is refused because repository mutation is unavailable in review-only
 runs. Use `git_fetch` to read remote refs and `checkout_repo` / `checkout_pr`
 for bounded checkout operations; `pull` cannot merge changes.
+
+## `read_diff`
+
+Reads the diff file that `checkout_pr` saved (`diffPath`, or `incrementalDiffPath`
+with `incremental: true`) and no other path. It takes the same `offset` and `limit`
+and is credited in the same way. A reviewer without a file-read tool of its own, such
+as Codex when its sandbox cannot start, reads the change with it: the output of
+`git diff`, `git grep` and `git blame` earns no coverage.
 
 ## `establish_review_scope`
 

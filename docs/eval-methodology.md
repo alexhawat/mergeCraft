@@ -11,6 +11,9 @@ Until a result set is recorded, treat every quality claim as unmeasured.
 
 ## Corpora
 
+[Language coverage](language-coverage.md) lists which languages the corpora cover
+and the public pull requests sourced for the rest.
+
 Three banks, kept separate on disk:
 
 | Bank | Path | What it is |
@@ -39,6 +42,16 @@ eval-rescore-delta`) compares two structural replay result sets (typically merge
 vs PR head) and reports keep/drop flips plus gate metric deltas under
 `evals/results/`. CI posts the delta advisedly on PRs that touch the reviewer
 surface; it is not live-provider rescoring unless you opt into a separate bench run.
+
+**History retrieval** (`evals/history_retrieval/`) is a separate set. It scores the
+search over past reviews, not the reviews: a frozen snapshot of this repository's
+public review records and labelled questions about them. Its
+[README](../evals/history_retrieval/README.md) holds the layout, the labelling rule
+and the numbers. The first baseline has an overall Recall@10 of 0.75. It is provisional:
+an agent drafted the labels and no person has checked them. A person checks them one
+record at a time in HITL; the README's
+[steps](../evals/history_retrieval/README.md#check-the-labels) load the screen and import
+the answers.
 
 APIs: `mergecraft.evals.corpora`, `mergecraft.evals.quality_metrics`.
 
@@ -163,6 +176,13 @@ a locality-matched baseline (`mergecraft.evals.scoring.score_findings`):
 | P50 / P95 latency | Percentile review latency; an empty sample is an error, never a fabricated `0.0` |
 | Cost per review | USD attributed to the review |
 
+The [history retrieval](../evals/history_retrieval/README.md#metrics) set is scored
+separately, by `evals.history_retrieval.harness`:
+
+| Metric | Meaning |
+|--------|---------|
+| Recall@5, Recall@10, nDCG@10, MRR | How many of a question's relevant past records come back, and how high |
+
 Empty findings yield `0.0` rates (honest-zero), never NaN. Blocker precision
 and severity accuracy stay `None` when there is nothing to score.
 
@@ -230,7 +250,7 @@ YAML only).
 exercises mining/replay plumbing with stub findings from
 `evals/live_detection/stub/`, enforces the leakage guard (the replay workspace
 must not reach the fix commit), and prints the cost estimate a live run would
-require. Provider runs need `--live`, the printed estimate, and `--yes`.
+require. Live detection is not available in this build: `--live` always refuses with `live mergecraft review integration is not enabled in this build`.
 
 **Split and compare.** A seeded hold-out (~⅓ of cases) is excluded from the
 default run; use `--include-holdout` for a final check.
@@ -278,7 +298,11 @@ approved conservative reservation without presenting it as measured spend.
 The model pin is explicitly operator-declared and must equal the requested
 slug; this runner does not prove that a provider alias resolved to a particular
 backend revision. A floating slug is therefore not suitable for a publication
-manifest. No independently labelled campaign manifest or live result is
+manifest, with one exception. If the provider publishes no versioned identifier
+for a model, name it in the manifest's `unversioned_models`. The report then
+states that its version is not fixed, and the release gate refuses a detection
+summary that leaves this out. Never use the exception when a versioned
+identifier exists. No independently labelled campaign manifest or live result is
 committed yet.
 
 `make test-wheel-corpus` installs the built wheel in a temporary target and

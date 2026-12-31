@@ -33,6 +33,16 @@ def test_detect_default_base_prefers_main(git_repo: Path) -> None:
     assert base in {"main", "HEAD^"}
 
 
+def test_detect_default_base_ignores_stale_origin_head(git_repo: Path) -> None:
+    _git(git_repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(git_repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+
+    base = detect_default_base(git_repo)
+
+    assert base != "origin/gone"
+    assert base == "origin/main"
+
+
 def test_materialize_merge_base_includes_workdir(git_repo: Path) -> None:
     result = materialize_diff(cwd=git_repo, out_dir=git_repo / "out", base="main")
     # Uncommitted edit vs HEAD on same branch: merge-base with main may be empty

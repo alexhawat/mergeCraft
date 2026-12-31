@@ -111,7 +111,9 @@ class Discussion:
         url = request.url
         path = url.path
         is_model_host = url.host in {"inference.example", "opencode.ai", "api.openai.com"}
-        assert not is_model_host or request.method == "POST"
+        assert request.method in (
+            {"POST"} if is_model_host else {"GET", "POST", "PATCH", "PUT", "DELETE"}
+        )
         if is_model_host:
             self.model_http.append(request)
             self.model_requests.append(json.loads(request.content))

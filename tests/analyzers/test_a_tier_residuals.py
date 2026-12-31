@@ -313,7 +313,7 @@ def test_bundler_audit_command_is_gem_cli_not_bundle_audit(tmp_path: Path) -> No
     assert argv[0] != "bundle"
     assert "--format" in argv
     assert "json" in argv
-    assert not (len(argv) >= 2 and argv[0] == "bundle" and argv[1] == "audit")
+    assert argv[:2] != ["bundle", "audit"]
     assert argv == ["bundler-audit", "check", "--format", "json"]
 
 

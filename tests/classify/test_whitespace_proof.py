@@ -52,7 +52,7 @@ def test_literal_or_unmodeled_syntax_gets_full_review(
     if path.endswith(".py"):
         old_value = _python_literal_value(before)
         new_value = _python_literal_value(after)
-    assert not path.endswith(".py") or old_value != new_value
+    assert (old_value != new_value) is path.endswith(".py")
     decision = triage_diff(
         patch(path, before, after, context=context),
         config=FastPathSettings.model_validate({"enabled": True, "skipLlm": ["whitespace"]}),

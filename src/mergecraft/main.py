@@ -332,7 +332,8 @@ def _classify_error_outcome(error: BaseException) -> RunOutcome:
     """
     from pydantic import ValidationError
 
-    from mergecraft.config.yaml_unique import ConfigParseError
+    from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError
+    from mergecraft.enterprise.certificates import CustomCAError
     from mergecraft.utils.run_bounds import BudgetExhausted, budget_exhaustion_outcome
 
     if isinstance(error, BudgetExhausted):
@@ -344,6 +345,8 @@ def _classify_error_outcome(error: BaseException) -> RunOutcome:
         (
             _ConfigurationError,
             ConfigParseError,
+            YamlLimitError,
+            CustomCAError,
             ModelFallbackPolicyError,
             WorkspacePathError,
             ValidationError,
@@ -845,8 +848,9 @@ async def main() -> MainResult:
                 except Exception as error:
                     result = await _action_failure_result(ctx, error)
                 else:
-                    # Budget reporting runs outside the publish deadline (and
-                    # before cleanup closes the SCM connection).
+                    # Budget reporting and the shadow precedent record run outside
+                    # the publish deadline (and before cleanup closes the SCM
+                    # connection). Neither returns anything the result could use.
                     if result.outcome in {
                         RunOutcome.passed,
                         RunOutcome.failed,
@@ -855,6 +859,9 @@ async def main() -> MainResult:
                         from mergecraft.review.budget_trend import emit_budget_trend_advisory
 
                         await emit_budget_trend_advisory(ctx)
+                        from mergecraft.action.review_precedent import record_precedent_shadow
+
+                        await record_precedent_shadow(ctx)
                 if not result.success:
                     root_span.set_status("error", result.error or "review failed")
                 return result
@@ -865,11 +872,14 @@ async def main() -> MainResult:
         finally:
             if ctx.stop_mcp is not None:
                 _run_cleanup_step("stop_mcp", ctx.stop_mcp)
-            _run_cleanup_step("cleanup_temp_directory", cleanup_temp_directory)
-            if ctx.token_ref is not None:
-                await _run_cleanup_step_async("token_ref.aclose", ctx.token_ref.aclose)
-            if ctx.scm is not None:
-                await _run_cleanup_step_async("scm.aclose", ctx.scm.aclose)
+            try:
+                # Revoking the token needs the CA bundle that the temp cleanup removes.
+                if ctx.token_ref is not None:
+                    await _run_cleanup_step_async("token_ref.aclose", ctx.token_ref.aclose)
+                if ctx.scm is not None:
+                    await _run_cleanup_step_async("scm.aclose", ctx.scm.aclose)
+            finally:
+                _run_cleanup_step("cleanup_temp_directory", cleanup_temp_directory)
             from mergecraft.config.settings_snapshot import reset_gateway_settings_cache
 
             reset_gateway_settings_cache()
@@ -972,7 +982,14 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
     verdict may already be on GitHub) still writes the evidence packet first,
     before the bounded record and status publication below.
     """
-    error_message = str(error) if error else "unknown error occurred"
+    from pydantic import ValidationError
+
+    from mergecraft.config.validation_errors import config_error_text
+
+    if isinstance(error, ValidationError):
+        error_message = config_error_text(error)
+    else:
+        error_message = str(error) if error else "unknown error occurred"
     logger.error("{}", error_message)
     error_outcome = _classify_error_outcome(error)
     if isinstance(error, (TimeoutError, asyncio.TimeoutError, _AgentTimeoutError)):

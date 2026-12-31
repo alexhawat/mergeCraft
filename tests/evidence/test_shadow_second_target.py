@@ -1,7 +1,7 @@
 """R4 RED suite — a second shadow target through the existing recorder (#737).
 
 Wave plan: the verification/evals/receipts wave plan (R4). Test-plan doc:
-``docs/test-plans/30-verification-evals-receipts.md``.
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/30-verification-evals-receipts.md``.
 
 This wave adds a **second shadow target** — a different pinned model id and/or
 prompt version — to the recorder that already exists in
@@ -272,6 +272,7 @@ def test_recording_never_calls_enforce_action(
         policy_id="default",
         output_path=tmp_path / "shadow.jsonl",
     )
+    assert len((tmp_path / "shadow.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:

@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -27,12 +28,8 @@ def parse_mypy_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) ->
         line = line.strip()
         if not line:
             continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(item, dict):
-            continue
+        item = json.loads(line)
+        require_fields(item, file=str, message=str)
         path = resolve_repo_relative_path(str(item.get("file") or ""), repo_root=repo_root)
         start_line = coerce_line(item.get("line", 1))
         end_line = coerce_line(item.get("end_line", start_line), default=start_line)

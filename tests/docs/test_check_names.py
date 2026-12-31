@@ -106,11 +106,7 @@ def _hits(paths: list[Path]) -> list[tuple[Path, int, str]]:
 def _consumer_paths() -> list[Path]:
     return [
         REPO_ROOT / "README.md",
-        *(
-            path
-            for path in sorted((REPO_ROOT / "docs").glob("*.md"))
-            if path.name != "changelog-archive.md"
-        ),
+        *(path for path in sorted((REPO_ROOT / "docs").glob("*.md"))),
     ]
 
 

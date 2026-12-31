@@ -25,3 +25,5 @@ severity_map:
 provenance: {}
 network_allowlist: []
 exclusive_group: null
+# 1 for warnings, 2 for syntax errors in the checked files.
+findings_exits: [1, 2]

@@ -21,6 +21,8 @@ from collections.abc import Iterator
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 
 @pytest.fixture(autouse=True)
 def _isolate_enterprise_binding() -> Iterator[None]:

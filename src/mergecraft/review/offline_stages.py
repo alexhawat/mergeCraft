@@ -12,7 +12,8 @@ from mergecraft.analyzers.budget import resolve_inline_budget
 from mergecraft.analyzers.pipeline import run_analyzer_pipeline
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff
-from mergecraft.mcp.tool_state import AnalyzerRunState, analyzer_run_key
+from mergecraft.diff.sections import read_patch
+from mergecraft.mcp.tool_state import AnalyzerRunState, AnalyzerStatusRow, analyzer_run_key
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,7 +57,7 @@ async def run_offline_analyze(
     require_sandbox_for_enabled_shell(shell=shell)
     if not analyzers_enabled or materialization.empty:
         return None
-    diff_text = materialization.path.read_text(encoding="utf-8")
+    diff_text = read_patch(materialization.path)
     changed_files = changed_paths_in_diff(diff_text)
     tier = _as_trust_tier(trust_tier)
     pipeline = partial(
@@ -75,7 +76,10 @@ async def run_offline_analyze(
         state = await asyncio.to_thread(pipeline)
     except Exception as exc:
         logger.warning("offline analyze: pipeline failed — {}", exc)
-        return AnalyzerRunState(ran=False, reason=str(exc))
+        # No analyzer has a row of its own, so the catalog as a whole is the one
+        # that did not finish.
+        row = AnalyzerStatusRow(id="catalog", status="tool-error", reason=str(exc))
+        return AnalyzerRunState(ran=False, reason=str(exc), analyzers=[row])
     # ``inline_budget`` is left unset above, so record the budget the pipeline
     # itself resolves via ``resolve_inline_budget`` — the same resolver the tool
     # uses when it passes ``settings.inline_budget`` explicitly, so the two keys

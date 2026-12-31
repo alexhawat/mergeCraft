@@ -15,8 +15,8 @@ from mergecraft.cli.provider_cmd import seed_builtin_providers
 from mergecraft.cli.startup_env import implicit_env_is_tracked
 from mergecraft.cli.target_dir import implicit_repo_root
 from mergecraft.config.io import load_config_dict, patch_config_dict
-from mergecraft.enterprise.audit import DEFAULT_AUDIT_REL
 from mergecraft.example_workflows import render_minimal_workflow
+from mergecraft.history.location import HISTORY_GITIGNORE_LINE
 from mergecraft.review.completed import COMPLETED_REVIEWS_GITIGNORE_LINE
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.learnings import LEARNINGS_SCAFFOLD
@@ -32,6 +32,9 @@ _DEFAULT_MODELS = DEFAULT_CONFIG["models"]
 assert isinstance(_DEFAULT_MODELS, list)
 assert _DEFAULT_MODELS
 _DEFAULT_MODEL = str(_DEFAULT_MODELS[0])
+
+#: Legacy audit-log path, kept only so old repositories stay ignored on ``init``.
+DEFAULT_AUDIT_REL: Path = Path(".mergecraft") / "audit.jsonl"
 
 
 def config_template(*, agent_sandbox: str = "dispatch") -> str:
@@ -68,6 +71,10 @@ def _reviews_gitignore_line() -> str:
     return COMPLETED_REVIEWS_GITIGNORE_LINE
 
 
+def _history_gitignore_line() -> str:
+    return HISTORY_GITIGNORE_LINE
+
+
 def _analyzer_cache_gitignore_line() -> str:
     return ".mergecraft/analyzer-cache/"
 
@@ -101,6 +108,7 @@ def _ensure_gitignore(root: Path) -> None:
         root,
         _audit_jsonl_gitignore_line(),
         _reviews_gitignore_line(),
+        _history_gitignore_line(),
         _analyzer_cache_gitignore_line(),
         _analyzers_lock_gitignore_line(),
         _local_env_gitignore_line(),

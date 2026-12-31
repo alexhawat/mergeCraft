@@ -170,3 +170,40 @@ test("renderGraph sync keeps fit scale layout current on the mount", async () =>
   assert.equal(mount._layout.height, 920);
   assert.equal(mount._fitTools, true);
 });
+
+test("hosted reflow leaves configuration alone and reconnects wrapped, offset cards", async () => {
+  const { reflowCards } = await graph();
+  const view = structuredClone(VIEW);
+  view.layout.nodes.parallel = { x: 32, y: 380, w: 232, h: 96 };
+  view.agents.push({ name: "parallel", role: "reviewer", level: 0 });
+  const original = structuredClone(view);
+  const layout = reflowCards(view, new Map([["reviewer", 278]]), new Map([["reviewer", 48]]));
+  assert.deepEqual(view, original);
+  assert.equal(layout.nodes.reviewer.y, 304);
+  assert.equal(layout.nodes.reviewer.h, 278);
+  assert.ok(layout.nodes.parallel.y > 582);
+  assert.equal(layout.nodes.reviewer2.y, 256);
+  assert.deepEqual(layout.paths[0].points[0], [264, 443]);
+  assert.deepEqual(layout.paths[0].points[1], [304, 443]);
+  assert.deepEqual(layout.paths[0].points.at(-1), [343, 304]);
+  assert.ok(layout.height >= layout.nodes.parallel.y + 96);
+});
+
+test("hosted graph exposes edit from keyboard and context menu", async () => {
+  installDom();
+  const { renderGraph } = await graph();
+  const pane = document.createElement("div");
+  const selections = [];
+  renderGraph(pane, VIEW, "reviewer", {
+    select: (id) => selections.push(id),
+    expand: (id) => selections.push(id + ":edit"),
+    presentation: { offsets: new Map() },
+  });
+  const node = pane.querySelector('[data-node="reviewer"]');
+  node.fire("click");
+  node.fire("contextmenu");
+  node.fire("dblclick");
+  assert.deepEqual(selections, ["reviewer", "reviewer:edit", "reviewer:edit"]);
+  assert.ok(pane.querySelector(".graph-tool-layout"));
+  assert.ok(pane.querySelector(".graph-tool-find"));
+});

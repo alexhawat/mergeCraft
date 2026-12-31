@@ -888,6 +888,23 @@ def _owners_for_span(
     return sorted(mapping.get(path, set()))
 
 
+def _consumer_candidates(
+    trees: Mapping[str, ast.Module | None], changed: set[str]
+) -> dict[str, set[str]]:
+    """Index possible references once. The full resolver still checks module identity."""
+    candidates: dict[str, set[str]] = {}
+    for path, tree in trees.items():
+        if tree is None or path in changed or not path.endswith(".py"):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    candidates.setdefault(alias.name, set()).add(path)
+            elif isinstance(node, ast.Attribute):
+                candidates.setdefault(node.attr, set()).add(path)
+    return candidates
+
+
 def _unchanged_consumers(
     *,
     changed: Sequence[str],
@@ -898,7 +915,8 @@ def _unchanged_consumers(
     rename_sources: Mapping[str, str],
     line_owners: LineOwners | None,
 ) -> list[dict[str, Any]]:
-    changed_set = set(changed)
+    candidates = _consumer_candidates(head_trees, set(changed))
+    wildcard = candidates.get("*", set())
     entries: list[dict[str, Any]] = []
     for path in sorted(changed):
         if not path.endswith(".py"):
@@ -928,9 +946,7 @@ def _unchanged_consumers(
                 continue
             part = owners[0]
             consumers: list[dict[str, Any]] = []
-            for consumer_path in sorted(head_trees):
-                if consumer_path in changed_set or not consumer_path.endswith(".py"):
-                    continue
+            for consumer_path in sorted(candidates.get(symbol, set()) | wildcard):
                 tree = head_trees.get(consumer_path)
                 if tree is None:
                     continue
@@ -988,8 +1004,14 @@ def build_manifest(
     additional_questions: Sequence[object] = (),
     unreadable_paths: Sequence[str] = (),
     rename_sources: Mapping[str, str] | None = None,
+    carried_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Build the deterministic crossing manifest for one part partition."""
+    """Build the deterministic crossing manifest for one part partition.
+
+    ``carried_paths`` is used only by the planner's carry probe: carried files are
+    given pseudo-owner 0 so a deterministic edge to a reviewed part can invalidate
+    their reuse. The published manifest is built without it.
+    """
     changed = sorted(
         set(
             str(path)
@@ -1002,6 +1024,10 @@ def build_manifest(
     )
     renames = {str(key): str(value) for key, value in (rename_sources or {}).items()}
     mapping = _path_parts(parts, diff_text, changed)
+    carried = {str(path) for path in carried_paths}
+    for path in changed:
+        if path in carried:
+            mapping[path] = {0}
     line_owners = _diff_line_owners(parts, diff_text)
     cost = _ParseCost()
     base_trees, base_failures = _python_asts(base_files, cost)

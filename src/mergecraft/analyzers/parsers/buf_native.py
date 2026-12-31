@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mergecraft.analyzers.finding import make_finding
-from mergecraft.analyzers.parsers._common import map_confidence, taxonomy_category
+from mergecraft.analyzers.parsers._common import map_confidence, require_fields, taxonomy_category
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.finding import Finding
@@ -44,12 +44,8 @@ def parse_buf_breaking_json(
         stripped = line.strip()
         if not stripped:
             continue
-        try:
-            item = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(item, dict):
-            continue
+        item = json.loads(line)
+        require_fields(item, type=str, message=str)
         violation_type = str(item.get("type") or "")
         if violation_type == "FILE_NO_DELETE":
             continue
@@ -92,12 +88,8 @@ def parse_buf_lint_json(
         stripped = line.strip()
         if not stripped:
             continue
-        try:
-            item = json.loads(stripped)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(item, dict):
-            continue
+        item = json.loads(line)
+        require_fields(item, type=str, message=str)
         path = str(item.get("path") or "unknown")
         rel = _repo_relative(path, repo_root=repo_root)
         rule_id = str(item.get("type") or "buf-lint")

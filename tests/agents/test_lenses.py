@@ -224,9 +224,7 @@ def test_review_coverage_does_not_regress(tmp_path: Path, monkeypatch: MonkeyPat
 
         hit = len(expected & selected) / len(expected) if expected else float(not selected)
         recalls.append(hit)
-        assert expected.issubset(selected) if expected else selected == set(), (
-            f"{case['id']}: expected {sorted(expected)}, got {sorted(selected)}"
-        )
+        assert hit == 1, f"{case['id']}: expected {sorted(expected)}, got {sorted(selected)}"
 
     mean_recall = sum(recalls) / len(recalls)
     assert mean_recall >= min_recall, (

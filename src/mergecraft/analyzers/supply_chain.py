@@ -7,13 +7,19 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers.adapters import AdapterRunResult
+from mergecraft.analyzers.adapters import (
+    AdapterRunResult,
+    AnalyzerTimedOutError,
+    failed_after_findings_reason,
+    mark_incomplete,
+    timed_out_result,
+)
 from mergecraft.analyzers.execution import (
     finalize_plan,
     provision_resolved_plan,
@@ -29,6 +35,8 @@ from mergecraft.analyzers.run import run_plan
 from mergecraft.analyzers.sandbox import fresh_analyzer_scratch_dir, plan_sandbox
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from mergecraft.analyzers.finding import Finding
     from mergecraft.analyzers.manifest import AnalyzerManifest
     from mergecraft.analyzers.sandbox import SandboxContext
@@ -40,16 +48,64 @@ SUPPLY_CHAIN_DIFF_TOOLS: frozenset[str] = frozenset({"osv-scanner", "trivy"})
 _PKG_LINE_RE = re.compile(r"^\s*(?:[a-zA-Z0-9_.-]+\s*=\s*)?([a-zA-Z0-9_.-]+)")
 
 
-def _snapshot_dir(repo_root: Path, files: list[str]) -> Path:
-    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+#: How many times a snapshot directory name is redrawn when output redaction would
+#: rewrite a path under it. ``mkdtemp`` names are random, and a share of them make
+#: the redactor treat ``<directory>/<manifest>`` as one opaque token; a finding
+#: whose path came back rewritten no longer names its manifest.
+_SNAPSHOT_NAME_ATTEMPTS: Final[int] = 20
+
+
+def _survives_output_redaction(path: Path, *, tool_id: str) -> bool:
+    """Whether ``path`` reads back unchanged after the analyzer output redactor."""
+    from mergecraft.analyzers.redact import redact_analyzer_output
+
+    text = str(path)
+    try:
+        redacted = json.loads(redact_analyzer_output(json.dumps({"path": text}), tool_id=tool_id))
+    except ValueError:
+        return False
+    return isinstance(redacted, dict) and redacted.get("path") == text
+
+
+def _snapshot_root(
+    repo_root: Path,
+    files: list[str],
+    *,
+    tool_id: str,
+    placed_as: dict[str, str] | None = None,
+) -> tuple[Path, list[str]]:
+    """Copy ``files`` into a fresh directory and return it with the paths scanned.
+
+    ``placed_as`` maps a source path to the path it takes inside the snapshot;
+    a base copy staged under a scratch path is scanned at the path of the head
+    manifest it is the earlier version of, so both sides report the same path.
+    The directory name is redrawn (see :data:`_SNAPSHOT_NAME_ATTEMPTS`) until the
+    scanned paths survive output redaction.
+    """
+    placements = placed_as or {}
+    copies: list[tuple[Path, str]] = []
     for rel in files:
         src = safe_repo_relative_path(repo_root, rel)
         if src is None or not src.is_file():
             continue
-        dest = root / rel
+        copies.append((src, placements.get(rel, rel)))
+
+    root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+    for _ in range(_SNAPSHOT_NAME_ATTEMPTS):
+        if all(_survives_output_redaction(root / dest, tool_id=tool_id) for _src, dest in copies):
+            break
+        root.rmdir()
+        root = Path(tempfile.mkdtemp(prefix="mergecraft-supply-"))
+
+    scanned: list[str] = []
+    for src, dest_rel in copies:
+        dest = safe_repo_relative_path(root, dest_rel)
+        if dest is None:
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
-    return root
+        scanned.append(dest_rel)
+    return root, scanned
 
 
 def _provision_plan(
@@ -64,17 +120,55 @@ def _provision_plan(
         return None, provisioning_failure_reason(manifest.id, exc)
 
 
-def _resolve_base_file_rel(repo_root: Path, head_rel: str, base_ref: str | None) -> str | None:
-    from mergecraft.analyzers.contracts import _fixture_base_rel, _resolve_base_file
+@dataclass(frozen=True, slots=True)
+class _ScanInputs:
+    """The changed files one differential scan covers, and the ones it cannot.
 
-    companion = _fixture_base_rel(head_rel)
-    if (repo_root / companion).is_file():
-        return companion
-    if base_ref:
-        resolved = _resolve_base_file(repo_root, head_rel, base_ref)
-        if resolved is not None and resolved.is_file():
-            return str(resolved.relative_to(repo_root.resolve()))
-    return None
+    ``base_of`` maps each head file to its earlier version, a path below the
+    repository root, or to ``None`` when the change adds the file.
+    """
+
+    base_of: dict[str, str | None]
+    problems: list[str]
+
+
+def _scan_inputs(
+    tool_id: str, repo_root: Path, changed: list[str], base_ref: str | None
+) -> _ScanInputs:
+    """Pair every changed file with its version at ``base_ref``.
+
+    A file that is gone at head and present at base was deleted and needs no
+    scan. Any other file that cannot be read on either side is a problem: it is
+    left out and named, never compared with itself.
+    """
+    from mergecraft.analyzers.contracts import (
+        _FIXTURE_BASE_REF,
+        _resolve_base_file,
+        base_lacks_file,
+        unreadable_base_reason,
+    )
+
+    base_of: dict[str, str | None] = {}
+    no_head: list[str] = []
+    no_base: list[str] = []
+    for rel in changed:
+        head = safe_repo_relative_path(repo_root, rel)
+        base = _resolve_base_file(repo_root, rel, base_ref) if base_ref else None
+        if head is None or not head.is_file():
+            if head is None or head.exists() or base is None:
+                no_head.append(rel)
+        elif base is not None:
+            base_of[rel] = str(base.relative_to(repo_root))
+        elif base_ref == _FIXTURE_BASE_REF and Path(rel).stem.endswith(".base"):
+            no_base.append(rel)  # a companion is itself a base side, not an added file
+        elif base_ref and base_lacks_file(repo_root, rel, base_ref):
+            base_of[rel] = None
+        else:
+            no_base.append(rel)
+    problems = [unreadable_base_reason(tool_id, no_base, base_ref)] if no_base else []
+    if no_head:
+        problems.append(f"{tool_id}: {', '.join(no_head[:3])} could not be read in the checkout")
+    return _ScanInputs(base_of=base_of, problems=problems)
 
 
 def _is_direct_dependency(manifest_path: Path, package_name: str) -> bool:
@@ -294,7 +388,6 @@ def _run_osv_scan(
     allow_repo_binaries: bool = True,
 ) -> tuple[list[Finding], str | None, str | None]:
     """Return ``(findings, skip reason, nothing-to-scan reason)`` for one osv side."""
-    from mergecraft.analyzers.parsers.osv_json import parse_osv_json
     from mergecraft.analyzers.resolve import resolve_analyzer
 
     plan = resolve_analyzer(
@@ -332,6 +425,8 @@ def _run_osv_scan(
         return sandbox_skip_findings(sandbox), sandbox.skip_reason, None
 
     outcome = run_plan(finalized, sandbox_context=sandbox.context)
+    if outcome.status == "timed_out":
+        raise AnalyzerTimedOutError(outcome.output)
     if not outcome.ran:
         return [], outcome.output, None
 
@@ -346,11 +441,11 @@ def _run_osv_scan(
         return [], None, benign
     manifest_paths = _manifest_paths(repo_root, existing)
     package_names = _osv_package_names_by_file(raw)
-    findings = parse_osv_json(raw, manifest=manifest, repo_root=repo_root)
+    findings = parse_output(raw, manifest=manifest, repo_root=repo_root)
     enriched = _enrich_osv_findings(
         findings, manifest_paths=manifest_paths, package_names=package_names
     )
-    return enriched, None, None
+    return enriched, failed_after_findings_reason(manifest, outcome.exit_code), None
 
 
 # Trivy fetches its vulnerability DB over the network on every invocation (no
@@ -374,13 +469,16 @@ def _run_trivy_and_parse(
 ) -> tuple[list[Finding], str, str | None]:
     """Run trivy and parse its output, retrying only on unparsable output.
 
-    Returns ``(findings, raw_output, error)``. ``error`` is set only for a
-    process-level failure (``outcome.ran is False``); a parse failure that
-    survives every retry is re-raised, matching the pre-retry contract.
+    Returns ``(findings, raw_output, error)``. ``error`` is set for a
+    process-level failure (``outcome.ran is False``) and for a run that
+    reported and then failed; a parse failure that survives every retry is
+    re-raised, matching the pre-retry contract.
     """
     last_error: ValueError | None = None
     for attempt in range(1, _TRIVY_MAX_ATTEMPTS + 1):
         outcome = run_plan(finalized, sandbox_context=sandbox_context)
+        if outcome.status == "timed_out":
+            raise AnalyzerTimedOutError(outcome.output)
         if not outcome.ran:
             return [], "", outcome.output
 
@@ -403,7 +501,7 @@ def _run_trivy_and_parse(
             if attempt < _TRIVY_MAX_ATTEMPTS:
                 time.sleep(_TRIVY_RETRY_DELAY_S)
             continue
-        return findings, raw, None
+        return findings, raw, failed_after_findings_reason(manifest, outcome.exit_code)
 
     assert last_error is not None, "loop always assigns last_error before exhausting attempts"
     raise last_error
@@ -466,9 +564,6 @@ def _run_trivy_fs(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-
     return (
         _enrich_trivy_findings(
             findings,
@@ -476,7 +571,7 @@ def _run_trivy_fs(
             manifest_paths=_manifest_paths(repo_root, files),
             package_names=_package_names_from_trivy(raw),
         ),
-        None,
+        error,
     )
 
 
@@ -550,9 +645,7 @@ def _run_trivy_config(
         repo_root=repo_root,
         sandbox_context=sandbox.context,
     )
-    if error is not None:
-        return [], error
-    return findings, None
+    return findings, error
 
 
 def _scan_side(
@@ -563,15 +656,19 @@ def _scan_side(
     files: list[str],
     tier: TrustTier,
     allow_repo_binaries: bool = True,
+    placed_as: dict[str, str] | None = None,
 ) -> tuple[list[Finding], str | None, str | None]:
-    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``."""
-    snapshot = _snapshot_dir(repo_root, files)
+    """Scan one side; returns ``(findings, skip reason, nothing-to-scan reason)``.
+
+    ``placed_as`` is passed through to :func:`_snapshot_root`.
+    """
+    snapshot, scanned = _snapshot_root(repo_root, files, tool_id=tool_id, placed_as=placed_as)
     try:
         if tool_id == "osv-scanner":
             return _run_osv_scan(
                 manifest=manifest,
                 repo_root=snapshot,
-                lockfiles=files,
+                lockfiles=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
@@ -579,24 +676,39 @@ def _scan_side(
             fs_findings, err = _run_trivy_fs(
                 manifest=manifest,
                 repo_root=snapshot,
-                files=files,
+                files=scanned,
                 tier=tier,
                 allow_repo_binaries=allow_repo_binaries,
             )
-            if err and not fs_findings:
-                return [], err, None
-            config_findings, _ = _run_trivy_config(
-                manifest=manifest,
-                repo_root=snapshot,
-                iac_files=_iac_files(files),
-                tier=tier,
-                allow_repo_binaries=allow_repo_binaries,
-            )
-            return fs_findings + config_findings, None, None
+            if err:
+                return fs_findings, err, None
+            try:
+                config_findings, config_err = _run_trivy_config(
+                    manifest=manifest,
+                    repo_root=snapshot,
+                    iac_files=_iac_files(scanned),
+                    tier=tier,
+                    allow_repo_binaries=allow_repo_binaries,
+                )
+            except AnalyzerTimedOutError as exc:
+                raise AnalyzerTimedOutError(str(exc), fs_findings) from exc
+            return fs_findings + config_findings, config_err, None
         msg = f"unsupported differential tool: {tool_id}"
         raise ValueError(msg)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
+
+
+def _timed_out_scan(
+    tool_id: str, error: AnalyzerTimedOutError, head_findings: list[Finding]
+) -> AdapterRunResult:
+    """Report a scan with a side that timed out, keeping what the head side showed."""
+    return replace(
+        timed_out_result(tool_id, str(error)),
+        findings=[
+            item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
+        ],
+    )
 
 
 def run_differential_scan(
@@ -604,11 +716,15 @@ def run_differential_scan(
     tool_id: str,
     repo_root: Path,
     head_files: list[str],
-    base_files: list[str],
+    base_files: Sequence[str | None],
     tier: TrustTier = "trusted",
     allow_repo_binaries: bool = True,
 ) -> AdapterRunResult:
-    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2)."""
+    """Run base and head supply-chain scans; publish only the CVE delta (C2.1/C2.2).
+
+    ``base_files`` lines up with ``head_files``; ``None`` marks a file the change
+    adds, which has nothing to compare with, so every finding in it is new.
+    """
     repo_root = repo_root.resolve()
     manifest = get_manifest(tool_id)
 
@@ -617,48 +733,69 @@ def run_differential_scan(
             findings=[],
             skipped=True,
             skip_reason=f"skipped {tool_id}: no head manifest paths",
+            could_not_run=True,
+        )
+    head_path_of = {
+        base: head for base, head in zip(base_files, head_files, strict=True) if base is not None
+    }
+
+    try:
+        head_findings, head_err, head_pass_reason = _scan_side(
+            tool_id,
+            manifest=manifest,
+            repo_root=repo_root,
+            files=head_files,
+            tier=tier,
+            allow_repo_binaries=allow_repo_binaries,
+        )
+    except AnalyzerTimedOutError as exc:
+        return _timed_out_scan(tool_id, exc, exc.findings)
+    except ValueError:
+        return AdapterRunResult(
+            findings=[], skipped=True, tool_error=True, skip_reason="invalid supply-chain report"
+        )
+    # A scanner that reported and then failed still has findings to compare; a
+    # refusal to run has none of its own.
+    reported = any(item.tool == tool_id for item in head_findings)
+    if head_err and not reported:
+        return AdapterRunResult(
+            findings=head_findings, skipped=True, skip_reason=head_err, could_not_run=True
         )
 
-    if head_files == base_files:
-        # Head and base resolve to the same manifest paths (e.g. scanning an
-        # unchanged ``*.base`` lockfile). The CVE delta is empty by definition;
-        # skip duplicate network scans that can flake under parallel xdist.
-        return AdapterRunResult(findings=[])
-
-    head_findings, head_err, head_pass_reason = _scan_side(
-        tool_id,
-        manifest=manifest,
-        repo_root=repo_root,
-        files=head_files,
-        tier=tier,
-        allow_repo_binaries=allow_repo_binaries,
-    )
-    if head_err:
-        if head_findings:
-            return AdapterRunResult(
-                findings=head_findings,
-                skipped=True,
-                skip_reason=head_err,
-            )
-        logger.info("{}", head_err)
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=head_err)
-
-    base_findings, base_err, _ = _scan_side(
-        tool_id,
-        manifest=manifest,
-        repo_root=repo_root,
-        files=base_files,
-        tier=tier,
-        allow_repo_binaries=allow_repo_binaries,
-    )
-    if base_err and not base_findings and not head_findings:
+    if not head_path_of:
+        added = AdapterRunResult(
+            findings=_delta_findings([], head_findings), pass_reason=head_pass_reason
+        )
+        return mark_incomplete(added, head_err) if head_err else added
+    try:
+        base_findings, base_err, _ = _scan_side(
+            tool_id,
+            manifest=manifest,
+            repo_root=repo_root,
+            files=list(head_path_of),
+            tier=tier,
+            allow_repo_binaries=allow_repo_binaries,
+            placed_as=head_path_of,
+        )
+    except AnalyzerTimedOutError as exc:
+        return _timed_out_scan(tool_id, exc, head_findings)
+    except ValueError:
         return AdapterRunResult(
-            findings=base_findings,
+            findings=head_findings,
+            skipped=True,
+            tool_error=True,
+            skip_reason="invalid base supply-chain report",
+        )
+    if base_err and not head_findings:
+        # The base side is incomplete, so its findings are not the PR's delta.
+        return AdapterRunResult(
+            findings=[],
             skipped=True,
             skip_reason=base_err,
+            could_not_run=True,
         )
 
-    if base_err and not base_findings:
+    if base_err:
         # The base side could not be scanned, so nothing shows which advisories the
         # change introduced. Report them without claiming novelty.
         logger.info("{}: base side not scanned — {}", tool_id, base_err)
@@ -667,17 +804,20 @@ def run_differential_scan(
                 item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
             ],
             pass_reason=head_pass_reason,
+            could_not_run=True,
+            incomplete_reason=base_err,
         )
 
     # A head side with nothing to scan keeps its reason on the passed row.
-    return AdapterRunResult(
+    delta = AdapterRunResult(
         findings=_delta_findings(
             base_findings,
             head_findings,
-            head_path_of=dict(zip(base_files, head_files, strict=False)),
+            head_path_of=head_path_of,
         ),
         pass_reason=head_pass_reason,
     )
+    return mark_incomplete(delta, head_err) if head_err else delta
 
 
 def run_supply_chain_adapter(
@@ -705,19 +845,32 @@ def run_supply_chain_adapter(
             skip_reason=f"skipped {tool_id}: no changed files match detect globs",
         )
 
-    base_files: list[str] = []
-    for head_rel in scoped:
-        base_rel = _resolve_base_file_rel(repo_root, head_rel, base_ref)
-        base_files.append(base_rel or head_rel)
+    from mergecraft.analyzers.contracts import _FIXTURE_BASE_REF
 
-    return run_differential_scan(
+    repo_root = repo_root.resolve()
+    # Companion ``*.base.*`` files live in the reviewed tree, so on the untrusted
+    # tier they are no base revision.
+    base = None if tier == "untrusted" and base_ref == _FIXTURE_BASE_REF else base_ref
+    inputs = _scan_inputs(tool_id, repo_root, scoped, base)
+    problem = "; ".join(inputs.problems)
+    if not inputs.base_of:
+        return AdapterRunResult(
+            findings=[],
+            skipped=True,
+            skip_reason=problem or f"skipped {tool_id}: every matching file was deleted",
+            could_not_run=bool(problem),
+        )
+    result = run_differential_scan(
         tool_id=tool_id,
         repo_root=repo_root,
-        head_files=scoped,
-        base_files=base_files,
+        head_files=list(inputs.base_of),
+        base_files=list(inputs.base_of.values()),
         tier=tier,
         allow_repo_binaries=allow_repo_binaries,
     )
+    if not problem:
+        return result
+    return mark_incomplete(result, "; ".join(filter(None, [problem, result.incomplete_reason])))
 
 
 __all__ = ["SUPPLY_CHAIN_DIFF_TOOLS", "run_differential_scan", "run_supply_chain_adapter"]

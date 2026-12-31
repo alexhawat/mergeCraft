@@ -23,7 +23,7 @@ from tests.cli.support_provider_registry import (
     scaffold_mergecraft_home,
     write_agents_model_chain,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.agents.registry import load_registry
 from mergecraft.cli.app import app
@@ -49,7 +49,7 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str) -> object:
+def _invoke(*argv: str) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 

@@ -91,6 +91,8 @@ def test_a_200_kib_prompt_reaches_the_cli(
     driver: _Driver, tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     module = importlib.import_module(driver.module_name)
+    # Bound the CLI context scan to this synthetic checkout.
+    (tmp_path / ".git").mkdir()
     report = tmp_path / "report.json"
     argvs: list[list[str]] = []
     real_spawn = shared.spawn_agent_cli
@@ -117,17 +119,19 @@ def test_a_200_kib_prompt_reaches_the_cli(
     assert longest < _MAX_ARG_STRLEN, f"{driver.name} put a {longest}-byte string in argv"
     received = json.loads(report.read_text(encoding="utf-8"))["received"]
     assert received >= len(_USER), f"{driver.name} CLI received only {received} bytes"
-    assert not driver.carries_system or received >= len(_USER) + len(_SYSTEM)
+    assert received >= len(_USER) + (len(_SYSTEM) if driver.carries_system else 0)
 
 
 def test_the_opencode_1x_fallback_keeps_the_answer(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """AGT-F15 — the ``run`` fallback reads ``text`` events, so the answer survives."""
+    """AGT-F15 — the ``run`` fallback reads the recorded ``text`` event, so the answer survives."""
+    from tests.support.recorded import recorded_stream
+
     import mergecraft.agents.opencode as module
 
-    event = '{"type": "text", "sessionID": "ses_1", "part": {"type": "text", "text": "the answer"}}'
-    script = f"import sys; sys.stdout.write({event!r} + chr(10))"
+    payload = "".join(line + "\n" for line in recorded_stream("opencode", "ok"))
+    script = f"import sys; sys.stdout.write({payload!r})"
     real_spawn = shared.spawn_agent_cli
 
     def _spawn(cmd: list[str], **kwargs: Any) -> Any:
@@ -140,4 +144,4 @@ def test_the_opencode_1x_fallback_keeps_the_answer(
     result = _opencode(module, ctx, tmp_path)
 
     assert result.success is True
-    assert result.output == "the answer"
+    assert result.output == "OK"

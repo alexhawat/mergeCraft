@@ -218,10 +218,16 @@ def test_probe_does_not_fake_availability_on_this_host() -> None:
     probe = probe_filtered_egress()
     reason = probe.reason or ""
     assert probe.available or (reason and "unavailable" in reason)
-    assert not probe.available or (probe.network_namespace and probe.iptables)
+    if not probe.available:
+        pytest.skip(reason)
+    assert probe.network_namespace
+    assert probe.iptables
     kernel_backend = probe.available and probe.backend == "kernel"
-    assert not kernel_backend or (probe.veth and probe.ip_netns)
-    assert not probe.available or probe.backend in {"kernel", "userspace"}
+    assert probe.backend in {"kernel", "userspace"}
+    if not kernel_backend:
+        pytest.skip("userspace backend has no kernel network namespace pair")
+    assert probe.veth
+    assert probe.ip_netns
 
 
 def test_session_start_fails_closed_when_unavailable() -> None:
@@ -552,7 +558,8 @@ def test_cleanup_never_touches_uncreated_objects(monkeypatch: MonkeyPatch) -> No
         "mergecraft.analyzers.egress.subprocess.run",
         lambda *a, **k: pytest.fail("unowned resource deletion"),
     )
-    FilteredNetnsSession(["192.0.2.1"]).close()
+    session = FilteredNetnsSession(["192.0.2.1"])
+    assert session.close() is None
 
 
 def test_cleanup_retains_failed_command_for_retry(monkeypatch: MonkeyPatch) -> None:
@@ -770,7 +777,7 @@ def test_sweep_orphaned_filtered_egress_is_a_noop_without_iptables(
 ) -> None:
     """(#606 finding 6) — must never raise, even when iptables is unavailable."""
     monkeypatch.setattr("mergecraft.analyzers.egress.shutil.which", lambda _name: None)
-    sweep_orphaned_filtered_egress()  # must not raise
+    assert sweep_orphaned_filtered_egress() is None  # must not raise
 
 
 def test_a_live_session_id_carries_a_sweepable_pid() -> None:

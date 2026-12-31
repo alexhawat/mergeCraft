@@ -10,18 +10,25 @@ project identifiers the new streams carry, each with a placeholder and count.
 
 from __future__ import annotations
 
+import importlib
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.scripts.test_capture_external_shapes import _env, _fake_cli, _script
+from tests.scripts.test_capture_external_shapes import _env, _fake_cli
 from tests.scripts.test_capture_sanitiser import _sanitiser
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from types import ModuleType
 
     from _pytest.capture import CaptureFixture
     from _pytest.monkeypatch import MonkeyPatch
+
+
+def _script() -> ModuleType:
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
 
 
 def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
@@ -37,7 +44,9 @@ def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
         source: [line for line in lines if line.startswith(f"{source}/error_exit0:")]
         for source in module.PROVIDER_SOURCES
     }
-    assert all(len(matches) == 1 for matches in by_source.values()), by_source
+    checked_matches = list(by_source.values())
+    assert checked_matches
+    assert all(len(matches) == 1 for matches in checked_matches), by_source
     missing = [
         source
         for source, matches in by_source.items()

@@ -21,6 +21,7 @@ _NULLABLE_UNTIL_LATER: tuple[str, ...] = (
 
 def test_packet_contains_required_sections() -> None:
     """Every required top-level section is present on the packet model."""
+
     import mergecraft.evidence.packet as packet_mod
 
     fields = packet_mod.MergeEvidencePacket.model_fields
@@ -31,21 +32,16 @@ def test_packet_contains_required_sections() -> None:
 
 def test_packet_contains_nullable_until_later_sections() -> None:
     """Nullable-until-later sections are present and typed ``| None`` (not omitted)."""
+    from typing import get_args
+
     import mergecraft.evidence.packet as packet_mod
 
     fields = packet_mod.MergeEvidencePacket.model_fields
     assert _NULLABLE_UNTIL_LATER
     for name in _NULLABLE_UNTIL_LATER:
         assert name in fields, f"nullable-until-later section {name!r} missing from packet"
-        # Nullable fields must accept ``None`` as a value — i.e. their
-        # default must be ``None`` or their annotation must include ``None``.
         field = fields[name]
-        default_is_none = field.default is None
-        default_factory_is_none = field.default_factory is None  # type: ignore[misc]
-        annotation_includes_none = "None" in str(field.annotation)
-        assert default_is_none or default_factory_is_none or annotation_includes_none, (
-            f"section {name!r} is nullable-until-later and must accept None"
-        )
+        assert type(None) in get_args(field.annotation), f"section {name!r} must accept None"
 
 
 def test_packet_blast_radius_uses_classification_model() -> None:

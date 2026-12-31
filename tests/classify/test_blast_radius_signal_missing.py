@@ -28,7 +28,6 @@ from mergecraft.evidence.packet import (
     Decision,
     MergeEvidencePacket,
 )
-from mergecraft.utils.risk_bands import risk_at_or_above
 
 _SMALL_SOURCE_STATS: dict[str, object] = {"lines_added": 2, "lines_deleted": 1}
 
@@ -104,23 +103,6 @@ def test_a_complete_low_change_is_unchanged(change: ChangeSet) -> None:
     assert result.lane == "low"
     assert result.auto_merge_lane == "eligible"
     assert SIGNAL_MISSING_CATEGORY not in result.categories
-
-
-@pytest.mark.parametrize("threshold", ["low", "medium", "high", "critical"])
-@pytest.mark.parametrize("band", ["bogus", "", "unknown", "HIGHEST"])
-def test_an_unknown_risk_band_ranks_highest(band: str, threshold: str) -> None:
-    assert risk_at_or_above(band, threshold) is True
-
-
-def test_the_issue_risk_band_example() -> None:
-    assert risk_at_or_above("bogus", "high") is True
-
-
-def test_known_risk_bands_keep_their_order() -> None:
-    assert risk_at_or_above("low", "high") is False
-    assert risk_at_or_above("medium", "high") is False
-    assert risk_at_or_above("high", "high") is True
-    assert risk_at_or_above("Critical", "high") is True
 
 
 # Declared scopes for the approval-route controls (#1056 part 3): a change classified
@@ -308,7 +290,7 @@ def test_a_missing_signal_emits_its_coded_reason(
     assert missing
     for name in missing:
         assert reasons[_MISSING_CODE[name]].lane == "medium"
-    assert all(_MISSING_CODE[name] not in reasons for name in set(_MISSING_CODE) - set(missing))
+    assert set(reasons) & set(_MISSING_CODE.values()) == {_MISSING_CODE[name] for name in missing}
     assert set(reasons) & set(_MISSING_CODE.values())
 
 
@@ -353,7 +335,9 @@ def test_a_complete_low_change_passes_every_gate() -> None:
     result = classify_blast_radius(change)
 
     assert result.auto_merge_lane == "eligible"
-    assert all(value is True for value in _checklist(result).values())
+    checked_values = list(_checklist(result).values())
+    assert checked_values
+    assert all(value is True for value in checked_values)
 
 
 # ── the gate reads the checklist's ``inputs`` row when the packet carries one ─

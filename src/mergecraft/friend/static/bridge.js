@@ -128,7 +128,17 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
     return promise;
   }
 
-  function call(path, options = {}) {
+  function onHostEvent(listener) {
+    hostListeners.push(listener);
+  }
+
+  return { call: stageApi(request), request, onHostEvent };
+}
+
+
+/** Restrict shared stage forms to the same compute routes on either host. */
+export function stageApi(request) {
+  return function call(path, options = {}) {
     for (const entry of STAGE_PATHS) {
       const match = entry.pattern.exec(path);
       if (!match) {
@@ -143,11 +153,5 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
     return Promise.reject(
       refusal("not-in-hosted-mode", `${path} is not a hosted compute route`),
     );
-  }
-
-  function onHostEvent(listener) {
-    hostListeners.push(listener);
-  }
-
-  return { call, request, onHostEvent };
+  };
 }

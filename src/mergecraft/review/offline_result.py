@@ -11,18 +11,20 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from mergecraft.analyzers.finding import Finding, parse_findings_payload
+from mergecraft.diff.sections import read_patch
 from mergecraft.errors import ConfigurationError
 from mergecraft.run_outcome import RunOutcome
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mergecraft.analyzers.unfinished import UnfinishedAnalyzer
     from mergecraft.mcp.context import ToolContext
     from mergecraft.utils.offline_diff import DiffMaterialization
     from mergecraft.utils.run_bounds import ScopeReduction
@@ -40,6 +42,7 @@ class OfflineReviewResult:
     # when no packet was produced (dry run, empty diff, emission failure).
     evidence_packet_path: str | None = None
     outcome: RunOutcome | None = None
+    dry_run: bool = False
     scope_reduction: ScopeReduction | None = None
     jev_skip_reason: str | None = None
     # Durable shadow JSONL (packet sibling when a packet exists) and the
@@ -59,6 +62,9 @@ class OfflineReviewResult:
     persistence_root: Path | None = None
     cost_usd: float | None = None
     total_tokens: int | None = None
+    # Selected analyzers that did not finish. Shown, never blocking.
+    opaque_files: list[str] = field(default_factory=list)
+    unfinished_analyzers: list[UnfinishedAnalyzer] = field(default_factory=list)
 
 
 def _offline_failure(
@@ -149,7 +155,7 @@ def _emit_offline_packet(
         cwd=cwd,
         model=tool_context.resolved_model or tool_context.tool_state.model or "(unresolved)",
         agent_id=tool_context.agent_id,
-        prompt_text=materialization.path.read_text(encoding="utf-8"),
+        prompt_text=read_patch(materialization.path),
     )
     logger.info("» run manifest fingerprints: {}", manifest)
     return str(written) if written else None

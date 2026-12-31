@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "source": "opencode",
+  "scenario": "truncated",
+  "tool": "opencode",
+  "tool_version": "2.6.4",
+  "captured_on": "2026-12-24",
+  "command": [
+    "opencode",
+    "run",
+    "--standalone",
+    "--format",
+    "json",
+    "--title",
+    "mergecraft",
+    "--model",
+    "opencode-go/deepseek-v4.1-flash",
+    "<PROMPT>"
+  ],
+  "exit_code": null,
+  "http_status": null,
+  "headers": {},
+  "sanitisation": [
+    {
+      "rule": "account_id",
+      "count": 4
+    },
+    {
+      "rule": "commit_sha",
+      "count": 1
+    }
+  ],
+  "truncated_by_capture": true,
+  "notes": "cut by the capture from the ok run's stream: the first 2 of 3 lines",
+  "kept_lines": 2
+}

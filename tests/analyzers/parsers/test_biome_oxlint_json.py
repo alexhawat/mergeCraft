@@ -51,6 +51,19 @@ def test_biome_line_falls_back_to_the_file_when_source_is_not_embedded(tmp_path:
     assert findings[0].start_line == 4
 
 
+def test_biome_diagnostic_without_location_is_kept_as_body_only(tmp_path: Path) -> None:
+    from mergecraft.analyzers.parsers._common import NO_LOCATION_PATH
+
+    report = json.loads(_fixture("biome-minimal.json"))
+    del report["diagnostics"][0]["location"]
+
+    findings = _parse("biome", json.dumps(report), tmp_path)
+
+    assert [(finding.path, finding.start_line) for finding in findings] == [
+        (NO_LOCATION_PATH, None)
+    ]
+
+
 def test_biome_clean_run_is_empty_and_eslint_shape_is_rejected(tmp_path: Path) -> None:
     assert _parse("biome", '{"summary": {}, "diagnostics": [], "command": "lint"}', tmp_path) == []
     with pytest.raises(ValueError, match="biome"):

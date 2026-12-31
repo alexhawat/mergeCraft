@@ -299,7 +299,16 @@ def test_trusted_only_manifests_skip_under_auto_on_pull_request_target(
 
 @pytest.mark.parametrize("event", EVENTS)
 @pytest.mark.parametrize("tier", TIERS)
-@pytest.mark.parametrize("mode", MODES)
+def test_mode_off_disables_analyzers_for_every_event_and_tier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str, tier: str
+) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "" if event == "offline" else event)
+    assert analyzers_enabled(_ctx(tmp_path, analyzers_mode="off", tier=tier)) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("tier", TIERS)
+@pytest.mark.parametrize("mode", [mode for mode in MODES if mode != "off"])
 def test_event_trust_analyzers_matrix(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -307,7 +316,7 @@ def test_event_trust_analyzers_matrix(
     tier: str,
     mode: str,
 ) -> None:
-    """Every cell of {4 events} x {2 tiers} x {4 modes}.
+    """Every cell of {4 events} x {2 tiers} x {the 3 modes that run analyzers}.
 
     Two of the eight event/tier pairs are unreachable in production
     (`workflow_dispatch` is always trusted, `pull_request_target` always
@@ -317,25 +326,14 @@ def test_event_trust_analyzers_matrix(
     """
     monkeypatch.setenv("GITHUB_EVENT_NAME", "" if event == "offline" else event)
 
-    off_enabled: bool | None = None
-    if mode == "off":
-        ctx = _ctx(tmp_path, analyzers_mode=mode, tier=tier)
-        off_enabled = analyzers_enabled(ctx)
-    assert off_enabled is None or off_enabled is False
-    if off_enabled is not None:
-        return
-
     reached, rows = _run_selection(tmp_path, monkeypatch, tier=tier, mode=mode)
     expected = _expected_selection(tier=tier, mode=mode)
 
     assert reached == expected
 
     # Everything the catalog offers but this cell excluded is a named skip.
-    excluded_ids = {m.id for m in _catalog()} - expected
-    assert all(
-        rows[analyzer_id].status == "unavailable" and rows[analyzer_id].reason
-        for analyzer_id in excluded_ids
-    )
+    named_skips = {row.id for row in rows.values() if row.status == "unavailable" and row.reason}
+    assert named_skips == {m.id for m in _catalog()} - expected
 
 
 @pytest.mark.parametrize(
@@ -388,7 +386,9 @@ def test_trusted_only_analyzers_skip_not_fail(
 
     catalog_ids = {m.id for m in _catalog()}
     assert set(rows) == catalog_ids, "every manifest must produce exactly one row"
-    assert not any(row.status == "failed" for row in rows.values())
+    checked_rows = list(rows.values())
+    assert checked_rows
+    assert not any(row.status == "failed" for row in checked_rows)
     skipped_ids = catalog_ids - reached
     assert skipped_ids
     for analyzer_id in skipped_ids:

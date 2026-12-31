@@ -30,9 +30,12 @@ def test_constraints_file_lists_all_eight_checks_with_pairwise_order_metadata() 
     by_id = contract_by_rule_id(contracts)
     assert tuple(by_id) == tuple(check.rule_id for check in TRAJECTORY_CHECKS)
     end_states = [contract.end_state for contract in contracts.checks]
+    assert end_states
     assert all(end_states)
-    assert all(isinstance(contract.required_actions, list) for contract in contracts.checks)
-    assert all(isinstance(contract.forbidden_actions, list) for contract in contracts.checks)
+    checked_contracts = list(contracts.checks)
+    assert checked_contracts
+    assert all(isinstance(contract.required_actions, list) for contract in checked_contracts)
+    assert all(isinstance(contract.forbidden_actions, list) for contract in checked_contracts)
 
 
 def test_valid_alternative_tool_order_passes_all_checks() -> None:

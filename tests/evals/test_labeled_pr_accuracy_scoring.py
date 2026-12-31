@@ -125,7 +125,7 @@ def test_bug_case_extra_finding_does_not_inflate_clean_fp_rate() -> None:
 
 def test_corpus_expected_findings_touch_added_diff_lines() -> None:
     corpus = load_corpus()
-    validate_corpus_anchors(corpus)
+    assert validate_corpus_anchors(corpus) is None
 
 
 def test_clean_case_counts_false_positive() -> None:

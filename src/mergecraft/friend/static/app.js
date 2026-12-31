@@ -44,7 +44,10 @@ export async function render() {
     const page = await import(`./${matched.route.module}`);
     const session = await api("/api/session");
     const workspaceId = matched.params.workspace || session.workspaces[0]?.id;
-    const element = await page.render({ api, session, workspaceId, reload: render });
+    const element = await page.render({
+      api, session, workspaceId, reload: render, previous: main.firstElementChild,
+    });
+    if (element === main.firstElementChild) return;
     const outgoing = main.firstElementChild;
     if (outgoing && motionAllowed()) {
       outgoing.classList.add("app-swap", "page-leave");

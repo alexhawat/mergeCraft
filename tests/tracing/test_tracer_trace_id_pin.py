@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 _TRACE_ID_ENV_KEYS = (
     "MERGECRAFT_TRACE_ID",
     "MERGECRAFT_TRACE_SESSION_ID",

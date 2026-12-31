@@ -9,6 +9,7 @@ from typing import Any, Final, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.evals.finding_rows import normalize_finding_path
 
 DetectionCaseKind = Literal["bug", "clean"]
@@ -100,7 +101,7 @@ def case_file_for(case_id: str, cases_dir: Path) -> Path:
 
 
 def load_case_file(path: Path) -> DetectionCaseRecord:
-    raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: Any = safe_load_bounded(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         msg = f"case file must be a mapping: {path}"
         raise TypeError(msg)

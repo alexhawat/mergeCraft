@@ -1,7 +1,7 @@
 """Finding lifecycle spans — OB4.1 RED suite (part 3 of 5).
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB4,
-sub-wave OB4.1, finding O9). Test-plan doc: ``docs/test-plans/04-observability-eval.md``.
+sub-wave OB4.1, finding O9). Test-plan doc: ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
 
 Pins the OB4.2 point-span emitter ``emit_finding`` in
 ``mergecraft.tracing.signals`` (new), following the

@@ -10,6 +10,8 @@ from mergecraft.analyzers.parsers._common import (
     load_json,
     map_confidence,
     map_native_severity,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -46,7 +48,17 @@ def parse_ember_template_lint_json(
     raw: str, *, manifest: AnalyzerManifest, repo_root: Path
 ) -> list[Finding]:
     payload = load_json(raw)
-    if not isinstance(payload, dict | list):
+    # ember-template-lint 6.0.0 lib/formatters/json.js JsonFormatter.format:
+    # ``filteredErrors = {}``; with empty results.files it returns
+    # ``JSON.stringify(filteredErrors)`` -> ``{}``, which is a clean run.
+    # Source: https://github.com/ember-template-lint/ember-template-lint/blob/v6.0.0/lib/formatters/json.js
+    if isinstance(payload, dict):
+        for path, messages in payload.items():
+            require_rows(messages, path)
+    elif isinstance(payload, list):
+        for row in require_rows(payload):
+            require_fields(row, messages=list)
+    else:
         msg = "ember-template-lint JSON output must be an object or array"
         raise ValueError(msg)
     category = taxonomy_category(manifest)

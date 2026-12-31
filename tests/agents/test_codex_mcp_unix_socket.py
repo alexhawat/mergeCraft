@@ -11,17 +11,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from tests.agents.conftest import make_agent_run_context
+
+from mergecraft.agents import codex as codex_module
 
 
 def _load_codex_module():
-    try:
-        from mergecraft.agents import codex
-
-        return codex
-    except ImportError as exc:
-        pytest.fail(f"mergecraft.agents.codex not implemented: {exc}")
+    return codex_module
 
 
 def _mergecraft_server_block(text: str) -> str:

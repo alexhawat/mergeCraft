@@ -7,7 +7,7 @@ import secrets
 import string
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
@@ -63,9 +63,8 @@ def test_hypothesis_high_entropy_tokens_are_redacted(token: str) -> None:
     """D17 / MCB-26: property — long high-entropy tokens are redacted."""
     from mergecraft.analyzers.redact import redact_secrets
 
-    # Skip if token is too uniform to be high-entropy.
-    if len(set(token)) < 8:
-        return
+    # A token this uniform is not high-entropy.
+    assume(len(set(token)) >= 8)
     redacted = redact_secrets(token)
     assert token not in redacted
 
@@ -178,7 +177,7 @@ def test_long_rejected_identifier_does_not_backtrack() -> None:
     import subprocess
     import sys
 
-    subprocess.run(
+    result = subprocess.run(
         [
             sys.executable,
             "-c",
@@ -189,6 +188,7 @@ def test_long_rejected_identifier_does_not_backtrack() -> None:
         check=True,
         timeout=10,
     )
+    assert result.returncode == 0
 
 
 @pytest.mark.parametrize("identifier", ["a_b", "a__", "a_b__c_", "_private_name", "UPPER_CASE"])

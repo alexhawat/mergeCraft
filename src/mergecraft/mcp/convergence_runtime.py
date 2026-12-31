@@ -12,6 +12,7 @@ from mergecraft.analyzers.budget import (
     finding_to_deferred_row,
     place_findings,
 )
+from mergecraft.diff.sections import read_patch
 from mergecraft.modes._incremental_miss import apply_first_pass_miss_label
 from mergecraft.modes._pr_summary_format import append_collateral_to_inline_body
 
@@ -120,7 +121,7 @@ def prepare_inline_comment_for_publish(
             if incremental_path:
                 from pathlib import Path
 
-                resolved_diff = Path(incremental_path).read_text(encoding="utf-8")
+                resolved_diff = read_patch(Path(incremental_path))
         if resolved_diff:
             prepared = apply_first_pass_miss_label(
                 prepared,

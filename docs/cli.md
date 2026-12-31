@@ -49,14 +49,23 @@ cannot safely describe a different working tree. Commit or stash that work
 (`git stash push --include-untracked` also saves untracked files), or review in a
 separate clean `git worktree` at the requested revision. Ignored files and
 mergeCraft's untracked runtime artifacts do not trigger this refusal. Use the
-default working-tree review when you intend to review local edits.
+default working-tree review when you intend to review local edits. The default
+local base prefers the remote's announced default branch (`origin/HEAD`) when
+it resolves, then the current branch's upstream, then `origin/main`,
+`origin/master`, `develop`, `trunk` and `HEAD^`. With `--head` and no `--base`,
+the current branch's own upstream is not used for the comparison; the remote
+default branch or the repository default detection picks the base instead.
 
-Flag pairs that select two different review inputs are refused with exit code `2`
-and a message naming both flags:
-`--range` with `--staged`, `--unstaged`, `--base` or `--head`; and `--diff` with
-`--range`, `--staged`, `--unstaged`, `--base`, `--head` or `--repo`. The
+Flag pairs that select two different or ignored review inputs are refused with
+exit code `2` and a message naming both flags:
+`--range` with `--staged`, `--unstaged`, `--base` or `--head`; `--diff` with
+`--range`, `--staged`, `--unstaged`, `--base`, `--head`, `--repo` or `--token`;
+`--base` or `--head` with `--staged` or `--unstaged`; `--cwd` with a local
+`--repo`; and a remote `--repo` with `--staged` or `--unstaged`. The
 combination `--staged --unstaged` stays allowed and reviews every uncommitted
-change.
+change. `--dry-run` is refused the same way with an output that needs findings:
+`--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or `hunk`,
+`--output-format json` with `--output`, and `--agent` with `--output`.
 
 Cache reuse requires both a matching review patch/configuration and a trustworthy
 source-context identity. Changing surrounding tracked or nonignored source,
@@ -68,8 +77,8 @@ including file contents. External symlinks remain uncached because registered
 cross-repository roots can make their mutable targets visible to review tools;
 the selected repository's digest does not identify those targets.
 
-Untracked `.mergecraft/reviews/`, `.mergecraft/analyzer-cache/` and the legacy
-`.mergecraft/audit.jsonl` are generated output: they do not dirty an explicit
+Untracked `.mergecraft/reviews/`, `.mergecraft/analyzer-cache/`,
+`.mergecraft/history/` and the legacy `.mergecraft/audit.jsonl` are generated output: they do not dirty an explicit
 local revision review, enter its diff, or invalidate its result cache. Tracked
 files at those locations still count as source. Other nonignored untracked
 files, including repository configuration, continue to count.
@@ -87,17 +96,38 @@ that the base already tracks (a test fixture `server.pem`, a checked-in
 Credential files are recognised by name, at any depth and in any letter case,
 with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 
-- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too);
+- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too), and names
+  ending in `.env` (`prod.env`, `app.env`);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`;
+  `.pgpass`, `.my.cnf`, `.mylogin.cnf`, `rclone.conf`, `.dockercfg`,
+  `.dev.vars`, `.htpasswd`, `credentials`, `credentials.json`,
+  `credentials.yml`, `credentials.yaml`, `credentials.csv`, `secret.json`,
+  `secret.yml`, `secret.yaml`, `application_default_credentials.json`,
+  `auth.json`, `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
 - names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
   (`id_rsa_deploy` too), except those ending in `.pub`;
-- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx`;
-- `.docker/config.json`, `.aws/credentials`, `.kube/config`, and every file
-  under an `.ssh` directory except `*.pub` and `known_hosts`;
-- `service-account*.json`, and names starting with `secrets.` and ending in
-  `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
-  `secrets.prod.yaml`);
+- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.kdbx`,
+  `.p8`, `.ppk`, `.pkcs12` or `.ovpn`;
+- `.docker/config.json`, `.aws/credentials`, `.kube/config`,
+  `.cargo/credentials.toml`, `.m2/settings.xml`, `.azure/accessTokens.json`,
+  `.claude/.credentials.json`, `.config/gh/hosts.yml`, and every file under an
+  `.ssh` directory except `*.pub` and `known_hosts`;
+- kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
+  `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
+  `kubeconfig.yml`, `kubeconfig.dev`, `prod.kubeconfig`, `kubeconfig-prod`);
+  source and document names whose name tokens include a code or documentation
+  extension (`.go`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+  `.md`, `.mdx`, `.rst`, `.txt`, `.adoc`, `.rs`, `.rb`, `.java`, `.kt`, `.kts`,
+  `.scala`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.cs`,
+  `.php`, `.pl`, `.pm`, `.lua`, `.sh`, `.bash`, `.zsh`, `.fish`, `.ps1`, `.bat`,
+  `.cmd`, `.sql`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`,
+  `.svelte`, `.xml`) stay review input, for example `kubeconfig.go`,
+  `test_kubeconfig.py`, `kubeconfig_loader.ts` and `docs/kubeconfig.md`;
+- `service-account*.json`, `service_account*.json`, `serviceAccountKey*.json`,
+  `client_secret*.json`, and names starting with
+  `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
+  `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
+  `secrets.ini`);
 - `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names;
 - Terraform and Packer variable and state files: exact names `terraform.tfvars`,
   `terraform.tfvars.json`, `terraform.tfstate` and `terraform.tfstate.backup`,
@@ -105,9 +135,19 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
   `.auto.tfvars.json`, `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`
   (`*.tfvars.example` and `*.tfvars.sample` are not withheld).
 
+The new name rules do not withhold names ending in `.pub`, `.example`,
+`.sample` or `.template` (the existing `.env*` and `.ssh` rules keep their
+documented behavior, so `.env.example` remains withheld).
+
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
 `undecodable path not reviewed: <path>`; a deleted file is not affected.
+
+A changed file whose content is not valid UTF-8 (Latin-1 source, for example) is
+reviewed in every mode, also from a `--diff` file. Bytes that cannot be decoded
+appear as `�`, and the file is reported as
+`file not in UTF-8, some characters replaced: <path>`. An untracked file that is
+not UTF-8 stays out of the diff and is reported by name until it is staged.
 
 Local review's diff path — diff materialization, local-source git probes,
 review-result cache identity and remote `--repo` acquisition — runs on the
@@ -227,6 +267,11 @@ needs a new review.
 | `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
 | `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
+| `mergecraft history check` | Experimental. Check an index copied from elsewhere. Deletes the file when it cannot be used. |
+| `mergecraft history search <text>` | Experimental. Search past findings in the local index. Makes no network call. |
+| `mergecraft history show --pr N` | Experimental. Show one pull request's rounds, verdicts and findings from the local index. |
+| `mergecraft history similar` | Experimental. Find earlier findings like one, and count how they ended. Makes no network call. |
+| `mergecraft history sync` | Experimental. Read reviews and findings from GitHub into the local index. Never writes to GitHub. |
 | `mergecraft mcp list` | Experimental. Print the resolved MCP tool names for a role. |
 | `mergecraft mcp serve` | Experimental. Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |
 | `mergecraft model add <model-id>` | Experimental. Register a model on a provider in config (env override optional). |
@@ -267,7 +312,13 @@ Every CLI `--json` payload carries a top-level `schema_version` field, currently
 and of the agent JSONL protocol: bumping it announces a change to the shape of
 CLI JSON output only, and does **not** by itself mean the review snapshot or the
 agent wire format changed. The converse also holds — a change to either of those
-contracts does not move the CLI stamp.
+contracts does not move the CLI stamp. The `review --dry-run` JSON preview
+envelope is at `"1.1.0"`: the minor bump covers its additive
+`dry_run: true` and nullable `outcome: null` fields. The JSON envelope of a
+finished `review` is at `"1.2.0"`: it adds `unfinished_analyzers`, a list of
+`{"id", "reason"}` objects that is empty when every selected analyzer finished.
+Other commands keep the default `"1.0.0"`. The findings file that `--json` writes
+keeps its shape; for such a run the terminal names the analyzers.
 
 ## Version startup
 
@@ -300,6 +351,7 @@ not part of the operator contract.
 | `MERGECRAFT_ENV` | Explicit path to the `.env` file loaded at CLI startup | unset — git-root `.env`, skipped inside GitHub Actions | CLI startup and credential writers |
 | `MERGECRAFT_EVIDENCE_DIR` | Parent directory for the emitted evidence packet and the captured `judge-verdicts.jsonl` | unset — `$RUNNER_TEMP/mergecraft`, else the run temp dir | review evidence-packet emission |
 | `MERGECRAFT_EXTERNAL_OPERATION_TIMEOUT_S` | Upper bound, in seconds, applied to every registered external operation | `600` | external I/O within a run |
+| `MERGECRAFT_HISTORY_DIR` | Directory holding the review-history index `index.sqlite3` | unset — `$RUNNER_TEMP/mergecraft/history` under GitHub Actions, else `.mergecraft/history` | experimental `mergecraft history` |
 | `MERGECRAFT_JUDGE_MODEL` | Model slug recorded as the verifier-judge pin; wins over the config `review.judgeModel` value and the harness default | unset — the harness pin map, else the run's own model | verifier judge dispatch and verdict records |
 | `MERGECRAFT_KEEP_TMP` | Any non-empty value keeps all of the offline review's `mergecraft-diff-review-*` temp directory, including the scratch (materialized diff, prompts, agent home) | unset — the scratch is removed when the process exits; the `evidence/` subdirectory (evidence packet, Jev shadow log, `--capture-verdicts` output) and `jev-shadow.jsonl` are kept | local and offline review |
 | `MERGECRAFT_LOG_FORMAT` | Log sink format: `json` or `text` | `text` | CLI and Action logging |

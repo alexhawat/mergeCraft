@@ -89,7 +89,7 @@ def test_build_offline_review_prompt_requires_set_output_when_json_mode(
     assert "if available" not in step_four
 
 
-def test_cli_diff_review_json_dry_run_does_not_write_file(tmp_path: Path) -> None:
+def test_cli_diff_review_json_dry_run_is_refused_and_writes_no_file(tmp_path: Path) -> None:
     patch = tmp_path / "change.diff"
     patch.write_text(_SAMPLE_PATCH, encoding="utf-8")
     json_out = tmp_path / "structured.json"
@@ -109,7 +109,8 @@ def test_cli_diff_review_json_dry_run_does_not_write_file(tmp_path: Path) -> Non
         env={"NO_COLOR": "1", "TERM": "dumb"},
     )
 
-    assert result.exit_code == 0, result.stdout + result.stderr
+    assert result.exit_code == 2, result.stdout + result.stderr
+    assert "--json" in result.stderr
     assert not json_out.exists()
 
 

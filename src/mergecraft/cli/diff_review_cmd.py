@@ -25,6 +25,8 @@ from mergecraft.cli.review_output import (
     HunkFileFindings,
     OutputFormat,
     dispatch_review_output,
+    print_unfinished_analyzers,
+    review_text,
 )
 from mergecraft.config.settings import parse_cli_trust_override
 from mergecraft.errors import ConfigurationError
@@ -44,12 +46,12 @@ from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
 from mergecraft.utils.offline_diff import (
     display_diff_path,
-    refuse_non_diff_text,
+    read_diff_file,
     refuse_option_like_revision,
 )
 from mergecraft.utils.source_resolve import (
     SourceResolverSpec,
-    _is_remote_source,
+    is_remote_source,
     resolve_review_root,
 )
 
@@ -71,8 +73,9 @@ flag is passed, it reviews the current git checkout immediately:
 \b
   mergecraft review
 
-That reviews uncommitted edits plus commits since the detected base (upstream,
-else origin/main or origin/master). You need:
+That reviews uncommitted edits plus commits since the detected base (the remote
+default branch from origin/HEAD, else upstream for the default review, else
+origin/main or origin/master). You need:
 
 * a git repository here, or --cwd PATH, or --repo, or --diff FILE
 * a provider credential (`mergecraft auth …`) unless you pass --dry-run
@@ -153,7 +156,9 @@ def _resolve_review_output_format(
     return "text"
 
 
-def _resolve_outcome(result: OfflineReviewResult) -> RunOutcome:
+def _resolve_outcome(result: OfflineReviewResult) -> RunOutcome | None:
+    if result.dry_run:
+        return None
     if result.outcome is not None:
         return result.outcome
     return RunOutcome.passed if result.success else RunOutcome.failed
@@ -230,7 +235,7 @@ def cleanup_review_subprocesses() -> None:
     cleanup_on_failure("cancellation")
 
 
-def _start_agent_protocol() -> AgentProtocolStream:
+def _start_agent_protocol(*, dry_run: bool = False) -> AgentProtocolStream:
     from mergecraft.cli.agent_protocol import (
         ProtocolNegotiationError,
         accepted_protocol_versions,
@@ -239,13 +244,22 @@ def _start_agent_protocol() -> AgentProtocolStream:
     )
 
     try:
-        selected = negotiate_protocol(accepted=accepted_protocol_versions())
+        offered = accepted_protocol_versions()
+        if dry_run:
+            from mergecraft.config.env import CliSessionEnv
+
+            if CliSessionEnv().agent_protocol and "2" not in offered:
+                msg = "Dry runs require agent protocol version 2"
+                raise ProtocolNegotiationError(msg)
+            selected = "2"
+        else:
+            selected = negotiate_protocol(accepted=offered)
     except ProtocolNegotiationError as exc:
         _exit_with_message(
             str(exc),
             cli_exit_code_for_review(RunOutcome.configuration_error),
         )
-    stream = AgentProtocolStream()
+    stream = AgentProtocolStream(version="2") if dry_run else AgentProtocolStream()
     stream.run_started(negotiated=selected, **protocol_budget_payload())
     return stream
 
@@ -253,7 +267,7 @@ def _start_agent_protocol() -> AgentProtocolStream:
 def _finish_agent_protocol(
     stream: AgentProtocolStream,
     *,
-    outcome: RunOutcome,
+    outcome: RunOutcome | None,
     exit_code: int,
     findings: Sequence[Finding],
     seen: set[str],
@@ -266,7 +280,10 @@ def _finish_agent_protocol(
         streamed_short_ids=streamed_short_ids,
         refresh=True,
     )
-    stream.verdict(outcome.value, exit_code)
+    if outcome is None:
+        stream.emit("verdict", outcome=None, exit_code=exit_code, dry_run=True)
+    else:
+        stream.verdict(outcome.value, exit_code)
     stream.run_finished(exit_code)
 
 
@@ -278,7 +295,8 @@ def run(
         "-b",
         help=(
             "Git base ref for the diff (branch, origin/name, or SHA). "
-            "Optional; default is upstream or origin/main|master."
+            "Optional; default is the remote default branch (origin/HEAD), else upstream for "
+            "the default review, else origin/main|master."
         ),
         rich_help_panel=_PANEL_DIFF,
     ),
@@ -440,7 +458,11 @@ def run(
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
-        help="Materialize the diff and print the Review prompt without invoking an agent.",
+        help=(
+            "Materialize the diff and print the Review prompt without invoking an agent. "
+            "Refuses an output that needs findings: --json, --evidence-packet, "
+            "--output-format json|jsonl|sarif to a file, hunk, or --agent with --output."
+        ),
         rich_help_panel=_PANEL_AGENT,
     ),
     tracing: bool | None = typer.Option(
@@ -574,13 +596,6 @@ def run(
         run_review_wizard,
     )
 
-    if token == logfire_token == "-":
-        cli_bail("Only one credential can read from standard input.", code=CLI_USAGE_EXIT_CODE)
-    token = credential_option(token, option="--token", alternative="GH_TOKEN")
-    logfire_token = credential_option(
-        logfire_token, option="--logfire-token", alternative="MERGECRAFT_LOGFIRE_TOKEN"
-    )
-
     if is_interactive_session() and command_was_invoked_bare(ctx):
         wizard = run_review_wizard()
         repo = wizard.repo
@@ -600,6 +615,14 @@ def run(
             prompt = wizard.prompt
     try:
         validate_review_flag_conflicts(
+            explicit_cwd=getattr(ctx.get_parameter_source("cwd"), "name", "") == "COMMANDLINE",
+            token=token,
+            dry_run=dry_run,
+            output_format=_resolve_review_output_format(ctx, output_format=output_format),
+            output=output,
+            json_output=json_output,
+            evidence_packet=evidence_packet,
+            agent_mode=agent_mode,
             diff=diff,
             repo=repo,
             base=base,
@@ -610,9 +633,16 @@ def run(
         )
     except ValueError as exc:
         _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
+    if token == logfire_token == "-":
+        cli_bail("Only one credential can read from standard input.", code=CLI_USAGE_EXIT_CODE)
+    token = credential_option(token, option="--token", alternative="GH_TOKEN")
+    logfire_token = credential_option(
+        logfire_token, option="--logfire-token", alternative="MERGECRAFT_LOGFIRE_TOKEN"
+    )
+
     if diff is not None:
         try:
-            refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
+            read_diff_file(diff)
         except (OSError, ValueError) as exc:
             _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     try:
@@ -637,7 +667,7 @@ def run(
         )
     invocation_root = Path.cwd().resolve()
     root = cwd.resolve()
-    if repo is not None and not _is_remote_source(repo):
+    if repo is not None and not is_remote_source(repo):
         root = Path(repo.strip()).expanduser().resolve()
     elif repo is None:
         try:
@@ -685,12 +715,9 @@ def run(
                 cli_exit_code_for_review(RunOutcome.configuration_error),
             )
 
-    try:
-        from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
+    from mergecraft.cli.config_surface_cmd import validate_repo_config_or_raise
 
-        validate_repo_config_or_raise(cwd=root)
-    except ValueError as exc:
-        _exit_with_message(str(exc), cli_exit_code_for_review(RunOutcome.configuration_error))
+    validate_repo_config_or_raise(cwd=root)
 
     if (
         effective_output_format == "json"
@@ -797,7 +824,7 @@ def run(
     streamed_short_ids: dict[str, str] = {}
     phases_emitted = False
     if agent_mode:
-        agent_stream = _start_agent_protocol()
+        agent_stream = _start_agent_protocol(dry_run=dry_run)
         stream = agent_stream
 
         def _on_stage(name: ReviewStageName) -> None:
@@ -878,9 +905,11 @@ def run(
         if result.jev_shadow_path:
             logger.info("» jev shadow: {}", result.jev_shadow_path)
 
+        if agent_mode:
+            print_unfinished_analyzers(result)
         outcome = _resolve_outcome(result)
         findings = parse_offline_review_findings(result)
-        exit_code = cli_exit_code_for_review(outcome, findings)
+        exit_code = 0 if outcome is None else cli_exit_code_for_review(outcome, findings)
 
         if result.success and not dry_run:
             _persist_completed_cli_review(
@@ -897,12 +926,7 @@ def run(
             )
 
         if not result.success:
-            from mergecraft.cli.review_output import _append_timing_to_text
-
-            failed_text = _append_timing_to_text(
-                result.output or "",
-                result.llm_review_timing,
-            )
+            failed_text = review_text(result)
             if failed_text and not agent_mode:
                 console.print(failed_text)
             if agent_mode and stream is not None:

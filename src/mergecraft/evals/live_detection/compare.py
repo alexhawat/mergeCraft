@@ -19,8 +19,8 @@ class CompareRefused(RuntimeError):
 
 @dataclass(frozen=True)
 class NoiseFloor:
-    recall_stdev: float
-    clean_fp_stdev: float
+    recall_stdev: float | None
+    clean_fp_stdev: float | None
 
 
 @dataclass(frozen=True)
@@ -28,10 +28,10 @@ class CompareVerdict:
     accepted: bool
     reason: str
     noise_floor: NoiseFloor
-    baseline_recall: float
-    candidate_recall: float
-    baseline_clean_fp: float
-    candidate_clean_fp: float
+    baseline_recall: float | None
+    candidate_recall: float | None
+    baseline_clean_fp: float | None
+    candidate_clean_fp: float | None
 
 
 def count_learnings_changes(baseline_text: str, candidate_text: str) -> int:
@@ -67,9 +67,14 @@ def measure_noise_floor(
         raise ValueError(msg)
     recalls = [row.recall for row in baseline_runs]
     fps = [row.clean_fp_rate for row in baseline_runs]
-    recall_sd = statistics.stdev(recalls) if len(recalls) > 1 else 0.0
-    fp_sd = statistics.stdev(fps) if len(fps) > 1 else 0.0
-    return NoiseFloor(recall_stdev=recall_sd, clean_fp_stdev=fp_sd)
+
+    def _stdev(values: list[float | None]) -> float | None:
+        if any(value is None for value in values):
+            return None
+        numeric = [value for value in values if value is not None]
+        return statistics.stdev(numeric) if len(numeric) > 1 else 0.0
+
+    return NoiseFloor(recall_stdev=_stdev(recalls), clean_fp_stdev=_stdev(fps))
 
 
 def compare_against_baseline(
@@ -78,8 +83,31 @@ def compare_against_baseline(
     candidate: DetectionScoringReport,
 ) -> CompareVerdict:
     floor = measure_noise_floor(baseline_runs)
-    baseline_recall = statistics.mean(row.recall for row in baseline_runs)
-    baseline_fp = statistics.mean(row.clean_fp_rate for row in baseline_runs)
+
+    def _mean_or_none(values: list[float | None]) -> float | None:
+        if not values or any(value is None for value in values):
+            return None
+        return statistics.mean([value for value in values if value is not None])
+
+    baseline_recall = _mean_or_none([row.recall for row in baseline_runs])
+    baseline_fp = _mean_or_none([row.clean_fp_rate for row in baseline_runs])
+    if (
+        baseline_recall is None
+        or baseline_fp is None
+        or candidate.recall is None
+        or candidate.clean_fp_rate is None
+        or floor.recall_stdev is None
+        or floor.clean_fp_stdev is None
+    ):
+        return CompareVerdict(
+            accepted=False,
+            reason="no data: recall or clean FP rate is missing; comparison refused",
+            noise_floor=floor,
+            baseline_recall=baseline_recall,
+            candidate_recall=candidate.recall,
+            baseline_clean_fp=baseline_fp,
+            candidate_clean_fp=candidate.clean_fp_rate,
+        )
     recall_gain = candidate.recall - baseline_recall
     fp_delta = candidate.clean_fp_rate - baseline_fp
     accepted = recall_gain > floor.recall_stdev and fp_delta <= 0.0

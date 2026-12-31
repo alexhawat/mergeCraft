@@ -153,6 +153,27 @@ async def test_a_carried_over_pass_makes_zero_llm_calls(
     assert rec.result.outcome is RunOutcome.passed
 
 
+async def test_the_gate_passes_the_extra_instruction_filenames_to_the_proof(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, eligible: _Evaluator, no_triage_read: list[Any]
+) -> None:
+    """``review.instructionExtraFilenames`` names instruction sources for re-approval too."""
+    settings = _settings()
+    settings.review.instruction_extra_filenames = ["TEAM.md"]
+
+    rec = await run_main_for_test(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        settings=settings,
+        event_name="pull_request_target",
+        event_payload=_EVENT,
+        agent=FakeAgent(),
+    )
+
+    assert rec.raised is None, rec.raised
+    assert len(eligible.calls) == 1
+    assert list(eligible.calls[0].get("instruction_extra_filenames", ())) == ["TEAM.md"]
+
+
 async def test_the_checks_publish_the_reused_verdict_on_the_new_head(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, eligible: _Evaluator, no_triage_read: list[Any]
 ) -> None:
@@ -225,7 +246,8 @@ async def test_a_refused_reapproval_runs_the_normal_review_and_stamps_it(
     assert rec.agent_runs, "a refused re-approval is the normal review"
     assert len(refused.calls) == 1
     packet = rec.report_status_calls[-1]["packet"]
-    assert packet.triage is None or packet.triage.reapproval is None
+    assert packet.triage is not None
+    assert packet.triage.reapproval is None
     approval = {run["name"]: run for run in rec.status_check_runs}["mergecraft-approval"]
     assert parse_review_stamp(approval["output"]["summary"]) == _STAMP
 
@@ -309,6 +331,7 @@ async def test_a_blocker_is_never_softened_by_a_carried_over_pass(
     ctx.authority_trust = "trusted"
     ctx.tool_state.reapproval = _record()
     ctx.tool_state.triage = TriageDecision(tier="skip", recognizer="reapproval", reason="x")
+    assert ctx.tool_state.analyzer_run is not None
     ctx.tool_state.analyzer_run.findings[0]["severity"] = "Critical"
 
     packet = build_run_packet(ctx, run_succeeded=True)

@@ -226,3 +226,146 @@ async def test_checkout_without_an_api_head_refuses_another_commit(
     assert result.is_error, result.content
     assert "head changed" in str(result.content)
     assert primary_repo_state(ctx.tool_state).checkout_sha is None
+
+
+@pytest.mark.asyncio
+async def test_checkout_rejects_dirty_tracked_files_after_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp import checkout
+
+    repo, _, head = await asyncio.to_thread(_pr_repo_with_two_commits, tmp_path)
+    ctx = _ctx_for(repo, _OfflineGitHub(head_sha=head, reviews=[]), tmp_path, mode="Review")
+    real_git = checkout._run_git
+
+    def dirty_checkout(args: list[str], **kwargs: Any) -> str:
+        result = real_git(args, **kwargs)
+        if args[:2] == ["checkout", "-B"]:
+            (repo / "new.py").write_text("edited\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(checkout, "_run_git", dirty_checkout)
+    result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
+    assert result.is_error
+    assert "checkout changed during the review" in str(result.content)
+    assert primary_repo_state(ctx.tool_state).checkout_sha is None
+    assert ctx.tool_state.checkout_scope_invalidated
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["moved", "edited", "status_failed", "staged"])
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_checkout_must_still_match_at_submission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, legacy: bool
+) -> None:
+    from mergecraft.evidence.coverage import (
+        coverage_section_for_state,
+        state_fresh_approval_gap,
+    )
+    from mergecraft.evidence.trajectory import record_tool_call
+    from mergecraft.mcp import checkout
+    from mergecraft.mcp.review import create_pull_request_review_tool
+    from mergecraft.mcp.verdict import submit_review_verdict_tool
+
+    repo, first, head = await asyncio.to_thread(_pr_repo_with_two_commits, tmp_path)
+    ctx = _ctx_for(
+        repo,
+        _OfflineGitHub(head_sha=head, reviews=[]),
+        tmp_path,
+        mode="Review",
+        analyzers_mode="off",
+    )
+    result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
+    assert not result.is_error, result.content
+    state = ctx.tool_state
+    state.pr_number = 1
+    diff = primary_repo_state(state).diff_path
+    assert diff is not None
+    from pathlib import Path
+
+    for name in ("reviewed.py", "new.py"):
+        record_tool_call(
+            state,
+            tool="shell",
+            arguments={"command": f"cat {name}"},
+            ok=True,
+            outcome_ok=True,
+            output=await asyncio.to_thread((repo / name).read_text),
+        )
+    patch = await asyncio.to_thread(Path(diff).read_text)
+    record_tool_call(
+        state,
+        tool="shell",
+        arguments={"command": f"sed -n 1,7p {diff}"},
+        ok=True,
+        outcome_ok=True,
+        output="".join(patch.splitlines(keepends=True)[:7]),
+    )
+    before = coverage_section_for_state(state)
+    assert before is not None
+    assert before.added_lines_read == 2
+    if change == "moved":
+        await asyncio.to_thread(_git, repo, "checkout", "--detach", first)
+    elif change == "status_failed":
+        real_git = checkout._run_git
+
+        def failed_status(args: list[str], **kwargs: Any) -> str:
+            if args[0] == "status":
+                raise RuntimeError("unavailable")
+            return real_git(args, **kwargs)
+
+        monkeypatch.setattr(checkout, "_run_git", failed_status)
+    else:
+        await asyncio.to_thread((repo / "new.py").write_text, "edited\n", encoding="utf-8")
+        if change == "staged":
+            await asyncio.to_thread(_git, repo, "add", "new.py")
+
+    if legacy:
+        result = await create_pull_request_review_tool(ctx).execute(
+            {"pull_number": 1, "body": "Summary", "request_changes": True}
+        )
+    else:
+        result = await submit_review_verdict_tool(ctx).execute(
+            {"verdict": "approve", "summary": "Reviewed", "findings": []}
+        )
+    assert result.is_error
+    assert "checkout changed during the review" in str(result.content)
+    assert state.terminal_submission is None
+    assert state.last_terminal_rejection == "the checkout changed during the review"
+    after = coverage_section_for_state(state)
+    assert after is not None
+    assert not after.complete
+    assert after.added_lines_read == 1
+    assert state_fresh_approval_gap(state) is not None
+
+
+@pytest.mark.asyncio
+async def test_clean_checkout_and_untracked_artifact_allow_submission(tmp_path: Path) -> None:
+    from mergecraft.evidence.trajectory import record_tool_call
+    from mergecraft.mcp.verdict import submit_review_verdict_tool
+
+    repo, _, head = await asyncio.to_thread(_pr_repo_with_two_commits, tmp_path)
+    ctx = _ctx_for(
+        repo,
+        _OfflineGitHub(head_sha=head, reviews=[]),
+        tmp_path,
+        mode="Review",
+        analyzers_mode="off",
+    )
+    result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
+    assert not result.is_error, result.content
+    await asyncio.to_thread((repo / "artifact").write_text, "scratch", encoding="utf-8")
+    for name in ("reviewed.py", "new.py"):
+        record_tool_call(
+            ctx.tool_state,
+            tool="shell",
+            arguments={"command": f"cat {name}"},
+            ok=True,
+            outcome_ok=True,
+            output=await asyncio.to_thread((repo / name).read_text),
+        )
+    result = await submit_review_verdict_tool(ctx).execute(
+        {"verdict": "approve", "summary": "Reviewed", "findings": []}
+    )
+    assert not result.is_error, result.content
+    assert ctx.tool_state.terminal_submission is not None

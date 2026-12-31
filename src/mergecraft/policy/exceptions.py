@@ -8,6 +8,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
+from mergecraft.config.yaml_unique import safe_load_bounded
 from mergecraft.policy.schema import (
     PolicyConfigError,
     _raise_config_error,
@@ -60,7 +61,7 @@ class PolicyException(BaseModel):
 def parse_exception(text: str) -> PolicyException:
     """Parse one YAML exception document."""
     try:
-        loaded = yaml.safe_load(text)
+        loaded = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"invalid YAML in policy exception: {exc}"
         raise PolicyConfigError(msg) from exc
@@ -76,7 +77,7 @@ def parse_exception(text: str) -> PolicyException:
 def parse_exceptions_document(text: str) -> list[PolicyException]:
     """Parse a policy exceptions bundle (``exceptions:`` list) or one document."""
     try:
-        loaded = yaml.safe_load(text)
+        loaded = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"invalid YAML in policy exceptions document: {exc}"
         raise PolicyConfigError(msg) from exc

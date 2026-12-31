@@ -151,6 +151,7 @@ def test_shadow_plan_missing_measurements_record_reason_without_a_prediction(
     assert candidates, "candidate partitions for measurement must still be recorded"
     parts = [part for candidate in candidates for part in candidate["parts"]]
     assert all(candidate["parts"] for candidate in candidates)
+    assert parts
     assert all(part["ranges"] for part in parts)
     assert all(
         [part["first_line"], part["last_line"]] == [part["ranges"][0][0], part["ranges"][-1][1]]
@@ -172,8 +173,10 @@ def test_shadow_plan_valid_sizing_result_supplies_counts_and_costs(
     assert runnable["part_count"] == 2
     assert len(runnable["parts"]) == 2
     assert runnable["estimated_runs"] == 3
-    assert all(part["ranges"] for part in runnable["parts"])
-    assert all("rows" in part for part in runnable["parts"])
+    checked_parts = list(runnable["parts"])
+    assert checked_parts
+    assert all(part["ranges"] for part in checked_parts)
+    assert all("rows" in part for part in checked_parts)
     assert result["candidate_partitions"]
     assert result["candidate_partitions"] != [runnable]
 

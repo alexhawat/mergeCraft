@@ -5,8 +5,8 @@ reaches ``cost.tokens_*`` and ``gen_ai.usage.*`` on the traced ``llm.call``
 span.
 
 The Gemini events are the recorded ``gemini-cli/ok`` capture, whose ``result``
-reports tokens as ``stats``. No Codex run is recorded yet, so its events are
-written here in the shape the handler assumes.
+reports tokens as ``stats``. The Codex events are the recorded ``codex/ok``
+capture; partial-usage cases are derived from its ``turn.completed`` event.
 """
 
 from __future__ import annotations
@@ -35,11 +35,15 @@ _GEMINI_STATS = _gemini_recorded("result")["stats"]
 #: ``total_tokens - input_tokens`` is everything the turn produced.
 _GEMINI_SPENT_OUTPUT = _GEMINI_STATS["total_tokens"] - _GEMINI_STATS["input_tokens"]
 _GEMINI_THINKING = _GEMINI_SPENT_OUTPUT - _GEMINI_STATS["output_tokens"]
-_CODEX_USAGE = {
-    "input_tokens": 20,
-    "output_tokens": 5,
-    "output_tokens_details": {"reasoning_tokens": 4},
-}
+
+
+def _codex_recorded(event_type: str) -> dict[str, Any]:
+    """Return the first recorded ``codex/ok`` event of ``event_type``."""
+    events = [json.loads(line) for line in recorded_stream("codex", "ok")]
+    return next(event for event in events if event.get("type") == event_type)
+
+
+_CODEX_USAGE = _codex_recorded("turn.completed")["usage"]
 
 
 def _gemini_tracer() -> tuple[MemorySink, Tracer]:
@@ -129,21 +133,14 @@ def test_turn_completed_usage_reaches_the_llm_span_token_attrs() -> None:
     """Token counts on ``turn.completed`` must land on the thread's ``llm.call``."""
     handler, close_all, sink, acc = _codex_handler()
 
-    handler(acc, {"type": "thread.started", "thread_id": "t1"})
-    handler(
-        acc,
-        {
-            "type": "turn.completed",
-            "usage": _CODEX_USAGE,
-            "total_cost_usd": 0.75,
-        },
-    )
+    handler(acc, _codex_recorded("thread.started"))
+    handler(acc, {**_codex_recorded("turn.completed"), "total_cost_usd": 0.75})
     close_all()
 
     _assert_span_token_attrs(
         _codex_llm_attrs(sink),
-        input_tokens=20,
-        output_tokens=5,
+        input_tokens=_CODEX_USAGE["input_tokens"],
+        output_tokens=_CODEX_USAGE["output_tokens"],
     )
 
 
@@ -151,8 +148,8 @@ def test_turn_completed_partial_usage_stamps_zero_for_missing_output_tokens() ->
     """``turn.completed`` with only ``input_tokens`` must not invent output counts."""
     handler, close_all, sink, acc = _codex_handler()
 
-    handler(acc, {"type": "thread.started", "thread_id": "t1"})
-    handler(acc, {"type": "turn.completed", "usage": {"input_tokens": 7}})
+    handler(acc, _codex_recorded("thread.started"))
+    handler(acc, {**_codex_recorded("turn.completed"), "usage": {"input_tokens": 7}})
     close_all()
 
     attrs = _codex_llm_attrs(sink)
@@ -278,13 +275,17 @@ def test_an_integral_float_field_counts_as_its_integer() -> None:
 def test_codex_turn_completed_usage_reaches_both_agent_usage_and_span_attrs() -> None:
     """Run-level ``AgentUsage`` and ``llm.call`` span attrs must agree."""
     handler, close_all, sink, acc = _codex_handler()
+    usage_payload = {
+        **_CODEX_USAGE,
+        "output_tokens_details": {"reasoning_tokens": 4},
+    }
 
-    handler(acc, {"type": "thread.started", "thread_id": "t1"})
+    handler(acc, _codex_recorded("thread.started"))
     handler(
         acc,
         {
-            "type": "turn.completed",
-            "usage": _CODEX_USAGE,
+            **_codex_recorded("turn.completed"),
+            "usage": usage_payload,
             "total_cost_usd": 0.75,
         },
     )
@@ -292,10 +293,14 @@ def test_codex_turn_completed_usage_reaches_both_agent_usage_and_span_attrs() ->
 
     usage = acc.to_usage()
     assert usage is not None
-    assert usage.input_tokens == 20
-    assert usage.output_tokens == 5
+    assert usage.input_tokens == _CODEX_USAGE["input_tokens"]
+    assert usage.output_tokens == _CODEX_USAGE["output_tokens"]
     assert usage.cost_usd == 0.75
 
     attrs = _codex_llm_attrs(sink)
-    _assert_span_token_attrs(attrs, input_tokens=20, output_tokens=5)
+    _assert_span_token_attrs(
+        attrs,
+        input_tokens=_CODEX_USAGE["input_tokens"],
+        output_tokens=_CODEX_USAGE["output_tokens"],
+    )
     assert attrs["mergecraft.usage.reasoning_tokens"] == 4

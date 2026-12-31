@@ -47,7 +47,9 @@ def test_adapters_overlap_and_keep_manifest_order(
     )
     assert 2 <= peak <= 4
     assert [row.id for row in state.analyzers] == tool_ids
-    assert all(row.status == "passed" for row in state.analyzers)
+    checked_rows = list(state.analyzers)
+    assert checked_rows
+    assert all(row.status == "passed" for row in checked_rows)
 
 
 @pytest.mark.parametrize(
@@ -114,6 +116,7 @@ def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
                 offline=True,
             )
         assert time.monotonic() - started < 2, "shutdown must not wait for analyzer timeouts"
+        assert processes
         assert all(process.poll() is not None for process in processes)
         assert unrelated.poll() is None, "another review's subprocess must remain alive"
     finally:

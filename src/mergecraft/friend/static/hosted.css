@@ -249,3 +249,98 @@
   border-top: 1px solid var(--border);
   padding-top: 0.75rem;
 }
+
+main:has(.hosted-pipeline) {
+  max-width: none;
+  padding: clamp(0.5rem, 2vw, 1.5rem);
+}
+.hosted-pipeline {
+  container-type: inline-size;
+}
+.graph-workspace {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 32%);
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.graph-workspace .graph-pane,
+.graph-workspace .inspector-pane {
+  min-width: 0;
+  max-height: 72vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.graph-workspace .inspector-pane {
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.graph-workspace .inspector-pane > * {
+  flex-shrink: 0;
+}
+.graph-workspace .inspector-pane :is(input, select, textarea) {
+  max-width: 100%;
+}
+.graph-workspace .node-title,
+.graph-workspace .node-line {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.graph-workspace .graph-node.connection-target {
+  outline: 3px dashed var(--success);
+}
+.graph-workspace .node-handle {
+  touch-action: none;
+}
+.graph-workspace .edge-selected {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.graph-workspace .graph-tools {
+  background: var(--surface);
+  left: 0;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+}
+.graph-workspace .graph-tool-find {
+  width: 9rem;
+  max-width: 100%;
+}
+.graph-workspace .graph-full {
+  position: fixed;
+  inset: 0;
+  max-height: none;
+  z-index: 20;
+}
+.graph-workspace [role="alert"] {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.graph-workspace [role="alert"]:empty {
+  display: none;
+}
+@container (max-width: 760px) {
+  .graph-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .graph-workspace .graph-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .graph-workspace .graph-tools > * {
+    flex: none;
+  }
+}
+
+.analyzer-library {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.analyzer-library :is(input, select) { min-width: 0; width: 100%; }
+.analyzer-results { max-height: 45vh; overflow: auto; }
+.analyzer-results details { border-bottom: 1px solid var(--border); padding: .5rem 0; }
+.analyzer-results summary { cursor: pointer; }
+.analyzer-results button { margin-inline-end: .4rem; }

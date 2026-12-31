@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from loguru import logger
 
+from mergecraft.diff.sections import render_review_patch
 from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import (
@@ -475,7 +476,7 @@ def _normalize_remote_repo(repo: str) -> str:
     raise SourceResolveError(msg)
 
 
-def _is_remote_source(repo: str) -> bool:
+def is_remote_source(repo: str) -> bool:
     candidate = repo.strip()
     if candidate.startswith("file://"):
         return True
@@ -539,7 +540,7 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
         )
 
     repo = spec.repo.strip()
-    if _is_remote_source(repo):
+    if is_remote_source(repo):
         if spec.base is not None:
             refuse_option_like_revision(spec.base, option="--base")
         if spec.head is not None:
@@ -574,16 +575,23 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
             else:
                 _fetch_remote_ref(ref=spec.base, cwd=acquired.path, env=auth_env)
             comparison_base = spec.base
-        elif spec.head and spec.base is None and ref not in {"main", "master"}:
-            for candidate in ("main", "master"):
-                if candidate == ref:
-                    continue
-                try:
-                    _fetch_remote_ref(ref=candidate, cwd=acquired.path, env=auth_env)
-                    comparison_base = candidate
-                    break
-                except RuntimeError:
-                    continue
+        elif spec.head and spec.base is None:
+            try:
+                advertised = _run_git(
+                    [*_redirect_hardening_args(), "ls-remote", "--symref", "origin", "HEAD"],
+                    cwd=str(acquired.path),
+                    env=auth_env,
+                )
+                match = re.search(r"^ref: refs/heads/(.+)\tHEAD$", advertised, re.MULTILINE)
+                if not match or not (comparison_base := match.group(1)):
+                    msg = "Could not determine remote default branch; pass --base explicitly."
+                    raise SourceResolveError(msg)
+                refuse_option_like_revision(comparison_base, option="--base")
+                _fetch_remote_ref(ref=comparison_base, cwd=acquired.path, env=auth_env)
+                _run_git(["remote", "set-head", "origin", comparison_base], cwd=str(acquired.path))
+            except (RuntimeError, SourceResolveError):
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                raise
         if comparison_base:
             try:
                 _ensure_shared_history(
@@ -715,12 +723,14 @@ def materialize_resolved_diff(
     elif spec.head or spec.base:
         if spec.base:
             base_ref = spec.base
-        elif workspace.cloned:
+        else:
             from mergecraft.utils.offline_diff import detect_default_base
 
-            base_ref = detect_default_base(workspace.cwd, git_dir=workspace.git_common_dir)
-        else:
-            base_ref = "main"
+            base_ref = detect_default_base(
+                workspace.cwd,
+                git_dir=workspace.git_common_dir,
+                include_upstream=False,
+            )
         head = "HEAD" if workspace.cloned and spec.head else (spec.head or "HEAD")
         text, coverage_limitations = git_ref_diff_with_limitations(
             cwd=workspace.cwd,
@@ -738,7 +748,12 @@ def materialize_resolved_diff(
 
     if text and not text.endswith("\n"):
         text = f"{text}\n"
-    path.write_text(text, encoding="utf-8")
+    from mergecraft.diff.hidden_text import pointer_limitations
+
+    coverage_limitations += pointer_limitations(text)
+    text, notices = render_review_patch(text)
+    coverage_limitations += notices
+    path.write_bytes(text.encode("utf-8"))
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(

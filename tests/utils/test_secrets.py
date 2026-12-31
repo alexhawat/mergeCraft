@@ -204,9 +204,7 @@ def test_build_agent_env_strips_credentials_keeps_active_key(
         assert name not in env, f"build_agent_env leaked {name}"
     assert env.get(active_key) == planted[active_key]
     for other in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CURSOR_API_KEY"):
-        assert other == active_key or other not in env, (
-            f"build_agent_env leaked non-active key {other}"
-        )
+        assert (other in env) is (other == active_key), f"leaked or dropped {other}"
 
 
 def test_build_agent_env_opencode_keeps_no_provider_key(

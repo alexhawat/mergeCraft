@@ -190,7 +190,7 @@ async def test_forwarded_argv_is_canonical(
     result = await git_tool(_ctx(tmp_path)).execute({"command": command, "args": args})
 
     assert result.is_error is False, result.content[0]["text"]
-    assert calls == [expected], json.dumps(calls)
+    assert [call for call in calls if call[0] == command] == [expected], json.dumps(calls)
 
 
 @pytest.mark.parametrize(

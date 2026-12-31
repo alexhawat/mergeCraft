@@ -172,9 +172,11 @@ def test_the_value_is_only_in_subprocess_input(
     writes = [call for call in seen if call["argv"][:3] == ["gh", "secret", "set"]]
     assert len(writes) == 1
     assert writes[0]["input"] == SECRET
-    assert all(SECRET not in argument for argument in writes[0]["argv"])
+    checked_arguments = list(writes[0]["argv"])
+    assert checked_arguments
+    assert all(SECRET not in argument for argument in checked_arguments)
     environment = writes[0].get("env") or {}
-    assert all(SECRET not in str(value) for value in environment.values())
+    assert environment == {}
 
 
 def test_the_value_is_in_no_exception_text(

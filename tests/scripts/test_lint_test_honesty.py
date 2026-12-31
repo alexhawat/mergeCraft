@@ -97,10 +97,13 @@ def test_check_fixture_files_fail_without_baseline(checker) -> None:
     assert code == 1
 
 
+_ALLOW_COMMENT = "# honesty: allow polling window"
+
+
 def test_honesty_allow_regex_requires_reason(visitors) -> None:
     lines = ["time.sleep(1)", "pass"]
     assert not visitors._line_has_allow(lines, 1)
-    lines = ["time.sleep(1)  # honesty: allow polling window"]
+    lines = [f"time.sleep(1)  {_ALLOW_COMMENT}"]
     assert visitors._line_has_allow(lines, 1)
     # It exempts a test from the text-only count, so it must not hide anything else.
     lines = ["time.sleep(1)  # honesty: allow text-only polling window"]
@@ -144,7 +147,7 @@ def test_scan_flags_contextlib_suppress(visitors) -> None:
 def test_sleep_zero_not_flagged(visitors, tmp_path: Path) -> None:
     path = tmp_path / "test_yield.py"
     path.write_text(
-        "import asyncio\n\nasync def test_yield():\n    await asyncio.sleep(0)\n",
+        "import asyncio\n\nasync def test_yield():\n    assert await asyncio.sleep(0) is None\n",
         encoding="utf-8",
     )
     result = visitors.scan_file(path, repo=tmp_path)
@@ -246,7 +249,8 @@ def fixture_baseline_repo(checker, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "test_old.py").write_text(
-        "import time\n\ndef test_old():\n    time.sleep(0.5)\n", encoding="utf-8"
+        "import time\n\ndef test_old():\n    time.sleep(0.5)\n    assert time.monotonic() > 0\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(checker, "REPO", tmp_path)
     monkeypatch.setattr(checker, "TESTS", tests)
@@ -391,3 +395,19 @@ def test_partial_scan_does_not_call_unrelated_baseline_entries_stale(
     )
     target = str(baseline_repo / "tests" / "test_old.py")
     assert checker.main([target, "--skip-ruff"]) == 0
+
+
+def test_conditional_expression_shapes(tmp_path: Path) -> None:
+    from scripts.test_honesty_visitors import scan_file
+
+    path = tmp_path / "test_guards.py"
+    path.write_text(
+        "def test_case(a, b, c):\n"
+        "    assert not a or b\n"
+        "    assert a if b else c\n"
+        "    assert a or b\n"
+        f"    assert not a or b  {_ALLOW_COMMENT}\n"
+        f"    assert a if b else c  {_ALLOW_COMMENT}\n"
+    )
+    findings = scan_file(path, repo=tmp_path).findings
+    assert [item.line_no for item in findings if item.rule == "conditional_assert"] == [2, 3]

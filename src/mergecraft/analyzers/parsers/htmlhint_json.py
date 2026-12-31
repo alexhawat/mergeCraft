@@ -9,7 +9,9 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_array,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -24,11 +26,11 @@ _LEVELS: dict[str, str] = {"error": "error", "warning": "warning"}
 
 def parse_htmlhint_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = require_json_array(raw, what="htmlhint JSON output")
+    require_rows(payload)
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for file_result in payload:
-        if not isinstance(file_result, dict):
-            continue
+        require_fields(file_result, file=str, messages=list)
         path = resolve_repo_relative_path(str(file_result.get("file") or ""), repo_root=repo_root)
         messages = file_result.get("messages")
         if not isinstance(messages, list):

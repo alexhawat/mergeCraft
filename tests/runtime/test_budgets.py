@@ -67,7 +67,7 @@ def test_budget_exhaustion_yields_inconclusive_not_a_partial_approval() -> None:
     outcome = budget_exhaustion_outcome(BudgetExhausted("token", "token budget exhausted"))
     assert outcome is RunOutcome.inconclusive
     assert outcome is not RunOutcome.passed
-    assert bounds.token_budget is not None or bounds.tool_call_budget is not None
+    assert bounds.token_budget is not None
 
 
 def test_record_agent_usage_charges_token_and_cost_budgets() -> None:

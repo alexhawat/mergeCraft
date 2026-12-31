@@ -740,8 +740,10 @@ def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
     code, out = _run_against(fake, tmp_path, monkeypatch, "review_created")
 
     assert code != 0
-    assert not any(method == "DELETE" for method, _ in fake.seen), fake.seen
-    assert not any("/contents/" in path or path.endswith("/pulls") for _, path in fake.seen)
+    checked_items = list(fake.seen)
+    assert checked_items
+    assert not any(method == "DELETE" for method, _ in checked_items), fake.seen
+    assert not any("/contents/" in path or path.endswith("/pulls") for _, path in checked_items)
     assert not _capture(out, "github-rest", "review_created").exists()
 
 

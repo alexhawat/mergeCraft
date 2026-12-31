@@ -10,7 +10,7 @@ mergeCraft is an AI-powered PR reviewer: a GitHub Action plus a Python CLI
 (`mergecraft`). BYOK — the user's Claude/ChatGPT subscription or API key; no
 SaaS backend. Deterministic analyzers run first, then an LLM review agent, then
 a read-only verifier; typed findings drive inline comments and the
-`mergecraft-approval` commit status.
+`mergecraft-approval` check run.
 
 ## Setup checklist (new consumer repo)
 
@@ -101,9 +101,9 @@ Two profiles — do not confuse them:
 | **Runtime harness** | experimental `mergecraft mcp serve` (default `--role reviewer`) | HTTP on ephemeral port | Per-serve Bearer required |
 
 **Public install (Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode):** see
-[`docs/mcp.md`](../../docs/mcp.md) for copy-paste `mcpServers` JSON. Six tools only
+[`docs/mcp.md`](../../docs/mcp.md) for copy-paste `mcpServers` JSON. Nine tools only
 (`review_change`, `get_review`, `inspect_finding`, `explain_finding`,
-`get_capabilities`, `get_policy`). Registry: `mcp-name: io.github.alexhawat/mergecraft`.
+`search_history`, `get_pr_history`, `similar_findings`, `get_capabilities`, `get_policy`). Registry: `mcp-name: io.github.alexhawat/mergecraft`.
 
 **Runtime harness HTTP:** the experimental `mergecraft mcp serve` mints a Bearer token on an
 ephemeral port; omitting `Authorization: Bearer …` returns HTTP 401 / JSON-RPC

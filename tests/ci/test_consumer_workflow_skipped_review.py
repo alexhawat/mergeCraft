@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from mergecraft.cli.init_cmd import workflow_template
 from tests.ci.workflow_support import REPO_ROOT, job
@@ -43,7 +44,7 @@ _GATED_TEMPLATES = (
 
 
 def _load(relative: str) -> dict[str, Any]:
-    loaded = yaml.safe_load((REPO_ROOT / relative).read_text(encoding="utf-8"))
+    loaded = load_workflow_file(REPO_ROOT / relative)
     assert isinstance(loaded, dict), relative
     return loaded
 

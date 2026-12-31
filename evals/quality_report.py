@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from mergecraft.evals.campaign import OPERATOR_CUSTODY_DISCLOSURE
 from mergecraft.evals.release import CampaignSummary
 
 SYNTHETIC_BANNER = "SYNTHETIC — not a result"
@@ -38,6 +39,19 @@ def _is_synthetic(summary: Mapping[str, Any], cases: Mapping[str, Any]) -> bool:
     return bool(summary.get("synthetic") or cases.get("synthetic")) or campaign_id.startswith(
         "synthetic-"
     )
+
+
+def _settlement(label_status: Any) -> str:
+    if label_status == "unanimous":
+        return "no disagreements to settle; both raters labelled independently and agreed"
+    if label_status == "jointly_adjudicated":
+        return (
+            "settled by the two raters together; joint settlement is weaker evidence "
+            "than an independent third person"
+        )
+    if label_status == "independently_adjudicated":
+        return "settled by a third person"
+    return "settlement method not recorded"
 
 
 def _interval(value: Any) -> str:
@@ -103,8 +117,11 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             "",
             case_text,
             "- Raters: " + (", ".join(f"`{rater}`" for rater in raters) or "not recorded"),
-            f"- Case-class κ: {_number(label_receipt.get('case_kappa'))}; "
-            f"location agreement: {_number(label_receipt.get('location_agreement'))}",
+            "- Disagreements: " + _settlement(label_receipt.get("label_status")),
+            f"- Agreement before discussion: raw agreement "
+            f"{_number(label_receipt.get('raw_agreement'))}; case-class κ: "
+            f"{_number(label_receipt.get('case_kappa'))}; location agreement: "
+            f"{_number(label_receipt.get('location_agreement'))}",
             "",
             "## Results per provider",
             "",
@@ -153,8 +170,19 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             f"- Model pin: `{provider.get('model')}` ({provider.get('provider')}); "
             f"known cost: {_rate(provider.get('total_cost_usd')) if provider.get('total_cost_usd') is not None else 'unknown'}."
         )
+    for model in summary.get("unversioned_models") or []:
+        lines.append(
+            f"- `{model}` is not a fixed version. Its provider publishes no versioned "
+            f"identifier, so the model behind the name may have changed between "
+            f"{summary.get('campaign_date')} and {summary.get('last_run_date')}, when these "
+            f"runs started, and may differ now."
+        )
+    if summary.get("operator_custody"):
+        lines.append(f"- {OPERATOR_CUSTODY_DISCLOSURE}")
     lines.extend(
         [
+            "- Costs are what the provider's CLI reported or, where it reports none, an "
+            "estimate at published list prices. Neither is a bill for a subscription login.",
             f"- Protocol: `protocol_sha256:{summary.get('protocol_sha256')}`; "
             f"manifest `campaign_sha256:{summary.get('campaign_sha256')}`.",
             f"- Repetitions: {summary.get('repetitions')}; bootstrap: "

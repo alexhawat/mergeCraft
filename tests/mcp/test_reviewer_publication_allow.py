@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mergecraft.agents.gates import subagent_denied_tool_names
+from mergecraft.agents.verifier import verifier_denied_tool_names
 from mergecraft.mcp.context import (
     PayloadEvent,
     RepoIdentity,
@@ -25,6 +27,7 @@ from mergecraft.mcp.context import (
     ToolContext,
 )
 from mergecraft.mcp.server import (
+    MCP_ENDPOINT,
     MCP_REVIEWER_ENDPOINT,
     build_orchestrator_tools,
     build_reviewer_tools,
@@ -93,6 +96,59 @@ def _listed_names(client: TestClient) -> set[str]:
     assert response.status_code == 200, response.text
     body = response.json()
     return {entry["name"] for entry in body["result"]["tools"]}
+
+
+@pytest.mark.parametrize("endpoint", [MCP_ENDPOINT, MCP_REVIEWER_ENDPOINT])
+@pytest.mark.parametrize("native_dispatch", [False, True])
+def test_advisory_pr_has_one_verdict_entrypoint(
+    tmp_path: Path, endpoint: str, native_dispatch: bool
+) -> None:
+    ctx = _tool_ctx(tmp_path)
+    if native_dispatch:
+        # Native dispatch binds the target in review_prep after parsing the event.
+        ctx.payload.event = PayloadEvent(trigger="workflow_dispatch")
+        ctx.tool_state.pr_number = 7
+    else:
+        ctx.payload.event = PayloadEvent(trigger="workflow_dispatch", is_pr=True, issue_number=7)
+    ctx.comment_only_review = True
+    legacy = "create_pull_request_review"
+    assert legacy in subagent_denied_tool_names(ctx)
+    assert legacy in verifier_denied_tool_names(ctx)
+    client = TestClient(
+        create_mcp_app(
+            build_orchestrator_tools(ctx), ctx, role_tools={"reviewer": build_reviewer_tools(ctx)}
+        )
+    )
+    listed = client.post(endpoint, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    names = {entry["name"] for entry in listed.json()["result"]["tools"]}
+    assert "submit_review_verdict" in names
+    assert legacy not in names
+
+    # A cached tool name must not let a caller record a verdict before the
+    # structured submission, even when it bypasses discovery.
+    response = client.post(
+        endpoint,
+        json={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": legacy, "arguments": {"body": "review", "request_changes": True}},
+        },
+    )
+    assert response.json()["error"]["code"] == -32601
+    assert ctx.tool_state.terminal_submission is None
+    assert not ctx.tool_state.terminal_submission_conflict
+
+
+@pytest.mark.parametrize(("comment_only", "is_pr"), [(False, True), (True, False)])
+def test_legacy_publication_remains_available_outside_advisory_prs(
+    tmp_path: Path, comment_only: bool, is_pr: bool
+) -> None:
+    ctx = _tool_ctx(tmp_path)
+    ctx.payload.event.is_pr = is_pr
+    ctx.comment_only_review = comment_only
+    for build in (build_orchestrator_tools, build_reviewer_tools):
+        assert "create_pull_request_review" in {spec.name for spec in build(ctx)}
 
 
 def test_reviewer_tools_list_includes_create_pull_request_review(tmp_path: Path) -> None:

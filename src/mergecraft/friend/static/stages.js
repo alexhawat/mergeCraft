@@ -78,6 +78,114 @@ function under(issuePath, root) {
   return issuePath === root || issuePath.startsWith(`${root}.`);
 }
 
+/** Match the server's analyzers_summary precedence. Auto depends on the diff. */
+export function analyzerRows(registry, config, filters) {
+  const query = (filters.query || "").trim().toLowerCase();
+  return registry.map((tool) => {
+    const override = config.overrides?.[tool.id];
+    const explicit = override && Object.hasOwn(override, "enabled");
+    const source = explicit ? "override" : config.enabled === false ? "disabled" : "inherited";
+    const active = explicit ? override.enabled === true : config.enabled !== false && tool.default;
+    const status = active === "auto" ? "auto" : active ? "on" : "off";
+    return { ...tool, source, status, active };
+  }).filter((row) =>
+    (!filters.category || row.category === filters.category) &&
+    (!filters.status || row.status === filters.status) &&
+    (!filters.source || row.source === filters.source) &&
+    [row.id, row.category, ...(row.languages || [])].join(" ").toLowerCase().includes(query)
+  );
+}
+
+function analyzerLibrary(body, registry, config, context, applyValue) {
+  const library = element("section", "analyzer-library");
+  const filters = context.analyzerFilters || {};
+  const count = element("p", "muted");
+  count.setAttribute("role", "status");
+  const list = element("div", "analyzer-results");
+  const all = analyzerRows(registry, config, {});
+  const on = all.filter((row) => row.active === true).length;
+  function refresh() {
+    const rows = analyzerRows(registry, config, filters);
+    count.textContent = rows.length + " shown · " + on + " of " + all.length + " on. Auto depends on changed files.";
+    list.replaceChildren();
+    for (const row of rows) {
+      const path = "analyzers.overrides." + row.id + ".enabled";
+      const [model] = context.lockModels([{path, kind: "boolean"}]);
+      const item = element("details");
+      item.open = filters.selected === row.id;
+      const summary = element("summary", null, row.id + " · " + row.status + " · " + row.source);
+      if (model.locked) summary.textContent += " · locked";
+      item.appendChild(summary);
+      item.appendChild(element("p", "muted", [
+        row.category, row.scope, "default " + row.default, "Matches " + row.files.join(", "),
+      ].join(" · ")));
+      if (row.example) item.appendChild(element("p", null, "Example finding level: " + row.example));
+      if (model.locked) {
+        item.appendChild(element("p", null, model.locked.reason));
+      } else {
+        for (const [label, value] of [["On", true], ["Off", false], ["Reset", undefined]]) {
+          const button = element("button", "small", label);
+          button.type = "button";
+          button.setAttribute("aria-label", row.id + " " + label);
+          button.disabled = row.source === "override" ? value === config.overrides[row.id].enabled : value === undefined;
+          button.addEventListener("click", () => {
+            filters.selected = row.id;
+            applyValue(path, value, value === undefined);
+          });
+          item.appendChild(button);
+        }
+      }
+      list.appendChild(item);
+    }
+  }
+  library.appendChild(element("h3", null, "Analyzer library"));
+  library.appendChild(element("p", "muted", "Explicit overrides take priority over the group switch. Reset inherits the group and catalog defaults. Review base edits before opening a pull request."));
+  const known = new Set(all.map((row) => row.id));
+  const unknown = Object.keys(config.overrides || {}).filter((key) => !known.has(key));
+  if (unknown.length) {
+    library.appendChild(element("p", "muted",
+      "Outside this catalog, excluded from counts and left unchanged: " + unknown.join(", ")));
+  }
+  if (config.enabled === false) {
+    const restored = analyzerRows(registry, { ...config, enabled: true }, {})
+      .filter((row) => row.source === "inherited");
+    const enabled = restored.filter((row) => row.active === true).length;
+    const automatic = restored.filter((row) => row.active === "auto").length;
+    library.appendChild(element("p", "warning-line",
+      "Turning on the group will enable " + enabled + " inherited checks and restore " +
+      automatic + " automatic checks. Explicit overrides stay unchanged."));
+  }
+  function filter(key, label, options) {
+    const input = element(options ? "select" : "input");
+    input.setAttribute("aria-label", label);
+    if (options) {
+      for (const value of ["", ...options]) {
+        const option = element("option", null, value || label);
+        option.value = value;
+        input.appendChild(option);
+      }
+    } else {
+      input.type = "search";
+      input.placeholder = label;
+    }
+    input.value = filters[key] || "";
+    input.addEventListener(options ? "change" : "input", () => {
+      filters.selected = null;
+      filters[key] = input.value;
+      refresh();
+    });
+    library.appendChild(input);
+  }
+  filter("query", "Search analyzers");
+  filter("category", "All categories", [...new Set(all.map((row) => row.category))].sort());
+  filter("status", "All states", ["on", "off", "auto"]);
+  filter("source", "All sources", ["inherited", "override", "disabled"]);
+  library.appendChild(count);
+  library.appendChild(list);
+  body.appendChild(library);
+  refresh();
+}
+
 function panelBody(stage, context, body, readOnly) {
   const panelError = element("p", "error");
   body.appendChild(panelError);
@@ -144,6 +252,10 @@ function panelBody(stage, context, body, readOnly) {
       return;
     }
     body.replaceChildren(panelError);
+    const registry = schema.properties?.analyzers?.["x-analyzers"];
+    if (stage === "analyzers" && context.mode === "hosted" && Array.isArray(registry)) {
+      analyzerLibrary(body, registry, values.analyzers || {}, context, applyValue);
+    }
     const roots = stageRoots(stage, context);
     const issues = (context.state && context.state.issues ? context.state.issues : []).filter(
       (issue) => roots.some((root) => under(typeof issue.path === "string" ? issue.path : "", root)),

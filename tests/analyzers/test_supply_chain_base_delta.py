@@ -115,3 +115,28 @@ def test_an_advisory_without_a_fixed_version_is_not_told_to_upgrade() -> None:
 
     assert "No fixed version is published" in enriched.remediation
     assert "patched version" not in enriched.remediation
+
+
+def test_an_incomplete_base_scan_does_not_surface_base_findings_when_head_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skipped base side must stay incomplete, never publish its advisories as PR findings."""
+    supply_chain = _scan_sides(
+        monkeypatch,
+        {
+            "Cargo.lock": ([], None),
+            _BASE_COPY: ([_advisory(_BASE_COPY)], "skipped: base scan incomplete"),
+        },
+    )
+
+    result = supply_chain.run_differential_scan(
+        tool_id="osv-scanner",
+        repo_root=tmp_path,
+        head_files=["Cargo.lock"],
+        base_files=[_BASE_COPY],
+    )
+
+    assert result.findings == []
+    assert result.skipped is True
+    assert result.could_not_run is True
+    assert result.skip_reason == "skipped: base scan incomplete"

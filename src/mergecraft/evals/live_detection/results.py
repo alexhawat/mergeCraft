@@ -47,21 +47,38 @@ def write_run_results(
     if extra:
         payload.update(extra)
     write_text_atomically(json_path, json.dumps(payload, indent=2) + "\n")
-    md = [
-        "# Live detection eval run",
-        "",
-        f"- mode: **{report.mode}**",
-        f"- repeats: {report.repeats}",
-        f"- recall: {report.recall:.3f} (Wilson 95% {report.recall_wilson_95[0]:.3f}"
-        f"-{report.recall_wilson_95[1]:.3f})",
-        f"- clean FP rate: {report.clean_fp_rate:.3f} "
-        f"(bootstrap 95% {report.clean_fp_bootstrap_95[0]:.3f}"
-        f"-{report.clean_fp_bootstrap_95[1]:.3f})",
-        f"- false positives on clean: {report.false_positives_on_clean}",
-        f"- model pin: `{report.model_pin}`",
-        f"- config pin: `{report.config_pin}`",
-        "",
-    ]
+    if report.recall is None or report.recall_wilson_95 is None:
+        recall_line = "- recall: no data"
+    else:
+        recall_line = (
+            f"- recall: {report.recall:.3f} (Wilson 95% {report.recall_wilson_95[0]:.3f}"
+            f"-{report.recall_wilson_95[1]:.3f})"
+        )
+    if report.clean_fp_rate is None or report.clean_fp_bootstrap_95 is None:
+        fp_line = "- clean FP rate: no data"
+    else:
+        fp_line = (
+            f"- clean FP rate: {report.clean_fp_rate:.3f} "
+            f"(bootstrap 95% {report.clean_fp_bootstrap_95[0]:.3f}"
+            f"-{report.clean_fp_bootstrap_95[1]:.3f})"
+        )
+    md = ["# Live detection eval run", ""]
+    if report.confirmed_cases == 0:
+        md.extend(["No human-confirmed cases; nothing was measured.", ""])
+    md.extend(
+        [
+            f"- mode: **{report.mode}**",
+            f"- measured cases: {report.confirmed_cases} confirmed; "
+            f"{report.unconfirmed_cases} unconfirmed",
+            f"- repeats: {report.repeats}",
+            recall_line,
+            fp_line,
+            f"- false positives on clean: {report.false_positives_on_clean}",
+            f"- model pin: `{report.model_pin}`",
+            f"- config pin: `{report.config_pin}`",
+            "",
+        ]
+    )
     write_text_atomically(md_path, "\n".join(md) + "\n")
     return json_path, md_path
 

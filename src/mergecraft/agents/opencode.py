@@ -25,7 +25,6 @@ import subprocess
 import threading
 import time
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import httpx
@@ -51,7 +50,9 @@ from mergecraft.agents.shared import (
     apply_integrity_gate,
     capture_integrity_baseline,
     classify_provider_error_kind,
+    merge_agent_usage,
     provider_error_metadata,
+    run_private_dir,
     spawn_agent_cli,
     stderr_tail_for_error,
 )
@@ -65,6 +66,7 @@ from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
     from typing import Any
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -109,14 +111,14 @@ def _opencode_run_config_dir(ctx: AgentRunContext) -> Path:
     """Private run-temp child holding the generated ``opencode.json``.
 
     Outside the evidence directory (which workflows upload) and denied to the
-    reviewer by ``_TEMP_DIR_PRIVATE_CHILDREN``.
+    reviewer as one of the run's private directories (``RUN_PRIVATE_CHILDREN``).
     """
-    return Path(ctx.tmpdir) / "opencode-run-config"
+    return run_private_dir(ctx.tmpdir, "opencode-run-config")
 
 
 def _opencode_data_home(ctx: AgentRunContext) -> Path:
     """Return the XDG data root parent for this run's isolated ``auth.json``."""
-    return Path(ctx.tmpdir) / "opencode-xdg-data"
+    return run_private_dir(ctx.tmpdir, "opencode-xdg-data")
 
 
 def _opencode_config_home(ctx: AgentRunContext) -> Path:
@@ -129,7 +131,26 @@ def _opencode_config_home(ctx: AgentRunContext) -> Path:
     what a run loads is pinned against the real CLI in
     ``tests/agents/test_opencode_config_isolation.py``.
     """
-    return Path(ctx.tmpdir) / "opencode-xdg-config"
+    return run_private_dir(ctx.tmpdir, "opencode-xdg-config")
+
+
+def opencode_isolation_env(
+    *,
+    config_path: Path,
+    config_dir: Path,
+    data_home: Path,
+    config_json: str,
+) -> dict[str, str]:
+    """Environment that keeps OpenCode off the reviewed tree and global config."""
+    return {
+        "OPENCODE_CONFIG_CONTENT": config_json,
+        "OPENCODE_CONFIG": str(config_path),
+        "OPENCODE_CONFIG_DIR": str(config_dir),
+        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
+        # plugins (code that runs in the harness) and MCP servers; never load them.
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "XDG_DATA_HOME": str(data_home),
+    }
 
 
 def _with_flat_opencode_auth(env: dict[str, str], *, model: str | None) -> dict[str, str]:
@@ -323,15 +344,12 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             error="review integrity baseline could not be captured; refusing read-only review",
         )
 
-    extras: dict[str, str] = {
-        "OPENCODE_CONFIG_CONTENT": config_json,
-        "OPENCODE_CONFIG": str(config_path),
-        "OPENCODE_CONFIG_DIR": str(config_home),
-        # A reviewed repository's ``opencode.json`` / ``.opencode/`` can declare
-        # plugins (code that runs in the harness) and MCP servers; never load them.
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-        "XDG_DATA_HOME": str(data_home),
-    }
+    extras: dict[str, str] = opencode_isolation_env(
+        config_path=config_path,
+        config_dir=config_home,
+        data_home=data_home,
+        config_json=config_json,
+    )
     model_s = (model or "").strip()
     bedrock_id = os.environ.get("BEDROCK_MODEL_ID", "").strip()
     vertex_id = os.environ.get("VERTEX_MODEL_ID", "").strip()
@@ -512,6 +530,93 @@ def _opencode_prompt_args(ctx: AgentRunContext, text: str) -> list[str]:
     return ["--file", str(prompt_path), "Follow the instructions in the attached file."]
 
 
+def _review_can_restart(ctx: AgentRunContext) -> bool:
+    """Whether the run did nothing yet and still has budget for one more turn."""
+    state = ctx.tool_state
+    if (
+        state.selected_mode is not None
+        or state.tool_calls
+        or state.terminal_submission is not None
+        or state.terminal_submission_conflict
+        or state.last_terminal_rejection is not None
+        or state.final_summary_written
+    ):
+        return False
+    tracker = ctx.budget_tracker
+    return tracker is None or (
+        tracker.last_exhausted is None
+        and tracker.tokens_used < tracker.bounds.token_ceiling
+        and tracker.tool_calls < tracker.bounds.tool_call_budget
+        and tracker.cost_used < tracker.bounds.cost_budget_usd
+    )
+
+
+def _review_request(ctx: AgentRunContext) -> tuple[dict[str, Any], str, int] | None:
+    """Return the event, prompt and PR number when the payload carries all three."""
+    payload = ctx.payload
+    number = ctx.tool_state.pr_number
+    if not isinstance(payload, dict) or number is None:
+        return None
+    event = payload.get("event")
+    prompt = payload.get("prompt")
+    if not isinstance(event, dict) or not isinstance(prompt, str):
+        return None
+    return event, prompt, number
+
+
+def _unstarted_split_review(ctx: AgentRunContext) -> bool:
+    """Recognize the workflow's explicit part request before any mode or tool call."""
+    # Integration also carries a dispatch PR event but uses a different output
+    # contract. Never infer a review from a PR number or arbitrary prompt text alone.
+    request = _review_request(ctx)
+    if request is None or not _review_can_restart(ctx):
+        return False
+    event, prompt, number = request
+    return (
+        event.get("trigger") == "workflow_dispatch"
+        and event.get("is_pr") is True
+        and event.get("issue_number") == number
+        and re.match(rf"Review part [1-9][0-9]* of [1-9][0-9]* of pull request #{number}\.", prompt)
+        is not None
+    )
+
+
+# The triggers a pull request itself raises. Comment triggers are left out: their
+# request can be anything, so an empty turn there says nothing about a review.
+_PULL_REQUEST_TRIGGERS: Final = frozenset(
+    {
+        "pull_request_opened",
+        "pull_request_ready_for_review",
+        "pull_request_synchronize",
+        "pull_request_review_requested",
+    }
+)
+
+
+def _unstarted_review(ctx: AgentRunContext) -> bool:
+    """Recognize an ordinary pull request review before any mode or tool call.
+
+    The prompt must open by asking for the review. A manual run carries no pull
+    request in its event, so there the prompt must also name the bound number.
+    """
+    request = _review_request(ctx)
+    if request is None or not _review_can_restart(ctx):
+        return False
+    event, prompt, number = request
+    names_number = re.match(rf"Review pull request #{number}\.", prompt) is not None
+    if event.get("trigger") == "workflow_dispatch":
+        return names_number and event.get("issue_number") in (None, number)
+    return (
+        event.get("trigger") in _PULL_REQUEST_TRIGGERS
+        and event.get("is_pr") is True
+        and event.get("issue_number") == number
+        and (
+            names_number
+            or re.match(r"Review (?:this|the current) pull request\.", prompt) is not None
+        )
+    )
+
+
 async def _run_v2(
     *, cli: str, ctx: AgentRunContext, env: dict[str, str], model: str | None
 ) -> AgentResult:
@@ -552,6 +657,29 @@ async def _run_v2(
                 error="opencode run reported no session id; the follow-up cannot resume it",
             )
         return await _turn(followup, session_id)
+
+    # The normal post-run loop can only nudge a selected review mode.
+    # A model that stopped before checkout needs the original task, not
+    # a request to submit a verdict about code it has not read.
+    if session.get("id") and _unstarted_split_review(ctx):
+        logger.info("split review stopped before checkout, resuming the same session once")
+        resumed = await resume(
+            "You stopped before starting the assigned split review. Call mergecraft_checkout_pr "
+            "first. Follow the original part boundaries and read requirements. After reviewing "
+            "the assigned lines, call submit_review_verdict. Stop after acceptance."
+        )
+        resumed.usage = merge_agent_usage(initial.usage, resumed.usage)
+        return await finalize_agent_result(ctx, resumed)
+
+    if session.get("id") and _unstarted_review(ctx):
+        logger.info("review stopped before it started, resuming the same session once")
+        resumed = await resume(
+            "You stopped before starting the review. Call mergecraft_checkout_pr first, then "
+            "follow the original instructions: select the review mode, read the changes and "
+            "call submit_review_verdict. Stop after acceptance."
+        )
+        resumed.usage = merge_agent_usage(initial.usage, resumed.usage)
+        initial = resumed
 
     result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
     return await finalize_agent_result(ctx, result)
@@ -637,7 +765,7 @@ def _run_opencode_cli_streaming(
     except Exception as exc:
         logger.debug("opencode stream tracer resolution failed: {}", exc)
 
-    handler = (
+    base_handler = (
         _session_event_handler(
             session,
             tool_state=ctx.tool_state,
@@ -653,6 +781,18 @@ def _run_opencode_cli_streaming(
             stream_charges=ctx.stream_charges,
         )
     )
+    saw_step_finish = False
+    step_open = False
+
+    def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        nonlocal saw_step_finish, step_open
+        event_type = event.get("type")
+        if event_type == "step_start":
+            step_open = True
+        elif event_type == "step_finish":
+            step_open = False
+            saw_step_finish = True
+        base_handler(acc, event)
 
     def classify(returncode: int, stderr_text: str) -> AgentResult:
         if accumulator.halt_reason:
@@ -699,6 +839,14 @@ def _run_opencode_cli_streaming(
                 success=False,
                 error=failure_error or f"opencode failed (exit {returncode})",
                 metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                usage=_priced_stream_usage(accumulator, ctx=ctx),
+            )
+        if not saw_step_finish or step_open:
+            return AgentResult(
+                success=False,
+                output=accumulator.final_output or None,
+                error="opencode stream ended before step_finish",
+                metadata={"retryable": True},
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         return AgentResult(
@@ -878,13 +1026,21 @@ def _session_event_handler(
             if isinstance(detail, dict):
                 data = detail.get("data")
                 if isinstance(data, dict):
-                    # OpenCode 2.x: the message, HTTP status and retry hint live
-                    # under ``error.data``; the wrapper carries only the name.
+                    # Older wrapper shape: message, HTTP status and retry hint
+                    # live under ``error.data``; the wrapper carries only the name.
                     message = data.get("message") or detail.get("message") or detail
                     status = data.get("statusCode")
                     retryable = data.get("isRetryable")
                 else:
+                    # OpenCode 2.6.4: error carries message and status directly;
+                    # keep a legacy non-dict ``data`` string as the message.
                     message = detail.get("message") or data or detail
+                if status is None:
+                    status = detail.get("statusCode")
+                if status is None:
+                    status = detail.get("status")
+                if retryable is None:
+                    retryable = detail.get("isRetryable")
             else:
                 message = detail
             session["error"] = str(message or event)[:1000]

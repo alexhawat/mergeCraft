@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mergecraft.diff.sections import diff_lines, read_patch
 from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
@@ -145,10 +146,7 @@ def _current_review_phase(tool_state: ToolState) -> ReviewPhase:
 
 
 def _looks_like_unified_diff(text: str) -> bool:
-    stripped = text.strip()
-    if not stripped:
-        return False
-    return any(marker in stripped for marker in _UNIFIED_DIFF_MARKERS)
+    return any(line.startswith(_UNIFIED_DIFF_MARKERS) for line in diff_lines(text))
 
 
 class TerminalSubmissionRejectedError(ToolRefusedError):
@@ -255,7 +253,7 @@ def _scope_read_breakdown(
         if not path.is_file():
             continue
         try:
-            diff_text = path.read_text(encoding="utf-8")
+            diff_text = read_patch(path)
         except OSError:
             continue
         calls: list[ToolCallRecord] = []
@@ -294,7 +292,9 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     if tool_state.diff_coverage_nudge_sent:
         return None
     repo = primary_repo_state(tool_state)
-    gate_breakdown = gate_read_breakdown(tool_state)
+    gate_breakdown = gate_read_breakdown(
+        tool_state, part_ranges=os.environ.get("MERGECRAFT_SPLIT_PART_RANGES", "")
+    )
     if gate_breakdown is not None:
         breakdown, path = gate_breakdown, str(repo.diff_path)
     else:
@@ -481,7 +481,7 @@ async def validate_review_scope_evidence(
     if not path.is_file():
         msg = f"diff_path does not exist: {diff_path}"
         raise ValueError(msg)
-    text = path.read_text(encoding="utf-8")
+    text = read_patch(path)
     if not _looks_like_unified_diff(text):
         msg = f"diff_path is empty or not a unified diff: {diff_path}"
         raise ValueError(msg)
@@ -501,7 +501,7 @@ async def validate_review_scope_evidence(
 
 async def reject_diff_that_does_not_match_the_pr(
     ctx: ToolContext, *, diff_path: str, pull_number: int
-) -> None:
+) -> str:
     """Bind a caller-supplied diff to the PR GitHub actually reports (D4).
 
     The caller supplies ``diff_path`` and can read the real ``head_sha`` from the
@@ -518,7 +518,7 @@ async def reject_diff_that_does_not_match_the_pr(
     from mergecraft.diff import changed_paths_in_diff
     from mergecraft.mcp.checkout import pull_request_path_expectations
 
-    text = confine_diff_path(ctx, diff_path).read_text(encoding="utf-8")
+    text = read_patch(confine_diff_path(ctx, diff_path))
     renames: dict[str, str] = {}
     required, allowed = await pull_request_path_expectations(
         ctx, pull_number=pull_number, renames=renames
@@ -554,6 +554,26 @@ async def reject_diff_that_does_not_match_the_pr(
             detail.append(f"names {len(unexpected)} file(s) the PR does not: {unexpected[:5]}")
         msg = f"diff_path does not match the pull request — {'; '.join(detail)}"
         raise ValueError(msg)
+    return text
+
+
+async def check_terminal_scope(tool_state: ToolState, tool_name: str) -> None:
+    """Bind both verdict entry points to the worktree that supplied source reads."""
+    from mergecraft.mcp.checkout import CHECKOUT_CHANGED, checkout_matches
+    from mergecraft.utils.blocking import run_blocking
+
+    async with tool_state.checkout_operation_lock:
+        ensure_review_scope_for_terminal(tool_state, tool_name)
+        primary = primary_repo_state(tool_state)
+        # A files-API diff may still have a real checkout. Only a successful
+        # branch switch records push_dest. Offline reviews use a local diff.
+        if tool_state.scope_provenance != "checkout" and primary.push_dest is None:
+            return
+        if tool_state.coverage.checkout_changed or not await run_blocking(
+            checkout_matches, primary.dir, primary.checkout_sha
+        ):
+            tool_state.coverage.checkout_changed = True
+            _raise_terminal_rejection(tool_state, CHECKOUT_CHANGED)
 
 
 def ensure_review_scope_for_terminal(tool_state: ToolState, tool_name: str) -> None:
@@ -1102,6 +1122,7 @@ def validate_submission(
 
 
 _LINE_FIELD_KEYS: tuple[str, ...] = ("line", "start_line", "end_line")
+_OPTIONAL_RANGE_KEYS: frozenset[str] = frozenset({"start_line", "end_line"})
 
 
 def _line_field_error(index: int, key: str, value: object) -> str:
@@ -1117,6 +1138,11 @@ def _validate_finding_line_fields(item: object, index: int) -> None:
         return
     for key in _LINE_FIELD_KEYS:
         if key not in item:
+            continue
+        if item[key] is None and key in _OPTIONAL_RANGE_KEYS:
+            # A recorded finding is dumped with every field, so a single-line
+            # finding comes back with a null range bound. That is "no range",
+            # not a malformed line.
             continue
         if valid_finding_line(item[key]) is None:
             msg = _line_field_error(index, key, item[key])
@@ -1384,7 +1410,7 @@ def _dispatch_row_as_agent_finding(row: dict[str, Any]) -> Any | None:
             fingerprint=typed.fingerprint,
             **provenance,
         )
-    allowed = {"path", "body", "severity", "line", "fingerprint"}
+    allowed = {"path", "body", "severity", "line", "start_line", "end_line", "fingerprint"}
     try:
         return AgentFinding.model_validate(
             {k: v for k, v in row.items() if k in allowed} | provenance
@@ -1492,14 +1518,10 @@ def after_terminal_submission_recorded(
 ) -> None:
     """Run post-record hooks for a newly persisted terminal submission.
 
-    Idempotent replays (same payload hash) skip enterprise audit so the JSONL
-    stream does not accumulate duplicate ``terminal_verdict`` rows.
+    The enterprise audit log was removed, so no file is written; the hook stays
+    for callers that already invoke it after recording a verdict.
     """
-    if replayed:
-        return
-    from mergecraft.enterprise.audit import maybe_audit_blocking_terminal_submission
-
-    maybe_audit_blocking_terminal_submission(ctx, recorded)
+    del ctx, recorded, replayed
 
 
 def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> None:
@@ -1526,7 +1548,7 @@ def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> 
 
 def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
-        ensure_review_scope_for_terminal(ctx.tool_state, "submit_review_verdict")
+        await check_terminal_scope(ctx.tool_state, "submit_review_verdict")
         refuse_unread_verdict(ctx.tool_state)
         dropped = purge_malformed_agent_findings(ctx.tool_state)
         if dropped:
@@ -1698,9 +1720,27 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "start_line": {"type": "integer", "minimum": 1},
-                            "end_line": {"type": "integer", "minimum": 1},
+                            "line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": (
+                                    "Line the finding is on; for a range, its last line. "
+                                    "Omit for a file-level finding."
+                                ),
+                            },
+                            "start_line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "First line of a multi-line range.",
+                            },
+                            "end_line": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": (
+                                    "Last line of a range; another spelling of line. "
+                                    "Must equal line when both are sent."
+                                ),
+                            },
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),
@@ -1732,10 +1772,11 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
         # there — re-checking it would demand a single commit cover every file in
         # the PR, which a commit diff legitimately does not.
         pull_number = ctx.tool_state.pr_number or primary_repo_state(ctx.tool_state).issue_number
-        if pull_number is not None:
-            await reject_diff_that_does_not_match_the_pr(
-                ctx, diff_path=diff_path, pull_number=int(pull_number)
-            )
+        if pull_number is None:
+            raise ValueError("establish_review_scope requires a PR number on this run")
+        checked = await reject_diff_that_does_not_match_the_pr(
+            ctx, diff_path=diff_path, pull_number=int(pull_number)
+        )
         # Bind the head this route proved. A binding is valid for one head only:
         # proving a different head after an earlier binding is refused (naming
         # both short SHAs), and the earlier binding is cleared so publication
@@ -1752,6 +1793,7 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             raise ValueError(msg)
         if not earlier:
             primary.checkout_sha = api_head
+        ctx.tool_state.coverage.delivered_diffs = {diff_path: checked}
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
             "diffPath": diff_path,

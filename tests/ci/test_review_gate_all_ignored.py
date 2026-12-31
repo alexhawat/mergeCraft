@@ -12,7 +12,7 @@ evidence packet (the self-workflow's verdict recorder turns it into the
 ``approval_reason`` job output; the consumer templates read it from the action's
 ``evidence_packet`` output), never from PR text, labels or a check-run, and only after
 the neutral ``mergecraft-approval`` check has been attributed to this run and head. The
-same reason stops the Codex fallback and the Claude backstop: a later rung would reach
+same reason stops the Codex fallback: a later rung would reach
 the same result.
 
 Every case runs the workflow's own ``run:`` scripts as shell, the way the runner does.
@@ -183,7 +183,6 @@ def _record_self(tmp_path: Path, packets: dict[str, dict[str, Any]]) -> dict[str
     for rung, key in (
         ("opencode-go", "OPENCODE_GO_PACKET_FILE"),
         ("codex", "CODEX_PACKET_FILE"),
-        ("claude", "CLAUDE_PACKET_FILE"),
     ):
         path = tmp_path / f"packet-{rung}.json"
         if rung in packets:
@@ -329,9 +328,14 @@ def test_self_gate_policy_skip_requires_bound_packet_and_check(
     checks = [] if case == "missing_check" else [check]
     completed, summary = _gate_self(tmp_path, recorded, checks)
     assert (completed.returncode == 0) is passes, completed.stdout + completed.stderr
-    assert not passes or (
-        recorded["approval_reason"] == "review_policy" and "No approval was granted." in summary
-    )
+    assert ("No approval was granted." in summary) is passes
+    bound_packet = case not in {
+        "missing_packet",
+        "unknown_recognizer",
+        "wrong_tier",
+        "stale_packet_head",
+    }
+    assert recorded["approval_reason"] == ("review_policy" if bound_packet else "")
 
 
 @pytest.mark.parametrize(
@@ -389,10 +393,11 @@ def test_hardened_gate_honors_review_step_outcome(
         str(step["run"]), tmp_path, {"REVIEW_STEP_OUTCOME": outcome}, path_prefix=gh_bin
     )
     assert (completed.returncode == 0) is passes, completed.stdout + completed.stderr
-    assert passes or (
+    names_review_step = (
         "review step failed" in completed.stdout
         and "check-runs query failed" not in completed.stderr
     )
+    assert names_review_step is not passes, completed.stdout + completed.stderr
 
 
 def test_ordinary_neutral_keeps_todays_error(tmp_path: Path) -> None:
@@ -564,7 +569,7 @@ def test_hardened_policy_skip_requires_current_packet_and_neutral_check(
         str(step["run"]), tmp_path, env, path_prefix=_gh_mock(tmp_path, list(checks))
     )
     assert (completed.returncode == 0) is passes
-    assert not passes or "not reviewed" in summary.read_text(encoding="utf-8")
+    assert ("not reviewed" in summary.read_text(encoding="utf-8")) is passes
 
 
 @pytest.mark.parametrize(
@@ -588,33 +593,6 @@ def test_codex_fallback_still_runs_for_every_other_neutral(
     )
     assert completed.returncode == 0, completed.stderr
     assert outputs.get("need") == "true"
-
-
-@pytest.mark.parametrize(
-    ("packet", "need"),
-    [(_ALL_IGNORED, "false"), (_packet("neutral"), "true")],
-    ids=["all-ignored-holds-backstop", "failover-neutral-spends-backstop"],
-)
-def test_claude_backstop_after_a_failover_eligible_rung(
-    tmp_path: Path, packet: dict[str, Any], need: str
-) -> None:
-    """A failover-eligible failure normally lets a neutral through; not this one."""
-    root = stage_trusted_copy(tmp_path)
-    gh_dir = write_gh_mock(tmp_path, conclusion="neutral")
-    outputs, completed = run_decide_script(
-        tmp_path,
-        root / "scripts/decide_claude_fallback.sh",
-        env={
-            "OPENCODE_GO_OUTCOME": "failure",
-            "OPENCODE_GO_FAILOVER_ELIGIBLE": "true",
-            "CODEX_OUTCOME": "skipped",
-            "OPENCODE_GO_PACKET": json.dumps(packet),
-        },
-        gh_mock_dir=gh_dir,
-        cwd=root,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert outputs.get("need") == need
 
 
 def test_codex_job_runs_only_when_the_decide_step_asks() -> None:

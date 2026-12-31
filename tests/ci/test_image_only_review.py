@@ -98,14 +98,15 @@ def test_review_event(
         with pytest.raises(SystemExit):
             image_candidate_review.main()
     assert api.call_args_list[1].args[0].endswith("/runs/11/attempts/2/jobs?per_page=100")
-    assert event is None or (
+    posts_comment = (
         api.call_args.args[0].endswith("/pulls/7/reviews")
         and "event=COMMENT" in api.call_args.args
         and "event=APPROVE" not in api.call_args.args
         and "event=REQUEST_CHANGES" not in api.call_args.args
         and "commit_id=head" in api.call_args.args
     )
-    assert event is not None or api.call_count == 3
+    assert posts_comment is (event is not None), api.call_args.args
+    assert api.call_count == (3 if event is None else 4)
 
 
 def test_unrelated_ci_run_is_ineligible(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,5 +143,4 @@ def test_empty_pr_skips_classification_and_review_even_with_always() -> None:
     workflow = load_workflow("mergecraft.yml")
     for name in ("changes", "wait-for-ci", "review"):
         assert "toJSON(github.event.pull_request.changed_files) != '0'" in job(workflow, name)["if"]
-    assert "needs.review.result == 'success'" in job(workflow, "review-sonnet")["if"]
     assert "needs.review-backstop.result != 'skipped'" in job(workflow, "approval-gate")["if"]

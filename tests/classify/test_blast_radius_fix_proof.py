@@ -163,7 +163,9 @@ def test_a_fix_with_a_proven_receipt_passes_the_gate_and_stays_low() -> None:
     assert reasons["fix.proven"].lane == "low"
     assert reasons["fix.proven"].message
     assert _gates(result)["fix_proof"] is True
-    assert all(passed is True for passed in _gates(result).values())
+    checked_results = list(_gates(result).values())
+    assert checked_results
+    assert all(passed is True for passed in checked_results)
 
 
 def test_a_non_fix_pull_request_is_not_required_and_passes_the_gate() -> None:
@@ -348,7 +350,9 @@ def test_no_signal_omits_the_fix_proof_gate_and_emits_no_fix_reason() -> None:
     assert [reason.code for reason in without.reasons] == ["baseline.clean"]
     assert without.lane == "low"
     assert without.auto_merge_lane == "eligible"
-    assert all(passed is True for passed in _gates(without).values())
+    checked_results = list(_gates(without).values())
+    assert checked_results
+    assert all(passed is True for passed in checked_results)
     assert set(_PART2_GATES) <= set(_gates(without))
     assert _listed_in_gate_order(without)
     assert _gates(with_signal)["fix_proof"] is False
@@ -445,6 +449,7 @@ def test_the_invariant_table_has_both_eligible_and_non_eligible_rows() -> None:
     lanes = {result.auto_merge_lane for result in results}
 
     assert {"eligible", "assisted", "forbidden"} <= lanes
+    assert results
     assert all(_gates(result)["fix_proof"] is not None for result in results)
 
 
@@ -862,6 +867,7 @@ def test_the_fix_proof_adds_no_packet_section(tmp_path: Path) -> None:
     fix_keys = set(fix_packet.model_dump(mode="json"))
     assert fix_keys == set(feature_packet.model_dump(mode="json"))
     assert "fix.receipt.mismatch" in _packet_codes(fix_packet)
+    assert fix_keys
     assert not any("red_green" in key or "fix_proof" in key for key in fix_keys)
 
 
@@ -931,7 +937,9 @@ def test_a_low_packet_whose_checklist_lacks_fix_proof_is_refused() -> None:
     )
 
     assert "fix_proof" in _api().GATE_ORDER
-    assert all(gates.values())
+    checked_items = list(gates.values())
+    assert checked_items
+    assert all(checked_items)
     assert _is_low_risk_passing(packet) is False
     assert _is_clean_pass(packet) is False
     assert select_rule_id(packet) not in {"low_risk_passing", "clean_pass"}

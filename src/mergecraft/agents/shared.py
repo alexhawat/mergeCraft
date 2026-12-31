@@ -20,10 +20,11 @@ from loguru import logger
 from mergecraft.agents.activity_watchdog import DEFAULT_IDLE_TIMEOUT_S
 from mergecraft.errors import ConfigurationError
 from mergecraft.mcp.endpoints import mcp_role_url as _mcp_role_url
+from mergecraft.utils.git_setup import ASKPASS_CREDENTIALS_DIRNAME
 from mergecraft.utils.run_bounds import StreamCharges
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Iterable, Sequence
 
     from mergecraft.mcp.tool_state import ToolState
     from mergecraft.security.review_integrity import TreeBaseline
@@ -511,6 +512,17 @@ def with_prompt(result: AgentResult, prompt: str | None) -> AgentResult:
     return result
 
 
+def refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
+    """A failed result that carries no verdict and lets the chain advance."""
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        usage=usage,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 @dataclass(slots=True)
 class ResolvedInstructions:
     """Agent prompt bundle — mirrors ``utils.instructions.ResolvedInstructions``."""
@@ -574,6 +586,95 @@ def mcp_http_server_entry(ctx: AgentRunContext, agent_id: str | None) -> dict[st
     return entry
 
 
+# The children of the run temp dir that hold a harness's run config, login or
+# scratch home, plus the git credential helper directory. A harness chain shares
+# one temp dir, so every driver's file rules deny all of them, not only its own.
+# This is the one definition: a driver names its directory through
+# :func:`run_private_dir`, which refuses a child that is not listed here, and
+# builds its deny rules from :func:`run_private_dirs`.
+RUN_PRIVATE_CHILDREN: Final[tuple[str, ...]] = (
+    ".claude",
+    ".codex",
+    ".gemini",
+    "opencode-run-config",
+    "opencode-xdg-config",
+    "opencode-xdg-data",
+    "home",
+    ASKPASS_CREDENTIALS_DIRNAME,
+)
+
+
+def run_private_dir(tmpdir: str | Path, child: str) -> Path:
+    """Return the private child *child* of the run temp dir *tmpdir*.
+
+    Args:
+        tmpdir (str | Path): The run temp dir.
+        child (str): One of :data:`RUN_PRIVATE_CHILDREN`.
+
+    Returns:
+        Path: ``<tmpdir>/<child>``; the directory is not created.
+
+    Raises:
+        ValueError: When *child* is not listed in :data:`RUN_PRIVATE_CHILDREN`,
+            so a new harness directory cannot exist without its deny rules.
+    """
+    if child not in RUN_PRIVATE_CHILDREN:
+        msg = (
+            f"{child!r} is not a private run directory; "
+            "list it in RUN_PRIVATE_CHILDREN before a driver writes into it"
+        )
+        raise ValueError(msg)
+    return Path(tmpdir) / child
+
+
+def run_private_dirs(
+    ctx: AgentRunContext, *, extra_temp_dirs: Iterable[str | Path] = ()
+) -> tuple[Path, ...]:
+    """Return every directory of the run that no reviewer file tool may open.
+
+    Each listed child of the run temp dir (and of every temp dir in
+    *extra_temp_dirs*, for a caller that grants more than one), plus the
+    directory that holds the Codex run homes when Codex relocated it outside
+    the temp dir.
+
+    Args:
+        ctx (AgentRunContext): The run.
+        extra_temp_dirs (Iterable[str | Path]): Further temp dirs whose listed
+            children are private too.
+
+    Returns:
+        tuple[Path, ...]: The directories, without duplicates, in a stable order.
+    """
+    dirs: dict[Path, None] = {}
+    for tmpdir in (ctx.tmpdir, *extra_temp_dirs):
+        for child in RUN_PRIVATE_CHILDREN:
+            dirs.setdefault(run_private_dir(tmpdir, child))
+    try:
+        from mergecraft.agents.codex import codex_home_root
+
+        dirs.setdefault(codex_home_root(ctx))
+    except OSError as exc:
+        # The temp-dir children above are denied whatever happens here; a Codex
+        # run fails on the same error before it writes anything elsewhere.
+        logger.debug("could not resolve the relocated Codex home root: {}", exc)
+    return tuple(dirs)
+
+
+def run_private_path_forms(
+    ctx: AgentRunContext, *, extra_temp_dirs: Iterable[str | Path] = ()
+) -> list[str]:
+    """Return :func:`run_private_dirs` as POSIX strings, literal and resolved.
+
+    A reviewer may name either spelling (``/var`` and ``/private/var`` on
+    macOS, or a temp dir reached through a link), so rules list both.
+    """
+    forms: dict[str, None] = {}
+    for path in run_private_dirs(ctx, extra_temp_dirs=extra_temp_dirs):
+        forms.setdefault(path.as_posix())
+        forms.setdefault(path.resolve().as_posix())
+    return list(forms)
+
+
 def payload_shell_mode(ctx: AgentRunContext) -> str:
     """Read ``shell`` from dict or dataclass payloads (Action uses a dict)."""
     payload = ctx.payload
@@ -581,10 +682,14 @@ def payload_shell_mode(ctx: AgentRunContext) -> str:
     return str(shell or "restricted")
 
 
+def _event_payload(ctx: AgentRunContext) -> Any:
+    payload = ctx.payload
+    return payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+
+
 def payload_event_branch(ctx: AgentRunContext) -> str | None:
     """Read PR head branch from dict or dataclass event payloads."""
-    payload = ctx.payload
-    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    event = _event_payload(ctx)
     if isinstance(event, dict):
         branch = event.get("branch")
     elif event is not None:
@@ -594,6 +699,18 @@ def payload_event_branch(ctx: AgentRunContext) -> str | None:
     if isinstance(branch, str) and branch.strip():
         return branch.strip()
     return None
+
+
+def payload_event_is_pr(ctx: AgentRunContext) -> bool | None:
+    """Return the payload event's explicit ``is_pr`` flag, or ``None`` if absent."""
+    event = _event_payload(ctx)
+    if isinstance(event, dict):
+        value = event.get("is_pr")
+    elif event is None:
+        return None
+    else:
+        value = getattr(event, "is_pr", None)
+    return value if isinstance(value, bool) else None
 
 
 class Agent(Protocol):
@@ -887,11 +1004,12 @@ class CacheReadTokens(NamedTuple):
 
 
 def _extract_openai_cached_tokens(usage_payload: Mapping[str, Any]) -> int:
-    """Return the cached-input count from an OpenAI Responses / Chat Completions usage dict.
+    """Return the cached-input count from an OpenAI-style usage dict.
 
-    The two recognised shapes are ``prompt_tokens_details.cached_tokens``
-    (Chat Completions) and ``input_tokens_details.cached_tokens`` (Responses).
-    Returns ``0`` when neither is present or the payload is not a mapping — the
+    The recognised shapes are ``prompt_tokens_details.cached_tokens`` (Chat
+    Completions), ``input_tokens_details.cached_tokens`` (Responses) and the
+    flattened ``cached_input_tokens`` Codex emits on ``turn.completed``.
+    Returns ``0`` when none is present or the payload is not a mapping — the
     helper is intentionally non-raising so a malformed stream event cannot
     poison an accumulator.
     """
@@ -903,7 +1021,8 @@ def _extract_openai_cached_tokens(usage_payload: Mapping[str, Any]) -> int:
             cached = details.get("cached_tokens")
             if isinstance(cached, (int, float)):
                 return int(cached)
-    return 0
+    flattened = usage_payload.get("cached_input_tokens")
+    return int(flattened) if isinstance(flattened, (int, float)) else 0
 
 
 def resolve_cache_read(usage_payload: Mapping[str, Any]) -> CacheReadTokens:

@@ -100,6 +100,7 @@ def test_default_catalog_skips_without_override(tmp_path: Path) -> None:
         changed_files=["step-comment.py"],
         settings_overrides={"analyzers": {"overrides": {}}},
     )
+    assert enabled
     assert all(item.id != "antislop" for item in enabled)
 
 
@@ -250,7 +251,9 @@ def test_non_utf8_file_is_skipped_without_disabling_run(tmp_path: Path) -> None:
     )
     assert not result.skipped, result.skip_reason
     assert any(finding.rule_id == "antislop/step-comment" for finding in result.findings)
-    assert all(finding.path != "src/binary.py" for finding in result.findings)
+    checked_findings = list(result.findings)
+    assert checked_findings
+    assert all(finding.path != "src/binary.py" for finding in checked_findings)
 
 
 def test_per_rule_off_honoured(tmp_path: Path) -> None:
@@ -264,7 +267,7 @@ def test_per_rule_off_honoured(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     result = antislop.scan_changed_files(repo_root=repo, changed_files=[rel])
-    assert not any(finding.rule_id == "antislop/step-comment" for finding in result.findings)
+    assert list(result.findings) == []
 
 
 def test_path_ignore_honoured(tmp_path: Path) -> None:

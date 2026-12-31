@@ -18,7 +18,9 @@ import pytest
 from tests.mcp.test_git_tool import _ctx
 from tests.support.policy_fixtures import commit_all, init_git_repo
 
+from mergecraft.mcp import git as git_module
 from mergecraft.mcp.git import git_fetch_tool, git_tool
+from mergecraft.mcp.shared import ToolRefusedError
 from mergecraft.mcp.tool_state import ensure_repo_state
 
 if TYPE_CHECKING:
@@ -224,3 +226,120 @@ async def test_git_fetch_spawns_use_the_hardened_configuration(
     result = await git_fetch_tool(ctx).execute({})
     assert result.is_error is False, result.content[0]["text"]
     _assert_hardened(spy.calls)
+
+
+def _git_argvs(spy: _SpawnSpy) -> list[list[str]]:
+    return [argv for argv, _env in spy.calls]
+
+
+@pytest.mark.parametrize("shell", ["restricted", "disabled"])
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({"command": "status", "args": ["version", "--work-tree"]}, id="work-tree"),
+        pytest.param({"command": "status", "args": ["version", "--git-dir"]}, id="git-dir"),
+        pytest.param({"command": "status", "args": ["version", "-C"]}, id="dash-C"),
+        pytest.param({"command": "status", "args": ["--work-tree="]}, id="work-tree-empty"),
+        pytest.param({"command": "status", "args": ["--git-dir="]}, id="git-dir-empty"),
+        pytest.param({"command": "status", "args": ["-C", ""]}, id="dash-C-empty"),
+        pytest.param(
+            {"command": "ls-files", "args": ["-c", "alias.z=version", "z", "--work-tree"]},
+            id="after-subcommand-short-option",
+        ),
+        pytest.param({"command": "git status version --work-tree"}, id="command-string"),
+        pytest.param({"command": "git status --git-dir"}, id="command-string-git-dir"),
+    ],
+)
+async def test_global_option_without_a_value_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], shell: Any
+) -> None:
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    root = await asyncio.to_thread(_primary, tmp_path)
+    ctx = _ctx(root, shell=shell)
+    spy = _SpawnSpy(subprocess.Popen)
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    result = await git_tool(ctx).execute(params)
+    assert result.is_error is True
+    assert "requires a value" in result.content[0]["text"]
+    assert _git_argvs(spy) == []
+
+
+async def test_bound_global_options_are_forwarded_as_resolved_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, root, _nested = await asyncio.to_thread(_setup, tmp_path, monkeypatch)
+    recorded: list[list[str]] = []
+    real_run_git = git_module._run_git
+
+    def _record(args: list[str], **kwargs: Any) -> str:
+        recorded.append(list(args))
+        return real_run_git(args, **kwargs)
+
+    monkeypatch.setattr(git_module, "_run_git", _record)
+    _ok(await _run(ctx, ["-C", "src", "--get", "mc.probe"]))
+    _ok(await _run(ctx, ["--git-dir", ".git", "--work-tree", ".", "--get", "mc.probe"]))
+    _ok(await _run(ctx, ["--get", "mc.probe", "-C", "src", "-C", ".."]))
+    assert recorded == [
+        ["-C", str(root / "src"), "config", "--get", "mc.probe"],
+        [f"--git-dir={root / '.git'}", f"--work-tree={root}", "config", "--get", "mc.probe"],
+        ["-C", str(root / "src"), "-C", str(root), "config", "--get", "mc.probe"],
+    ]
+
+
+async def test_every_tool_spawn_runs_the_requested_subcommand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, root, _nested = await asyncio.to_thread(_setup, tmp_path, monkeypatch)
+    recorded: list[list[str]] = []
+    real_run_git = git_module._run_git
+
+    def _record(args: list[str], **kwargs: Any) -> str:
+        recorded.append(list(args))
+        return real_run_git(args, **kwargs)
+
+    monkeypatch.setattr(git_module, "_run_git", _record)
+    prefix = ["-C", str(root)]
+    _ok(await _run(ctx, ["HEAD:src/app.py"], command="git -C . show"))
+    _ok(await _run(ctx, ["-n", "x", "--", "src"], command="git -C . grep"))
+    _ok(await _run(ctx, ["HEAD", "HEAD"], command="git -C . merge-base"))
+    _ok(await _run(ctx, ["-1", "--format=%s"], command="git -C . log"))
+    assert [args[:3] for args in recorded] == [
+        [*prefix, "cat-file"],
+        [*prefix, "show"],
+        [*prefix, "grep"],
+        [*prefix, "merge-base"],
+        [*prefix, "log"],
+    ]
+    assert [git_module._subcommand_git_reads(args) for args in recorded] == [
+        "cat-file",
+        "show",
+        "grep",
+        "merge-base",
+        "log",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("options", "command"),
+    [
+        pytest.param(["--work-tree"], "status", id="work-tree-without-value"),
+        pytest.param(["--git-dir"], "status", id="git-dir-without-value"),
+        pytest.param(["-C"], "status", id="dash-C-without-value"),
+        pytest.param(["-c", "a.b=c"], "status", id="unmodelled-option"),
+        pytest.param(["--exec-path=/x"], "status", id="unmodelled-long-option"),
+        pytest.param([], "version", id="unlisted-subcommand"),
+        pytest.param([], "", id="no-subcommand"),
+        pytest.param([], "--version", id="option-as-subcommand"),
+    ],
+)
+def test_spawn_args_refuses_a_shifted_or_unlisted_subcommand(
+    options: list[str], command: str
+) -> None:
+    with pytest.raises(ToolRefusedError):
+        git_module._spawn_args(options, command, ["version"])
+
+
+def test_spawn_args_keeps_the_subcommand_after_bound_options() -> None:
+    options = ["-C", "/w/checkout", "--git-dir=/w/checkout/.git", "--work-tree=/w/checkout"]
+    assert git_module._spawn_args(options, "status", ["--short"]) == [*options, "status", "--short"]
+    assert git_module._spawn_args([], "log", ["-1"]) == ["log", "-1"]

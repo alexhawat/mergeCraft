@@ -10,17 +10,23 @@ Synthetic fixtures only: ``tests/evals/fixtures/synthetic_campaign/``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 from tests.evals.fixtures.synthetic_campaign import build
 
+from mergecraft.cli.eval_cli_output import read_json_or_jsonl
+
 
 def _document(tmp_path: Path) -> dict[str, Any]:
+    from mergecraft.evals.campaign import BenchmarkCampaignManifest
+
     campaign = build(tmp_path)
-    return json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    manifest = BenchmarkCampaignManifest.model_validate_json(campaign.manifest_path.read_bytes())
+    document = read_json_or_jsonl(campaign.case_list_path)
+    assert _included_ids(document) == {case.case_id for case in manifest.cases}
+    return document
 
 
 def _entry(document: dict[str, Any], case_id: str) -> dict[str, Any]:
@@ -139,7 +145,7 @@ def test_an_omitted_excluded_reason_is_treated_as_included(tmp_path: Path) -> No
     from evals.campaign_cases import validate_case_list
 
     campaign = build(tmp_path)
-    document = json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    document = read_json_or_jsonl(campaign.case_list_path)
     for entry in document["cases"]:
         entry["provenance"].pop("excluded_reason", None)
     report = validate_case_list(document, manifest_case_ids=_included_ids(document))
@@ -154,7 +160,7 @@ def test_a_manifest_case_cannot_be_excluded(tmp_path: Path) -> None:
     from mergecraft.evals.campaign import BenchmarkCampaignManifest
 
     campaign = build(tmp_path)
-    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_or_jsonl(campaign.manifest_path)
     manifest["cases"][0]["provenance"]["excluded_reason"] = "copyleft licence found on review"
     with pytest.raises(ValidationError, match="excluded case"):
         BenchmarkCampaignManifest.model_validate(manifest)

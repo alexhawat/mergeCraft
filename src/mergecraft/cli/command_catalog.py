@@ -32,6 +32,7 @@ COMMAND_TIERS: dict[str, Tier] = {
     "findings": "experimental",
     "friend": "experimental",
     "gha": "internal",
+    "history": "experimental",
     "init": "core",
     "mcp": "experimental",
     "model": "experimental",
@@ -152,6 +153,12 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Inspect and carry forward review findings a merge would otherwise bury.",
+    ),
+    "history": CommandEntry(
+        "history_cmd",
+        "app",
+        True,
+        "Build a local index of past reviews and what became of their findings.",
     ),
     "eval": CommandEntry(
         "eval_cmd",

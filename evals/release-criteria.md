@@ -7,11 +7,15 @@ All criteria must be met before tagging 1.0.
    provenance, verdict integrity and fail-closed delivery together.
 2. Publish a reproducible detection report with at least two distinct providers,
    immutable model pins, and at least three complete recorded runs per provider
-   on the same frozen, independently human-adjudicated held-out corpus. Every
+   on the same frozen, independently labelled held-out corpus. Every
    case must carry repository context and a closed-world baseline. Report
    deduplicated precision, recall and F1, case-clustered intervals, between-run
    variance, the clean-case false-positive rate, incomplete attempts, median
-   latency and median cost with measurement coverage. The clean-case target
+   latency and median cost with measurement coverage. A model whose provider
+   publishes no versioned identifier may take part only if the campaign
+   configuration names it in `unversioned_models` before the draw. The report
+   must then state that its version is not fixed and give the dates of the
+   runs. The clean-case target
    is at most one deduplicated finding per ten adjudicated zero-issue review
    attempts for each provider. Report the number of distinct cases and the
    confidence intervals with the point estimates. Use at least 30 distinct
@@ -33,7 +37,17 @@ All criteria must be met before tagging 1.0.
 
 The [repeated detection harness](README.md#repeated-held-out-detection-campaign)
 implements the campaign and credential-free rescore. Publication depends on
-independent two-rater human adjudication and on recorded live runs. Judge
+independent two-rater human labelling and on recorded live runs. Independently
+labelled means each of two raters labels every case alone and blind; each
+disagreement is then settled in writing either by the two raters together
+(`label_status: jointly_adjudicated`) or by a third person
+(`independently_adjudicated`); when both label sets agree on every case the
+receipt records `label_status: unanimous`. The gate accepts all three. Joint
+settlement is weaker evidence than an independent third person, and the
+published report states the method (or that there were no disagreements) and
+the agreement before discussion (raw agreement and Cohen's κ). The operator may
+keep the private campaign files while also labelling only if the campaign
+configuration sets `operator_custody` before the draw and the report says so. Judge
 calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
 [#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
 claims only; a campaign scored by the deterministic location scorer on

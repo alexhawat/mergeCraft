@@ -2,7 +2,7 @@
 
 RED suite for PR EV2 (sub-wave EV2.1; implementation EV2.2). Wave plan:
 ``.ignorelocal/waves/04-observability-eval-wave-plan.md``; test-plan doc:
-``docs/test-plans/04-observability-eval.md``.
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
 
 A lens (one review agent/perspective) earns its cost only by finding things no
 other lens found. Because ``score_findings``' matching is one-to-one within a

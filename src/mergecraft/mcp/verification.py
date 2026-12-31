@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
+from mergecraft.diff.sections import read_patch
 from mergecraft.findings.agent_adapter import (
     agent_finding_to_finding,
     finding_for_publication_validation,
@@ -209,7 +210,7 @@ def _apply_non_blocking_downgrade(
     transaction and no record of whether a row's severity is the original or a
     rewrite. The overlay design that would make it one write is declined and
     written up under "Deferred designs the review rounds declined" in
-    ``docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     ctx.tool_state.verified_ids.discard(fingerprint)
     if ctx.tool_state.analyzer_run is not None:
@@ -260,7 +261,7 @@ def _run_lane(ctx: ToolContext) -> str | None:
         if not path.is_file():
             continue
         classification = classify_run_blast_radius(
-            path.read_text(encoding="utf-8"), scope=scope, fix_proof=fix_proof
+            read_patch(path), scope=scope, fix_proof=fix_proof
         )
         if classification is not None:
             return classification.lane
@@ -367,7 +368,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
             from mergecraft.utils.diff_paths import changed_paths_from_diff
 
             try:
-                diff_text = Path(state.diff_path).read_text(encoding="utf-8")
+                diff_text = read_patch(Path(state.diff_path))
                 changed_paths = frozenset(changed_paths_from_diff(diff_text))
             except (OSError, ValueError):
                 return {

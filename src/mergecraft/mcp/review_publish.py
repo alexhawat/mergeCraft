@@ -36,6 +36,7 @@ import httpx
 from loguru import logger
 
 from mergecraft.analyzers.finding import try_resolve_finding_short_ids
+from mergecraft.diff.sections import read_patch
 from mergecraft.mcp.comment import add_footer
 from mergecraft.mcp.convergence_runtime import (
     collateral_by_fingerprint,
@@ -546,7 +547,7 @@ def _load_inline_anchor_index(primary: Any) -> InlineAnchorIndex | None:
     path = Path(str(diff_path))
     if not path.is_file():
         return None
-    return _inline_anchor_index_for_diff(path.read_text(encoding="utf-8"))
+    return _inline_anchor_index_for_diff(read_patch(path))
 
 
 def _inline_anchor_index_for_diff(diff_text: str) -> InlineAnchorIndex | None:
@@ -1095,6 +1096,24 @@ async def _post_review_with_write_retry(
             raise
 
 
+def _remerge_finding_ledger(ctx: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild the ledger block at the end of ``payload``'s review body.
+
+    Demoting an inline comment appends its text after the block. Ledger rows
+    are read from the first block of marker lines, so the body is cleared and
+    the block written again once the body has its final text.
+    """
+    from mergecraft.findings.ledger import merge_ledger_into_comment
+
+    book = ctx.tool_state.finding_ledger
+    updated = dict(payload)
+    updated["body"] = merge_ledger_into_comment(
+        str(payload.get("body") or ""),
+        records=book.records() if book is not None else [],
+    )
+    return updated
+
+
 async def create_github_review_with_anchor_recovery(
     ctx: ToolContext,
     *,
@@ -1219,6 +1238,9 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if request_changes_refused:
                         current["body"] = _with_refused_request_changes_line(current["body"])
+
+                # Every branch above may have moved comment text into the body.
+                current = _remerge_finding_ledger(ctx, current)
 
                 if _payload_signature(current) == prior_sig:
                     logger.error(
@@ -1630,7 +1652,7 @@ async def publish_github_review(
         if incremental_path:
             from pathlib import Path
 
-            incremental_diff_text = Path(incremental_path).read_text(encoding="utf-8")
+            incremental_diff_text = read_patch(Path(incremental_path))
 
     collateral_map = collateral_by_fingerprint(ctx)
     finding_rows = _finding_rows_for_provenance(ctx)
@@ -1989,6 +2011,11 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         line = valid_finding_line(row.get("line"))
         if line is not None:
             comment["line"] = line
+            # ``line`` is the last line of the range; a first line makes the
+            # published comment span the lines the finding cites.
+            start_line = valid_finding_line(row.get("start_line"))
+            if start_line is not None and start_line < line:
+                comment["start_line"] = start_line
         comments.append(comment)
     return comments
 

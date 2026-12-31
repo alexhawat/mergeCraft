@@ -1,5 +1,5 @@
-protocol_version=1
+protocol_version=2
 events=run_started,phase,phase,phase,phase,verdict,run_finished
-outcome=passed
+outcome=null
 exit_code=0
-verdict=pass
+verdict=dry-run

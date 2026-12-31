@@ -12,7 +12,6 @@ from tests.support.github_fakes import StrictGitHubClient
 
 from mergecraft.mcp.checkout import checkout_pr_tool
 from mergecraft.mcp.git import git_tool
-from mergecraft.mcp.git_guards import _is_denied_config_key
 
 
 class _RunGitRecorder:
@@ -25,10 +24,18 @@ class _RunGitRecorder:
         return self.output
 
 
-@pytest.mark.parametrize("subcommand", ["show-ref", "for-each-ref", "ls-remote"])
+@pytest.mark.parametrize(
+    ("subcommand", "expected"),
+    [
+        ("show-ref", [["show-ref"]]),
+        ("for-each-ref", [["for-each-ref"]]),
+        # ls-remote looks up the origin remote, then names it explicitly.
+        ("ls-remote", [["config", "--get", "remote.origin.url"], ["ls-remote", "origin"]]),
+    ],
+)
 @pytest.mark.asyncio
 async def test_readonly_discovery_verbs_allowed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subcommand: str, expected: list[list[str]]
 ) -> None:
     init_git_repo(tmp_path)
     recorder = _RunGitRecorder()
@@ -36,7 +43,7 @@ async def test_readonly_discovery_verbs_allowed(
 
     result = await git_tool(git_ctx(tmp_path)).execute({"command": subcommand})
     assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [[subcommand]]
+    assert recorder.calls == expected
 
 
 @pytest.mark.asyncio
@@ -118,18 +125,9 @@ async def test_config_list_refused_or_omits_credential_keys(
 
     result = await git_tool(git_ctx(tmp_path)).execute({"command": "config", "args": ["--list"]})
 
-    assert not result.is_error or recorder.calls == []
-    if result.is_error:
-        return
-
-    output = json.loads(result.content[0]["text"])["output"]
-    entries = [line.partition("=") for line in output.splitlines() if "=" in line]
-    leaks = [
-        (key, value)
-        for key, _, value in entries
-        if _is_denied_config_key(key) or "Authorization: Basic deadbeef" in value
-    ]
-    assert not leaks, f"credential key leaked in --list: {leaks}"
+    assert result.is_error is True, result.content[0]["text"]
+    assert recorder.calls == []
+    assert "Authorization: Basic deadbeef" not in str(result.content)
 
 
 _LOWERCASE_EXTRAHEADER_KEY = "http.https://github.com/.extraheader"
@@ -243,7 +241,7 @@ async def test_checkout_pr_parameter_aliases_resolve_to_pull_number(
     monkeypatch.setattr("mergecraft.mcp.checkout.get_git_status", lambda cwd: "")
     monkeypatch.setattr(
         "mergecraft.mcp.checkout._run_git",
-        lambda *args, **kwargs: "a" * 40 + "\n" if args[0][0] == "rev-parse" else "ok\n",
+        lambda *args, **kwargs: "a" * 40 + "\n" if args[0][0] == "rev-parse" else "",
     )
 
     result = await checkout_pr_tool(

@@ -96,11 +96,11 @@ def test_default_cost_estimate_is_conservative() -> None:
 
 
 def test_wilson_interval_empty_sample() -> None:
-    assert wilson_interval(0, 0) == (0.0, 0.0)
+    assert wilson_interval(0, 0) is None
 
 
 def test_bootstrap_rate_ci_degenerate_inputs() -> None:
-    assert bootstrap_rate_ci([]) == (0.0, 0.0)
+    assert bootstrap_rate_ci([]) is None
     assert bootstrap_rate_ci([True]) == (1.0, 1.0)
     assert bootstrap_rate_ci([False]) == (0.0, 0.0)
 
@@ -204,13 +204,13 @@ def test_load_stub_findings_precedence_and_filtering(tmp_path: Path) -> None:
 
 def test_maybe_configure_logfire_without_token(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.delenv("LOGFIRE_TOKEN", raising=False)
-    maybe_configure_logfire()  # must not raise
+    assert maybe_configure_logfire() is None  # must not raise
 
 
 def test_maybe_configure_logfire_without_logfire_installed(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("LOGFIRE_TOKEN", "test-token")
     monkeypatch.setitem(sys.modules, "logfire", None)  # forces ImportError on import
-    maybe_configure_logfire()  # must not raise
+    assert maybe_configure_logfire() is None  # must not raise
 
 
 # --- split / compare guards ---------------------------------------------------

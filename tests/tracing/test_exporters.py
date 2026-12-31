@@ -313,9 +313,12 @@ def test_otlp_sink_stamps_the_review_conversation_id(trace_event_data: dict[str,
     assert attrs["gen_ai.conversation.id"] == "0af7651916cd43dd8448eb211c80319c"
 
 
-@pytest.mark.parametrize(("status", "expected"), [("error", "ERROR"), ("ok", None)])
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [("error", ("ERROR", "unsafe fingerprint value")), ("ok", None)],
+)
 def test_otlp_sink_exports_an_error_status(
-    trace_event_data: dict[str, Any], status: str, expected: str | None
+    trace_event_data: dict[str, Any], status: str, expected: tuple[str, str] | None
 ) -> None:
     """A failed span exports OTel ``ERROR``, not ``unset``, with its error text.
 
@@ -335,9 +338,10 @@ def test_otlp_sink_exports_an_error_status(
     span = fake_tracer.spans[0]
     assert span.ended
     span_status = span.status
-    assert (span_status is None) == (expected is None)
-    assert span_status is None or span_status.status_code.name == expected
-    assert span_status is None or span_status.description == "unsafe fingerprint value"
+    exported = (
+        None if span_status is None else (span_status.status_code.name, span_status.description)
+    )
+    assert exported == expected
 
 
 def _llmobs_write(

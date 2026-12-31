@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from scripts.gen_reference_docs import render_ci_jobs, render_exits
 
 from mergecraft.cli.app import app as root_app
 from mergecraft.cli.auth_cmd import app as auth_app
@@ -199,12 +200,6 @@ def _patch_module_doc_paths(module: Any, *, cli_doc: Path, action_doc: Path) -> 
     module.ACTION_DOC_PATH = action_doc
 
 
-def _generator_splices_doc_paths() -> bool:
-    """True once RD1.2 retargets the generator off ``README.md`` sentinels."""
-    source = (REPO_ROOT / "scripts" / "gen_reference_docs.py").read_text(encoding="utf-8")
-    return "CLI_DOC_PATH" in source and "ACTION_DOC_PATH" in source
-
-
 _SCRATCH_ACTION_YML = """\
 inputs:
   prompt:
@@ -261,6 +256,29 @@ def _write_scratch_repo(tmp_path: Path, module: Any) -> dict[str, Path]:
     cli_doc.write_text(_SCRATCH_CLI_DOC, encoding="utf-8")
     action_doc.write_text(_SCRATCH_ACTION_REF, encoding="utf-8")
 
+    (cli_doc.parent / "EXIT-CODES.md").write_text(
+        "<!-- BEGIN:general-exits -->\n<!-- END:general-exits -->\n"
+        "<!-- BEGIN:review-exits -->\n<!-- END:review-exits -->\n",
+        encoding="utf-8",
+    )
+    (cli_doc.parent / "REVIEW-CHECKS.md").write_text(
+        "<!-- credential-patterns:start -->\n<!-- credential-patterns:end -->\n"
+        "<!-- BEGIN:redaction-options -->\n<!-- END:redaction-options -->\n",
+        encoding="utf-8",
+    )
+    module.REPO_ROOT = tmp_path
+    (tmp_path / ".github/workflows").mkdir(parents=True)
+    for filename in ("ci-test.yml", "ci.yml"):
+        (tmp_path / ".github/workflows" / filename).write_text(
+            "jobs:\n  sample:\n    name: Sample check\n", encoding="utf-8"
+        )
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        (tmp_path / relative).write_text(
+            "<!-- BEGIN:ci-jobs -->\n<!-- END:ci-jobs -->\n", encoding="utf-8"
+        )
+    (cli_doc.parent / "workflows.md").write_text(
+        "<!-- BEGIN:test-workflows -->\n<!-- END:test-workflows -->\n", encoding="utf-8"
+    )
     module.ACTION_YML_PATH = action_yml
     module.README_PATH = readme
     _patch_module_doc_paths(module, cli_doc=cli_doc, action_doc=action_doc)
@@ -324,18 +342,19 @@ def test_generator_check_fails_on_cli_doc_drift(
     assert module.main([]) == 0
 
     cli_doc = paths["cli_doc"]
-    generated = cli_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:cli-commands -->",
-        "| `mergecraft bogus` | drift injected by test_generator_check_fails_on_cli_doc_drift |\n"
-        "<!-- END:cli-commands -->",
-    )
-    assert mutated != generated, "fixture CLI sentinel marker not found; cannot inject drift"
-    cli_doc.write_text(mutated, encoding="utf-8")
+    assert cli_doc.is_file()
+    original_render = module._render_cli_section
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_cli(commands: Any) -> str:
+        return original_render(commands) + "| `mergecraft bogus` | drift injected |\n"
+
+    module._render_cli_section = _drifted_cli
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_cli_section = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/cli.md drifts"
@@ -351,20 +370,19 @@ def test_generator_check_fails_on_action_doc_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    generated = action_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:action-inputs -->",
-        "| `bogus_input` | `nope` | drift injected by test_generator_check_fails_on_action_doc_drift |\n"
-        "<!-- END:action-inputs -->",
-    )
-    assert mutated != generated, (
-        "fixture action-input sentinel marker not found; cannot inject drift"
-    )
-    action_doc.write_text(mutated, encoding="utf-8")
+    assert action_doc.is_file()
+    original_render = module._render_action_inputs
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
+        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
+
+    module._render_action_inputs = _drifted_actions
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_action_inputs = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/action-reference.md drifts"
@@ -476,20 +494,19 @@ def test_generator_check_mode_detects_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    generated = action_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:action-inputs -->",
-        "| `bogus_input` | `nope` | drift injected by test_generator_check_mode_detects_drift |\n"
-        "<!-- END:action-inputs -->",
-    )
-    assert mutated != generated, (
-        "fixture action-input sentinel marker not found; cannot inject drift"
-    )
-    action_doc.write_text(mutated, encoding="utf-8")
+    assert action_doc.is_file()
+    original_render = module._render_action_inputs
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
+        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
+
+    module._render_action_inputs = _drifted_actions
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_action_inputs = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when generated docs drift"
@@ -500,20 +517,86 @@ def test_generator_check_mode_detects_drift(
 
 
 def test_generator_fails_when_a_sentinel_pair_is_removed(tmp_path: Path) -> None:
-    assert _generator_splices_doc_paths(), (
-        "gen_reference_docs.py must splice docs/action-reference.md (RD1.2)"
-    )
     module = _load_gen_reference_docs()
     paths = _write_scratch_repo(tmp_path, module)
     action_doc = paths["action_doc"]
-
-    text = action_doc.read_text(encoding="utf-8")
-    assert "<!-- BEGIN:action-outputs -->" in text
-    stripped = text.replace("<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1)
-    assert stripped != text, "fixture action-output sentinel pair not found; cannot remove it"
+    stripped = _SCRATCH_ACTION_REF.replace(
+        "<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1
+    )
+    assert stripped != _SCRATCH_ACTION_REF
     action_doc.write_text(stripped, encoding="utf-8")
 
     with pytest.raises(SystemExit):
         module.main([])
     with pytest.raises(SystemExit):
         module.main(["--check"])
+
+
+def test_job_inventory_tracks_workflow_names(tmp_path: Path) -> None:
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    workflow = tmp_path / ".github/workflows/ci-test.yml"
+    workflow.write_text("jobs:\n  sample:\n    name: Renamed check\n", encoding="utf-8")
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    inventory = render_ci_jobs(workflow.parent)
+    assert "Renamed check" in inventory
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        assert inventory in (tmp_path / relative).read_text(encoding="utf-8")
+
+
+def test_exit_reference_refuses_new_constants_and_mismatched_mappings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mergecraft.cli import exits
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exits, "CLI_NEW_EXIT_CODE", 94, raising=False)
+        with pytest.raises(ValueError, match="CLI_NEW_EXIT_CODE"):
+            render_exits()
+    monkeypatch.setitem(exits.RUN_OUTCOME_EXIT_CODE, exits.RunOutcome.failed, 94)
+    with pytest.raises(ValueError, match="CLI_FAILED_EXIT_CODE"):
+        render_exits()
+
+
+def test_exit_reference_is_regenerated_from_live_constants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.cli import exits
+
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    monkeypatch.setattr(exits, "CLI_USAGE_EXIT_CODE", 99)
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    table = render_exits()["general-exits"]
+    assert "`99` | `CLI_USAGE_EXIT_CODE`" in table
+    assert table in (tmp_path / "docs/EXIT-CODES.md").read_text()
+
+
+def test_review_tables_follow_code_and_reject_hand_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.analyzers import redact
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    module = _load_gen_reference_docs()
+    _write_scratch_repo(tmp_path, module)
+    assert module.main([]) == 0
+    page = tmp_path / "docs/REVIEW-CHECKS.md"
+    text = page.read_text()
+    assert credential_patterns_markdown() in text
+    assert "`mysql`" in text
+    page.write_text(text.replace(credential_patterns_markdown(), "manual edit"))
+    assert module.main(["--check"]) == 1
+    page.write_text(text)
+    monkeypatch.setattr(
+        redact,
+        "_COMMAND_RULES",
+        (*redact._COMMAND_RULES, redact._CommandRule("exampleclient", (), ("-p",), False)),
+    )
+    assert module.main(["--check"]) == 1
+    assert module.main([]) == 0
+    assert "`exampleclient` | `-p` | Attached password" in page.read_text()

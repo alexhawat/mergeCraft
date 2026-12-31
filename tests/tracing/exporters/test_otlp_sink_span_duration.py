@@ -29,7 +29,10 @@ def test_exported_span_duration_matches_trace_event_wall_time(
     wall_seconds: int,
 ) -> None:
     """``ts_end_ns - ts_start_ns`` wall time must appear as OTel span duration, not ~15µs."""
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
 
     from mergecraft.tracing import TraceEvent
 

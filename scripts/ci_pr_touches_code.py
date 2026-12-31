@@ -46,23 +46,16 @@ def _matches_docs_only(path: str) -> bool:
 
 
 def changed_files(base_ref: str) -> list[str]:
-    result = subprocess.run(
-        ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    # A rename must expose the removed path too. Git's NUL format keeps
+    # whitespace and embedded newlines intact without quoting filenames.
+    diff = ["git", "diff", "--no-renames", "--name-only", "-z"]
+    result = subprocess.run([*diff, f"origin/{base_ref}...HEAD"], check=False, capture_output=True)
     if result.returncode != 0:
-        result = subprocess.run(
-            ["git", "diff", "--name-only", f"{base_ref}...HEAD"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        result = subprocess.run([*diff, f"{base_ref}...HEAD"], check=False, capture_output=True)
     if result.returncode != 0:
-        msg = result.stderr.strip() or result.stdout.strip() or "git diff failed"
-        raise RuntimeError(msg)
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        msg = result.stderr.strip() or result.stdout.strip() or b"git diff failed"
+        raise RuntimeError(msg.decode(errors="replace"))
+    return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
 
 
 def pr_touches_code(changed: list[str]) -> bool:

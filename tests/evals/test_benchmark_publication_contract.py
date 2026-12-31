@@ -17,9 +17,11 @@ from mergecraft.evals.benchmark import (
     DetectionCaseResult,
     DetectionExecutionReceipt,
     DetectionMetrics,
+    DetectionRunIdentity,
     ReviewingModelPin,
     run_structural_replay,
 )
+from mergecraft.evals.campaign import OPERATOR_CUSTODY_DISCLOSURE
 from mergecraft.evals.judge_calibration import (
     CalibrationSplitReport,
     calibration_report_sha256,
@@ -131,7 +133,7 @@ def _two_rater_receipt(
                 "schema_version": "1.1.0",
                 "corpus_commit": CORPUS_COMMIT,
                 "case_hashes": case_hashes,
-                "label_status": "independently_adjudicated",
+                "label_status": "unanimous",
                 "raters": list(raters),
                 "label_sets": pins,
                 "agreement": {"case_kappa": 1.0, "location_agreement": 1.0},
@@ -296,13 +298,13 @@ def _result(
             eligible=True,
             reason="all labels eligible",
         ),
-        execution_identity={
-            "provider": provider,
-            "requested_model": model,
-            "executed_model": model,
-            "immutable_model_pin": model if pin_matches else f"{model}@different",
-            "pin_provenance": "operator-declared",
-        },
+        execution_identity=DetectionRunIdentity(
+            provider=provider,
+            requested_model=model,
+            executed_model=model,
+            immutable_model_pin=model if pin_matches else f"{model}@different",
+            pin_provenance="operator-declared",
+        ),
     )
     base = run_structural_replay(root / "missing-bank", providers=(provider,))
     recorded_model = model if pin_matches else f"{provider}/different"
@@ -412,12 +414,14 @@ def test_keyless_publication_recomputes_each_provider_and_keeps_unknown_cost_nul
     manifest, results = _campaign(tmp_path)
     summary = build_publication(manifest, results)
     assert [provider.model for provider in summary.providers] == list(MODELS)
-    assert all(provider.recall == 1.0 for provider in summary.providers)
-    assert all(provider.corpus_confirmed_f1 == 1.0 for provider in summary.providers)
-    assert all(provider.cost_known is False for provider in summary.providers)
-    assert all(provider.cost_usd is None for provider in summary.providers)
-    assert all(provider.unadjudicated == 0 for provider in summary.providers)
-    assert all(provider.false_positives == 0 for provider in summary.providers)
+    checked_providers = list(summary.providers)
+    assert checked_providers
+    assert all(provider.recall == 1.0 for provider in checked_providers)
+    assert all(provider.corpus_confirmed_f1 == 1.0 for provider in checked_providers)
+    assert all(provider.cost_known is False for provider in checked_providers)
+    assert all(provider.cost_usd is None for provider in checked_providers)
+    assert all(provider.unadjudicated == 0 for provider in checked_providers)
+    assert all(provider.false_positives == 0 for provider in checked_providers)
     assert summary.conservative_reserved_spend_usd == 2.0
 
     summary_path, report_path = write_publication(summary, output_dir=tmp_path / "published")
@@ -668,6 +672,40 @@ def test_reported_cost_above_operator_limit_is_rejected(tmp_path: Path) -> None:
     results[0].write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="per-review ceiling"):
         build_publication(manifest, results)
+
+
+def test_a_known_cost_is_published_as_a_possible_list_price_estimate(tmp_path: Path) -> None:
+    """A Codex review's cost is estimated, so no report may call it the actual cost."""
+    manifest, results = _campaign(tmp_path)
+    for path in results:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        receipt = payload["detection"]["case_results"][0]["execution_receipt"]
+        receipt |= {"cost_known": True, "cost_usd": 0.25}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    summary = build_publication(manifest, results)
+    summary_path, report_path = write_publication(summary, output_dir=tmp_path / "published")
+
+    assert [provider.cost_usd for provider in summary.providers] == [0.25, 0.25]
+    disclosure = "where it reports none, an estimate at published list prices"
+    published = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert any(disclosure in limitation for limitation in published["limitations"])
+    report = report_path.read_text(encoding="utf-8")
+    assert "$0.2500" in report
+    assert disclosure in report
+    assert "Actual cost" not in report
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_operator_custody_is_disclosed_only_when_declared(tmp_path: Path, held: bool) -> None:
+    manifest, results = _campaign(tmp_path)
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["operator_custody"] = held
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+
+    summary = build_publication(manifest, results)
+
+    assert (OPERATOR_CUSTODY_DISCLOSURE in summary.limitations) is held
 
 
 def test_human_receipt_prevents_manifest_from_flipping_closed_world(tmp_path: Path) -> None:

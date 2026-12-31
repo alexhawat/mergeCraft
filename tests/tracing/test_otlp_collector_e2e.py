@@ -19,6 +19,30 @@ _GEN_AI_ATTRS = (
     "gen_ai.usage.output_tokens",
 )
 
+# What scripts/run_otlp_collector_e2e.py passes in. Read at import because the
+# hermetic guard clears MERGECRAFT_* and OTEL_* before each test.
+_HARNESS_ENV = {
+    name: value
+    for name in (
+        "MERGECRAFT_OTEL_COLLECTOR_DUMP",
+        "MERGECRAFT_OTEL_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+    )
+    if (value := os.environ.get(name))
+}
+
+
+@pytest.fixture(autouse=True)
+def _restore_harness_environment(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _isolate_environment: None,
+) -> None:
+    """Hand the harness variables back to the live tests after the scrub."""
+    if request.node.get_closest_marker("integration"):
+        for name, value in _HARNESS_ENV.items():
+            monkeypatch.setenv(name, value)
+
 
 def _dump_path() -> Path:
     raw = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP", "")
@@ -68,13 +92,19 @@ def test_one_trace_per_run_holds_against_the_collector() -> None:
     assert len(ids) == 1, f"one-trace-per-run violated at collector: {ids}"
 
 
-@pytest.mark.integration
-def test_env_cli_yaml_precedence_resolves_to_live_sink() -> None:
+@pytest.fixture
+def live_endpoint() -> str:
     endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or os.environ.get(
         "MERGECRAFT_OTEL_ENDPOINT", ""
     )
     if not endpoint:
         pytest.skip("live collector endpoint env is unset")
+    return endpoint
+
+
+@pytest.mark.integration
+def test_env_cli_yaml_precedence_resolves_to_live_sink(live_endpoint: str) -> None:
+    endpoint = live_endpoint
     from mergecraft.config import RepoSettings
     from mergecraft.tracing import sink_factory
     from mergecraft.tracing.exporters import last_otel_endpoint
@@ -95,22 +125,37 @@ def test_env_cli_yaml_precedence_resolves_to_live_sink() -> None:
     assert host in str(resolved)
 
 
+@pytest.fixture
+def dump_path() -> Path:
+    dump = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP")
+    if not dump:
+        pytest.skip("collector dump path unset — wrong-endpoint gate is not wired")
+    return Path(dump)
+
+
 @pytest.mark.integration
-def test_wrong_exporter_endpoint_fails_the_job() -> None:
+def test_wrong_exporter_endpoint_fails_the_job(
+    dump_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Guard-deletion: exporting only to a closed port must not produce a collector dump."""
     from mergecraft.config import RepoSettings
     from mergecraft.tracing import sink_factory
     from mergecraft.tracing.event import TraceEvent
+    from mergecraft.tracing.exporters import last_otel_endpoint
 
+    closed_port = "http://127.0.0.1:1/v1/traces"
+    # Operator-supplied, so the sink keeps it instead of dropping it as repo config.
+    monkeypatch.setenv("MERGECRAFT_OTEL_ENDPOINT", closed_port)
     settings = RepoSettings.model_validate(
         {
             "tracing": {
                 "enabled": True,
-                "sinks": [{"type": "otel", "endpoint": "http://127.0.0.1:1/v1/traces"}],
+                "sinks": [{"type": "otel", "endpoint": closed_port}],
             }
         }
     ).tracing
     sink = sink_factory(settings)
+    assert last_otel_endpoint() == closed_port
     event = TraceEvent(
         kind="llm.call",
         span_id="1",
@@ -123,12 +168,14 @@ def test_wrong_exporter_endpoint_fails_the_job() -> None:
         attrs={"gen_ai.operation.name": "chat"},
     )
     writer = getattr(sink, "write", None)
-    if callable(writer):
-        writer(event)
-    dump = os.environ.get("MERGECRAFT_OTEL_COLLECTOR_DUMP")
-    if not dump:
-        pytest.skip("collector dump path unset — wrong-endpoint gate is not wired")
-    blob = Path(dump).read_text(encoding="utf-8") if Path(dump).is_file() else None
+    assert callable(writer)
+    writer(event)
+    flush = getattr(sink, "flush", None)
+    assert callable(flush)
+    # A span that still reached the collector would also break the post-seed one-trace test.
+    flush()
+    blob = dump_path.read_text(encoding="utf-8") if dump_path.is_file() else None
+    # honesty: accept a run without any dump file proves the same as a dump without the span
     assert blob is None or "gen_ai.operation.name" not in blob, (
         "wrong endpoint still produced collector traffic (failure swallowed)"
     )

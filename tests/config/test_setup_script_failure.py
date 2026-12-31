@@ -94,11 +94,10 @@ def test_inconclusive_maps_to_neutral_check_conclusion() -> None:
     conclusion_items = list(RUN_OUTCOME_CONCLUSION.items())
     assert conclusion_items
     for outcome, conclusion in conclusion_items:
-        assert (
-            conclusion == "success"
-            if outcome is RunOutcome.passed
-            else conclusion in {"failure", "neutral", "timed_out"}
-        ), f"{outcome!r} mapped to an unknown / success conclusion {conclusion!r}"
+        allowed = (
+            {"success"} if outcome is RunOutcome.passed else {"failure", "neutral", "timed_out"}
+        )
+        assert conclusion in allowed
 
 
 async def test_setup_failure_reason_recorded_on_result_output(

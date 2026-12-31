@@ -42,6 +42,11 @@ deliberately leaves out: a recognizer that matches but is not opted in to ``skip
 and a pin bump whose verifying check has not passed from a trusted GitHub App. With
 ``lite`` off both stay ``full``.
 
+One check runs before every recognizer: a diff that names a file which steers reviews
+(an instruction or skill source, a file a review skill inlines, agent or
+``.mergecraft/`` configuration; :func:`~mergecraft.context.instruction_discovery.steers_review`)
+is always ``full``, never ``skip`` or ``lite``, whatever its changes look like.
+
 The tier is a pure function of the diff, the config, head-side text used only to prove
 a markdown edit stays out of a code fence, and the names of the checks that passed on
 the head SHA from a configured trusted App (the I/O shell filters by ``app.slug``).
@@ -52,6 +57,7 @@ Exports:
     TriageDecision: The tier, the recognizer behind it, and why.
     TriageInputs: What the I/O layer reads for one pull request.
     triage_diff: The pure tier decision.
+    review_steering_paths: The paths in a diff that always get the full review.
     recognize_pin_bump, recognize_prose_only, recognize_whitespace_only,
     recognize_generated, recognize_comment_only: The recognizers.
     COMMENT_ONLY_SUFFIXES: The closed ``//``-comment language list.
@@ -68,7 +74,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from mergecraft.analyzers.scope import changed_paths_from_scope, parse_diff_scope
 from mergecraft.classify.change_classifier import _HIGH_STAKES_PATH_PARTS
 from mergecraft.classify.generated_files import FileKind, classify_path, has_generated_marker
-from mergecraft.context.instruction_discovery import is_instruction_path
+from mergecraft.context.instruction_discovery import steers_review
 from mergecraft.diff import diff_lines, parse_diff
 from mergecraft.review_policy.manifest_names import (
     DEPENDENCY_MANIFEST_NAMES,
@@ -90,39 +96,15 @@ _SHA: Final[re.Pattern[str]] = re.compile(
 )
 _FENCE: Final[re.Pattern[str]] = re.compile(r"^\s{0,3}(```|~~~)")
 _PROSE_SUFFIXES: Final[tuple[str, ...]] = (".md", ".markdown", ".txt")
-# A prose skip must never hide a dependency change or an instruction that steers
-# later reviews: both kinds of file read as prose by suffix alone. Manifest and
-# lockfile names are compared lowercased (the path is lowercased first).
-_AGENT_INSTRUCTION_BASENAMES: Final[frozenset[str]] = frozenset(
-    {
-        "agents.md",
-        "claude.md",
-        "gemini.md",
-        "skill.md",
-        "copilot-instructions.md",
-        ".cursorrules",
-        ".windsurfrules",
-        ".clinerules",
-    }
-)
-_PROSE_REFUSED_BASENAMES: Final[frozenset[str]] = (
-    frozenset(name.lower() for name in DEPENDENCY_MANIFEST_NAMES | LOCKFILE_NAMES)
-    | _AGENT_INSTRUCTION_BASENAMES
-)
-_PROSE_REFUSED_PATH_PARTS: Final[tuple[str, ...]] = (
-    ".github/skills/",
-    ".github/instructions/",
-    ".github/prompts/",
-    ".github/chatmodes/",
-    ".claude/",
-    ".cursor/",
-    ".agents/",
-    ".codex/",
-    ".windsurf/",
-    ".mergecraft/",
-    "agent-instructions",
+# A prose skip must never hide a dependency change: a manifest or lockfile can
+# read as prose by suffix alone. The names are compared lowercased (the path is
+# lowercased first). A file that steers later reviews is refused separately, by
+# the shared ``steers_review`` predicate.
+_PROSE_REFUSED_BASENAMES: Final[frozenset[str]] = frozenset(
+    name.lower() for name in DEPENDENCY_MANIFEST_NAMES | LOCKFILE_NAMES
 )
 _MARKDOWN_SUFFIXES: Final[tuple[str, ...]] = (".md", ".markdown")
+_UNREADABLE_PATH: Final[str] = "(unreadable path)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,22 +313,33 @@ def _prose_file_ok(file: _File, head_text: str) -> bool:
     return True
 
 
-def _steers_review(path: str, extras: frozenset[str]) -> bool:
-    """Whether ``path`` is an instruction source, a ``.mergecraft/`` file or similar.
+def review_steering_paths(
+    diff_text: str, *, instruction_extra_filenames: Collection[str] = ()
+) -> tuple[str, ...]:
+    """Return the paths ``diff_text`` names that steer reviews, sorted.
 
-    Instruction discovery's own predicate decides first, so the two can never
-    drift; the lowercased name and directory checks also cover other casings
-    and agent config directories discovery does not read.
+    Every name a section carries is checked: the post-image path, a rename or
+    copy source, and the paths the scope parser reads from the same text. A
+    section whose paths cannot be read is reported as ``"(unreadable path)"``:
+    what cannot be named cannot be shown to be an ordinary file.
+
+    Args:
+        diff_text (str): The unified diff the tier is decided from.
+        instruction_extra_filenames (Collection[str], optional):
+            ``review.instructionExtraFilenames``.
+
+    Returns:
+        tuple[str, ...]: The steering paths; empty when the diff names none.
     """
-    lowered = f"/{path.lower()}"
-    if is_instruction_path(path, extra_filenames=extras):
-        return True
-    name = PurePosixPath(lowered).name
-    if name in _AGENT_INSTRUCTION_BASENAMES:
-        return True
-    if "/" not in path.strip("/") and name in {extra.lower() for extra in extras}:
-        return True
-    return any(part in lowered for part in _PROSE_REFUSED_PATH_PARTS)
+    sections = parse_diff(diff_text).files
+    paths = {path for section in sections for path in section.paths}
+    paths.update(changed_paths_from_scope(parse_diff_scope(diff_text)))
+    steering = {
+        path for path in paths if steers_review(path, extra_filenames=instruction_extra_filenames)
+    }
+    if any(not section.paths for section in sections):
+        steering.add(_UNREADABLE_PATH)
+    return tuple(sorted(steering))
 
 
 def recognize_prose_only(
@@ -375,7 +368,7 @@ def recognize_prose_only(
                 return False
             if is_dependency_manifest_path(path) or is_build_manifest_path(path):
                 return False
-            if _steers_review(path, extras):
+            if steers_review(path, extra_filenames=extras):
                 return False
         head_text = head_files.get(file.path)
         if head_text is None:
@@ -816,13 +809,21 @@ def triage_diff(
     ``requireChecks`` or no ``trustedCheckApps``, which can never pass). It never
     takes a diff away from ``skip``.
 
-    ``instruction_extra_filenames`` is ``review.instructionExtraFilenames``, so
-    an extra instruction source is never recognised as prose.
+    Before any recognizer runs, a diff that names a file which steers reviews
+    (:func:`review_steering_paths`) is ``full``: such a file is never skipped
+    and never given the ``lite`` call, whichever recognizer its changes would
+    match. ``instruction_extra_filenames`` is ``review.instructionExtraFilenames``,
+    whose repository-root names are such files too.
     """
     if not config.enabled:
         return _full("review.fastPath is not enabled")
     if not diff_text.strip():
         return _full("the diff is empty")
+    if review_steering_paths(diff_text, instruction_extra_filenames=instruction_extra_filenames):
+        return _full(
+            "the diff changes an instruction, skill, agent-configuration or .mergecraft "
+            "file, which always gets the full review"
+        )
     heads = head_files or {}
     matched: list[str] = []
     if recognize_pin_bump(diff_text):
@@ -897,5 +898,6 @@ __all__ = [
     "recognize_pin_bump",
     "recognize_prose_only",
     "recognize_whitespace_only",
+    "review_steering_paths",
     "triage_diff",
 ]

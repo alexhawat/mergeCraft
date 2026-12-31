@@ -190,6 +190,8 @@ def _read_the_diff(ctx: ToolContext) -> None:
     the diff. The attempt reads the diff file itself: the fixture's diff adds no
     line, and a hunk that adds nothing is evidenced only by its diff section.
     """
+    from pathlib import Path
+
     from mergecraft.evidence.trajectory import record_tool_call
 
     diff_path = primary_repo_state(ctx.tool_state).diff_path
@@ -199,6 +201,7 @@ def _read_the_diff(ctx: ToolContext) -> None:
         tool="shell",
         arguments={"command": f"cat {diff_path}"},
         ok=True,
+        output=Path(diff_path).read_text(encoding="utf-8"),
     )
 
 
@@ -425,7 +428,7 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
     if order == "submit_then_publish":
         await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
     submission = ctx.tool_state.terminal_submission
-    assert order == "publish_then_submit" or submission is not None
+    assert (submission is not None) is (order == "submit_then_publish")
     publish_body = (
         "Requesting changes."
         if order == "publish_then_submit"

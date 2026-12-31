@@ -26,13 +26,16 @@ from mergecraft.agents.shared import (
     agent,
     classify_provider_error_kind,
     log_token_table,
-    mcp_auth_headers,
     provider_error_metadata,
+    refused_result,
+    run_private_dir,
     stderr_tail_for_error,
     with_prompt,
 )
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME, VERIFIER_SYSTEM_PROMPT
+from mergecraft.config.env import McpEnv
 from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
+from mergecraft.security.private_files import write_private_file
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
     enrich_tool_request,
@@ -63,6 +66,12 @@ if TYPE_CHECKING:
 
 GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
 GOOGLE_GENERATIVE_AI_API_KEY_ENV = "GOOGLE_GENERATIVE_AI_API_KEY"
+
+# The settings name the per-run bearer's env var; the Gemini CLI resolves
+# ``${NAME}`` in settings strings at load, and the value rides the child env
+# only (``_build_env``). The name comes from the model that owns it
+# (``McpEnv``), the same variable the Claude, Codex and OpenCode drivers use.
+_GEMINI_MCP_TOKEN_ENV: str = str(McpEnv.model_fields["mcp_token"].validation_alias)
 
 # S7 / AR-D16 — the Gemini sibling of the Claude deny list. Every production
 # mode is non-committing, so the reviewer never needs Gemini's *built-in*
@@ -102,7 +111,19 @@ def _strip_provider_prefix(specifier: str) -> str:
 
 
 def _gemini_home(ctx: AgentRunContext) -> Path:
-    return Path(ctx.tmpdir) / ".gemini"
+    """Private run-temp child the CLI reads as ``$HOME/.gemini``."""
+    return run_private_dir(ctx.tmpdir, ".gemini")
+
+
+def _gemini_mcp_headers(ctx: AgentRunContext) -> dict[str, str]:
+    """``Authorization`` header naming the per-run bearer's env var, not its value.
+
+    Empty when no per-run token was issued (dev and test runs that start the
+    server without ``start_mcp_http_server``).
+    """
+    if not ctx.mcp_auth_token:
+        return {}
+    return {"Authorization": f"Bearer ${{{_GEMINI_MCP_TOKEN_ENV}}}"}
 
 
 def _context_file_name() -> str:
@@ -182,7 +203,7 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     from mergecraft.tracing.signals import current_agent_id
 
     agent_id = current_agent_id()
-    headers: dict[str, str] = {**mcp_auth_headers(ctx)}
+    headers: dict[str, str] = _gemini_mcp_headers(ctx)
     if agent_id:
         headers["X-MergeCraft-Agent-Id"] = agent_id
     # Marks every call from this CLI as a Gemini call on whichever route the
@@ -251,7 +272,8 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
         },
     }
     config_path = gemini_home / "settings.json"
-    config_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    # Owner-only from creation, like the drivers' other run config files.
+    write_private_file(config_path, json.dumps(settings, indent=2))
     # write_mcp_config runs in the root orchestrator, before the privilege
     # drop wraps the actual gemini subprocess in setpriv — a plain mkdir()
     # here creates gemini_home owned by root regardless of its parent's
@@ -289,7 +311,12 @@ def _normalize_gemini_api_key(env: dict[str, str]) -> None:
 
 
 def _build_env(ctx: AgentRunContext) -> dict[str, str]:
-    env = build_agent_env("gemini", {"HOME": str(Path(ctx.tmpdir))}, model=ctx.resolved_model)
+    extra: dict[str, str] = {"HOME": str(Path(ctx.tmpdir))}
+    # The settings reference the bearer by name; only set it when a token was
+    # issued, so the reference is absent from both the file and the env otherwise.
+    if ctx.mcp_auth_token:
+        extra[_GEMINI_MCP_TOKEN_ENV] = ctx.mcp_auth_token
+    env = build_agent_env("gemini", extra, model=ctx.resolved_model)
     _normalize_gemini_api_key(env)
     return env
 
@@ -479,23 +506,6 @@ def _version_refusal(cli: str) -> str | None:
     )
 
 
-def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
-    """A failed result that carries no verdict.
-
-    Not retryable on Gemini (the tree will not change by retrying), but the
-    review may move to the next configured reviewer.
-    """
-    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
-
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        usage=usage,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
-
-
 def _run_gemini_once(
     *,
     cli: str,
@@ -508,7 +518,7 @@ def _run_gemini_once(
     del mcp_config  # MCP lives in $HOME/.gemini/settings.json from write_mcp_config()
     refusal = _checkout_refusal(ctx)
     if refusal is not None:
-        return with_prompt(_refused_result(refusal), prompt)
+        return with_prompt(refused_result(refusal), prompt)
     model = None
     if ctx.resolved_model:
         model = _strip_provider_prefix(ctx.resolved_model)
@@ -549,7 +559,7 @@ def _run_gemini_once(
     after = _checkout_refusal(ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return with_prompt(_refused_result(after, usage=result.usage), prompt)
+        return with_prompt(refused_result(after, usage=result.usage), prompt)
     return result
 
 
@@ -958,7 +968,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     await _await_dependency_installation(ctx)
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return _refused_result(refusal)
+        return refused_result(refusal)
 
     # From here until the run ends, mergeCraft's own tools check any tree they
     # are about to produce against the same rule (``mcp.gemini_tree_guard``).
@@ -976,7 +986,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             _checkout_refusal, ctx
         )
         if refusal is not None:
-            return _refused_result(refusal)
+            return refused_result(refusal)
         render_result = render_for_run(ctx, "gemini")
         subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
         write_mcp_config(ctx)
@@ -1011,7 +1021,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     after = await asyncio.to_thread(_checkout_refusal, ctx)
     if after is not None:
         _record_tree_refusal(ctx, after)
-        return merge_manifest_metadata(_refused_result(after, usage=result.usage), render_result)
+        return merge_manifest_metadata(refused_result(after, usage=result.usage), render_result)
     finalized = await finalize_agent_result(ctx, result)
     return merge_manifest_metadata(finalized, render_result)
 

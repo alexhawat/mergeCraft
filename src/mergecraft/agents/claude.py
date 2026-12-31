@@ -31,6 +31,8 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     mcp_http_server_entry,
     provider_error_metadata,
+    run_private_dir,
+    run_private_path_forms,
 )
 from mergecraft.agents.verifier import (
     VERIFIER_AGENT_NAME,
@@ -148,6 +150,13 @@ _CLAUDE_STREAMING_API_EVENTS: frozenset[str] = frozenset(
 )
 
 
+# What Claude Code returns in place of a ``Bash`` output too large to show whole: a
+# preview of a saved file, or the text with its middle dropped.
+_CLAUDE_CUT_OUTPUT_RE: re.Pattern[str] = re.compile(
+    r"\A\s*<persisted-output>|^\.\.\. \[\d+ (?:lines|characters) truncated\] \.\.\.$", re.M
+)
+
+
 def _claude_result_text(content: object) -> str:
     """Flatten a ``tool_result`` ``content`` (text, or a list of text blocks) to a string."""
     if isinstance(content, str):
@@ -186,6 +195,7 @@ def _record_claude_exec_result(
         output=text,
         failed=bool(is_error),
         timed_out=bool(is_error) and text.lstrip().lower().startswith("command timed out"),
+        output_cut=_CLAUDE_CUT_OUTPUT_RE.search(text) is not None,
     )
 
 
@@ -203,7 +213,7 @@ _CLAUDE_MCP_TOKEN_ENV: str = str(McpEnv.model_fields["mcp_token"].validation_ali
 
 def _claude_mcp_config_dir(ctx: AgentRunContext) -> Path:
     """Run-temp child holding ``mcp.json``; denied to Claude's read and edit tools."""
-    return Path(ctx.tmpdir) / ".claude"
+    return run_private_dir(ctx.tmpdir, ".claude")
 
 
 def _claude_mcp_server_entry(ctx: AgentRunContext, agent_id: str) -> dict[str, Any]:
@@ -263,9 +273,14 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     return str(config_path)
 
 
-def _claude_isolation_flags() -> list[str]:
+def claude_isolation_flags() -> list[str]:
     """Flags that keep Claude Code from loading project settings and extra MCP config."""
     return ["--setting-sources", "user", "--strict-mcp-config"]
+
+
+def _claude_isolation_flags() -> list[str]:
+    """Internal alias kept for the threat-model reference and existing callers."""
+    return claude_isolation_flags()
 
 
 def _write_claude_system_prompt(ctx: AgentRunContext, system: str) -> str:
@@ -399,12 +414,15 @@ def _claude_unmovable_secret_paths(ctx: AgentRunContext) -> list[str]:
     """Return the run's credential paths Claude must be denied (HS4).
 
     The static set is the runner's mounts and kernel state the image cannot
-    move. The run-specific Codex ``auth.json`` is appended because the image
+    move. Every private run directory is appended, in its literal and resolved
+    spelling (``run_private_path_forms``): this run's own MCP config directory,
+    which the CLI loads and the reviewer has no reason to read, and the run
+    directories of the other harnesses a chain shares the temp dir with. The
+    run-specific Codex ``auth.json`` is named as well, because the image
     controls that file's mode and a ``Read`` would otherwise expose the
-    subscription token to the reviewer. The run's own MCP config directory is
-    appended too: the CLI loads it, and the reviewer has no reason to read it.
+    subscription token to the reviewer.
     """
-    paths = [*_CLAUDE_UNMOVABLE_SECRET_PATHS, str(_claude_mcp_config_dir(ctx))]
+    paths = [*_CLAUDE_UNMOVABLE_SECRET_PATHS, *run_private_path_forms(ctx)]
     try:
         from mergecraft.agents.codex import _codex_home
 

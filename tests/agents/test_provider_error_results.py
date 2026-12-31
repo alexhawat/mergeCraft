@@ -7,13 +7,14 @@ whenever the CLI exited 0, and on a non-zero exit the retry decision was made
 from stderr alone, so a documented 429 body neither failed the attempt nor
 advanced the chain (audit §H3, §H4).
 
-The invalid-key and clean runs of Claude Code and the Gemini CLI are the
-recorded captures under ``tests/fixtures/recorded`` (replayed at their recorded
-exit code, and at the other one where the test is about "any exit code").
-Rate-limited runs, error results at exit 0, Gemini's ``error`` event and every
-OpenCode stream are not recorded yet: those streams are written here, in the
-shapes the drivers assume, until a capture replaces them. Each harness is
-driven through its real streaming entry point with a fake CLI.
+The invalid-key and clean runs of Claude Code, the Gemini CLI, Codex and
+OpenCode are the recorded captures under ``tests/fixtures/recorded`` (replayed
+at their recorded exit code, and at the other one where the test is about "any
+exit code"). Rate-limited runs, error results at exit 0, Gemini's ``error``
+event and the legacy OpenCode ``error.data`` shape are not recorded yet: those
+streams are written here, in the shapes the drivers assume, until a capture
+replaces them. Each harness is driven through its real streaming entry point
+with a fake CLI.
 """
 
 from __future__ import annotations
@@ -124,6 +125,20 @@ def _run_recorded_gemini(tmp_path: Path, scenario: str, code: int | None = None)
     ctx = _ctx(tmp_path, "google/gemini-2.5-pro")
     return gemini._run_gemini_streaming(
         cmd=[cli], ctx=ctx, model="gemini-2.5-pro", prompt="p", stdin_text="p"
+    )
+
+
+def _run_recorded_opencode(tmp_path: Path, scenario: str, code: int | None = None) -> AgentResult:
+    """Replay the recorded OpenCode stream, at its recorded exit code by default."""
+    capture = load_capture("opencode", scenario)
+    exit_code = _recorded_exit("opencode", scenario) if code is None else code
+    cli = _write_lines_cli(tmp_path, "fake-opencode", capture.stdout_lines, exit_code)
+    ctx = _ctx(tmp_path, "opencode/big-pickle")
+    return opencode._run_opencode_cli_streaming(
+        cmd=[cli],
+        ctx=ctx,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        session={},
     )
 
 
@@ -395,14 +410,7 @@ def test_clean_result_still_succeeds(harness: str, tmp_path: Path) -> None:
     elif harness == "gemini":
         result = _run_recorded_gemini(tmp_path, "ok")
     else:
-        result = _run_opencode(
-            tmp_path,
-            [
-                {"type": "step_start", "sessionID": "o1"},
-                {"type": "text", "sessionID": "o1", "part": {"text": "All good."}},
-            ],
-            0,
-        )
+        result = _run_recorded_opencode(tmp_path, "ok")
 
     expected_output = {
         "claude": _recorded_result("claude-code", "ok")["result"],
@@ -411,7 +419,7 @@ def test_clean_result_still_succeeds(harness: str, tmp_path: Path) -> None:
             for event in map(json.loads, load_capture("gemini-cli", "ok").stdout_lines)
             if event.get("type") == "message" and event.get("role") == "assistant"
         ),
-        "opencode": "All good.",
+        "opencode": "OK",
     }
     assert result.success is True
     assert result.error is None
@@ -475,6 +483,50 @@ def test_codex_turn_failed_at_exit_zero_fails(tmp_path: Path) -> None:
     assert "Invalid API key" in (result.error or "")
     assert is_retryable_failure(result) is False
     assert may_advance_chain(result) is True
+
+
+_CODEX_RETRY_NOTICE = {"type": "error", "message": "Reconnecting... 1/5"}
+
+
+def test_codex_recovering_from_a_dropped_stream_succeeds(tmp_path: Path) -> None:
+    """Codex reports a retry as ``error``; ``turn.completed`` says the retry worked.
+
+    Unrecorded: the operator's captures hold a failed Codex run, not a recovery.
+    """
+    result = _run_codex(
+        tmp_path,
+        [
+            {"type": "thread.started", "thread_id": "t1"},
+            _CODEX_RETRY_NOTICE,
+            {"type": "message.completed", "message": {"content": "verdict"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+        ],
+        0,
+    )
+
+    assert result.error is None
+    assert result.success is True
+    assert result.output == "verdict"
+
+
+@pytest.mark.parametrize(
+    ("events", "code"),
+    [
+        ([_CODEX_RETRY_NOTICE], 0),
+        ([_CODEX_RETRY_NOTICE, {"type": "turn.failed", "error": {"message": "gave up"}}], 0),
+        ([{"type": "turn.failed", "error": {"message": "x"}}, {"type": "turn.completed"}], 0),
+        ([{"type": "turn.completed"}, _CODEX_RETRY_NOTICE], 0),
+        ([_CODEX_RETRY_NOTICE, {"type": "turn.completed"}], 1),
+    ],
+    ids=["never-completed", "gave-up", "failed-turn-is-final", "error-after-turn", "exit-1"],
+)
+def test_codex_stays_failed_without_a_completed_recovery(
+    tmp_path: Path, events: list[dict[str, Any]], code: int
+) -> None:
+    result = _run_codex(tmp_path, events, code)
+
+    assert result.success is False
+    assert result.error
 
 
 def test_claude_error_subtype_with_is_error_false_fails(tmp_path: Path) -> None:

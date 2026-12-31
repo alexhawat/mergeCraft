@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-import yaml
+from scripts.workflow_yaml import load_workflow_file
 
 from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, as_list, job, load_workflow, workflow_on
 
@@ -73,13 +73,18 @@ def _trigger_block(doc: dict[str, Any], event: str) -> dict[str, Any] | None:
     return block if isinstance(block, dict) else {}
 
 
+def _required_workflow(path: Path) -> dict[str, Any]:
+    doc = load_workflow_file(path)
+    assert doc is not None, path
+    assert doc["jobs"], path
+    return doc
+
+
 def _workflows_with(event: str) -> dict[str, dict[str, Any]]:
     """Every workflow under ``.github/workflows`` with an ``on.<event>`` trigger."""
     found: dict[str, dict[str, Any]] = {}
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            continue
+        doc = _required_workflow(path)
         block = _trigger_block(doc, event)
         if block is not None:
             found[path.name] = block
@@ -146,9 +151,7 @@ def test_no_workflow_opens_a_pull_request_against_main() -> None:
     offenders: list[str] = []
     openers: list[str] = []
     for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            continue
+        doc = _required_workflow(path)
         for name, body in (doc.get("jobs") or {}).items():
             for step in (body.get("steps") or []) if isinstance(body, dict) else []:
                 run = str(step.get("run", "")) if isinstance(step, dict) else ""
@@ -335,6 +338,7 @@ def test_the_guard_job_holds_nothing_and_cannot_be_skipped() -> None:
     assert "if" not in spec, "a skipped job reports success to a required check"
     assert "permissions" not in spec
     steps = spec["steps"]
+    assert steps
     assert all("if" not in step and "uses" not in step for step in steps), (
         "the guard runs one unconditional script and never checks out code"
     )
@@ -445,7 +449,7 @@ def test_the_integration_branch_requires_the_review_and_the_test_tier() -> None:
     ]
     assert TEST_TIER_CONTEXT in tier_names, f"{TEST_TIER_WORKFLOW} no longer emits the context"
     assert rules["pull_request"]["required_approving_review_count"] == 0
-    assert rules["pull_request"]["allowed_merge_methods"] == ["merge", "squash"]
+    assert rules["pull_request"]["allowed_merge_methods"] == ["merge"]
     # A pull request into test is reviewed once; it is not re-reviewed each time
     # another one merges, so the up-to-date policy stays off.
     assert rules["required_status_checks"]["strict_required_status_checks_policy"] is False

@@ -12,14 +12,17 @@ from typing import Any
 import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
+from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.api.session import workspace_payload
-from mergecraft.friend.document import check, issue, load_document, view
+from mergecraft.friend.document import EditorDocument, check, issue, load_document, view
 from mergecraft.friend.library import (
     LibraryError,
     apply,
     delete,
+    entry_version,
     list_entries,
     load,
     missing_providers,
@@ -38,8 +41,9 @@ class LibraryRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    document: dict[str, Any]
+    document: EditorDocument
     overwrite: bool = False
+    hashes: dict[str, str] = Field(default_factory=dict)
 
 
 class ApplySource(BaseModel):
@@ -55,7 +59,7 @@ class ApplyRequest(BaseModel):
     """The source an apply reads, and optionally the document the page holds."""
 
     source: ApplySource
-    document: dict[str, Any] | None = None
+    document: EditorDocument | None = None
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -88,6 +92,12 @@ def _summary(pipeline: Mapping[str, Any]) -> str:
     return " · ".join(parts) or "empty pipeline"
 
 
+def _agent_names(pipeline: Mapping[str, Any]) -> set[Any]:
+    """Return the roster's names; a hand-written roster that is not a mapping has none."""
+    agents = pipeline.get("agents")
+    return set(agents) if isinstance(agents, Mapping) else set()
+
+
 def _known_pipelines(state: Any) -> list[tuple[Any, dict[str, Any]]]:
     rows: list[tuple[Any, dict[str, Any]]] = []
     for workspace in state.workspaces:
@@ -110,13 +120,14 @@ def get_templates(request: Request) -> list[dict[str, Any]]:
 
 @router.get("/library")
 def list_library(request: Request) -> list[dict[str, Any]]:
-    """Return every saved pipeline with its summary and the workspaces it matches."""
+    """Return every saved pipeline with its summary, the workspaces it matches and its error."""
     state = _state(request)
     known = _known_pipelines(state)
     rows: list[dict[str, Any]] = []
     for entry in list_entries(directory=state.library_dir):
         pipeline = entry["pipeline"]
-        names = set(pipeline.get("agents") or {})
+        names = _agent_names(pipeline)
+        broken = entry["error"] is not None
         used_by = [
             {
                 "workspace": workspace.id,
@@ -124,14 +135,15 @@ def list_library(request: Request) -> list[dict[str, Any]]:
                 "same": keys == pipeline,
             }
             for workspace, keys in known
-            if set(keys.get("agents") or {}) == names
+            if not broken and _agent_names(keys) == names
         ]
         rows.append(
             {
                 "name": entry["name"],
-                "summary": _summary(pipeline),
+                "summary": "" if broken else _summary(pipeline),
                 "modified": entry["modified"],
                 "usedBy": used_by,
+                "error": entry["error"],
             }
         )
     return rows
@@ -142,12 +154,16 @@ def open_library(request: Request, name: str) -> Any:
     """Open one saved pipeline as a ``library`` workspace."""
     state = _state(request)
     try:
+        version = entry_version(name, directory=state.library_dir)
         document = load(name, directory=state.library_dir)
+        if version != entry_version(name, directory=state.library_dir):
+            return _error(409, "stale-library", "The saved pipeline changed while reading it.")
         workspace = open_library_workspace(state, name)
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     return {
         "workspace": workspace_payload(workspace),
+        "hashes": {"library": version},
         "document": document,
         "view": view(workspace, document),
         "issues": check(workspace, document),
@@ -155,7 +171,15 @@ def open_library(request: Request, name: str) -> Any:
 
 
 @router.put("/library/{name:path}")
-def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
+async def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
+    """Hold the run manager's save slot throughout validation and writing."""
+    async with request.app.state.friend.runs.save_slot() as available:
+        if not available:
+            return _error(409, "busy", "Wait for the active run to finish before saving.")
+        return await run_in_threadpool(_put_library, request, name, body)
+
+
+def _put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     """Store a document's roster keys under *name*."""
     state = _state(request)
     if not valid_name(name):
@@ -164,7 +188,13 @@ def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     if (path.is_file() or path.is_symlink()) and not body.overwrite:
         return _error(409, "exists", f"a saved pipeline named {name!r} already exists")
     try:
-        save(name, body.document, directory=state.library_dir)
+        save(
+            name,
+            body.document,
+            directory=state.library_dir,
+            expected_version=body.hashes.get("library") if body.overwrite else "",
+            conditional=True,
+        )
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     return {"name": name}
@@ -200,6 +230,8 @@ def apply_source(request: Request, workspace_id: str, body: ApplyRequest) -> Any
         return _error(404, "unknown-template", f"unknown template {body.source.template!r}")
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
+    except YamlLimitError:
+        raise
     except (ValueError, OSError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read")
 

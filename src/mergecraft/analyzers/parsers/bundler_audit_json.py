@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_optional_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     taxonomy_category,
 )
@@ -44,6 +45,7 @@ def parse_bundler_audit_json(
 ) -> list[Finding]:
     _ = repo_root
     payload = require_json_object(raw, what="bundler-audit JSON output")
+    require_fields(payload, results=list)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
@@ -51,8 +53,13 @@ def parse_bundler_audit_json(
     if not isinstance(results, list):
         return findings
     for result in results:
-        if not isinstance(result, dict):
-            continue
+        require_fields(result, type=str)
+        if "advisory" in result and not isinstance(result["advisory"], dict):
+            msg = "expected JSON field advisory of type dict"
+            raise ValueError(msg)
+        if "gem" in result and not isinstance(result["gem"], dict):
+            msg = "expected JSON field gem of type dict"
+            raise ValueError(msg)
         advisory_raw = result.get("advisory")
         advisory = advisory_raw if isinstance(advisory_raw, dict) else {}
         gem_raw = result.get("gem")

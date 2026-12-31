@@ -77,7 +77,7 @@ def _run_payload(tmp_path: Path, script: str, *, env: dict[str, str] | None = No
         argv=("bash", "-c", script),
         cwd=tmp_path,
         env=env if env is not None else {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
-        mode="native",
+        mode="repo-native",
     )
     argv, preexec = _sandboxed_argv(plan, context)
     result = _run_subprocess(
@@ -132,38 +132,54 @@ def test_analyzer_payload_cannot_write_outside_scratch(tmp_path: Path) -> None:
         shutil.rmtree(outside_dir, ignore_errors=True)
 
 
-def test_userspace_egress_analysis_never_reaches_uid_zero(tmp_path: Path) -> None:
-    """The bridge path either keeps a non-root payload or fails closed by name."""
-    from mergecraft.analyzers.egress import FilteredEgressSetupError
+def _egress_plan(tmp_path: Path) -> Any:
     from mergecraft.analyzers.resolve import AnalyzerPlan
-    from mergecraft.analyzers.run import _run_subprocess, _sandboxed_argv
 
-    context = _untrusted_context(tmp_path)
-
-    class _StubEgressSession:
-        def wrap_argv(self, argv: list[str]) -> list[str]:
-            return list(argv)
-
-    plan = AnalyzerPlan(
+    return AnalyzerPlan(
         manifest_id="uid-probe",
         argv=("id", "-u"),
         cwd=tmp_path,
         env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
-        mode="native",
+        mode="repo-native",
     )
-    try:
-        argv, preexec = _sandboxed_argv(
-            plan,
+
+
+class _StubEgressSession:
+    def __init__(self, *, bridge: bool) -> None:
+        self.bridge = bridge
+
+    def wrap_argv(self, argv: list[str]) -> list[str]:
+        if self.bridge:
+            return ["python", "-m", "mergecraft.analyzers.egress_bridge", *argv]
+        return list(argv)
+
+
+def test_userspace_egress_refuses_a_root_mapped_bridge(tmp_path: Path) -> None:
+    from mergecraft.analyzers.egress import FilteredEgressSetupError
+    from mergecraft.analyzers.run import _sandboxed_argv
+
+    context = _untrusted_context(tmp_path)
+    with pytest.raises(FilteredEgressSetupError, match="bridge cannot carry the privilege drop"):
+        _sandboxed_argv(
+            _egress_plan(tmp_path),
             context,
             event_name="pull_request_target",
             event={"_uid_probe": True},
-            egress_session=_StubEgressSession(),
+            egress_session=_StubEgressSession(bridge=True),
         )
-    except FilteredEgressSetupError as exc:
-        if not str(exc).strip():
-            pytest.fail("the F4 failure must carry a named reason")
-        return
 
+
+def test_userspace_egress_analysis_never_reaches_uid_zero(tmp_path: Path) -> None:
+    from mergecraft.analyzers.run import _run_subprocess, _sandboxed_argv
+
+    plan = _egress_plan(tmp_path)
+    argv, preexec = _sandboxed_argv(
+        plan,
+        _untrusted_context(tmp_path),
+        event_name="pull_request_target",
+        event={"_uid_probe": True},
+        egress_session=_StubEgressSession(bridge=False),
+    )
     result = _run_subprocess(
         argv,
         plan=plan,

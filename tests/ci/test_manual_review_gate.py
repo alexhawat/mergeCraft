@@ -91,8 +91,9 @@ def test_each_event_that_reaches_the_gate_job_has_one_enforcing_step() -> None:
     shared = "needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'"
     assert manual == f"github.event_name == 'workflow_dispatch' && {shared}"
     assert automatic == (
-        f"github.event_name == 'pull_request_target' && {shared}"
-        " && steps.split.outputs.accepted != 'true'"
+        "github.event_name == 'pull_request_target' && "
+        "needs.review.outputs.split_selected != 'true' && "
+        f"{shared} && steps.split.outputs.accepted != 'true'"
     )
     on = workflow_on(load_workflow(_WORKFLOW))
     assert isinstance(on, dict)
@@ -132,7 +133,6 @@ def test_the_recorder_exposes_the_reviewed_commit(tmp_path: Path, head: str | No
     result = _run(
         _step("review-backstop", _RECORD).get("run"),
         {
-            "CLAUDE_PACKET_FILE": str(tmp_path / "absent-claude.json"),
             "CODEX_PACKET_FILE": str(packet),
             "OPENCODE_GO_PACKET_FILE": str(tmp_path / "absent-go.json"),
             "GITHUB_OUTPUT": str(output),

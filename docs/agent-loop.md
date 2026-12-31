@@ -19,9 +19,10 @@ The machine surface is `mergecraft review --agent`.
    mergecraft review --agent
    ```
    JSONL events on stdout: `run_started` · `phase` · `finding` · `verdict` ·
-   `run_finished`. Each event stamps `protocol_version` (`1`). CLI JSON
-   envelopes keep `schema_version` (`1.0.0`); both fields survive and alias
-   each other.
+   `run_finished`. Each event stamps `protocol_version` (`1` for reviews; `2`
+   for dry-run previews). CLI JSON envelopes keep `schema_version` (`1.0.0`),
+   except the `review --dry-run` JSON preview envelope, which is `1.1.0` for
+   its additive `dry_run` and `outcome` fields.
 3. **Consume findings** — parse each `finding` line as it arrives (before
    `verdict`). Human text, if any, is on stderr; do not redirect stdout away
    from the JSONL stream.
@@ -48,7 +49,7 @@ authoritative in [`skills/harnesses.yaml`](../skills/harnesses.yaml).
 
 ## Public MCP (same engine, different wire)
 
-[`docs/mcp.md`](mcp.md) documents the **product MCP** profile: six semantic tools over
+[`docs/mcp.md`](mcp.md) documents the **product MCP** profile: nine semantic tools over
 stdio for Cursor, Claude Desktop, Codex, Gemini CLI, and OpenCode. It uses the same
 review engine and completed-review store as this page's JSONL loop — `review_change`
 is not a second workflow, just MCP instead of `mergecraft review --agent` stdout.

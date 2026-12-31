@@ -83,9 +83,5 @@ async def test_select_lenses_skip_does_not_raise(monkeypatch: pytest.MonkeyPatch
         except types.JevError as exc:
             pytest.fail(f"select_lenses must not raise JevError on skip (D4); code={exc.code}")
     assert transport.calls == 0
-    skipped = getattr(selected, "skipped", False)
-    if skipped:
-        assert_honest_skip(selected, logs, reason="credential_absent")
-        return
-    assert selected.source == "triggers" or selected.lens_ids == ()
-    assert any("credential_absent" in line for line in logs) or skipped
+    assert selected.skipped is True
+    assert_honest_skip(selected, logs, reason="credential_absent")

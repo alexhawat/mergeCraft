@@ -177,7 +177,30 @@ reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned.
+the lines it returned. Source and diff reads use the same file operands. In shell
+commands a word beginning with an unquoted, unescaped `#` starts a comment.
+
+For a checked-out pull request, mergeCraft checks the commit and tracked files
+after checkout and before accepting a verdict. If the commit changed, the index
+or tracked files are dirty, or Git cannot verify them, the review is incomplete.
+Only reads of the stored diff retain credit. A clean checkout is needed to retry.
+A pull request read earns credit only for complete lines whose returned text
+matches the same path and line numbers in the reviewed commit or the stored
+diff, even if an edit is reverted before the verdict. Missing text, including
+a native tool's display-only receipt, proves no line.
+
+`git show REV:<path>` counts only when `REV` is the reviewed
+commit; a read of the base version covers no added line. A local review records no
+reviewed commit, because its diff may hold uncommitted changes, so there `git show
+REV:<path>` covers nothing and the prompt points to `read_diff` instead. A command that names two line
+counts, or carries an option that prints something else (`--help`, `--version`), covers
+nothing. When the output was cut, only the lines that came back count: the
+end of a long `shell` output, the start of a `git show` preview, and none where the
+harness does not say which lines it kept. A read that failed or ran in the background
+covers nothing. A changed file Git prints as binary is shown as text when it is
+readable, whatever `.gitattributes` says; a file that still has no readable text is
+listed as unreviewable, unless its type is a listed opaque type (see **Source
+coverage** below).
 Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
@@ -202,9 +225,9 @@ alongside OpenCode reads and observable shell commands. A request alone earns
 no credit: Claude Code is credited with the numbered lines a result returned,
 Gemini CLI with a file it returned in full or with the line range it reports.
 A read whose result shortened a long line, a search, a failed read and a read
-made by a Claude Code subagent earn nothing. Cursor Cloud needs a reachable MCP
-server and observable reads. If the cloud run supplies no read evidence,
-coverage remains `not_observed`.
+made by a Claude Code subagent earn nothing. Cursor Cloud does not review pull
+requests; a permitted cloud run needs a reachable MCP server and observable reads. If the
+cloud run supplies no read evidence, coverage remains `not_observed`.
 
 On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
 that only already-reviewed pull requests touched; see
@@ -281,8 +304,28 @@ base commits, and a blocking rule (one scoped over `**/*.lock`, say) fails
 pinned or is truncated, a base commit the checkout does not hold, an evaluation
 error) the run gets the full review instead.
 
+**Files that steer reviews are never `skip` or `lite`.** One check runs before
+every recognizer. A diff that names an instruction or skill file (`AGENTS.md`,
+`CLAUDE.md`, `GEMINI.md`, a `SKILL.md`, Copilot instructions, Cursor and
+Windsurf rules, a `review.instructionExtraFilenames` name), a file under the
+`references/` directory of a review skill, agent configuration (`.claude/`,
+`.cursor/`, `.codex/`, `.gemini/`, `.opencode/`, `.agents/`, `.github/prompts/`
+and the like) or anything under `.mergecraft/` is never `skip` and never `lite`
+on this path, whichever recognizer its changes match: a verified pin bump
+inside `AGENTS.md`, a marked generated file named `generated/AGENTS.md` and a
+prose edit to a skill reference are all reviewed. The check covers every file
+instruction discovery can load, so no content-based shortcut takes a change to
+text the reviewer may be told to follow away from the reviewer. A rename or
+copy counts under both names, and a diff section whose path cannot be read
+counts as such a file. The same check applies to ignored paths and to
+re-approval, below. Outcomes decided from the event rather than the files (the
+draft policy, the same-head and superseded-head skips) do not read file content
+and are unchanged.
+
 **Re-approval over changelog prose (`review.fastPath.reapproval`).** Off by
 default; needs `review.fastPath.enabled` in the operator's base-side config.
+A `reapproval.paths` entry that names a file which steers reviews, a
+`review.instructionExtraFilenames` name included, is never carried over.
 When mergeCraft already passed the pull request on an earlier head `P` and the
 only PR-authored change since is prose in a `reapproval.paths` file (the root
 `CHANGELOG.md` by default) — a one-line changelog fix, or a merge of the base
@@ -345,7 +388,12 @@ dialect as policy `scope.path` and declared Scope paths: `*` stays inside one
 directory and `**` spans zero or more. The YAML
 half is read from the operator's side only — the base snapshot of a
 `pull_request_target` run, the base commit's config on any other pull request —
-so a pull request cannot ignore its own files. When the complete file listing of
+so a pull request cannot ignore its own files. A file that steers reviews (the
+list under "Files that steer reviews" above) is never ignored: the matcher checks
+this before any glob, so neither the default `**/CHANGELOG.md` nor an operator's
+`**` takes `.cursor/rules/CHANGELOG.md`, a skill reference or
+`.mergecraft/config.yaml` out of the reviewer's diff, and a pull request that
+changes one is never an all-ignored skip. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
 the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
 review", and `mergecraft-approval` is left to a human. Ignored paths are not
@@ -467,11 +515,68 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
+**Analyzers that did not finish.** Every summary of a review names them: the
+review body and the step summary in their Analyzers row, both check runs, the
+combined review of a split run (per part), the text of `mergecraft review` and
+its JSON output (`unfinished_analyzers`). `status_checks` only decides whether
+the check runs are posted; the other places name them either way. An analyzer
+did not finish when it could not start, timed out, returned an invalid report,
+or exited with an error code after it reported findings. Those findings are
+kept. This is information: it changes no verdict, conclusion or exit code.
+
+**Added files and the base.** `osv-scanner`, `trivy`, `oasdiff` and `buf`
+compare the change with the base revision. A file the change adds has no earlier
+version, so every finding in it is new (`oasdiff` compares it with an empty
+document, `buf` lints it). The earlier version is read from the base revision,
+never from the reviewed tree. If the base cannot be resolved, or a file cannot be
+read on one side, that file is left out and the analyzer did not finish, with the
+reason. A moved file counts as added. A deleted file needs no scan.
+
 **Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
 
 **Clustering:** findings that agree on path, line span, scope, attribution and normalized message text publish **one** finding with corroborating evidence and raised `confidence`. Different tools that word the same defect differently (ruff `F401` vs pylint `W0611`, for example) are not merged today. A hit merged into a cluster is recorded `merged` and points at the surviving finding's fingerprint.
 
 **Verification:** Critical/Major analyzer hits are **hypotheses** until the read-only `mergecraft-verifier` subagent confirms, downgrades, or drops them. Drops write a reason under `## Withdrawn review findings (known non-issues)` **and** are recorded against the hit in the disposition ledger (`dropped:verifier`, or `downgraded` with the old and new severity).
+
+**Incomplete scans.** The check summary names selected analyzers that timed out,
+could not start, or returned an invalid report. Disabled tools, tools without
+matching files and absent repository-provided tools do not count as failures.
+When no analyzer produced a verdict the catalog stays unavailable. Findings
+on a changed file withheld from the reviewer appear with path, rule ID and
+severity only. Findings on unchanged files remain a count. These notices do
+not change approval.
+
+**Source coverage.** A changed file that shows no readable line is unreviewable
+whatever it is called, so the run is not complete. The Action lists it in
+`unreviewablePaths`; `mergecraft review` names it as a coverage limitation for every
+diff source. Only these opaque types are left out, because they hold no text to review:
+
+| Kind | Types |
+|---|---|
+| Images | `.avif` `.bmp` `.gif` `.heic` `.icns` `.ico` `.jpeg` `.jpg` `.png` `.psd` `.tif` `.tiff` `.webp` |
+| Fonts | `.eot` `.otf` `.ttf` `.woff` `.woff2` |
+| Audio and video | `.aac` `.flac` `.m4a` `.mp3` `.ogg` `.wav` · `.avi` `.mkv` `.mov` `.mp4` `.webm` |
+| Archives | `.7z` `.a` `.bz2` `.dmg` `.gz` `.iso` `.jar` `.lib` `.lz4` `.rar` `.tar` `.tgz` `.whl` `.xz` `.zip` `.zst` |
+| Compiled code | `.class` `.dll` `.dylib` `.exe` `.o` `.obj` `.onnx` `.pyc` `.pyd` `.so` (also `.so.1.2`) `.tflite` `.wasm` |
+| Lock databases | `.lockb` |
+
+The review, step summary and CLI list added or changed opaque files without readable
+text under **Not readable as text, not reviewed**. They show Git blob sizes where
+available and mark archives and compiled files that can carry code. A supplied
+patch or a files API response can omit size information. These notices do not
+change coverage or approval.
+
+A pickle, a database, a PDF or a compiled program without a suffix is not on the list
+and is reported. The name alone is not trusted either: readable text under an opaque
+name is shown, and a script or a mostly readable file under one is reported.
+
+A large-file pointer (Git LFS) that takes the place of a file's content is unreviewable
+too, for every file name including images. A pointer that replaces a pointer is
+reviewed as text.
+
+For a rename with no patch or line counts the files API fallback checks
+the old blob at the merge base. Only identical blobs count as a pure rename.
+A failed lookup or a rename beyond the first 50 comparisons leaves a gap.
 
 **Disposition ledger:** every raw analyzer hit gets a stable `hit_id` when it is parsed and must end with exactly one terminal disposition — `kept`, `merged`, `downgraded` or `dropped:<out_of_scope|baseline|withdrawn|generated|verifier>` — each with a stage and a non-empty reason. The packet carries the ledger, per-stage counts and the baseline-suppression audit rows ([`docs/evidence-packet.md`](evidence-packet.md)), and the pre-merge **Analyzers** row shows it, for example `ruff 14 raw → 3 kept (9 out_of_scope, 2 baseline)`. If a stage loses a hit without recording it, the run is **inconclusive** and a run-scoped finding names the orphaned hit ids; blockers still win. SARIF ingested via `ciEvidence.sarifArtifacts` follows the same contract.
 
@@ -482,6 +587,77 @@ Offline inspection: `mergecraft review --dry-run` renders the prompt without cal
 **Noise budget:** inline analyzer slots cap at **8**. Analyzer overflow lands in `### 🔧 Mechanical findings` (compact tool table). Agent overflow lands in `### 🗂 Deferred findings` with full finding text (non-blocking, server-appended). Agent findings win ties; Trivial/Low value never inline.
 
 **Lockfile:** `.mergecraft/analyzers.lock` records resolved tool id, version, source, and SHA256; the pre-merge **Analyzers** row echoes the digest.
+
+### Credential files in local reviews
+
+Local Git reviews withhold new credential files and name each omitted path.
+A file already present at the comparison base remains in scope. Names are
+case-insensitive. Dots, underscores and hyphens separate stem words.
+
+<!-- credential-patterns:start -->
+| Match | Names |
+|---|---|
+| Exact names | `.boto` `.databrickscfg` `.dev.vars` `.dockercfg` `.envrc` `.git-credentials` `.htpasswd` `.my.cnf` `.mylogin.cnf` `.netrc` `.npmrc` `.pgpass` `.pypirc` `.s3cfg` `.terraformrc` `.vault-token` `.yarnrc.yml` `_netrc` `application_default_credentials.json` `auth.json` `credentials` `credentials.csv` `credentials.json` `credentials.yaml` `credentials.yml` `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` `kaggle.json` `rclone.conf` `secret.json` `secret.yaml` `secret.yml` `terraform.tfstate` `terraform.tfstate.backup` `terraform.tfvars` `terraform.tfvars.json` `token.json` |
+| Key, environment and state file endings | `.auto.tfvars` `.auto.tfvars.json` `.env` `.jks` `.kdbx` `.key` `.keystore` `.ovpn` `.p12` `.p8` `.pem` `.pfx` `.pkcs12` `.pkrvars.hcl` `.ppk` `.tfstate` `.tfstate.backup` `.tfvars` `.tfvars.json` |
+| Tool-specific paths | `.aws/credentials` `.azure/accesstokens.json` `.cargo/credentials.toml` `.claude/.credentials.json` `.docker/config.json` `.kube/config` `.m2/settings.xml` |
+| Private key prefixes | `id_dsa` `id_ecdsa` `id_ed25519` `id_rsa` |
+| JSON key prefixes | `client_secret` `service-account` `service_account` `serviceaccountkey` |
+| `secrets.*` data suffixes | `env` `ini` `json` `properties` `toml` `yaml` `yml` |
+| Directory components | `.credentials` `.secrets` `credentials` `secrets` |
+| Stem words | `adminsdk` `apikey` `apikeys` `credential` `credentials` `creds` `keystore` `passwd` `secret` `secrets` `serviceaccount` |
+| Adjacent words | `oauth creds` `oauth token` `service account` |
+| Stem rule extensions, also extensionless | `bak` `cfg` `conf` `csv` `env` `ini` `json` `properties` `toml` `txt` `yaml` `yml` |
+| Sample words | `example` `sample` `template` |
+| Source and documentation extensions | `adoc` `bash` `bat` `c` `cc` `cjs` `cmd` `cpp` `cs` `css` `cxx` `fish` `go` `h` `hh` `hpp` `htm` `html` `java` `js` `jsx` `kt` `kts` `less` `lua` `md` `mdx` `mjs` `php` `pl` `pm` `ps1` `py` `pyi` `rb` `rs` `rst` `sass` `scala` `scss` `sh` `sql` `svelte` `swift` `ts` `tsx` `vue` `xml` `zsh` |
+| YAML source names outside credential directories | `mask_secrets.yml` `register_secret.yml` `secret_masking.yml` |
+<!-- credential-patterns:end -->
+
+Sample, source and documentation exceptions apply only to the stem and directory
+rules. Existing matches take priority, including `.env*`, private keys in fixtures,
+`.config/gh/hosts.yml`, `.mergecraft/config.local.yaml`, kubeconfig data files
+and the file selected by `MERGECRAFT_ENV`. In `.ssh`, public keys and
+`known_hosts` keep their existing exceptions.
+
+Repository-backed reviews report non-UTF-8 text that needed replacement.
+A saved patch passed to `--diff` contains only the displayed text. It cannot
+reconstruct whether replacement characters or visible `\r` sequences were
+present in the original file.
+
+### Credentials in review output
+
+Analyzer output, findings, logs and published comments pass one redactor. In a
+command line it replaces the password and keeps the rest:
+
+<!-- BEGIN:redaction-options -->
+| Command family | Option or argument | What is masked |
+|---|---|---|
+| `mycli`, `cqlsh`, `twine`, `7z`, `7za`, `7zz`, `rabbitmqadmin` | `-p` | Attached or separate password |
+| `cosign login`, `cf login` | `-p` | Attached or separate password |
+| `sqlcmd`, `zip`, `unzip` | `-P` | Attached or separate password |
+| `ldapsearch` | `-w` | Attached or separate password |
+| `influx` | `-password` | Attached or separate password |
+| `openssl` | `-passin`, `-passout`, `-pass`, `-k` | Attached or separate password |
+| `keytool` | `-storepass`, `-keypass` | Attached or separate password |
+| `mysql`, `mariadb` | `-p` | Attached password |
+| `mongo` | `-p` | Attached or separate password |
+| `redis-cli`, `valkey-cli` | `-a`, `--pass` | Attached or separate password |
+| `docker login`, `podman login`, `buildah login`, `skopeo login`, `nerdctl login`, `finch login`, `oras login`, `oc login`, `podman-remote login` | `-p` | Attached or separate password |
+| `helm registry login`, `regctl registry login` | `-p` | Attached or separate password |
+| `crane auth login` | `-p` | Attached or separate password |
+| `az login` | `-p` | Attached or separate password |
+| `sshpass` | `-p` | Attached or separate password |
+| `smbclient` | `-U` | Attached or separate credentials |
+| All commands | Long options containing `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `api-key`, `api_key`, `creds`, `credentials`, `storepass`, `keypass` | Value after `=` or in the next argument, including in argument lists |
+| All commands | `-u`, `--user`, `--proxy-user` | Password after the username |
+| Login commands for `buildah`, `cosign`, `crane`, `docker`, `finch`, `helm`, `nerdctl`, `oc`, `oras`, `podman`, `podman-remote`, `skopeo` | `--password-stdin` | Password from a pipe or here-string |
+| `curl` | `-u`, `-U`, including bundled options | Password after the username |
+| `htpasswd` | Batch mode (`-b`) | Positional password |
+| `vault login` | Positional argument | Login token |
+| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |
+<!-- END:redaction-options -->
+
+A port or directory option stays readable: `docker run -p 80:80`, `ssh -p 22`,
+`psql -p 5432`, `mkdir -p src`.
 
 ### CI pipeline intelligence (`analyze_ci_failures`)
 
@@ -677,16 +853,32 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   repository root: a changed file inside the directory is evidence, a change elsewhere
   leaves its files alone, and a change to a directory that holds it, or a working
   directory with no plain repository root above it, makes every instruction file evidence.
-- **Instruction files behind symbolic links** — a file read through a symbolic link counts
-  as changed when the pull request changed the path it is read at, any link on the way
-  (a linked directory included), the file the links end at, or a directory that holds one
-  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
-  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
-  when it moves the submodule `sub`. Links are followed one at a time
+- **Which instruction files are read** — discovery reads the repository's own guidance
+  and decides its scope by rule. Of the hidden directories only `.github`, `.cursor` and
+  `.windsurf` are read. Dependency, vendored, environment, build-output and specimen
+  directories (`vendor`, `third_party`, `external`, `node_modules`, `venv`, `dist`,
+  `generated`, `fixtures`, `examples`, `samples`, `templates` and the like) are skipped
+  at any depth, under any spelling of the name: case, `_`, `-` and `.` do not count. A
+  test tree (`tests`, `spec`, `__tests__`, `integration_tests`) contributes the files in
+  its own directory and nothing below it. A nested repository or submodule (a directory
+  holding `.git`) and a nested environment (`pyvenv.cfg`, `conda-meta`) are skipped
+  whatever they are called. Use `review.pathInstructions` to give guidance for a path
+  the walk does not read.
+- **Instruction files behind symbolic links** — a link is a second name for an
+  instruction file, never a way to read another file: it is followed only when it ends at
+  a file discovery would read under that file's own path (`CLAUDE.md -> AGENTS.md`,
+  `docs/CLAUDE.md -> ../services/api/AGENTS.md`). A link to any other file, into a skipped
+  directory or into a nested repository or submodule is not read, and a review skill's
+  linked reference is read only when it ends inside the same skill's `references/`
+  directory. A file read through a link counts as changed when the pull request changed
+  the path it is read at, any link on the way (a linked directory included), the file
+  the links end at, or a changed path that holds one of them: `CLAUDE.md -> AGENTS.md` is
+  evidence when the pull request edits `AGENTS.md`. Links are followed one at a time
   inside the checkout, at most eight of them. A link that leaves the checkout, does not
-  end at a file or needs more links than that is not read at all, and the run records a
-  notice naming its repository-relative path. A link inside the checkout whose whole
-  chain the pull request left alone is read as an instruction, as before.
+  end at a file or needs more links than that is not read at all. Every link that is not
+  read is recorded in a notice naming its repository-relative path. A link inside the
+  checkout whose whole chain the pull request left alone is read as an instruction, as
+  before.
 - **The Gemini reviewer is not used on a repository with its own Gemini files** — the
   Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
   instructions, reads a `.gemini/` folder in its working directory as its own

@@ -311,6 +311,8 @@ def build(
     synthetic: bool = True,
     line_slack: int | None = None,
     campaign_id: str | None = None,
+    unversioned_models: tuple[str, ...] = (),
+    operator_custody: bool = False,
 ) -> SyntheticCampaign:
     """Write a campaign with ``clean`` and ``defective`` cases below ``root``.
 
@@ -318,6 +320,7 @@ def build(
     docstring); pass it only for a tree under a test's ``tmp_path``.
     ``line_slack`` is declared in the manifest when given; the runs use it.
     ``campaign_id`` overrides the fixture default for dry-run tests.
+    ``unversioned_models`` and ``operator_custody`` are declared in the manifest as given.
     """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "synthetic-" if synthetic else ""
@@ -389,7 +392,7 @@ def build(
                 "baseline_path": f"cases/{spec.case_id}/baseline.json",
                 "baseline_sha256": baseline_sha,
                 "closed_world": True,
-                "label_status": "independently_adjudicated",
+                "label_status": "jointly_adjudicated",
                 "provenance": _case_payload(spec, selector=selectors[spec.case_class]),
             }
         )
@@ -459,7 +462,7 @@ def build(
         "synthetic": synthetic,
         "corpus_commit": CORPUS_COMMIT,
         "case_hashes": case_hashes,
-        "label_status": "independently_adjudicated",
+        "label_status": "jointly_adjudicated",
         "raters": [RATER_A, RATER_B],
         "label_sets": {
             RATER_A: {"path": "labels/rater-a.json", "sha256": label_hashes[0]},
@@ -467,6 +470,12 @@ def build(
         },
         "agreement": {
             "case_kappa": cohen_kappa(_class_map(labels[0]), _class_map(labels[1])),
+            "raw_agreement": sum(
+                1
+                for case_id, case_class in _class_map(labels[0]).items()
+                if _class_map(labels[1])[case_id] == case_class
+            )
+            / len(_class_map(labels[0])),
             "location_agreement": location_agreement(
                 _location_map(labels[0]), _location_map(labels[1])
             ),
@@ -488,6 +497,8 @@ def build(
         "scoring": "location",
         "models": list(MODELS),
         "model_pins": {model: model for model in MODELS},
+        **({"unversioned_models": list(unversioned_models)} if unversioned_models else {}),
+        **({"operator_custody": True} if operator_custody else {}),
         "per_review_timeout_seconds": 60,
         "per_review_token_limit": 1000,
         "per_review_cost_budget_usd": 0.5,

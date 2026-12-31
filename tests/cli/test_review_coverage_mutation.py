@@ -435,7 +435,9 @@ def test_local_coverage_findings_are_analyzer_source(tmp_path: Path) -> None:
         toolchain_available=True,
     )
     assert result.findings
-    assert all(item.source == "analyzer" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "analyzer" for item in checked_items)
 
 
 def test_absent_toolchain_is_honest_skip_not_silent_pass(tmp_path: Path) -> None:
@@ -466,7 +468,9 @@ def test_local_mutation_findings_are_analyzer_source(tmp_path: Path) -> None:
         toolchain_available=True,
     )
     assert result.findings
-    assert all(item.source == "analyzer" for item in result.findings)
+    checked_items = list(result.findings)
+    assert checked_items
+    assert all(item.source == "analyzer" for item in checked_items)
 
 
 def test_coverage_timeout_is_honest_skip_not_silent_pass(
@@ -634,7 +638,9 @@ def test_failed_coverage_run_ignores_stale_data_file(
     assert result.executed is False
     assert result.skip_reason == SKIP_EXECUTION_FAILED
     assert any(part == "run" for cmd in calls for part in cmd)
-    assert not any(part == "json" for cmd in calls for part in cmd)
+    matches = [part == "json" for cmd in calls for part in cmd]
+    assert matches
+    assert not any(matches)
 
 
 def test_live_execution_wraps_via_sandbox_api(
@@ -666,6 +672,7 @@ def test_live_execution_wraps_via_sandbox_api(
         toolchain_available=True,
     )
     assert wrapped_calls
+    assert ran
     assert all(cmd[0] == "unshare" for cmd in ran)
     assert result.executed is False
     assert result.skip_reason == SKIP_EXECUTION_FAILED
@@ -674,6 +681,8 @@ def test_live_execution_wraps_via_sandbox_api(
 def test_live_execution_refuses_when_wrap_is_noop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from mergecraft.analyzers.sandbox import SandboxCapabilities
+
     local = _local()
     monkeypatch.setenv("MERGECRAFT_ALLOW_UNSANDBOXED_SHELL", "1")
     monkeypatch.setattr(local, "checkout_is_fork_pr", lambda _root: False)
@@ -681,6 +690,18 @@ def test_live_execution_refuses_when_wrap_is_noop(
     monkeypatch.setattr(
         "mergecraft.analyzers.sandbox.build_analyzer_sandbox_argv",
         lambda argv, **kwargs: list(argv),
+    )
+    # A cold capability probe would launch a process of its own.
+    monkeypatch.setattr(
+        "mergecraft.analyzers.sandbox.probe_capabilities",
+        lambda: SandboxCapabilities(
+            pid_namespace=True,
+            network_namespace=True,
+            read_only_bind=True,
+            tmpfs=True,
+            cgroup_memory=False,
+            rlimit_nproc=True,
+        ),
     )
     ran: list[list[str]] = []
 
@@ -698,7 +719,7 @@ def test_live_execution_refuses_when_wrap_is_noop(
     )
     assert result.executed is False
     assert result.skip_reason == SKIP_NO_SANDBOX_BACKEND
-    assert not any("coverage" in " ".join(cmd) or "pytest" in " ".join(cmd) for cmd in ran)
+    assert ran == []
 
 
 def test_live_execution_refuses_when_sandbox_method_is_none(
@@ -724,7 +745,7 @@ def test_live_execution_refuses_when_sandbox_method_is_none(
     )
     assert result.executed is False
     assert result.skip_reason == SKIP_NO_SANDBOX_BACKEND
-    assert not any("coverage" in " ".join(cmd) or "pytest" in " ".join(cmd) for cmd in ran)
+    assert ran == []
 
 
 def test_fork_checkout_is_untrusted_for_local_evidence(tmp_path: Path) -> None:

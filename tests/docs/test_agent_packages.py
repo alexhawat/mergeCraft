@@ -8,6 +8,7 @@ generated packages, README path anti-invention, and ``make agent-packages-check`
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -151,7 +152,7 @@ def test_skill_sources_name_only_existing_package_paths() -> None:
         assert "mergecraft-skill-<harness>.tar.gz" in text, path
 
 
-def test_packages_match_generator(tmp_path: Path) -> None:
+def test_packages_match_generator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = load_script_module(GEN_SCRIPT)
     assert module.main(["--check"]) == 0
 
@@ -159,18 +160,13 @@ def test_packages_match_generator(tmp_path: Path) -> None:
     if not target.is_file():
         pytest.skip("skills/mergecraft/SKILL.md missing — cannot inject drift")
     scratch_skill = tmp_path / "SKILL.md"
-    scratch_skill.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
-    original_skill_path = module.SOURCE_SKILL
-    module.SOURCE_SKILL = scratch_skill
-    try:
-        scratch_skill.write_text(
-            scratch_skill.read_text(encoding="utf-8") + "\n<!-- rv1 drift probe -->\n",
-            encoding="utf-8",
-        )
-        exit_code = module.main(["--check"])
-    finally:
-        module.SOURCE_SKILL = original_skill_path
-    assert exit_code != 0, "gen_agent_packages.py --check must fail after package drift"
+    shutil.copyfile(target, scratch_skill)
+    with scratch_skill.open("a", encoding="utf-8") as handle:
+        handle.write("\n<!-- rv1 drift probe -->\n")
+    monkeypatch.setattr(module, "SOURCE_SKILL", scratch_skill)
+    assert module.main(["--check"]) != 0, (
+        "gen_agent_packages.py --check must fail after package drift"
+    )
 
 
 def test_generated_packages_have_no_broken_relative_links() -> None:

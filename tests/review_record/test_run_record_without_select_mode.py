@@ -28,6 +28,7 @@ from tests.review_record.test_w15_deterministic_record import (
     _sample_packet,
     _Scm,
 )
+from tests.support.tool_context import commit_review_checkout
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -43,6 +44,7 @@ def _scoped_context(tmp_path: Path, scm: _Scm) -> Any:
         "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n",
         encoding="utf-8",
     )
+    commit_review_checkout(ctx.tool_state)
     register_review_scope(ctx.tool_state, diff_path=str(diff), provenance="checkout")
     return ctx
 
@@ -270,8 +272,8 @@ def test_recorded_cost_keeps_all_usage_across_token_overruns(charge_second: bool
     record_agent_usage(tracker, first)
     if charge_second:
         record_agent_usage(tracker, second)
-    assert not charge_second or tracker.tokens_used == 270
-    assert not charge_second or tracker.over_target is True
+    assert tracker.tokens_used == (270 if charge_second else 110)
+    assert tracker.over_target is charge_second
     assert tracker.cost_used == (0.75 if charge_second else 0.25)
 
     cost = recorded_run_cost(usage, budget_tracker=tracker)

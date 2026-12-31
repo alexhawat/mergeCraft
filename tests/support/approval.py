@@ -82,4 +82,6 @@ def record_read_evidence(ctx: Any) -> None:
         path = Path(ctx.tmpdir) / "read-evidence.diff"
         path.write_text(unified_diff("src/read_evidence.py", start=1, count=1), encoding="utf-8")
         repo.diff_path = str(path)
-    record_driver_read(ctx.tool_state, path=repo.diff_path)
+    text = Path(repo.diff_path).read_text(encoding="utf-8")
+    ctx.tool_state.coverage.delivered_diffs.setdefault(repo.diff_path, text)
+    record_driver_read(ctx.tool_state, path=repo.diff_path, returned=text.splitlines())

@@ -23,7 +23,7 @@ def load_config_dict(path: Path) -> dict[str, Any]:
     """Load a YAML mapping from *path*; return ``{}`` when the file is absent."""
     if not path.is_file():
         return {}
-    loaded = safe_load_unique(path.read_text(encoding="utf-8"))
+    loaded = safe_load_unique(path.read_text(encoding="utf-8"), source=path)
     if loaded is None:
         return {}
     if not isinstance(loaded, dict):

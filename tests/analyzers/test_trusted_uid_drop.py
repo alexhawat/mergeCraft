@@ -137,6 +137,7 @@ def test_symlinked_scratch_entries_are_never_followed_by_the_chown(
     run_plan(_plan(tmp_path, context.scratch_dir), sandbox_context=context)
 
     touched = [path for path, _uid, _gid in pretend_root["chowned"]]
+    assert touched
     assert not any(path.startswith(str(outside)) for path in touched)
 
 
@@ -307,6 +308,7 @@ def test_hand_over_reowns_the_whole_tree_through_directory_fds(tmp_path: Path) -
     sandbox_mod.hand_tree_to_drop_target(
         scratch, boundary=tmp_path, uid=os.getuid(), gid=os.getgid()
     )
+    assert (scratch / "home/deep/cache.db").read_text(encoding="utf-8") == "x"
 
 
 def test_hand_over_names_every_entry_it_reowns(

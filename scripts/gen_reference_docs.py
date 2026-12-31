@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate CLI and Action reference tables in dedicated docs pages.
+"""Regenerate CLI, Action, workflow and configuration references.
 
 Module: scripts.gen_reference_docs
 Depends: argparse, difflib, inspect, re, sys, typing, pathlib, yaml,
@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import fnmatch
 import inspect
+import json
 import re
 import sys
 import typing
@@ -313,6 +315,279 @@ def _generate_reference_docs(
     return action_doc, cli_doc
 
 
+def _selects_test(trigger: dict[str, Any]) -> bool:
+    selected = "branches" not in trigger
+    for pattern in trigger.get("branches", []):
+        if fnmatch.fnmatchcase("test", pattern.removeprefix("!")):
+            selected = not pattern.startswith("!")
+    return selected and not any(
+        fnmatch.fnmatchcase("test", pattern) for pattern in trigger.get("branches-ignore", [])
+    )
+
+
+_EXIT_ROWS = (
+    (
+        "CLI_SUCCESS_EXIT_CODE",
+        "",
+        "Command completed successfully (including `--version`, successful auth writes, empty config validation).",
+    ),
+    (
+        "CLI_AUDIT_VERIFY_FAILED_EXIT_CODE",
+        "",
+        "A verification found a problem: `opencode doctor --strict` (a failed check).",
+    ),
+    (
+        "CLI_USAGE_EXIT_CODE",
+        "",
+        "Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`, `review --dry-run` with an output that needs findings), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output.",
+    ),
+    ("CLI_SUCCESS_EXIT_CODE", "passed", "Clean pass — no blocking findings."),
+    (
+        "CLI_FINDINGS_EXIT_CODE",
+        "failed",
+        "Non-blocking findings on an otherwise successful review.",
+    ),
+    ("CLI_BLOCKED_EXIT_CODE", "failed", "Blocking-severity findings — merge gate should fail."),
+    ("CLI_FAILED_EXIT_CODE", "failed", "Review failed without classified findings."),
+    (
+        "CLI_INCONCLUSIVE_EXIT_CODE",
+        "inconclusive",
+        "Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode), or the review could not be published as decided (no reviewed commit was bound to the run, or GitHub changed the review event), or the published review is incomplete (some recorded findings were only demoted into the body, `publicationIncomplete`).",
+    ),
+    (
+        "CLI_CONFIGURATION_EXIT_CODE",
+        "configuration_error",
+        "Invalid repo config, missing required paths, or other setup errors.",
+    ),
+    (
+        "CLI_INFRA_EXIT_CODE",
+        "infra_error",
+        "Provider / credential / runtime infrastructure failure, or a failure to write the findings file.",
+    ),
+    ("CLI_TIMEOUT_EXIT_CODE", "timed_out", "Run exceeded its budget or wall-clock timeout."),
+)
+
+
+def render_exits() -> dict[str, str]:
+    """Pair human descriptions with the complete public CLI and run outcome mappings."""
+    from mergecraft.cli import exits
+
+    names = {
+        name for name in vars(exits) if name.startswith("CLI_") and name.endswith("_EXIT_CODE")
+    }
+    documented = {name for name, _, _ in _EXIT_ROWS}
+    if names != documented:
+        raise ValueError(f"Undocumented or stale CLI exit codes: {sorted(names ^ documented)}")
+    general = ["| Code | Constant | When |", "|------|----------|------|"]
+    review = [
+        "| Code | Constant / helper | `RunOutcome` | When |",
+        "|------|-------------------|--------------|------|",
+    ]
+    refinements = {
+        "CLI_FINDINGS_EXIT_CODE": " (findings only)",
+        "CLI_BLOCKED_EXIT_CODE": " (blocked)",
+    }
+    outcomes = set()
+    for name, outcome, description in _EXIT_ROWS:
+        code = getattr(exits, name)
+        if not outcome:
+            general.append(f"| `{code}` | `{name}` | {description} |")
+            continue
+        key = exits.RunOutcome(outcome)
+        if name not in refinements:
+            outcomes.add(key)
+            if code != exits.RUN_OUTCOME_EXIT_CODE[key]:
+                raise ValueError(f"{name} disagrees with {outcome}")
+        label = "exit_code_for_outcome(passed)" if key is exits.RunOutcome.passed else name
+        review.append(
+            f"| `{code}` | `{label}` | `{outcome}`{refinements.get(name, '')} | {description} |"
+        )
+    if outcomes != set(exits.RunOutcome) or outcomes != set(exits.RUN_OUTCOME_EXIT_CODE):
+        raise ValueError("Missing or stale review outcome")
+    return {"general-exits": "\n".join(general) + "\n", "review-exits": "\n".join(review) + "\n"}
+
+
+def _redaction_family_names(pattern: str) -> tuple[str, ...]:
+    """Expand the finite command alternatives. Never publish raw regular expressions."""
+    # The boundary assertion separates exact commands from command prefixes.
+    literal = pattern.replace(r"(?![\w-])", "").replace("7z(?:a|z)?", "7z|7za|7zz")
+    literal = re.sub(
+        r"\(\?:([a-z0-9|-]+)\)([a-z0-9-]*)",
+        lambda m: "|".join(base + m[2] for base in m[1].split("|")),
+        literal,
+    )
+    if not re.fullmatch(r"[a-z0-9-]+(?:\|[a-z0-9-]+)*", literal):
+        raise ValueError(f"Unrecognized command family in the redaction table: {pattern}")
+    return tuple(literal.split("|"))
+
+
+def redaction_families_markdown() -> str:
+    """List command families and protected argument kinds without example values."""
+    from mergecraft.analyzers import redact as rules
+
+    lines = [
+        "| Command family | Option or argument | What is masked |",
+        "|---|---|---|",
+    ]
+    for rule in rules._COMMAND_RULES:
+        commands = ", ".join(
+            f"`{' '.join((name, *rule.subcommand))}`" for name in _redaction_family_names(rule.name)
+        )
+        flags = ", ".join(f"`{flag}`" for flag in rule.flags)
+        form = "Attached or separate" if rule.separate else "Attached"
+        kind = "credentials" if rule.flags == ("-U",) else "password"
+        lines.append(f"| {commands} | {flags} | {form} {kind} |")
+
+    long_names = rules._SENSITIVE_OPTION.pattern.replace("api[-_]?key", "apikey|api-key|api_key")
+    if not re.fullmatch(r"[a-z_-]+(?:\|[a-z_-]+)*", long_names):
+        raise ValueError("Unrecognized credential option pattern")
+    terms = ", ".join(f"`{name}`" for name in long_names.split("|"))
+    clients = ", ".join(f"`{client}`" for client in sorted(rules._STDIN_CLIENTS))
+    user_flags = ", ".join(
+        f"`{flag}`"
+        for flag in re.findall(
+            r"(?<![\w-])--?[a-z][a-z-]*",
+            rules._CLI_USERINFO_PASSWORD_PATTERN.pattern.partition("(?P<value>")[0],
+        )
+    )
+    lines.extend(
+        (
+            f"| All commands | Long options containing {terms} | Value after `=` or in the next argument, including in argument lists |",
+            f"| All commands | {user_flags} | Password after the username |",
+            f"| Login commands for {clients} | `--password-stdin` | Password from a pipe or here-string |",
+            "| `curl` | `-u`, `-U`, including bundled options | Password after the username |",
+            "| `htpasswd` | Batch mode (`-b`) | Positional password |",
+            "| `vault login` | Positional argument | Login token |",
+            "| Authorization headers | Basic or Bearer | Credential in a header, JSON string or assignment |",
+        )
+    )
+    return "\n".join(lines)
+
+
+def render_ci_jobs(directory: Path) -> str:
+    """List job IDs with their display names before matrix expansion."""
+    rows = ["| Workflow | Job ID | Name |", "|---|---|---|"]
+    for filename in ("ci-test.yml", "ci.yml"):
+        workflow = yaml.safe_load((directory / filename).read_text(encoding="utf-8"))
+        for key, job in workflow["jobs"].items():
+            name = _md_cell(job.get("name", key))
+            rows.append(f"| `{filename}` | `{key}` | `{name}` |")
+    return "\n".join(rows) + "\n"
+
+
+def render_test_workflows(directory: Path) -> str:
+    """List matching triggers, even when jobs carry additional conditions."""
+    rows = ["| Workflow | Event | Activity types | Changed paths |", "|---|---|---|---|"]
+    for path in sorted(directory.iterdir()):
+        if path.suffix not in {".yml", ".yaml"}:
+            continue
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        triggers = doc.get("on", doc.get(True, {}))
+        if isinstance(triggers, str):
+            triggers = [triggers]
+        if isinstance(triggers, list):
+            triggers = dict.fromkeys(triggers)
+        for event in ("pull_request", "pull_request_target"):
+            if event not in triggers:
+                continue
+            block = triggers[event] or {}
+            if not _selects_test(block):
+                continue
+            types = ", ".join(block.get("types", ["opened", "synchronize", "reopened"]))
+            paths = ", ".join(block.get("paths", [])) or "any"
+            if "paths-ignore" in block:
+                paths = "except " + ", ".join(block["paths-ignore"])
+            rows.append(f"| `{path.name}` | `{event}` | {types} | {_md_cell(paths)} |")
+    return "\n".join(rows) + "\n"
+
+
+def _type_label(field: dict[str, Any]) -> str:
+    if "anyOf" in field:
+        return " or ".join(_type_label(option) for option in field["anyOf"])
+    if "enum" in field:
+        return " / ".join(map(str, field["enum"]))
+    if "$ref" in field:
+        return "object"
+    if "items" in field:
+        return "list of " + _type_label(field["items"])
+    return str(field.get("type", "any"))
+
+
+def _defaults(model: str) -> dict[str, Any]:
+    """Include values from default_factory, which JSON Schema omits."""
+    from pydantic import BaseModel
+
+    from mergecraft.config import settings
+
+    cls = getattr(settings, model, None)
+    if isinstance(cls, type) and issubclass(cls, BaseModel):
+        return cls.model_construct().model_dump(mode="json", by_alias=True)
+    return {}
+
+
+def render_config(schema: dict[str, Any]) -> str:
+    """Expand referenced models at their YAML paths, including arrays and maps."""
+    public: list[str] = []
+    internal: list[str] = []
+
+    def visit(model: str, definition: dict[str, Any], prefix: str, *, hidden: bool = False) -> None:
+        defaults = _defaults(model)
+        for key, field in definition.get("properties", {}).items():
+            path = prefix + key
+            if not field.get("description", "").strip():
+                msg = f"Missing configuration description for {path}"
+                raise ValueError(msg)
+            is_internal = hidden or field.get("internal", False)
+            rows = internal if is_internal else public
+            default = "required" if key in definition.get("required", []) else "omitted"
+            if key in defaults or "default" in field:
+                value = defaults.get(key, field.get("default"))
+                default = (
+                    "see below"
+                    if isinstance(value, dict) and "$ref" in field
+                    else json.dumps(value, ensure_ascii=False)
+                )
+            rows.append(
+                f"| `{path}` | {_md_cell(_type_label(field))} | `{_md_cell(default)}` | {_md_cell(field['description'])} |"
+            )
+            for option in field.get("anyOf", [field]):
+                child = option
+                suffix = ""
+                if "items" in option:
+                    child = option["items"]
+                    suffix = "[]"
+                elif isinstance(option.get("additionalProperties"), dict):
+                    child = option["additionalProperties"]
+                    suffix = ".*"
+                if "$ref" in child:
+                    name = child["$ref"].split("/")[-1]
+                    visit(name, schema["$defs"][name], path + suffix + ".", hidden=is_internal)
+
+    visit("RepoSettings", schema, "")
+    headings = ["| Key | Type or choices | Default | Description |", "|---|---|---|---|"]
+    return "\n".join(
+        [
+            "# Repository configuration reference",
+            "",
+            "Generated from the configuration schema by `make docs`. In `.mergecraft/config.yaml`, use nested mappings for dotted paths. "
+            "`[]` denotes a list item and `*` a name you supply. Defaults apply inside each configured object.",
+            "",
+            "A surviving mutant is evidence of a weak test. Finding zero survivors is not proof of correct behavior.",
+            "",
+            *headings,
+            *public,
+            "",
+            "## Internal keys",
+            "",
+            "mergeCraft maintains these values. Leave them unchanged.",
+            "",
+            *headings,
+            *internal,
+            "",
+        ]
+    )
+
+
 def _display_path(path: Path) -> str:
     try:
         return str(path.relative_to(REPO_ROOT))
@@ -349,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from mergecraft.cli.app import app as root_app
+    from mergecraft.config.settings import RepoSettings
 
     action_data = _load_action_yml()
     commands = _walk_typer_commands(root_app)
@@ -358,8 +634,60 @@ def main(argv: list[str] | None = None) -> int:
         action_data, action_doc_text, cli_doc_text, commands
     )
 
+    workflow_path = REPO_ROOT / "docs/workflows.md"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    config_path = REPO_ROOT / "docs/config-reference.md"
+    pages = {
+        workflow_path: _splice(
+            workflow_text,
+            "<!-- BEGIN:test-workflows -->",
+            "<!-- END:test-workflows -->",
+            render_test_workflows(REPO_ROOT / ".github/workflows"),
+            doc_path=workflow_path,
+        ),
+        config_path: render_config(RepoSettings.model_json_schema()),
+    }
+    exit_page = REPO_ROOT / "docs/EXIT-CODES.md"
+    content = exit_page.read_text(encoding="utf-8")
+    for marker, table in render_exits().items():
+        content = _splice(
+            content, f"<!-- BEGIN:{marker} -->", f"<!-- END:{marker} -->", table, doc_path=exit_page
+        )
+    pages[exit_page] = content
+    from mergecraft.utils.credential_files import credential_patterns_markdown
+
+    review_page = REPO_ROOT / "docs/REVIEW-CHECKS.md"
+    content = _splice(
+        review_page.read_text(encoding="utf-8"),
+        "<!-- credential-patterns:start -->",
+        "<!-- credential-patterns:end -->",
+        credential_patterns_markdown() + "\n",
+        doc_path=review_page,
+    )
+    pages[review_page] = _splice(
+        content,
+        "<!-- BEGIN:redaction-options -->",
+        "<!-- END:redaction-options -->",
+        redaction_families_markdown() + "\n",
+        doc_path=review_page,
+    )
+    jobs = render_ci_jobs(REPO_ROOT / ".github/workflows")
+    for relative in ("docs/ci-tiers.md", ".github/CONTRIBUTING.md"):
+        page = REPO_ROOT / relative
+        pages[page] = _splice(
+            page.read_text(encoding="utf-8"),
+            "<!-- BEGIN:ci-jobs -->",
+            "<!-- END:ci-jobs -->",
+            jobs,
+            doc_path=page,
+        )
     if args.check:
         drifted = False
+        for path, generated in pages.items():
+            current = path.read_text(encoding="utf-8") if path.exists() else ""
+            if current != generated:
+                _emit_check_diff(path, current, generated)
+                drifted = True
         if generated_action != action_doc_text:
             _emit_check_diff(ACTION_DOC_PATH, action_doc_text, generated_action)
             drifted = True
@@ -375,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
         print("reference docs match action.yml / the live CLI")
         return 0
 
+    for path, generated in pages.items():
+        path.write_text(generated, encoding="utf-8")
     ACTION_DOC_PATH.write_text(generated_action, encoding="utf-8")
     CLI_DOC_PATH.write_text(generated_cli, encoding="utf-8")
     print(f"wrote {_display_path(ACTION_DOC_PATH)}")

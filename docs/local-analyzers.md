@@ -36,7 +36,7 @@ some copies rewritten, and its message lists them.
 The tests compare the installed binary with `uv.lock`, not with the copy. The npm
 pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
 are locked via `scripts/package-lock.json`. `make setup`
-runs `uv sync --extra dev` and a **soft** npm install via `make setup-local-analyzers`:
+runs `uv sync --extra dev --extra tracing` and a **soft** npm install via `make setup-local-analyzers`:
 when `npm` is missing or `npm ci` fails, setup prints a warning and continues —
 `markdownlint` and `jscpd` are skipped locally until `scripts/node_modules` exists.
 `make npm-lockcheck` (in `make lint`) still enforces lockfile drift when npm is on PATH.

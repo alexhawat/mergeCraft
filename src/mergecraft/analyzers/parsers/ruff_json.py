@@ -11,6 +11,8 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -59,15 +61,12 @@ def _severity_for_rule(manifest: AnalyzerManifest, native_level: str, code: str)
 
 def parse_ruff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = json.loads(raw)
-    if not isinstance(payload, list):
-        msg = "ruff JSON output must be an array"
-        raise ValueError(msg)
+    require_rows(payload)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in payload:
-        if not isinstance(item, dict):
-            continue
+        require_fields(item, message=str)
         # ruff reports absolute filenames; hash the repo-relative path so a
         # finding keeps one identity across checkout roots (#1322).
         path = resolve_repo_relative_path(str(item.get("filename") or ""), repo_root=repo_root)

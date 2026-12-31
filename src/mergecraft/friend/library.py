@@ -9,6 +9,7 @@ key is refused instead of being silently reduced.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import tempfile
@@ -19,7 +20,12 @@ from typing import Any
 
 import yaml
 
-from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
+from mergecraft.config.yaml_unique import (
+    DuplicateKeyError,
+    YamlLimitError,
+    safe_load_unique,
+)
+from mergecraft.friend.agent_limits import entry_problems
 
 #: The name pattern spec §2 fixes for a library entry.
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
@@ -113,10 +119,13 @@ def load(name: str, *, directory: Path) -> dict[str, Any]:
         parsed = safe_load_unique(text)
     except DuplicateKeyError:
         raise LibraryError(422, "not-a-pipeline", "the pipeline contains a duplicate key") from None
+    except YamlLimitError:
+        raise
     except yaml.YAMLError:
         raise LibraryError(422, "not-a-pipeline", "the pipeline could not be parsed") from None
     if not isinstance(parsed, Mapping):
         raise LibraryError(422, "not-a-pipeline", "a pipeline must be a mapping")
+    _agent_entries(parsed)
     canonical = pipeline_keys(parsed)
     if dict(parsed) != canonical:
         extras = _extra_keys(parsed, canonical)
@@ -143,17 +152,75 @@ def _extra_keys(parsed: Mapping[str, Any], canonical: Mapping[str, Any]) -> list
     return extras
 
 
-def save(name: str, document: Mapping[str, Any], *, directory: Path) -> Path:
-    """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
+def _agent_entries(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    agents = document.get("agents", {})
+    if not isinstance(agents, Mapping):
+        raise LibraryError(422, "invalid-document", "agents must be a mapping")
+    if any(not isinstance(entry, Mapping) for entry in agents.values()):
+        raise LibraryError(422, "invalid-document", "agent entries must be mappings")
+    return list(agents.values())
+
+
+def entry_version(name: str, *, directory: Path) -> str:
+    """Return the digest for a bounded, confined entry, or the missing-file version."""
     path = _entry_path(directory, name, must_exist=False)
+    if path.exists() and not path.is_file():
+        raise LibraryError(422, "unreadable", "the pipeline is not a regular file")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_LIBRARY_FILE_BYTES + 1)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        raise LibraryError(422, "unreadable", "the pipeline could not be read") from None
+    if len(data) > MAX_LIBRARY_FILE_BYTES:
+        raise LibraryError(422, "too-large", "the pipeline file is larger than 256 KiB")
+    return hashlib.sha256(data).hexdigest()
+
+
+def save(
+    name: str,
+    document: Mapping[str, Any],
+    *,
+    directory: Path,
+    expected_version: str | None = None,
+    conditional: bool = False,
+) -> Path:
+    """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
+    path, _ = save_with_version(
+        name,
+        document,
+        directory=directory,
+        expected_version=expected_version,
+        conditional=conditional,
+    )
+    return path
+
+
+def save_with_version(
+    name: str,
+    document: Mapping[str, Any],
+    *,
+    directory: Path,
+    expected_version: str | None,
+    conditional: bool,
+) -> tuple[Path, str]:
+    """Return the version actually written, even if another editor writes immediately."""
+    path = _entry_path(directory, name, must_exist=False)
+    for entry in _agent_entries(document):
+        problems = entry_problems(entry)
+        if problems:
+            raise LibraryError(422, "invalid-document", problems[0][1])
     library_directory = path.parent
     created = not library_directory.exists()
     library_directory.mkdir(parents=True, exist_ok=True)
     if created:
         library_directory.chmod(0o700)
     payload = yaml.safe_dump(pipeline_keys(document), sort_keys=False, default_flow_style=False)
+    if conditional and expected_version != entry_version(name, directory=directory):
+        raise LibraryError(409, "stale-library", "The saved pipeline changed. Review it again.")
     _write_atomically(path, payload)
-    return path
+    return path, hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -163,7 +230,7 @@ def _write_atomically(path: Path, text: str) -> None:
     )
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -184,7 +251,11 @@ def delete(name: str, *, directory: Path) -> None:
 
 
 def list_entries(*, directory: Path) -> list[dict[str, Any]]:
-    """Return the library's entries as ``{name, modified, pipeline}``, sorted by name."""
+    """Return the library's entries as ``{name, modified, pipeline, error}``, sorted by name.
+
+    An entry that cannot be read has an empty pipeline and says why in ``error``;
+    it never hides the others.
+    """
     library_directory = Path(directory)
     if not library_directory.is_dir():
         return []
@@ -192,12 +263,15 @@ def list_entries(*, directory: Path) -> list[dict[str, Any]]:
     for path in library_directory.iterdir():
         if path.suffix != ".yaml" or path.is_symlink() or not path.is_file():
             continue
+        if not valid_name(path.stem):
+            continue
+        error: str | None = None
         try:
             pipeline = load(path.stem, directory=library_directory)
-        except LibraryError:
-            continue
+        except (LibraryError, YamlLimitError) as exc:
+            pipeline, error = {}, exc.message
         modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
-        rows.append({"name": path.stem, "modified": modified, "pipeline": pipeline})
+        rows.append({"name": path.stem, "modified": modified, "pipeline": pipeline, "error": error})
     rows.sort(key=lambda row: str(row["name"]))
     return rows
 
@@ -262,5 +336,6 @@ __all__ = [
     "missing_providers",
     "pipeline_keys",
     "save",
+    "save_with_version",
     "valid_name",
 ]

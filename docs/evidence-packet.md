@@ -54,6 +54,10 @@ Locally, `mergecraft review --evidence-packet PATH` writes the packet for
 an offline review; without the flag it lands in the run's temp directory and
 the path is logged.
 
+The experimental `mergecraft history sync --packets DIR` command reads packets kept
+in a directory to add category, severity and rule to the
+[review history](review-history.md#sync).
+
 This document is the normative field reference. The schema is the
 contract; the prose below explains the contract field-by-field, with a
 worked example at the end.

@@ -64,6 +64,7 @@ from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from tests.agents.conftest import make_agent_run_context
 from tests.cli.support_agent_roster import DEFAULT_MODELS_YAML, two_reviewer_config, write_config
+from tests.support.tool_context import commit_review_checkout
 
 _PAYLOAD: dict[str, Any] = {"event": {"trigger": "unknown"}}
 _PRIMARY_MODEL = "anthropic/claude-sonnet"
@@ -791,7 +792,9 @@ async def test_a_failed_group_keeps_every_other_groups_findings(
         fingerprints = [row.get("fingerprint") for row in runs[_group_agent_id(group_id)].findings]
         assert fingerprints == [_fingerprint_for(group_id)]
     # The run-health row never lands inside a reviewer run's findings.
-    assert all(row.get("scope") != "run" for run in runs.values() for row in run.findings)
+    checks = [row.get("scope") != "run" for run in runs.values() for row in run.findings]
+    assert checks
+    assert all(checks)
     assert len(summary.results) == 2
 
 
@@ -947,7 +950,9 @@ async def test_missing_binding_is_a_recorded_error_not_an_exception(
         if agent_id.startswith(_GROUP_PREFIX)
     }
     assert group_errors
-    assert all("ghost-reviewer" in reason for reason in group_errors.values())
+    checked_reasons = list(group_errors.values())
+    assert checked_reasons
+    assert all("ghost-reviewer" in reason for reason in checked_reasons)
     assert _run_scoped_rows(env.tool_state)
 
 
@@ -1316,6 +1321,7 @@ async def test_group_findings_reach_the_packet_naming_their_group_in_production_
         agent=agent,
     )
     assert env.diff_path is not None
+    commit_review_checkout(env.tool_state)
     register_review_scope(env.tool_state, diff_path=str(env.diff_path), provenance="checkout")
     submitted = await submit_review_verdict_tool(env.tool_context).execute(
         {
@@ -1343,7 +1349,7 @@ async def test_group_findings_reach_the_packet_naming_their_group_in_production_
         row = by_message[_raised_body(group_id)]
         assert _reviewer_evidence(row) == [_group_evidence(group_id, model)]
     primary = by_message["from primary"]
-    assert not any("file-group/" in entry for entry in primary.evidence)
+    assert list(primary.evidence) == []
 
 
 @pytest.mark.parametrize(
@@ -1712,18 +1718,15 @@ async def test_fanout_fractional_share_caps_all_groups(
     assert agent.in_flight == 0
     assert _failed_group_ids(summary) == set(groups)
     errors = env.tool_state.reviewer_dispatch_errors
-    active_ids = list(groups)[:concurrency]
-    queued_ids = list(groups)[concurrency:]
-    assert active_ids
-    assert all(
-        "timed out after 0.5s" in errors[_group_agent_id(group_id)] for group_id in active_ids
-    )
-    assert all(
-        "budget exhausted before dispatch" in errors[_group_agent_id(group_id)]
-        for group_id in queued_ids
-    )
+    expected = ["timed out after 0.5s"] * concurrency
+    expected += ["budget exhausted before dispatch"] * (len(groups) - concurrency)
+    reasons = list(zip(groups, expected, strict=True))
+    assert len(reasons) == 6
+    assert all(reason in errors[_group_agent_id(group_id)] for group_id, reason in reasons)
     assert len(env.tool_state.agent_findings) == 6
-    assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
+    checked_rows = list(env.tool_state.agent_findings)
+    assert checked_rows
+    assert all(row["scope"] == "run" for row in checked_rows)
 
 
 @pytest.mark.parametrize("remaining", [0.0, -1.0])
@@ -1745,9 +1748,13 @@ async def test_exhausted_fanout_budget_never_dispatches(
 
     assert agent.calls == []
     assert _failed_group_ids(summary) == set(groups)
-    assert all("budget exhausted before dispatch" in reason for _, reason in summary.failures)
+    checked_items = list(summary.failures)
+    assert checked_items
+    assert all("budget exhausted before dispatch" in reason for _, reason in checked_items)
     assert len(env.tool_state.agent_findings) == 6
-    assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
+    checked_rows = list(env.tool_state.agent_findings)
+    assert checked_rows
+    assert all(row["scope"] == "run" for row in checked_rows)
 
 
 class _SlowGroupsSlowSecondaryAgent:
@@ -1888,6 +1895,7 @@ async def test_incremental_review_plans_and_prompts_from_the_incremental_diff(
     for prompt in prompts:
         assert str(incremental) in prompt
         assert str(env.diff_path) not in prompt
+        assert full_paths
         assert not any(path in prompt for path in full_paths)
     seen = {agent.group_for(prompt) for prompt in prompts}
     assert seen == set(incremental_groups)
@@ -1907,7 +1915,7 @@ async def test_an_empty_incremental_diff_means_no_fanout(
         agent=agent,
     )
     # checkout_pr leaves the path unset for both empty and unavailable ranges.
-    assert materialized or primary_repo_state(env.tool_state).incremental_diff_path is None
+    assert primary_repo_state(env.tool_state).incremental_diff_path is None
     if materialized:
         _set_incremental_diff(env, "")
     env.tool_state.selected_mode = "IncrementalReview"

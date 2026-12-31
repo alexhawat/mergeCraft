@@ -193,7 +193,8 @@ async def test_native_review_reads_policy_at_base_sha(
     assert seen_refs
     assert set(seen_refs) == {"2" * 40}
     result = record.result
-    assert base_policy != "lite" or (result is not None and "Draft lite" in (result.result or ""))
+    summary = (result.result or "") if result is not None else ""
+    assert ("Draft lite" in summary) is (base_policy == "lite")
 
 
 async def _run_with_review_history(
@@ -477,9 +478,12 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     assert "start_mcp_http_server" not in record.events
     assert len(calls) == (1 if revision == "bound" else 0)
     assert len(files_reads) == (0 if revision == "head" else 1)
-    assert not calls or calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
-    assert not calls or calls[0]["decision"].token_cap == 8_000
-    assert not calls or "+new" in calls[0]["diff_text"]
+    assert [c["settings"].review.fast_path.lite.provider for c in calls] == (
+        ["base-provider/model"] if revision == "bound" else []
+    )
+    assert [c["decision"].token_cap for c in calls] == ([8000] if revision == "bound" else [])
+    assert [("+new" in c["diff_text"]) for c in calls] == ([True] if revision == "bound" else [])
+
     assert {run["conclusion"] for run in record.status_check_runs} == {"neutral"}
     assert record.result.evidence_packet_path is not None
     packet_path = Path(record.result.evidence_packet_path)

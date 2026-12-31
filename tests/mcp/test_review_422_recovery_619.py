@@ -107,7 +107,9 @@ async def test_non_comments_422_keeps_the_requested_event(tmp_path: Path) -> Non
         "REQUEST_CHANGES",
         "REQUEST_CHANGES",
     ]
-    assert all("comments" not in row for row in github.review_payloads)
+    checked_rows = list(github.review_payloads)
+    assert checked_rows
+    assert all("comments" not in row for row in checked_rows)
     assert ctx.tool_state.review_comment_fallback_applied is True
 
 
@@ -140,6 +142,7 @@ async def test_422_response_payload_is_logged_with_pull_number_and_event(
     assert "COMMENT" in combined
     # The errors[] array GitHub returns — the evidence a bare str(exc) drops.
     recorded_errors = recorded_github_error("review_422_unanchorable").response.json()["errors"]
+    assert recorded_errors
     assert all(error in combined for error in recorded_errors)
 
 

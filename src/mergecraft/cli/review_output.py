@@ -16,9 +16,11 @@ import typer
 
 from mergecraft.analyzers.finding import validate_findings_export, write_findings_json
 from mergecraft.analyzers.sarif import export_sarif
+from mergecraft.analyzers.unfinished import unfinished_line
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 from mergecraft.cli.global_surface import emit_cli_json
+from mergecraft.diff.sections import read_patch
 from mergecraft.findings.hunk_export import (
     count_dropped_file_level_findings,
     export_hunk_comments,
@@ -29,6 +31,7 @@ from mergecraft.review.output import finding_json_records
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.finding import Finding
+    from mergecraft.analyzers.unfinished import UnfinishedAnalyzer
     from mergecraft.offline_review import OfflineReviewResult
 
 OutputFormat = Literal["text", "json", "jsonl", "sarif", "hunk"]
@@ -48,7 +51,9 @@ def emit_review_json_stdout(
     review_id: str,
     findings: Sequence[Finding],
     output_text: str | None,
+    dry_run: bool = False,
     llm_review_timing: dict[str, object] | None = None,
+    unfinished: Sequence[UnfinishedAnalyzer] = (),
 ) -> None:
     """Emit the review JSON envelope on stdout (root ``--format json``)."""
     records = finding_json_records(findings)
@@ -59,6 +64,13 @@ def emit_review_json_stdout(
         "findings": records,
         "output": output_text,
     }
+    if dry_run:
+        payload.update(dry_run=True, outcome=None, schema_version="1.1.0")
+    else:
+        payload.update(
+            unfinished_analyzers=[item.as_record() for item in unfinished],
+            schema_version="1.2.0",
+        )
     if llm_review_timing is not None:
         payload["llm_review_timing"] = llm_review_timing
     emit_cli_json(payload)
@@ -76,6 +88,28 @@ def _append_timing_to_text(text: str, timing: dict[str, object] | None) -> str:
     return f"{line}\n"
 
 
+def review_text(result: OfflineReviewResult) -> str:
+    """Return the review text with the unfinished analyzers and the timing line."""
+    from mergecraft.diff.hidden_text import opaque_notice
+
+    text = result.output or ""
+    if notice := opaque_notice(result.opaque_files):
+        text = f"{text.rstrip()}\n\n{notice}\n".lstrip("\n")
+    if line := unfinished_line(result.unfinished_analyzers):
+        text = f"{text.rstrip()}\n\n{line}\n" if text.strip() else f"{line}\n"
+    return _append_timing_to_text(text, result.llm_review_timing)
+
+
+def print_unfinished_analyzers(result: OfflineReviewResult) -> None:
+    """Name the unfinished analyzers on stderr, where no output format reads them."""
+    from mergecraft.diff.hidden_text import opaque_notice
+
+    if notice := opaque_notice(result.opaque_files):
+        console.print(notice, markup=False, highlight=False, soft_wrap=True)
+    if line := unfinished_line(result.unfinished_analyzers):
+        console.print(line, markup=False, highlight=False, soft_wrap=True)
+
+
 def dispatch_review_output(
     *,
     effective_output_format: OutputFormat,
@@ -89,7 +123,10 @@ def dispatch_review_output(
     exit_code: int,
 ) -> None:
     """Write review artifacts after a successful run (stdout/stderr/files)."""
-    text = _append_timing_to_text(result.output or "", result.llm_review_timing)
+    text = review_text(result)
+    if effective_output_format != "text" or (json_output is not None and output is None):
+        # The text itself is not printed here, so the terminal gets the notice alone.
+        print_unfinished_analyzers(result)
 
     if json_output is not None and findings and effective_output_format != "json":
         write_findings_json(
@@ -111,7 +148,9 @@ def dispatch_review_output(
                 review_id=review_id,
                 findings=findings,
                 output_text=text or None,
+                dry_run=result.dry_run,
                 llm_review_timing=result.llm_review_timing,
+                unfinished=result.unfinished_analyzers,
             )
         target = json_output or output
         if target is not None and findings:
@@ -147,9 +186,7 @@ def dispatch_review_output(
         if hunk_file_findings == "first-changed-line" and result.diff_path:
             diff_path = Path(result.diff_path)
             if diff_path.is_file():
-                first_changed_lines = first_changed_lines_from_diff(
-                    diff_path.read_text(encoding="utf-8")
-                )
+                first_changed_lines = first_changed_lines_from_diff(read_patch(diff_path))
         if hunk_file_findings == "drop":
             dropped = count_dropped_file_level_findings(findings)
             if dropped:
@@ -165,5 +202,7 @@ def dispatch_review_output(
 __all__ = [
     "dispatch_review_output",
     "emit_review_json_stdout",
+    "print_unfinished_analyzers",
+    "review_text",
     "write_jsonl_findings",
 ]

@@ -51,6 +51,8 @@ def _report(recall: float = 0.75, fp: float = 0.1) -> DetectionScoringReport:
 
 def _write_report_json(path: Path, recall: float, fp: float) -> None:
     report = _report(recall, fp)
+    assert report.recall_wilson_95 is not None
+    assert report.clean_fp_bootstrap_95 is not None
     payload = {
         "mode": report.mode,
         "line_slack": report.line_slack,
@@ -307,6 +309,35 @@ def test_run_maps_live_refusal(monkeypatch: MonkeyPatch, tmp_path: Path) -> None
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
 
 
+def test_live_detection_refusal_is_pinned_in_the_methodology_page(tmp_path: Path) -> None:
+    dump_case_file(_clean_case(), tmp_path / "cases" / "ld-clean-1.yaml")
+    result = _invoke(
+        "eval",
+        "detection",
+        "run",
+        "--cases-dir",
+        str(tmp_path / "cases"),
+        "--results-dir",
+        str(tmp_path / "results"),
+        "--live",
+        "--yes",
+    )
+    refusal = "live mergecraft review integration is not enabled in this build"
+    output = result.stdout + result.stderr
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert refusal in output
+    page = (Path(__file__).resolve().parents[2] / "docs" / "eval-methodology.md").read_text(
+        encoding="utf-8"
+    )
+    sentence = (
+        f"Live detection is not available in this build: `--live` always refuses with `{refusal}`."
+    )
+    assert sentence in page
+    help_result = _invoke("eval", "detection", "run", "--help")
+    help_text = " ".join((help_result.stdout + help_result.stderr).replace("│", " ").split())
+    assert "Live detection is not available in this build" in help_text
+
+
 def test_run_success_json(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cmd, "list_detection_cases", lambda *args, **kwargs: [_clean_case()])
     monkeypatch.setattr(cmd, "run_detection_eval", lambda *args, **kwargs: _report())
@@ -441,3 +472,103 @@ def test_split_plain(tmp_path: Path) -> None:
     output = result.stdout + result.stderr
     assert "train" in output
     assert "holdout" in output
+
+
+def _no_data_report() -> DetectionScoringReport:
+    from mergecraft.evals.live_detection.scoring import (
+        RepeatRunMetrics,
+        aggregate_repeats,
+        score_detection_cases,
+    )
+
+    suite = score_detection_cases([], {}, line_slack=3, mode="stub", pipeline_test_only=True)
+    return aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub/no-model",
+        config_pin="default/offline-stub",
+    )
+
+
+def test_run_success_plain_says_no_data_for_missing_rates(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cmd, "list_detection_cases", lambda *args, **kwargs: [_clean_case()])
+    monkeypatch.setattr(cmd, "run_detection_eval", lambda *args, **kwargs: _no_data_report())
+    result = _invoke(
+        "eval",
+        "detection",
+        "run",
+        "--cases-dir",
+        str(tmp_path),
+        "--results-dir",
+        str(tmp_path / "results"),
+    )
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE
+    output = result.stdout + result.stderr
+    assert "recall=no data" in output
+    assert "clean_fp_rate=no data" in output
+
+
+def test_run_success_json_emits_null_for_missing_rates(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cmd, "list_detection_cases", lambda *args, **kwargs: [_clean_case()])
+    monkeypatch.setattr(cmd, "run_detection_eval", lambda *args, **kwargs: _no_data_report())
+    result = _invoke(
+        "eval",
+        "detection",
+        "run",
+        "--cases-dir",
+        str(tmp_path),
+        "--results-dir",
+        str(tmp_path / "results"),
+        "--json",
+    )
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE
+    payload = json.loads(result.stdout)
+    assert payload["recall"] is None
+    assert payload["clean_fp_rate"] is None
+
+
+def test_compare_refuses_a_report_with_null_rates(tmp_path: Path) -> None:
+    base, cand = _learnings(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    duplicate = tmp_path / "baseline2.json"
+    candidate = tmp_path / "candidate.json"
+    for path, value in ((baseline, 0.5), (duplicate, 0.52), (candidate, 0.7)):
+        report = _report(recall=value, fp=0.1)
+        payload = {
+            "mode": report.mode,
+            "line_slack": report.line_slack,
+            "repeats": report.repeats,
+            "recall": None,
+            "recall_wilson_95": None,
+            "clean_fp_rate": 0.1,
+            "clean_fp_bootstrap_95": [0.1, 0.1],
+            "false_positives_on_clean": 0,
+            "model_pin": report.model_pin,
+            "config_pin": report.config_pin,
+        }
+        path.write_text(json.dumps({"report": payload}), encoding="utf-8")
+    result = _invoke(
+        "eval",
+        "detection",
+        "compare",
+        "--baseline-json",
+        str(baseline),
+        "--candidate-json",
+        str(candidate),
+        "--baseline-learnings",
+        str(base),
+        "--candidate-learnings",
+        str(cand),
+        "--duplicate-baseline-json",
+        str(duplicate),
+        "--json",
+    )
+    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, result.stdout + result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["accepted"] is False
+    assert "no data" in payload["reason"].lower()

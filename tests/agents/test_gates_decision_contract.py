@@ -8,7 +8,7 @@ unasserted, through the public ``decide_approval`` / ``select_rule_id`` /
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from tests.agents.test_harness_render import _tool_ctx
@@ -28,6 +28,7 @@ from mergecraft.evidence.packet import (
     AgentMetadata,
     Decision,
     MergeEvidencePacket,
+    TriageSection,
 )
 
 if TYPE_CHECKING:
@@ -155,6 +156,23 @@ def test_reason_distinguishes_missing_findings_from_attested_findings() -> None:
     assert attested.reason == "success: derived from typed findings and run state"
 
 
+@pytest.mark.parametrize(
+    ("tier", "explanation"),
+    [("skip", "no LLM review ran"), ("lite", "one capped LLM call")],
+)
+def test_limited_triage_leaves_an_otherwise_passing_review_to_a_human(
+    tier: Literal["skip", "lite"], explanation: str
+) -> None:
+    packet = _packet(
+        findings=[_finding("Minor")],
+        triage=TriageSection(tier=tier, reason="Trivial diff"),
+    )
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
+    assert decision.verdict == "neutral"
+    assert explanation in decision.reason
+    assert "approval is left to a human" in decision.reason
+
+
 # -- auto-merge routing ---------------------------------------------------------------
 
 
@@ -169,6 +187,16 @@ def test_a_checklist_whose_inputs_gate_is_not_true_never_routes_to_merge(
 ) -> None:
     packet = _trusted_success(_packet(blast_radius=_blast("low", {"inputs": inputs_gate})))
     assert select_rule_id(packet) not in {"low_risk_passing", "clean_pass"}
+
+
+def test_complete_low_risk_checklist_cannot_replace_a_missing_decision() -> None:
+    packet = _packet(blast_radius=_blast("low", {}), decision=None)
+    assert select_rule_id(packet) == "needs_human_review"
+
+
+def test_medium_lane_requires_the_inputs_gate_even_when_every_other_gate_passes() -> None:
+    packet = _trusted_success(_packet(blast_radius=_blast("medium", {"inputs": False})))
+    assert select_rule_id(packet) == "needs_human_review"
 
 
 def test_clean_pass_accepts_a_measured_failure_on_a_medium_lane() -> None:

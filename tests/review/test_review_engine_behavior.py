@@ -180,7 +180,9 @@ def test_canonical_review_snapshot_is_the_intended_constructor() -> None:
     snapshot = canonical_review_snapshot(entry="action", mode="Review", source="gha")
     assert isinstance(snapshot, ReviewSnapshot)
     assert tuple(stage.name for stage in snapshot.stages) == CANONICAL_STAGE_NAMES
-    assert all(stage.observable for stage in snapshot.stages)
+    checked_stages = list(snapshot.stages)
+    assert checked_stages
+    assert all(stage.observable for stage in checked_stages)
 
 
 @pytest.mark.parametrize(
@@ -500,9 +502,8 @@ async def test_action_main_calls_engine_run(
 
     async def wrapped(self: ReviewEngine, driver: Any, /, **kwargs: Any) -> ReviewEngineResult:
         calls.append("run")
-        timeout_overlays.append(kwargs.get("timeouts", _MISSING))
-        timeouts = kwargs.get("timeouts")
-        assert "timeouts" not in kwargs or timeouts is None or "review" not in (timeouts or {})
+        timeout_overlays.append(kwargs["timeouts"])
+        assert "review" not in kwargs["timeouts"]
         return await original(self, driver, **kwargs)
 
     monkeypatch.setattr(ReviewEngine, "run", wrapped)
@@ -517,8 +518,6 @@ async def test_action_main_calls_engine_run(
         "main() must await engine.run rather than wrapping _execute_agent in the review timeout"
     )
     assert timeout_overlays, "engine.run must be awaited"
-    overlay = timeout_overlays[0]
-    assert overlay is _MISSING or overlay is None or "review" not in overlay
 
 
 @pytest.mark.asyncio
@@ -593,9 +592,8 @@ async def test_skip_agent_review_returns_skip_agent_review_not_dummy_agent_resul
     assert isinstance(skip_out, SkipAgentReview)
     assert skip_out.reason
     assert type(skip_out) is not AgentResult
-    dummy_error = getattr(skip_out, "error", None)
-    dummy_success = getattr(skip_out, "success", None)
-    assert not (dummy_success is True and dummy_error is not None)
+    assert getattr(skip_out, "error", None) is None
+    assert getattr(skip_out, "success", None) is None
 
 
 @pytest.mark.asyncio

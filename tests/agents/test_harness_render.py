@@ -187,11 +187,12 @@ def test_codex_renders_real_subagents_or_declares_degradation(tmp_path: Path) ->
     )
     degradations = result.metadata.get("harness_degradations")
     has_declared_degradation = isinstance(degradations, list) and len(degradations) >= 1
-    assert has_real_subagents or has_declared_degradation
+    assert not has_real_subagents
+    assert has_declared_degradation
     degradation_kinds = {
         entry.get("kind") for entry in (degradations if isinstance(degradations, list) else [])
     }
-    assert not has_declared_degradation or CODEX_SUBAGENT_DEGRADATION.kind in degradation_kinds
+    assert CODEX_SUBAGENT_DEGRADATION.kind in degradation_kinds
 
 
 def test_gemini_and_cursor_render_or_declare(tmp_path: Path) -> None:
@@ -221,7 +222,8 @@ def test_gemini_and_cursor_render_or_declare(tmp_path: Path) -> None:
         has_declared = isinstance(degradations, list) and any(
             entry.get("harness") == harness for entry in degradations
         )
-        assert has_subagent_surface or has_declared
+        assert has_subagent_surface
+        assert has_declared
 
 
 def test_unrenderable_binding_fails_loudly(tmp_path: Path) -> None:

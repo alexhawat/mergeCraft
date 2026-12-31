@@ -38,8 +38,12 @@ def test_every_default_rule_id_is_accepted() -> None:
         for rule_id in DEFAULT_GATE_POLICIES
     }
 
-    assert all(policy[rule_id] is GateAction.BLOCK for rule_id, policy in resolved.items())
-    assert all(set(policy) == set(DEFAULT_GATE_POLICIES) for policy in resolved.values())
+    checked_items = list(resolved.items())
+    assert checked_items
+    assert all(policy[rule_id] is GateAction.BLOCK for rule_id, policy in checked_items)
+    checked_policies = list(resolved.values())
+    assert checked_policies
+    assert all(set(policy) == set(DEFAULT_GATE_POLICIES) for policy in checked_policies)
 
 
 def test_bad_value_is_still_rejected() -> None:

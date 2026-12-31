@@ -121,6 +121,7 @@ def test_concurrent_capability_probes_share_one_cold_read(monkeypatch: pytest.Mo
         assert first_probe.wait(timeout=5)
         capabilities = [future.result(timeout=5) for future in results]
     assert len(calls) == 1
+    assert capabilities
     assert all(item.pid_namespace for item in capabilities)
     shell_mod.reset_detection_cache()
     assert sandbox_mod.probe_capabilities().pid_namespace

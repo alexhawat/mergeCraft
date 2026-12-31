@@ -97,7 +97,10 @@ def test_seam_off_adds_no_recording_processor_to_a_new_provider(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """The fresh-provider branch must not attach the test recorder."""
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
 
     from opentelemetry.sdk.trace import TracerProvider
 
@@ -119,7 +122,10 @@ def test_seam_off_adds_no_recording_processor_to_an_existing_provider(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """The reuse-provider branch must not attach the test recorder either."""
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
 
     from opentelemetry.sdk.trace import TracerProvider
 
@@ -158,7 +164,10 @@ def test_header_seam_masks_sensitive_values_and_keeps_names() -> None:
 
 def test_exporter_still_holds_the_real_authorization_header(monkeypatch: MonkeyPatch) -> None:
     """Masking the global must not touch what the exporter is configured with."""
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
 
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
 

@@ -37,11 +37,8 @@ def test_public_mount_does_not_expose_push_branch(
         },
         auth_token=ctx.mcp_auth_token,
     )
-    error = body.get("error")
-    if status == 404:
-        return
-    assert isinstance(error, dict), body
-    assert error.get("code") == -32601, body
+    assert status == 200, body
+    assert body["error"]["code"] == -32601, body
 
 
 def test_reviewer_mount_still_has_create_pull_request_review(

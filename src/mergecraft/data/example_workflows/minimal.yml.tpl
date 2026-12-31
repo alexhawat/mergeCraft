@@ -68,7 +68,7 @@ jobs:
           # ``model_pin: enabled`` ONLY if you want to suppress fallbacks.
           model: anthropic/claude-sonnet
           # model_pin: enabled   # uncomment to suppress fallbacks (legacy semantics)
-          # Post mergecraft / mergecraft-approval commit-status checks (gate on approval).
+          # Post mergecraft / mergecraft-approval check runs (gate on approval).
           status_checks: enabled
         env:
           # The pin this job runs (#641). The container cannot read the

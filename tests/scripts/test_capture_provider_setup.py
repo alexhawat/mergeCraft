@@ -10,6 +10,7 @@ run without the headless trust flag. Every key is an obvious placeholder.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import stat
@@ -22,11 +23,18 @@ from tests.scripts.test_capture_external_shapes import (
     _env,
     _fake_cli,
     _pinned_versions,
-    _script,
 )
 
 if TYPE_CHECKING:
+    from types import ModuleType
+
     import pytest
+
+
+def _script() -> ModuleType:
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
+
 
 _VALID_KEY = "placeholder-openai-key-valid"
 _LIMITED_KEY = "placeholder-openai-key-limited"
@@ -47,9 +55,12 @@ mode = None
 if auth and os.path.isfile(auth):
     mode = os.stat(auth).st_mode & 0o777
     with open(auth, encoding="utf-8") as handle:
-        key = json.load(handle).get("OPENAI_API_KEY")
+        stored = json.load(handle)
+        key = stored.get("OPENAI_API_KEY") or (stored.get("tokens") or {}).get("access_token")
 with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
-    handle.write(json.dumps({"argv": argv, "home": home, "key": key, "mode": mode}) + "\n")
+    handle.write(json.dumps({"argv": argv, "home": home, "key": key, "mode": mode,
+        "ambient": [name for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_AUTH_JSON")
+                    if name in os.environ]}) + "\n")
 sys.stdin.read()
 if BROKEN:
     key = None
@@ -175,7 +186,9 @@ def test_codex_gets_each_scenarios_key_through_an_isolated_auth_json(
     keys = [call["key"] for call in _calls(log)]
     # ok, auth_error, rate_limit, then error_exit0 (the ok stream carried no error).
     assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
-    assert all(call["mode"] == 0o600 for call in _calls(log))
+    checked_calls = list(_calls(log))
+    assert checked_calls
+    assert all(call["mode"] == 0o600 for call in checked_calls)
     assert "401" in (_capture(out, "codex", "auth_error") / "stream.ndjson").read_text(
         encoding="utf-8"
     )
@@ -197,6 +210,78 @@ def test_the_codex_home_and_its_key_do_not_outlive_the_run(
     assert os.environ["HOME"] not in {str(Path(home).parent) for home in homes}
     for value in (_VALID_KEY, _LIMITED_KEY):
         assert not _files_holding(tmp_path, value, skip=(log.parent, bin_dir)), value
+
+
+def _sign_in(access_token: str) -> str:
+    return json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": None,
+            "tokens": {
+                "id_token": "placeholder-id-token",
+                "access_token": access_token,
+                "refresh_token": "placeholder-refresh-token",
+                "account_id": "placeholder-account",
+            },
+            "last_refresh": "2026-12-24T00:00:00Z",
+        }
+    )
+
+
+def test_codex_uses_the_chatgpt_sign_in_where_the_valid_key_would_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv("CODEX_API_KEY", "placeholder-ambient-key")
+    monkeypatch.setenv("CAPTURE_RATE_LIMITED_KEY_CODEX", _LIMITED_KEY)
+    monkeypatch.setenv("CODEX_AUTH_JSON", _sign_in(_VALID_KEY))
+    _fake_codex(bin_dir)
+
+    assert module.main(["--providers", "codex", "--out", str(out)]) == 0
+
+    calls = _calls(log)
+    keys = [call["key"] for call in calls]
+    assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
+    assert calls
+    assert all(call["mode"] == 0o600 for call in calls)
+    assert all(call["ambient"] == [] for call in calls)
+    assert not any(Path(call["home"]).exists() for call in calls)
+    assert _index(out)[("codex", "ok")]["status"] == "captured"
+
+
+def test_every_value_of_the_chatgpt_sign_in_is_refused_in_a_recording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _script()
+    monkeypatch.setenv("CODEX_AUTH_JSON", _sign_in("placeholder-access-token"))
+
+    literals = module._private_literals(None, [])
+
+    assert {name: value for name, value in literals.items() if "sign-in" in name} == {
+        "codex-sign-in-id_token": "placeholder-id-token",
+        "codex-sign-in-access_token": "placeholder-access-token",
+        "codex-sign-in-refresh_token": "placeholder-refresh-token",
+        "codex-sign-in-account_id": "placeholder-account",
+    }
+
+
+def test_an_unusable_chatgpt_sign_in_stops_the_run_without_showing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("CODEX_AUTH_JSON", "placeholder-not-a-sign-in")
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
+
+    assert code == 2
+    assert _calls(log) == []
+    err = capsys.readouterr().err
+    assert "CODEX_AUTH_JSON is set but holds no usable ChatGPT sign-in" in err
+    assert "placeholder-not-a-sign-in" not in err
 
 
 # --- 2. Gemini runs headless outside a trusted directory ---------------------------
@@ -439,3 +524,121 @@ def test_only_the_claude_code_ok_run_is_asked_to_read_a_file(
     assert module.CLAUDE_OK_READ_FILE not in call["prompt"]
     for source in ("codex", "gemini-cli", "opencode"):
         assert module._capture_prompt(source, "ok") == module.CAPTURE_PROMPT
+
+
+_OPENCODE_KEY = "placeholder-opencode-key-valid"
+
+_FAKE_OPENCODE = r"""
+import json, os, sys
+
+argv = sys.argv[1:]
+if "--version" in argv:
+    sys.stdout.write("opencode v" + VERSION + "\n")
+    raise SystemExit(0)
+names = ("OPENCODE_API_KEY", "OPENCODE_AUTH_JSON", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
+         "OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_PROJECT_CONFIG", "XDG_DATA_HOME")
+seen = {name: os.environ.get(name) for name in names}
+seen["listing"] = [os.listdir(seen[name]) for name in ("OPENCODE_CONFIG_DIR", "XDG_DATA_HOME")
+                   if seen[name] and os.path.isdir(seen[name])]
+with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"argv": argv, "env": seen}) + "\n")
+if seen["OPENCODE_API_KEY"] != VALID:
+    sys.stdout.write(json.dumps({"type": "error", "error": {"message": "invalid key"}}) + "\n")
+    raise SystemExit(1)
+for kind in ("step_start", "text", "step_finish"):
+    sys.stdout.write(json.dumps({"type": kind}) + "\n")
+"""
+
+
+def _opencode_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, model: str | None = None
+) -> tuple[Path, Path]:
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _write_fake(
+        bin_dir,
+        "opencode",
+        _FAKE_OPENCODE,
+        VERSION=_script()._pins()["@opencode/cli"],
+        VALID=_OPENCODE_KEY,
+    )
+    monkeypatch.setenv("OPENCODE_API_KEY", _OPENCODE_KEY)
+    if model is None:
+        monkeypatch.delenv("CAPTURE_MODEL_OPENCODE", raising=False)
+    else:
+        monkeypatch.setenv("CAPTURE_MODEL_OPENCODE", model)
+    return log, out
+
+
+def test_opencode_gets_each_scenarios_key_in_the_variable_the_product_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.agents import opencode
+
+    module = _script()
+    log, out = _opencode_setup(tmp_path, monkeypatch)
+
+    assert module.KEY_ENV_BY_SOURCE["opencode"] == opencode.OPENCODE_API_KEY_ENV
+    code = module.main(
+        ["--providers", "opencode", "--scenarios", "ok,auth_error", "--out", str(out)]
+    )
+
+    assert code == 0
+    keys = [call["env"]["OPENCODE_API_KEY"] for call in _calls(log)]
+    assert keys == [_OPENCODE_KEY, module.INVALID_CAPTURE_KEY]
+    index = _index(out)
+    assert index["opencode", "ok"]["status"] == "captured"
+    assert index["opencode", "auth_error"]["status"] == "captured"
+    assert _manifest(out, "opencode", "auth_error")["exit_code"] == 1
+
+
+def test_opencode_runs_apart_from_the_operators_config_and_sign_ins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    log, out = _opencode_setup(tmp_path, monkeypatch)
+    own = tmp_path / "operator"
+    (own / "opencode").mkdir(parents=True)
+    for name in ("OPENCODE_CONFIG_DIR", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(own))
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"plugins": ["operator"]}')
+    monkeypatch.setenv("OPENCODE_AUTH_JSON", "placeholder-stored-sign-in")
+
+    assert module.main(["--providers", "opencode", "--scenarios", "ok", "--out", str(out)]) == 0
+
+    (call,) = _calls(log)
+    env = call["env"]
+    assert env["OPENCODE_AUTH_JSON"] is None
+    assert env["OPENCODE_CONFIG_CONTENT"] == "{}"
+    assert env["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert env["listing"] == [[], []]
+    for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "XDG_DATA_HOME"):
+        assert not env[name].startswith(str(own))
+        assert not Path(env[name]).exists(), f"{name} outlived the run"
+
+
+def test_the_opencode_key_is_refused_in_a_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    _opencode_setup(tmp_path, monkeypatch)
+
+    assert module._private_literals(None, [])["opencode-key"] == _OPENCODE_KEY
+
+
+def test_the_opencode_model_is_passed_and_recorded_except_for_the_unknown_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    log, out = _opencode_setup(tmp_path, monkeypatch, model="opencode-go/some-model")
+
+    code = module.main(
+        ["--providers", "opencode", "--scenarios", "ok,error_exit0", "--out", str(out)]
+    )
+
+    assert code == 0
+    models = [call["argv"][call["argv"].index("--model") + 1] for call in _calls(log)]
+    assert models == ["opencode-go/some-model", module.ERROR_EXIT0_MODEL]
+    checked_calls = list(_calls(log))
+    assert checked_calls
+    assert all(call["argv"].count("--model") == 1 for call in checked_calls)
+    assert "--model opencode-go/some-model" in " ".join(_manifest(out, "opencode", "ok")["command"])

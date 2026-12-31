@@ -111,7 +111,8 @@ async def test_offline_analyze_skips_pipeline_on_dry_run_when_analyzers_enabled(
         dry_run=True,
     )
     assert result.success is True
-    assert result.outcome is RunOutcome.passed
+    assert result.dry_run is True
+    assert result.outcome is None
     assert calls == [], "dry-run must skip run_analyzer_pipeline when analyzers are enabled (#401)"
 
 
@@ -270,7 +271,9 @@ async def test_run_offline_agent_review_stamps_analyzer_run_before_packet(
 ) -> None:
     """Happy: ``analyzer_run`` is on ``tool_state`` before ``_emit_offline_packet``."""
     state = _stub_pipeline_state()
-    captured: list[object] = []
+    from mergecraft.mcp.context import ToolContext
+
+    captured: list[ToolContext] = []
     settings = RepoSettings(
         models=["anthropic/claude-sonnet"], analyzers=AnalyzersSettings(enabled=True)
     )
@@ -295,7 +298,7 @@ async def test_run_offline_agent_review_stamps_analyzer_run_before_packet(
         lambda *_a, **_k: None,
     )
 
-    def _emit(tool_context: object, **_kwargs: object) -> None:
+    def _emit(tool_context: ToolContext, **_kwargs: object) -> None:
         captured.append(tool_context)
         return
 

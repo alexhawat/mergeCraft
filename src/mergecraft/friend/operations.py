@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from mergecraft.agents.lenses import load_lens_catalog
 from mergecraft.config.agent_roster import (
     AgentRosterError,
     Roster,
@@ -36,13 +35,12 @@ from mergecraft.config.agent_roster import (
 )
 from mergecraft.config.roster_graph import RosterGraphError
 from mergecraft.config.settings import AgentBindingOverride
+from mergecraft.friend.agent_limits import field_problem
 from mergecraft.friend.document import view
 
 if TYPE_CHECKING:
     from mergecraft.friend.workspaces import Workspace
 
-#: ``timeoutS`` upper bound, as :mod:`docs.agent-roster` documents it.
-MAX_TIMEOUT_S = 900
 #: The names a role owns; renaming one would move the primary binding.
 PRIMARY_ROLE_NAMES = frozenset({"reviewer", "verifier", "orchestrator"})
 #: The reviewer name the "+ Reviewer" toolbar button counts from.
@@ -130,14 +128,15 @@ def _validate_override(entry: Mapping[str, Any]) -> None:
         raise OperationRefused(str(exc)) from None
 
 
+def _validate_field(field: str, value: Any) -> None:
+    problem = field_problem(field, value)
+    if problem is not None:
+        raise OperationRefused(problem)
+
+
 def _validate_lens(lens: Any) -> str | None:
-    if lens is None:
-        return None
-    lens_id = str(lens)
-    if lens_id not in load_lens_catalog().all_lens_ids:
-        msg = f"unknown lens {lens_id!r}"
-        raise OperationRefused(msg)
-    return lens_id
+    _validate_field("lens", lens)
+    return None if lens is None else str(lens)
 
 
 def _free_name(role: str, lens: str | None, existing: Mapping[str, Any]) -> str:
@@ -263,20 +262,13 @@ def _set(workspace: Workspace, document: dict[str, Any], op: Mapping[str, Any]) 
             validate_after_reference(after_name, _agents(document))
             entry["after"] = after_name
     elif field == "required":
-        if not isinstance(value, bool):
-            msg = "required must be a boolean"
-            raise OperationRefused(msg)
+        _validate_field("required", value)
         entry["required"] = value
     elif field == "timeoutS":
         if value is None:
             entry.pop("timeoutS", None)
         else:
-            if isinstance(value, bool) or not isinstance(value, int):
-                msg = "timeoutS must be an integer between 1 and 900"
-                raise OperationRefused(msg)
-            if not 1 <= value <= MAX_TIMEOUT_S:
-                msg = f"timeoutS must be an integer between 1 and {MAX_TIMEOUT_S}"
-                raise OperationRefused(msg)
+            _validate_field("timeoutS", value)
             entry["timeoutS"] = value
     elif field == "lens":
         lens = _validate_lens(value)
@@ -368,4 +360,4 @@ _HANDLERS: dict[str, _Handler] = {
 }
 
 
-__all__ = ["MAX_TIMEOUT_S", "BadOperation", "OperationRefused", "apply"]
+__all__ = ["BadOperation", "OperationRefused", "apply"]

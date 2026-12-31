@@ -1,0 +1,15 @@
+2026-12-24T12:26:31.401095Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: {"detail":"Could not parse your authentication token. Please try signing in again."}, url: https://host-1.example.invalid/backend-api/codex/models?client_version=0.179.0, cf-ray: <redacted>, request id: req-placeholder-8
+2026-12-24T12:26:31.440642Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: {"detail":"Could not parse your authentication token. Please try signing in again."}, url: https://host-1.example.invalid/backend-api/codex/models?client_version=0.179.0, cf-ray: <redacted>, request id: req-placeholder-9
+2026-12-24T12:26:31.578873Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: {"detail":"Could not parse your authentication token. Please try signing in again."}, url: https://host-1.example.invalid/backend-api/codex/models?client_version=0.179.0, cf-ray: <redacted>, request id: req-placeholder-10
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config '<redacted>"auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config '<redacted>"never"'` to `codex exec resume`.
+2026-12-24T12:26:31.766418Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: {"detail":"Could not parse your authentication token. Please try signing in again."}, url: https://host-1.example.invalid/backend-api/codex/models?client_version=0.179.0, cf-ray: <redacted>, request id: req-placeholder-11
+2026-12-24T12:26:32.047609Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:32.361089Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:32.924070Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:33.613938Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:34.717027Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:36.437035Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-24T12:26:39.613198Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown

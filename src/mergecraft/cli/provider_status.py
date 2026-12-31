@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from pydantic import ValidationError
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -601,15 +600,6 @@ def _render_text(payload: dict[str, Any]) -> None:
             console.print(secret_table)
 
 
-def _settings_validation_message(exc: ValidationError) -> str:
-    """Name each rejected config field without echoing its value."""
-    problems = "; ".join(
-        f"{'.'.join(str(part) for part in error['loc']) or '<root>'}: {error['msg']}"
-        for error in exc.errors()
-    )
-    return f"config validation failed: {problems}"
-
-
 def provider_status_cmd(
     cwd: Path = typer.Option(Path("."), "--cwd", help="Repository root."),
     github: bool = typer.Option(
@@ -624,8 +614,6 @@ def provider_status_cmd(
         payload = build_status_payload(cwd=cwd, github=github)
     except (RegistryValidationError, InvalidEnvIndexError) as exc:
         cli_bail(str(exc))
-    except ValidationError as exc:
-        cli_bail(_settings_validation_message(exc))
     if json_output:
         typer.echo(cli_json_dumps(payload))
         raise typer.Exit(CLI_SUCCESS_EXIT_CODE)

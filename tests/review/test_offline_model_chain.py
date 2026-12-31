@@ -121,8 +121,11 @@ async def test_offline_model_fallback_policy(
     )
     result = await run(dispatch, tmp_path)
     assert result.success is (retryable and allow and not pin)
-    assert allow or result.outcome == RunOutcome.configuration_error
-    assert len(dispatch["models"]) == 2 if result.success else set(dispatch["models"]) == {primary}
+    expected_outcome = RunOutcome.failed if allow else RunOutcome.configuration_error
+    assert result.outcome == (RunOutcome.passed if result.success else expected_outcome)
+    backup = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
+    expected = [primary, primary] if pin else [primary]
+    assert dispatch["models"] == ([primary, backup] if result.success else expected)
 
 
 async def test_capped_sdk_harvest_pins_the_actual_dispatch(
@@ -384,8 +387,8 @@ async def test_offline_fallback_budget_is_cumulative(
     assert tracker.cost_used == pytest.approx(0.012)
     is_cost = kind == "cost"
     assert result.outcome is (RunOutcome.inconclusive if is_cost else RunOutcome.passed)
-    assert not is_cost or "cost budget" in (result.error or "").lower()
-    assert is_cost or tracker.over_target is True
+    assert ("cost budget" in (result.error or "").lower()) is is_cost
+    assert tracker.over_target is True
 
 
 async def test_offline_fallback_charge_is_not_reduced_by_the_failed_stream(
@@ -490,7 +493,8 @@ async def test_offline_accounts_for_the_scripted_chain_like_the_action(
     models = (first, second)
     install_chain_rates(monkeypatch, models)
     # The fixture streams input tokens only.
-    assert all(attempt.output_tokens == 0 for attempt in attempts if attempt.streamed)
+    streamed_output = [attempt.output_tokens for attempt in attempts if attempt.streamed]
+    assert streamed_output == [0]
     for model, attempt in zip(models, attempts, strict=True):
         dispatch["results"][model] = attempt.result()
         if attempt.streamed:

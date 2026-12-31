@@ -300,3 +300,24 @@ def git_repo_with_origin(path: Path, origin: str) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
     subprocess.run(["git", "remote", "add", "origin", origin], cwd=path, check=True)
     return path
+
+
+@pytest.fixture(scope="module")
+def served_assets(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Snapshot the bytes returned by the real editor, including nested modules."""
+    from mergecraft.friend.server import static_directory
+
+    root = static_directory()
+    destination = tmp_path_factory.mktemp("served")
+    with build_client(build_state(tmp_path_factory.mktemp("workspace"))) as browser:
+        assets = sorted(path for path in root.rglob("*") if path.is_file())
+        assert assets
+        for path in assets:
+            relative = path.relative_to(root)
+            response = browser.get("/" + relative.as_posix())
+            response.raise_for_status()
+            assert response.content == path.read_bytes(), relative
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(response.content)
+    return destination

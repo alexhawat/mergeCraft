@@ -175,7 +175,7 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
         if is_checkout:
             changed.set()
         waited = release.wait(5) if is_checkout else None
-        assert waited is None or waited is True
+        assert waited is (True if is_checkout else None)
         return result
 
     monkeypatch.setattr(checkout_module, "_run_git", delayed_checkout)
@@ -197,7 +197,8 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
     assert ctx.repo_settings_snapshot.settings is prior_settings.settings
     assert ctx.repo_settings_snapshot.operator_owned
     is_clean = integrity_state == "clean"
-    assert is_clean or (baseline.broken and baseline.digest == original_digest)
+    assert baseline.broken is not is_clean
+    assert (baseline.digest == original_digest) is not is_clean
     if is_clean:
         baseline.verify()
     else:

@@ -37,6 +37,19 @@ jobs:
       classify-code: true
 
   verify-rules:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_run_id: ${{ steps.promotion.outputs.source_run_id }}
+      slim: ${{ steps.promotion.outputs.slim }}
+      e2e: ${{ steps.promotion.outputs.e2e }}
+      scan_slim: ${{ steps.promotion.outputs.scan_slim }}
+      scan_analyzers: ${{ steps.promotion.outputs.scan_analyzers }}
+      mutation: ${{ steps.promotion.outputs.mutation }}
+      # A matrix check is reused only when both of its interpreter legs passed.
+      static: ${{ steps.promotion.outputs.static_311 == 'true' && steps.promotion.outputs.static_314 == 'true' }}
+      integration: ${{ steps.promotion.outputs.integration_311 == 'true' && steps.promotion.outputs.integration_314 == 'true' }}
     name: Verify (rules py3.14)
     # Tier 1 (#1493): fail fast on rule violations before the expensive jobs
     # start. No job-level `if`: a skipped job would skip everything that needs
@@ -59,6 +72,12 @@ jobs:
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make lint && make typecheck && make lockcheck
+      - name: Check individual promotion jobs
+        id: promotion
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_tree_reuse.py --jobs --tree "$(git rev-parse "HEAD^{tree}")"
 
   deployment-candidate:
     name: Verify changed deployment candidates
@@ -89,7 +108,7 @@ jobs:
         run: make action-candidate-check
 
   toolchain:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     name: Verify (toolchain py${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -114,7 +133,7 @@ jobs:
         run: make lockcheck
 
   test:
-    needs: [changes, verify-rules]
+    needs: [changes]
     permissions:
       contents: read
       # Reads the promotion run history for the same tree on a push to main.
@@ -165,8 +184,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
         env:
-          # Tracing extra only on the test job: exporter unit tests need logfire/otel
-          # installed, but static/toolchain jobs must not pay the sync cost (D14 / TH8).
+          # make setup installs the tracing extra for every job; keep this explicit
+          # for the exporter unit tests (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Restore test durations cache
         id: test_durations
@@ -184,6 +203,7 @@ jobs:
       - name: Unit tests (shard ${{ matrix.group }} of 2)
         if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
+          MERGECRAFT_PYTEST_JOBS: auto
           MERGECRAFT_TEST_SPLITS: "2"
           MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
         run: make test
@@ -194,7 +214,7 @@ jobs:
     # signal. It is not a required check and replaces nothing: the py3.11 shards
     # above still run the whole unit lane on every code PR. When the selection
     # cannot be narrowed it does no work, because the shards already cover it.
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: github.event_name == 'pull_request' && github.base_ref != 'main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -213,8 +233,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags origin "${BASE_REF:-main}"
-          nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}" || echo tests)
+          if ! git fetch --no-tags origin "${BASE_REF:-main}" ||
+             ! nodes=$(python3 scripts/ci_select_tests.py --base "${BASE_REF:-main}"); then
+            nodes=tests
+            echo "Test selection failed. Using the full suite." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo "nodes=${nodes}" >> "$GITHUB_OUTPUT"
       - name: Selection not narrowed
         if: steps.pr_tests.outputs.nodes == 'tests'
@@ -222,13 +245,81 @@ jobs:
       - name: Changed tests
         if: steps.pr_tests.outputs.nodes != 'tests'
         env:
+          MERGECRAFT_PYTEST_JOBS: auto
           # Passed as data: the value is derived from changed file names.
           MERGECRAFT_TEST_NODES: ${{ steps.pr_tests.outputs.nodes }}
         run: make test
 
+  coverage-gate-shard:
+    name: Coverage shard (py3.14 ${{ matrix.group }}/3)
+    needs: [changes]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - name: Docs-only skip
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true'
+        run: echo "::notice title=Coverage shard skipped::Documentation-only change; coverage shard skipped."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Shard reused from promotion
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Coverage shard skipped::The promotion run for this tree already passed the coverage gate."
+      - uses: ./.github/actions/bootstrap
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        with:
+          python-version: "3.14"
+        env:
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents
+      - name: Restore test durations cache
+        id: test_durations
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
+            test-durations-${{ runner.os }}-
+      - name: Measure coverage shard
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        env:
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+          MERGECRAFT_PYTEST_JOBS: auto
+          MERGECRAFT_TEST_SPLITS: "3"
+          MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
+        run: make coverage-measure
+      - name: Upload coverage shard
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-gate-shard-${{ matrix.group }}
+          path: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}/group-${{ matrix.group }}/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
   coverage-gate:
     name: Verify (coverage gate py3.14)
-    needs: [changes, verify-rules]
+    needs: [changes, coverage-gate-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -259,13 +350,18 @@ jobs:
         run: echo "::notice title=Verify reused::The promotion run for this tree already passed the coverage gate; reusing its coverage artifact."
       - name: Reuse the promotion coverage artifact
         if: steps.tree_reuse.outputs.reuse == 'true'
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ steps.tree_reuse.outputs.source_run_id }}
         run: |
           set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/reused-coverage"
-          gh run download "${SOURCE_RUN_ID}" -n mergecraft-coverage-json -D "${RUNNER_TEMP}/reused-coverage"
+          fetch() {
+            rm -rf "${RUNNER_TEMP}/reused-coverage"
+            timeout 120s gh run download "${SOURCE_RUN_ID}" -n mergecraft-coverage-json -D "${RUNNER_TEMP}/reused-coverage"
+          }
+          # One retry; both attempts fit in the step's time limit.
+          fetch || fetch
           cp "${RUNNER_TEMP}/reused-coverage/coverage.json" coverage.json
       - name: Fetch base branch for merge-base ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && github.event_name == 'pull_request'
@@ -279,25 +375,33 @@ jobs:
         env:
           # Measure the SDK review driver and tracing exporters inside the full coverage run.
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
-      - name: Restore test durations cache
-        id: test_durations
+      - name: Download coverage shards
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .test_durations
-          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
-            test-durations-${{ runner.os }}-
-      - name: No test durations cache (equal split)
-        if: steps.test_durations.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
-        run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          run_dir="${MERGECRAFT_COVERAGE_RUN_DIR}"
+          mkdir -p "${run_dir}"
+          for group in 1 2 3; do
+            dest="${run_dir}/group-${group}"
+            for attempt in 1 2; do
+              rm -rf "${dest}"
+              if timeout 40s gh run download "${{ github.run_id }}" -n "coverage-gate-shard-${group}" -D "${dest}"; then
+                break
+              fi
+              if [ "$attempt" = 2 ]; then exit 1; fi
+            done
+          done
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
-          MERGECRAFT_TEST_SPLITS: "2"
-        run: make coverage-gate
+          MERGECRAFT_COVERAGE_RUN_DIR: ${{ github.workspace }}/.coverage-shards/run-${{ github.run_id }}
+          MERGECRAFT_TEST_SPLITS: "3"
+        run: make coverage-combine-gate
       - name: Upload coverage shard logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -340,7 +444,7 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             rc=0
             MERGECRAFT_COVERAGE_ATTEMPT="${attempt}" MERGECRAFT_COVERAGE_EMPTY_GRACE_ATTEMPTS=2 \
-              bash scripts/ci_fetch_coverage_artifact.sh "${BASE_SHA}" "${base}" || rc=$?
+              timeout 60 bash scripts/ci_fetch_coverage_artifact.sh "${BASE_SHA}" "${base}" || rc=$?
             if [ "${rc}" -eq 0 ]; then found=true; break; fi
             if [ "${rc}" -eq 3 ]; then break; fi
             sleep 5
@@ -352,12 +456,16 @@ jobs:
           python3 scripts/check_coverage_delta.py coverage.json --base "${base}"
 
   deterministic-integration:
-    needs: [changes, verify-rules]
+    needs: [changes]
     # The one keyless integration run per PR: integration.yml no longer repeats
     # `make test-integration`. Docs-only PRs skip it. Tier 3 (#1493): it also
     # runs on `merge_group`, and stays on PRs until a merge queue requires it.
+    # A push to `main` reuses the promotion's result for the same tree.
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Required integration (py${{ matrix.python }})
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 55
     strategy:
@@ -369,12 +477,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Reuse promotion integration result
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Integration reused::The promotion run for this tree already passed the keyless integration suite."
       - uses: ./.github/actions/bootstrap
+        if: steps.tree_reuse.outputs.reuse != 'true'
         with:
           python-version: ${{ matrix.python }}
         env:
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Keyless integration acceptance
+        if: steps.tree_reuse.outputs.reuse != 'true'
         run: make test-integration
 
   # The privileged boundary proofs (filtered egress, sandbox write/network
@@ -385,7 +507,7 @@ jobs:
   # classifier is read from the base blob so a PR cannot classify itself out.
   privileged-proofs:
     name: Privileged boundary proofs
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -440,14 +562,37 @@ jobs:
     name: Build slim image (shared)
     needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Recover promotion image for downstream jobs
+        id: recover
+        if: needs.verify-rules.outputs.slim == 'true'
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.verify-rules.outputs.source_run_id }}
+        run: |
+          fetch() {
+            rm -rf "$RUNNER_TEMP/promotion"
+            timeout 420s gh run download "$SOURCE" -n mergecraft-slim-image -D "$RUNNER_TEMP/promotion"
+          }
+          # One retry; both attempts fit in the step's time limit.
+          if { fetch || fetch; } &&
+             tar -tf "$RUNNER_TEMP/promotion/mergecraft-slim.tar" >/dev/null; then
+            mv "$RUNNER_TEMP/promotion/mergecraft-slim.tar" "$RUNNER_TEMP/"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.recover.outputs.found != 'true'
       - name: Build slim image once
+        if: steps.recover.outputs.found != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -478,6 +623,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       required-security: true
+      reuse-promotion: ${{ needs.verify-rules.outputs.e2e == 'true' }}
       image-artifact: mergecraft-slim-image
 
   # Trivy over both Action images as their own, non-required checks: a HIGH or
@@ -490,19 +636,24 @@ jobs:
     uses: ./.github/workflows/image-security.yml
     with:
       image: slim
+      reuse-promotion: ${{ needs.verify-rules.outputs.scan_slim == 'true' }}
       slim-artifact: mergecraft-slim-image
 
   image-scan-analyzers:
     needs: [changes, verify-rules]
-    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || needs.changes.outputs.analyzers_scan == 'true')
     uses: ./.github/workflows/image-security.yml
     with:
       image: analyzers
+      reuse-promotion: ${{ needs.verify-rules.outputs.scan_analyzers == 'true' }}
 
   static-checks:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
-    needs: [changes, verify-rules]
+    needs: [changes]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -522,13 +673,25 @@ jobs:
           # tag builds. Full history is what makes those answers truthful.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: needs.changes.outputs.image_only != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse "HEAD^{tree}")"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Reuse promotion static result
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Static checks reused::The promotion run for this tree already passed the static tier."
       - uses: ./.github/actions/bootstrap
-        if: needs.changes.outputs.image_only != 'true'
+        if: needs.changes.outputs.image_only != 'true' && steps.tree_reuse.outputs.reuse != 'true'
         id: bootstrap
         with:
           python-version: ${{ matrix.python }}
       - name: Restore mypy analysis cache
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
@@ -536,17 +699,17 @@ jobs:
           restore-keys: |
             mypy-v1-${{ runner.os }}-${{ runner.arch }}-py${{ matrix.python }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
       - name: Static, typecheck, build tier
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make ci-static
       - name: Type-check test code
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-tests-ratchet
       - name: Require clean types in new test modules
-        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && matrix.python == '3.14'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-new-tests
@@ -554,10 +717,10 @@ jobs:
       # .github/zizmor.yml). The SARIF step further down is evidence only. This
       # used to run solely in integration.yml's unrequired security-scope job.
       - name: Workflow lint (actionlint + zizmor, blocking)
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         run: make workflow-lint
       - name: Installed wheel acceptance (runtime dependencies only)
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         run: make test-wheel-corpus
       - name: Docs-check (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
@@ -571,7 +734,7 @@ jobs:
           UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv-dev
         run: uv run pytest tests/docs tests/skills tests/evals/test_packaged_cases_sync.py -q --tb=short
       - name: Action pin freshness
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && steps.tree_reuse.outputs.reuse != 'true'
         run: |
           # PR-scoped rules only: rung self-consistency, env parity, and
           # freshness. Staleness (main's pin vs main's tip) reads nothing from
@@ -678,11 +841,20 @@ jobs:
           docs_only = os.environ.get("EVENT_NAME") == "pull_request" and outputs.get("code") != "true"
           image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e"}
           docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e"}
+          # On a push, a job skipped because the promotion passed it for this tree.
+          reused = jobs.get("verify-rules", {}).get("outputs", {}) if os.environ.get("EVENT_NAME") == "push" else {}
+          reuse_output = {"static-checks": "static", "deterministic-integration": "integration"}
           def may_skip(name):
+              if name in reuse_output and reused.get(reuse_output[name]) == "true":
+                  return True
               return (image_only and name in image_skipped) or (docs_only and name in docs_skipped)
+          def acceptable(name, result):
+              if may_skip(name):
+                  return result in ("skipped", "success")
+              return result == "success"
           failed = {
-              name: job.get("result") for name, job in jobs.items()
-              if job.get("result") != ("skipped" if may_skip(name) else "success")
+              name: result for name, result in ((n, jobs.get(n, {}).get("result")) for n in jobs)
+              if not acceptable(name, result)
           }
           if not jobs or failed:
               print(f"Required checks did not succeed: {failed or 'no prerequisite results'}", file=sys.stderr)
@@ -712,7 +884,7 @@ jobs:
 
   security:
     name: Verify (security audit py${{ matrix.python }})
-    needs: [changes, verify-rules]
+    needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -848,6 +1020,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Download shared slim image
+        id: slim_download
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-slim-image
+          path: ${{ runner.temp }}/slim-image
+      - name: Download shared slim image (retry)
+        if: steps.slim_download.outcome == 'failure'
+        timeout-minutes: 15
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-slim-image
@@ -891,12 +1073,15 @@ jobs:
       - name: Skipped (no approval-gate surface touched)
         if: github.event_name == 'pull_request' && steps.gate.outputs.run != 'true'
         run: echo "::notice title=Mutation gate skipped::No approval-gate module or mapped test package changed."
+      - name: Reused (the promotion's verdict covers this tree)
+        if: needs.verify-rules.outputs.mutation == 'true'
+        run: echo "::notice title=Mutation gate reused::The promotion run for this tree already passed the approval-gate mutation run, or found that no approval-gate surface changed."
       - uses: ./.github/actions/bootstrap
-        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        if: needs.verify-rules.outputs.mutation != 'true' && (github.event_name != 'pull_request' || steps.gate.outputs.run == 'true')
         with:
           python-version: "3.14"
       - name: Approval-gate mutation run
-        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        if: needs.verify-rules.outputs.mutation != 'true' && (github.event_name != 'pull_request' || steps.gate.outputs.run == 'true')
         run: make mutation-test-gates
 
   mutation-advisory:
@@ -926,7 +1111,7 @@ jobs:
   # The check summary (GITHUB_STEP_SUMMARY / format_pr_gate_summary) states
   # that this proves structural replay, not live detection quality.
   eval-gate:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Eval gate (structural replay, not live detection)
     runs-on: ubuntu-latest
@@ -967,7 +1152,7 @@ jobs:
           make eval-trajectory-gate
 
   eval-rescore-delta:
-    needs: [changes, verify-rules]
+    needs: [changes]
     name: Eval rescore delta (advisory, reviewer surface)
     if: needs.changes.outputs.image_only != 'true' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
@@ -1006,7 +1191,7 @@ jobs:
   # is not a live-reviewer comparison and leaves #737 open.
   # continue-on-error keeps it advisory, and it reads no provider secret.
   shadow-comparison:
-    needs: [changes, verify-rules]
+    needs: [changes]
     if: needs.changes.outputs.image_only != 'true'
     name: Shadow fixture replay (advisory, keyless)
     runs-on: ubuntu-latest

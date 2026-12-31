@@ -38,6 +38,7 @@ from mergecraft.classify import ChangeSet, classify_blast_radius
 from mergecraft.classify.blast_radius import FixProofStatus, RuleSet
 from mergecraft.classify.risk import jev_skip_reasons
 from mergecraft.diff import diff_lines
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.build import build_packet
 from mergecraft.evidence.coverage import coverage_section_for_state
 from mergecraft.evidence.emit import write_packet
@@ -76,9 +77,6 @@ UNPARSEABLE_DIFF_RULE_ID = "unparseable-diff-paths"
 
 PACKET_FILENAME = "merge-evidence-packet.json"
 """Stable basename for the emitted packet, under whichever directory wins."""
-
-_PACKET_DIR_ENV = "MERGECRAFT_EVIDENCE_DIR"
-"""Operator override for the packet's parent directory."""
 
 
 def resolve_evidence_dir(*, tmpdir: str) -> Path:
@@ -139,7 +137,7 @@ def _read_diff_text(state: RepoToolState) -> str:
         path = Path(raw)
         if path.is_file():
             try:
-                return path.read_text(encoding="utf-8")
+                return read_patch(path)
             except OSError as err:
                 logger.debug("evidence packet: cannot read {} — {}", path, err)
     return ""
@@ -160,7 +158,7 @@ def _read_coverage_scope(state: RepoToolState) -> tuple[str, str | None]:
         if not path.is_file():
             continue
         try:
-            return path.read_text(encoding="utf-8"), str(path)
+            return read_patch(path), str(path)
         except OSError as err:
             logger.debug("evidence packet: cannot read coverage scope {} — {}", path, err)
     return "", None
@@ -393,7 +391,11 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     """
     run_state = state.analyzer_run
     rows = list(run_state.analyzers) if run_state is not None else []
-    from mergecraft.analyzers.pipeline import CatalogScanStatus, catalog_scan_status
+    from mergecraft.analyzers.pipeline import (
+        CatalogScanStatus,
+        catalog_scan_status,
+        incomplete_analyzers,
+    )
     from mergecraft.analyzers.registry import get_manifest
 
     checks: list[DeterministicCheck] = []
@@ -402,6 +404,13 @@ def _deterministic_checks(state: ToolState) -> list[DeterministicCheck]:
     elif not rows:
         return []
 
+    missing = incomplete_analyzers(rows)
+    if missing:
+        checks.append(
+            DeterministicCheck(
+                name="analyzers", status="incomplete", command=f"catalog ({', '.join(missing)})"
+            )
+        )
     for row in rows:
         try:
             command = " ".join(get_manifest(row.id).command)

@@ -231,7 +231,10 @@ def test_untrusted_scan_pins_neutral_config(tmp_path: Path, tool_id: str) -> Non
         assert flag not in trusted.argv
     neutral = neutral_config_dir()
     neutral_parts = [part for part in untrusted.argv if part.startswith(str(neutral))]
-    assert all(Path(part).exists() for part in neutral_parts)
+    # One neutral file, unless a flag alone is enough or two files are pinned.
+    counts = {"shellcheck": 0, "zizmor": 0, "yamllint": 0, "trivy": 2, "buf": 2}
+    expected_count = counts.get(tool_id, 1)
+    assert [Path(part).exists() for part in neutral_parts] == [True] * expected_count
     assert repo not in neutral.parents
 
 
@@ -314,14 +317,16 @@ def test_untrusted_differential_scan_ignores_companion_base_files(
     assert "not used on the untrusted tier" in result.skip_reason
 
 
-def _cached_managed_binary(tool_id: str) -> Path | None:
+def _require_managed_binary(tool_id: str) -> Path:
     """The pinned binary when it is already in the managed cache (nothing is downloaded)."""
     manifest = get_manifest(tool_id)
     entry = manifest.provenance.get(provision_platform_key())
     if entry is None:
-        return None
+        pytest.skip(f"no pinned {tool_id} for this platform")
     binary = _OPERATOR_CACHE / tool_id / provision_platform_key() / entry.sha256 / tool_id
-    return binary if binary.is_file() else None
+    if not binary.is_file():
+        pytest.skip(f"pinned {tool_id} not in the managed cache")
+    return binary
 
 
 def _run_finalized(plan: AnalyzerPlan) -> subprocess.CompletedProcess[str]:
@@ -338,9 +343,7 @@ def _run_finalized(plan: AnalyzerPlan) -> subprocess.CompletedProcess[str]:
 
 @pytest.mark.integration
 def test_real_buf_ignores_head_tree_module_config(tmp_path: Path) -> None:
-    binary = _cached_managed_binary("buf")
-    if binary is None:
-        pytest.skip("pinned buf not in the managed cache")
+    binary = _require_managed_binary("buf")
     repo = tmp_path / "repo"
     (repo / "proto").mkdir(parents=True)
     base_dir = tmp_path / "base" / "proto"
@@ -375,9 +378,7 @@ def test_real_buf_ignores_head_tree_module_config(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_real_oasdiff_ignores_head_tree_config(tmp_path: Path) -> None:
-    binary = _cached_managed_binary("oasdiff")
-    if binary is None:
-        pytest.skip("pinned oasdiff not in the managed cache")
+    binary = _require_managed_binary("oasdiff")
     repo = tmp_path / "repo"
     repo.mkdir()
     spec = 'openapi: 3.0.0\ninfo: {title: t, version: "1"}\npaths:\n'
@@ -396,9 +397,7 @@ def test_real_oasdiff_ignores_head_tree_config(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_real_astgrep_ignores_head_tree_root_config(tmp_path: Path) -> None:
-    binary = _cached_managed_binary("ast-grep")
-    if binary is None:
-        pytest.skip("pinned ast-grep not in the managed cache")
+    binary = _require_managed_binary("ast-grep")
     repo, _rules = _repo_with_semgrep_rules(tmp_path)
     (repo / "app.py").write_text("import os\nos.system(cmd)\n", encoding="utf-8")
     rule = tmp_path / "rule.yml"

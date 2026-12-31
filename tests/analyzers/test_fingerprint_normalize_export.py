@@ -15,6 +15,7 @@ def test_normalize_agent_supplied_fingerprint_hashes_slug() -> None:
     slug = "review-integrity-dotgit-doc-accuracy"
     normalized = normalize_agent_supplied_fingerprint(slug)
     assert normalized != slug
+    assert normalized
     assert all(ch in "0123456789abcdef" for ch in normalized)
     assert len(normalized) >= 24
 
@@ -35,6 +36,7 @@ def test_normalize_agent_supplied_fingerprint_hashes_path_shaped_slugs(slug: str
     was already recorded.
     """
     normalized = normalize_agent_supplied_fingerprint(slug)
+    assert normalized
     assert all(ch in "0123456789abcdef" for ch in normalized)
     assert normalized == normalize_agent_supplied_fingerprint(slug)
 
@@ -55,6 +57,7 @@ def test_agent_finding_identity_normalizes_slug() -> None:
     )
     identity = finding.identity()
     assert identity != slug
+    assert identity
     assert all(ch in "0123456789abcdef" for ch in identity)
 
 

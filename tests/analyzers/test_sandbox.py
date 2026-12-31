@@ -360,9 +360,9 @@ def test_capability_probe_records_unavailable_primitives_by_name() -> None:
     caps = sandbox.probe_capabilities()
     assert hasattr(caps, "network_namespace")
     assert hasattr(caps, "pid_namespace")
-    assert not caps.unavailable_reasons or all(
-        isinstance(r, str) and r for r in caps.unavailable_reasons
-    )
+    checked_items = list(caps.unavailable_reasons)
+    assert checked_items
+    assert all(isinstance(r, str) and r for r in checked_items)
     assert caps.network_namespace or any(
         "net" in r.lower() or "unshare" in r.lower() for r in caps.unavailable_reasons
     )
@@ -556,10 +556,11 @@ def test_process_limit_for_drop_steps_up_until_the_probe_succeeds(
     accepted = attempt.attempts[-1]
     assert soft == hard == accepted + 16
     assert attempt.attempts[0] == 16, "the first candidate is the hint plus one allowance"
-    assert all(
-        later - earlier == 16
-        for earlier, later in zip(attempt.attempts, attempt.attempts[1:], strict=False)
-    ), "the probe must step upward in max_processes increments"
+    checked_items = list(zip(attempt.attempts, attempt.attempts[1:], strict=False))
+    assert checked_items
+    assert all(later - earlier == 16 for earlier, later in checked_items), (
+        "the probe must step upward in max_processes increments"
+    )
     assert accepted >= 50
     assert accepted - 16 < 50, "the candidate just below the answer must have been refused"
 
@@ -660,10 +661,9 @@ def test_process_limit_for_drop_fails_closed_when_the_probe_never_succeeds(
 
     assert attempt.attempts, "the probe must be attempted before it fails closed"
     assert len(attempt.attempts) <= MAX_PROBE_CANDIDATES, "the probe must be bounded"
-    assert all(
-        later - earlier == 16
-        for earlier, later in zip(attempt.attempts, attempt.attempts[1:], strict=False)
-    )
+    checked_items = list(zip(attempt.attempts, attempt.attempts[1:], strict=False))
+    assert checked_items
+    assert all(later - earlier == 16 for earlier, later in checked_items)
 
 
 def test_process_limit_for_drop_accommodates_a_resolved_sudo_target(
@@ -817,7 +817,7 @@ def test_resolve_drop_target_uid_never_raises_on_a_malformed_sudo_envelope(
 
     result = sandbox.resolve_drop_target_uid()
 
-    assert result is None or (isinstance(result, int) and not isinstance(result, bool))
+    assert result is None
 
 
 @pytest.mark.parametrize(
@@ -836,4 +836,4 @@ def test_resolve_drop_target_gid_never_raises_on_a_malformed_sudo_envelope(
 
     result = resolve_gid(sandbox)
 
-    assert result is None or (isinstance(result, int) and not isinstance(result, bool))
+    assert result is None

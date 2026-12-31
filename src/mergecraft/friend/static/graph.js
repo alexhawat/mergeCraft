@@ -113,6 +113,12 @@ export function nodeModels(view, selectedId = null) {
     }
     const extra = originLines(agent);
     if (extra.length) {
+      if (agent.origin === "my-ci") {
+        const timeout = agent.timeoutS ? agent.timeoutS + "s" : "default";
+        const count = Math.max(0, (agent.modelChain || []).length - 1);
+        extra.unshift(`${count} fallback${count === 1 ? "" : "s"} · timeout ${timeout}`);
+        if (!agent.required) extra.push("optional");
+      }
       const blocked = blockedSlots(agent, view);
       for (const entry of agent.modelChain || []) {
         if (blocked.has(String(entry.slot).replace(/^p/, "")) || blocked.has(entry.slot)) {
@@ -168,7 +174,7 @@ function rosterRegion(view) {
   }
   const left = Math.min(...agentBoxes.map((box) => box.x)) - 24;
   const right = Math.max(...agentBoxes.map((box) => box.x + box.w));
-  const top = 216;
+  const top = 216 + (view.layout.topGrowth || 0);
   const bottom = Math.max(...agentBoxes.map((box) => box.y + box.h));
   return { x: left, y: top, w: right - left + 48, h: bottom - top + 24 };
 }
@@ -181,7 +187,7 @@ function connectAnchor(canvas, sourceId) {
   const left = Number.parseFloat(button.style.left) || 0;
   const top = Number.parseFloat(button.style.top) || 0;
   const width = Number.parseFloat(button.style.width) || 0;
-  const height = Number.parseFloat(button.style.height) || 0;
+  const height = button.offsetHeight || Number.parseFloat(button.style.height) || 0;
   return {
     x: left + width,
     y: top + Math.floor(height / 2),
@@ -199,6 +205,12 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
   if (!start) {
     return;
   }
+  const targets = handlers.connectionError
+    ? [...canvas.querySelectorAll(".graph-node")].filter(
+        (node) => !handlers.connectionError(sourceId, node.getAttribute("data-node")),
+      )
+    : [];
+  for (const target of targets) target.classList.add("connection-target");
   const preview = svgElement("path", "edge edge-preview");
   svg.appendChild(preview);
   const point = (pointerEvent) => {
@@ -207,8 +219,8 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
         ? canvas.getBoundingClientRect()
         : { left: 0, top: 0 };
     return {
-      x: Math.round(pointerEvent.clientX - rect.left),
-      y: Math.round(pointerEvent.clientY - rect.top),
+      x: Math.round((pointerEvent.clientX - rect.left) / (handlers.presentation?.scale || 1)),
+      y: Math.round((pointerEvent.clientY - rect.top) / (handlers.presentation?.scale || 1)),
     };
   };
   const move = (moveEvent) => {
@@ -221,6 +233,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       document.removeEventListener("pointerup", finish);
       document.removeEventListener("pointercancel", cancel);
     }
+    for (const target of targets) target.classList.remove("connection-target");
     if (typeof preview.remove === "function") {
       preview.remove();
     }
@@ -238,7 +251,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       return;
     }
     const targetId = target.getAttribute("data-node");
-    if (targetId && targetId !== sourceId && handlers.connect) {
+    if (targetId && (targetId !== sourceId || handlers.connectionError) && handlers.connect) {
       handlers.connect(sourceId, targetId);
     }
   };
@@ -336,7 +349,10 @@ function createNodeButton(model, canvas, svg, handlers) {
   for (const line of model.lines) {
     button.appendChild(element("span", "node-line", line));
   }
-  button.addEventListener("click", () => handlers.select?.(model.id));
+  button.addEventListener("click", (event) => {
+    if (button._dragged && event.detail) return;
+    handlers.select?.(model.id);
+  });
   button.addEventListener("focus", () => handlers.focus?.(model.id));
   canvas.appendChild(button);
   if (model.kind === "agent") {
@@ -621,8 +637,229 @@ export function renderGraph(container, view, selectedId, handlers = {}) {
   const mount = container.querySelector(`[${MOUNT_ATTR}]`);
   if (!mount) {
     container.replaceChildren();
-    container.appendChild(createGraphMount(container, layout, view, selectedId, handlers));
+    const created = createGraphMount(container, layout, view, selectedId, handlers);
+    container.appendChild(created);
+    if (handlers.presentation) hostedTools(container, created, view, selectedId, handlers);
     return;
   }
   syncGraphMount(mount, layout, view, selectedId, handlers, container);
+}
+
+/**
+ * Preserve the server's horizontal lanes. Wrapped cards and manual spacing push
+ * later cards in the same column down. Extend the existing right-angle routes
+ * to the new ports, keeping the cross-column corridor below the last card.
+ */
+export function reflowCards(view, heights, offsets) {
+  const { layout } = view;
+  const nodes = Object.fromEntries(
+    Object.entries(layout.nodes).map(([id, box]) => [
+      id, { ...box, h: Math.max(box.h, heights.get(id) || 0) },
+    ]),
+  );
+  const agents = (view.agents || []).map((agent) => agent.name).filter((id) => nodes[id]);
+  const stages = (view.stages || []).map((stage) => stage.id).filter((id) => nodes[id]);
+  const terminal = (id) => id === "publish" || id === "verdict";
+  const topGrowth = Math.max(0, ...stages.filter((id) => !terminal(id))
+    .map((id) => nodes[id].h - layout.nodes[id].h));
+  const columns = new Map();
+  let bottomGrowth = topGrowth;
+  for (const id of agents.sort((a, b) => nodes[a].y - nodes[b].y)) {
+    const box = nodes[id];
+    const delta = (columns.get(box.x) ?? topGrowth) + (offsets.get(id) || 0);
+    box.y += delta;
+    const growth = delta + box.h - layout.nodes[id].h;
+    columns.set(box.x, growth);
+    bottomGrowth = Math.max(bottomGrowth, growth);
+  }
+  for (const id of stages.filter(terminal)) nodes[id].y += bottomGrowth;
+  const paths = (layout.paths || []).map((path) => {
+    const points = path.points.map(([x, y]) => [x, y]);
+    const last = points.length - 1;
+    const start = nodes[path.from];
+    const end = nodes[path.to];
+    const center = (box) => box.y + Math.floor(box.h / 2);
+    if (start && points[0][0] === points[1][0]) {
+      points[0][1] = start.y + start.h;
+      points[1][1] += topGrowth;
+      points[2][1] += topGrowth;
+    } else if (start) {
+      points[0][1] = center(start);
+      if (last > 1) points[1][1] = center(start);
+    }
+    if (end && points[last][0] === points[last - 1][0]) {
+      points[last][1] = end.y;
+    } else if (end) {
+      points[last][1] = center(end);
+      if (last > 1) points[last - 1][1] = center(end);
+    }
+    if (last === 5) {
+      points[2][1] += bottomGrowth;
+      points[3][1] += bottomGrowth;
+    }
+    return { ...path, points };
+  });
+  const height = Math.max(layout.height, ...Object.values(nodes).map((b) => b.y + b.h + 48));
+  return { ...layout, nodes, paths, height, topGrowth };
+}
+
+function hostedTools(pane, mount, view, selected, handlers) {
+  const presentation = handlers.presentation;
+  const canvas = mount.querySelector(".graph-canvas");
+  const tools = mount.querySelector(".graph-tools");
+  const svg = canvas.querySelector("svg");
+  const buttons = [...canvas.querySelectorAll(".graph-node")];
+  const handles = new Map([...canvas.querySelectorAll(".node-handle")]
+    .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
+  const paths = graphEdgePaths(svg);
+  const position = () => {
+    const heights = new Map(buttons.map((button) => [button.getAttribute("data-node"), button.offsetHeight]));
+    const layout = reflowCards(view, heights, presentation.offsets);
+    mount._layout = layout;
+    canvas.style.height = layout.height + "px";
+    svg.setAttribute("height", String(layout.height));
+    svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
+    const adjusted = { ...view, layout };
+    syncRoster(canvas, adjusted);
+    edgeModels(adjusted).forEach((edge, index) => {
+      const path = paths[index];
+      path.setAttribute("d", edge.d);
+      const { from, to } = layout.paths[index];
+      path.classList.toggle("edge-selected", Boolean(selected && [from, to].includes(selected)));
+    });
+    for (const button of buttons) {
+      const id = button.getAttribute("data-node");
+      const box = layout.nodes[id];
+      button.style.top = box.y + "px";
+      const handle = handles.get(id);
+      if (handle) handle.style.top = box.y - 10 + "px";
+    }
+    if (presentation.fit) fit();
+  };
+  const zoom = (scale) => {
+    presentation.scale = scale;
+    canvas.style.transform = "scale(" + scale + ")";
+  };
+  const fit = () => zoom(fitScale(pane, mount._layout.width, mount._layout.height));
+  const tool = (id, label, action) => {
+    const button = element("button", "graph-tool graph-tool-" + id, label);
+    button.type = "button";
+    button.addEventListener("click", action);
+    tools.appendChild(button);
+  };
+  const search = element("input", "graph-tool-find");
+  search.type = "search";
+  search.placeholder = "Find a card";
+  search.setAttribute("aria-label", "Find a card");
+  const find = () => {
+    const query = search.value.trim().toLowerCase();
+    const card = buttons.find((node) => node.getAttribute("aria-label").toLowerCase().includes(query));
+    if (card) card.focus();
+    else {
+      search.setCustomValidity("No matching cards");
+      search.reportValidity();
+    }
+  };
+  search.addEventListener("input", () => search.setCustomValidity(""));
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") find();
+  });
+  tools.appendChild(search);
+  tool("search", "Find", find);
+  for (const [id, label, step] of [["in", "Zoom in", 0.25], ["out", "Zoom out", -0.25]]) {
+    tool(id, label, () => {
+      presentation.fit = false;
+      zoom(Math.min(3, Math.max(0.25, (presentation.scale || 1) + step)));
+    });
+  }
+  mount.querySelector(".graph-tool-fit").addEventListener("click", () => {
+    presentation.fit = true;
+    fit();
+    pane.scrollTo?.(0, 0);
+  });
+  mount.querySelector(".graph-tool-reset").addEventListener("click", () => {
+    presentation.fit = false;
+    zoom(1);
+  });
+  tool("layout", "Auto-layout", () => {
+    presentation.offsets.clear();
+    position();
+  });
+  const expand = element("button", "graph-tool", "Expand graph");
+  expand.type = "button";
+  expand.setAttribute("aria-pressed", "false");
+  const full = (on) => {
+    pane.classList.toggle("graph-full", on);
+    expand.setAttribute("aria-pressed", String(on));
+    expand.textContent = on ? "Exit expanded graph" : "Expand graph";
+  };
+  expand.addEventListener("click", () => full(!pane.classList.contains("graph-full")));
+  pane.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") full(false);
+  });
+  tools.appendChild(expand);
+  for (const node of buttons) {
+    const id = node.getAttribute("data-node");
+    node.style.minHeight = node.style.height;
+    node.style.height = "auto";
+    node.setAttribute("aria-pressed", String(id === selected));
+    const edit = (event) => {
+      event.preventDefault?.();
+      handlers.expand(id);
+    };
+    node.addEventListener("contextmenu", edit);
+    node.addEventListener("dblclick", edit);
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "F2" || (event.shiftKey && event.key === "F10")) edit(event);
+    });
+    const handle = handles.get(id);
+    if (!handle) continue;
+    handle.addEventListener("click", (event) => {
+      if (event.detail === 0) edit(event);
+    });
+    const move = (offset) => {
+      presentation.offsets.set(id, Math.max(0, Math.min(800, offset)));
+      position();
+    };
+    node.setAttribute("aria-keyshortcuts", "F2 Alt+ArrowUp Alt+ArrowDown");
+    node.addEventListener("keydown", (event) => {
+      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
+    });
+    node.addEventListener("pointerdown", (event) => {
+      node._dragged = false;
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      const start = presentation.offsets.get(id) || 0;
+      const drag = (next) => {
+        if (next.pointerId !== event.pointerId) return;
+        const dy = next.clientY - event.clientY;
+        if (Math.abs(dy) > 4) {
+          node._dragged = true;
+          node.setPointerCapture(event.pointerId);
+          move(start + Math.round(dy / (presentation.scale || 1)));
+        }
+      };
+      const end = () => {
+        document.removeEventListener("pointermove", drag);
+        document.removeEventListener("pointerup", end);
+        document.removeEventListener("pointercancel", end);
+      };
+      document.addEventListener("pointermove", drag);
+      document.addEventListener("pointerup", end);
+      document.addEventListener("pointercancel", end);
+    });
+  }
+  zoom(presentation.scale || 1);
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(() => {
+      if (!mount.isConnected) {
+        observer.disconnect();
+        return;
+      }
+      position();
+    });
+    for (const button of buttons) observer.observe(button);
+    observer.observe(pane);
+  }
 }

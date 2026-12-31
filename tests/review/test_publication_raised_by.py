@@ -20,6 +20,7 @@ from mergecraft.review.terminal_submission import (
 )
 from tests.cli.support_agent_roster import two_reviewer_config, write_config
 from tests.publication_attribution.support import publication_ctx, two_reviewer_registry
+from tests.support.tool_context import commit_review_checkout
 
 
 def _finding(
@@ -82,7 +83,7 @@ def test_unknown_provenance_never_defaults_to_primary_reviewer() -> None:
     primary_rows = [
         row for agent_id, rows in groups if agent_id == "mergecraft-reviewer" for row in rows
     ]
-    assert all(row.get("raised_by") != "unknown" for row in primary_rows)
+    assert primary_rows == []
 
 
 def test_submit_review_verdict_schema_rejects_agent_supplied_raised_by() -> None:
@@ -173,6 +174,7 @@ async def test_record_reviewer_dispatch_run_overwrites_spoofed_raised_by(
 
     write_config(tmp_path, two_reviewer_config())
     ctx = publication_ctx(tmp_path)
+    commit_review_checkout(ctx.tool_state)
     register_review_scope(
         ctx.tool_state,
         diff_path=str(tmp_path / "diff.patch"),
@@ -224,6 +226,7 @@ async def test_submit_review_verdict_stamps_raised_by_from_dispatch_tool(
 
     write_config(tmp_path, two_reviewer_config())
     ctx = publication_ctx(tmp_path)
+    commit_review_checkout(ctx.tool_state)
     register_review_scope(
         ctx.tool_state,
         diff_path=str(tmp_path / "diff.patch"),
@@ -267,6 +270,7 @@ async def test_submit_review_verdict_pairs_models_on_deduped_finding(tmp_path: A
 
     write_config(tmp_path, two_reviewer_config())
     ctx = publication_ctx(tmp_path)
+    commit_review_checkout(ctx.tool_state)
     register_review_scope(
         ctx.tool_state,
         diff_path=str(tmp_path / "diff.patch"),

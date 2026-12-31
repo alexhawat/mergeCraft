@@ -1,0 +1,2 @@
+{"type": "step_start", "timestamp": 1798115457584, "sessionID": "ses-placeholder-1", "part": {"id": "prt-placeholder-3", "sessionID": "ses-placeholder-1", "messageID": "msg-placeholder-2", "type": "step-start", "snapshot": "0000000000000000000000000000000000000001"}}
+{"type": "error", "timestamp": 1798115457622, "sessionID": "ses-placeholder-1", "error": {"type": "provider.auth", "message": "Invalid credential", "status": 401, "response": {"body": "{\"error\":{\"type\":\"authentication_error\",\"message\":\"Invalid credential\"}}"}}}

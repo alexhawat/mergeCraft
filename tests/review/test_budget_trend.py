@@ -485,7 +485,9 @@ async def test_fork_can_warn_using_base_target_without_writing_issues(
 
     assert "target 123" in github.summary.read_text()
     assert "across 1 of 5 requested reviews" in github.summary.read_text()
-    assert not any("/issues" in route for _, route in github.requests)
+    checked_items = list(github.requests)
+    assert checked_items
+    assert not any("/issues" in route for _, route in checked_items)
     assert not github.creates
 
 

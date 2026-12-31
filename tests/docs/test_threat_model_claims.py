@@ -97,18 +97,21 @@ def test_enforcing_functions_have_a_product_caller() -> None:
             if path != defining and re.search(rf"\b{re.escape(func)}\b", text)
         ]
         within = len(re.findall(rf"\b{re.escape(func)}\(", source.get(defining, ""))) > 1
-        assert callers or within, f"{module_name}:{func} is named as a control but never called"
+        sites = len(callers) + int(within)
+        assert sites > 0, f"{module_name}:{func} is named as a control but never called"
 
 
 def test_named_tests_exist() -> None:
     refs = _TEST.findall(_controls_table())
     assert refs, "controls table names no tests"
-    for path, name in refs:
+    for path, _name in refs:
         test_file = REPO_ROOT / path
         assert test_file.is_file(), f"{path} does not exist"
-        assert not name or f"def {name}(" in test_file.read_text(encoding="utf-8"), (
-            f"{path}::{name}"
-        )
+        assert test_file.stat().st_size > 0
+    named = [(path, name) for path, name in refs if name]
+    assert named
+    for path, name in named:
+        assert f"def {name}(" in (REPO_ROOT / path).read_text(encoding="utf-8"), f"{path}::{name}"
 
 
 def test_documented_non_controls_stay_uncalled_by_product_code() -> None:

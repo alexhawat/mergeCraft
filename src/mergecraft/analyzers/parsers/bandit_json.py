@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -86,6 +87,12 @@ def parse_bandit_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for result in iter_bandit_result_rows(payload):
+        require_fields(result, filename=str, issue_text=str)
+        if not (isinstance(result.get("test_id"), str) and result["test_id"].strip()) and not (
+            isinstance(result.get("test_name"), str) and result["test_name"].strip()
+        ):
+            msg = "bandit JSON result requires test_id or test_name"
+            raise ValueError(msg)
         path = resolve_repo_relative_path(str(result.get("filename") or ""), repo_root=repo_root)
         start_line, end_line = bandit_row_span(result)
         rule_id = str(result.get("test_id") or result.get("test_name") or "bandit")

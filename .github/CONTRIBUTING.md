@@ -41,7 +41,8 @@ Live-provider tests are excluded by default (`-m "not integration"`).
 `make coverage-gate` enforces the native coverage.py combined line-and-branch
 ``fail_under`` floor on every CI event. Critical module and package-prefix
 floors separately enforce pure line coverage from line counts and branch
-coverage from branch counts. The merge-base **lowering guard** that blocks
+coverage from branch counts; [`docs/coverage-issue.md`](../docs/coverage-issue.md)
+records the defect that made them separate. The merge-base **lowering guard** that blocks
 undeclared ``fail_under`` drops runs only on pull requests, because on ``push``
 / ``workflow_dispatch`` the merge-base comparison is self-referential.
 
@@ -115,6 +116,9 @@ MERGECRAFT_TEST_SPLITS=2 make coverage-gate
 MERGECRAFT_TEST_SPLITS=2 make ci-resume
 ```
 
+[`docs/coverage-shards.md`](../docs/coverage-shards.md) records the design and
+its stop conditions.
+
 A partial shard never writes `coverage.json` or invokes a floor. Missing,
 overlapping, modified, stale, or incompatible manifests fail before combination.
 
@@ -180,7 +184,7 @@ What is decided and shipped:
   concurrency group with `cancel-in-progress: false`, so two consumers never
   refresh the same login at once (#882). In the self-review that is only the
   `review-codex` job, which runs the Codex rung alone (#1026): the OpenCode Go
-  rung and the Claude backstop run in their own jobs outside the group. GitHub
+  rung and the job that records the verdict run outside the group. GitHub
   keeps one running and one pending job per group, so a third queued *Codex*
   fallback still replaces the pending one, but reviews that never reach Codex
   no longer queue on it.
@@ -253,8 +257,8 @@ checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
 requires a pull request and resolved review threads, but no approving review is
 required (``required_approving_review_count: 0``, ``require_code_owner_review:
 false``); the repository's admin role can still bypass that pull-request
-requirement (``bypass_mode: always``) until the operator applies the ruleset
-policy checklist below. See ``docs/ci-tiers.md`` § What gates a merge.
+requirement (``bypass_mode: always``) by operator decision for occasional administrative use.
+The required checks still apply. See ``docs/ci-tiers.md`` § What gates a merge.
 
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
@@ -275,13 +279,23 @@ expectation file (bypass actors are only returned to callers with write access).
 Read them with ``gh api repos/<owner>/<repo>/rulesets/<id>``.
 
 `.github/rulesets.policy.json` records the merge policy: `protect-test` and
-`protect-main` must allow `merge` only and have no bypass actor.
+`protect-main` must allow `merge` only. Only `protect-main` allows a bypass,
+exactly the admin role with mode `always`.
 `scripts/check_ruleset_drift.py --check` checks the expectation's allowed merge
 methods against the policy and, when the API returns `bypass_actors`, the live
-payload too. When the API returns no `bypass_actors` field for a ruleset it
-prints "bypass not verifiable with this token" and does not fail that part.
-Until the operator applies the changes below, the scheduled drift job reports
-the policy gap; it is not a required check, so nothing wedges.
+payload too. The API returns that field only to a caller with write access. For
+any other token, the script reports "bypass list not readable with this token;
+not checked" and does not fail that part.
+
+The scheduled job runs with a read-only token, so it **cannot see bypass
+actors**. It adds a warning annotation and a line in the run summary, and it
+stays green even when a live ruleset has a bypass actor the policy forbids. To
+check the bypass lists, an operator runs the script with their own token.
+`--require-bypass` turns an unreadable list into exit code 2:
+
+```bash
+GH_TOKEN="$(gh auth token)" uv run python scripts/check_ruleset_drift.py --check --require-bypass
+```
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -308,23 +322,15 @@ changed.
 
 ### Ruleset policy: operator checklist
 
-The live rulesets still need these changes by the repository operator (an
-agent never edits a live ruleset):
+The operator retained the admin bypass on 2026-12-28. Check it with
+`--require-bypass` using a token that can read the field.
 
-1. Set the allowed merge methods of `protect-test` and `protect-main` to
-   `merge` only.
-2. Remove `protect-main`'s `always` admin bypass (`bypass_mode: always`). An
-   emergency bypass is added for the emergency and removed after it.
-3. Run `uv run python scripts/check_ruleset_drift.py --write` and commit
-   `.github/rulesets.expected.json` in a pull request.
-4. Attach the admin-token `gh api repos/alexhawat/mergeCraft/rulesets/<id>`
-   output of both rulesets to that pull request as evidence.
-5. Remove the stale Dependabot update job for `/meat_python_plus` in the
-   repository's Dependabot settings.
+After an operator changes live rules, regenerate the snapshot with
+`uv run python scripts/check_ruleset_drift.py --write` and review the diff.
+The stale Dependabot job for `/meat_python_plus` remains a separate operator task.
 
 `protect-dep-test` is the operator's choice and is not in the policy. The
-scheduled `ruleset-drift.yml` job reports the gap until the changes are live;
-it is not a required PR check.
+scheduled `ruleset-drift.yml` job cannot verify bypass actors.
 
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.
@@ -392,7 +398,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:
 
 ### Bisecting `main`
 
-Pull requests normally land on `main` as merge commits, sometimes squashed.
+Pull requests land on `main` as merge commits; some older ones were squashed.
 CI gates the pull request as a whole, not each commit on its branch, so a plain
 `git bisect` can stop on a commit from inside a branch that fails for reasons
 unrelated to the bug you are hunting. Bisect along `main`'s first-parent line
@@ -417,20 +423,28 @@ that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
 - **What runs on your pull request.** The mergeCraft review, and
-  `Verify (test tier)`: three parallel work jobs cover `make lint`,
-  `make typecheck`, `make evals-check` and `make pyright-new-tests` against the
-  pull request's base, plus the unit suite on Python 3.11 and on Python 3.14.
-  `Verify (test tier)` is their aggregate and fails unless every work job
-  succeeded (or was skipped for a documentation-only change). Run `make ci`
-  locally before you open it; the full CI runs once, on the promotion pull
-  request.
+  `Verify (test tier)`: two parallel work jobs. The static job covers
+  `make docs-check` and the docs tests, `make lint`, `make typecheck`,
+  `make security-bandit`, `make workflow-lint`, `make evals-check`,
+  `make pyright-new-tests` against the pull request's base, and
+  `make security-deps` when `uv.lock` changed. The other job runs changed
+  tests on Python 3.14 with a full fallback for unmapped inputs. The summary
+  lists the selection. Documentation-only changes skip unit work. The
+  aggregate requires both jobs on code changes. Run `make ci` locally.
+  Promotion adds full unit coverage, Python 3.11 and the mutation gate, so
+  it can find failures missed here.
+- **A new document needs a reader.** `make hygiene-check` fails for a tracked
+  markdown file that nothing reachable names. Link it from a page a reader can
+  reach from `README.md`, or name its path in the code that loads it. The
+  changelog, `llms.txt`, the generated docs index and tests do not count.
 - **What lets it merge.** The `protect-test` ruleset: a pull request, a
   passing `mergecraft review` and a passing `Verify (test tier)`. No approving
   review is required and the branch need not be up to date. The ruleset has no
   bypass actor, so nobody, an administrator included, merges past a failed
   check.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from
-  `test` into `main`. It runs every check, is merged with a merge commit, and
+  `test` into `main`. It runs every check, is merged with a merge commit once its
+  CI run has finished (merging earlier makes the push to `main` repeat it), and
   `test` is then brought level with `main`.
 
 [The `test` integration branch](../docs/workflows.md#the-test-integration-branch)
@@ -622,3 +636,37 @@ SBOM and Trivy SARIF reports are attached to the CI/CD run as the
 - [docs/README.md](../docs/README.md) — generated documentation index
 - [docs/REVIEW-CHECKS.md](../docs/REVIEW-CHECKS.md) — review checks mergeCraft applies on PRs
 - [Landing README](../README.md) — consumer install and feature overview
+
+## CI jobs by workflow
+
+<!-- BEGIN:ci-jobs -->
+| Workflow | Job ID | Name |
+|---|---|---|
+| `ci-test.yml` | `changes` | `changes` |
+| `ci-test.yml` | `changed-tests` | `Changed tests (py3.14, test tier)` |
+| `ci-test.yml` | `static` | `Lint and static checks` |
+| `ci-test.yml` | `verify` | `Verify (test tier)` |
+| `ci.yml` | `changes` | `changes` |
+| `ci.yml` | `verify-rules` | `Verify (rules py3.14)` |
+| `ci.yml` | `deployment-candidate` | `Verify changed deployment candidates` |
+| `ci.yml` | `toolchain` | `Verify (toolchain py${{ matrix.python }})` |
+| `ci.yml` | `test` | `Verify (tests py${{ matrix.python }} ${{ matrix.group }}/2)` |
+| `ci.yml` | `changed-tests` | `Changed tests (py3.11, fast feedback)` |
+| `ci.yml` | `coverage-gate-shard` | `Coverage shard (py3.14 ${{ matrix.group }}/3)` |
+| `ci.yml` | `coverage-gate` | `Verify (coverage gate py3.14)` |
+| `ci.yml` | `deterministic-integration` | `Required integration (py${{ matrix.python }})` |
+| `ci.yml` | `privileged-proofs` | `Privileged boundary proofs` |
+| `ci.yml` | `slim-image` | `Build slim image (shared)` |
+| `ci.yml` | `action-e2e` | `action-e2e` |
+| `ci.yml` | `image-scan-slim` | `image-scan-slim` |
+| `ci.yml` | `image-scan-analyzers` | `image-scan-analyzers` |
+| `ci.yml` | `static-checks` | `Static checks (py${{ matrix.python }})` |
+| `ci.yml` | `static` | `Verify (static + build py${{ matrix.python }})` |
+| `ci.yml` | `security` | `Verify (security audit py${{ matrix.python }})` |
+| `ci.yml` | `privilege-root` | `Verify (root container privilege py3.14)` |
+| `ci.yml` | `mutation-gate` | `Mutation (approval gate py3.14)` |
+| `ci.yml` | `mutation-advisory` | `Verify (mutation advisory py3.14)` |
+| `ci.yml` | `eval-gate` | `Eval gate (structural replay, not live detection)` |
+| `ci.yml` | `eval-rescore-delta` | `Eval rescore delta (advisory, reviewer surface)` |
+| `ci.yml` | `shadow-comparison` | `Shadow fixture replay (advisory, keyless)` |
+<!-- END:ci-jobs -->

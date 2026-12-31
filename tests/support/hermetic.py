@@ -61,6 +61,7 @@ _SCRUB_EXACT = frozenset(
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
         "NODE_EXTRA_CA_CERTS",
+        "GIT_SSL_CAINFO",
         "CURL_CA_BUNDLE",
         "ANTHROPIC_AUTH_TOKEN",
         "CODEX_HOME",

@@ -1,7 +1,7 @@
-"""Shared structured redaction keys for analyzer, trace, and audit surfaces (MCB-30).
+"""Shared structured redaction keys for analyzer and trace surfaces (MCB-30).
 
-Leaf module: must not import from :mod:`mergecraft.tracing.redaction`,
-:mod:`mergecraft.analyzers.redact`, or :mod:`mergecraft.enterprise.audit`.
+Leaf module: must not import from :mod:`mergecraft.tracing.redaction` or
+:mod:`mergecraft.analyzers.redact`.
 
 Exports:
     DENY_KEYS -- attr/dict keys whose values are replaced wholesale.
@@ -131,6 +131,7 @@ def redact_structured_value(
     value: Any,
     *,
     redact_string: Callable[[str], str],
+    redact_argv: Callable[[list[str]], list[str]] | None = None,
 ) -> Any:
     """Recursively redact structured values using ``redact_string`` for strings."""
     if isinstance(value, str):
@@ -139,13 +140,21 @@ def redact_structured_value(
         return {
             key: REDACTION_SENTINEL
             if is_secret_structured_key(str(key))
-            else redact_structured_value(item, redact_string=redact_string)
+            else redact_structured_value(item, redact_string=redact_string, redact_argv=redact_argv)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [redact_structured_value(item, redact_string=redact_string) for item in value]
+        if redact_argv is not None and all(isinstance(item, str) for item in value):
+            return redact_argv(value)
+        return [
+            redact_structured_value(item, redact_string=redact_string, redact_argv=redact_argv)
+            for item in value
+        ]
     if isinstance(value, tuple):
-        return tuple(redact_structured_value(item, redact_string=redact_string) for item in value)
+        return tuple(
+            redact_structured_value(item, redact_string=redact_string, redact_argv=redact_argv)
+            for item in value
+        )
     return value
 
 

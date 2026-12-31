@@ -699,5 +699,6 @@ def test_trajectory_findings_never_crowd_out_code_findings() -> None:
 
     placement = place_trajectory_findings(code, trajectory, inline_budget=8)
     inline_ids = {id(item) for item in placement.inline}
+    assert code
     assert all(id(item) in inline_ids for item in code), "a code finding lost its inline slot"
     assert all(id(item) not in inline_ids for item in trajectory)

@@ -24,6 +24,7 @@ from mergecraft.cli.exits import (
     CLI_CONFIGURATION_EXIT_CODE,
 )
 from mergecraft.cli.workflow_wf_yaml import DEFAULT_WORKFLOW_RELATIVE_PATH
+from mergecraft.config import validation_errors
 from mergecraft.config.agent_roster import load_roster
 from mergecraft.config.compat import migrate_config
 from mergecraft.config.env import ConfigLocatorEnv
@@ -35,7 +36,7 @@ from mergecraft.config.runtime_provider_registry import (
     lookup_registry_entry,
 )
 from mergecraft.config.settings import RepoSettings
-from mergecraft.config.yaml_unique import ConfigParseError, safe_load_unique
+from mergecraft.config.yaml_unique import ConfigParseError, YamlLoadError, safe_load_unique
 from mergecraft.evidence.run_manifest import runtime_tool_stamp
 from mergecraft.mcp.ports import port_available, read_env_port
 from mergecraft.models import MODEL_ALIASES, is_auto_tier, resolve_display_alias
@@ -44,6 +45,7 @@ from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
     flat_credential_env_keys,
     iter_mergecraft_action_steps,
+    read_workflow_text,
     workflow_secret_bindings,
 )
 
@@ -151,22 +153,52 @@ def _config_probe(cwd: Path) -> ProbeResult:
         return ProbeResult("config", "ok", "no config file (defaults apply)")
 
     merged: dict[str, Any] = {}
+    schema_source = sources.files[0]
     for path in sources.files:
         try:
             loaded = safe_load_unique(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            detail = f"config parse error: {path} ({type(exc).__name__})"
+        except (OSError, UnicodeDecodeError, ConfigParseError) as exc:
+            reason = exc.reason if isinstance(exc, YamlLoadError) else type(exc).__name__
+            detail = f"config parse error: {path} ({reason})"
             return ProbeResult("config", "fail", detail, hard_failure=True)
         if loaded is None:
             continue
         if not isinstance(loaded, dict):
             return ProbeResult("config", "fail", "config root must be a mapping", hard_failure=True)
+        if "schema_version" in loaded or "schemaVersion" in loaded:
+            schema_source = path
         merged = merge_config_dicts(merged, loaded)
 
     try:
-        RepoSettings.model_validate(migrate_config(merged))
-    except (TypeError, ValueError, ValidationError) as exc:
-        return ProbeResult("config", "fail", f"validation error: {exc}", hard_failure=True)
+        migrated = migrate_config(merged)
+    except ValueError:
+        key = (
+            "schemaVersion"
+            if "schemaVersion" in merged and "schema_version" not in merged
+            else "schema_version"
+        )
+        return ProbeResult(
+            "config",
+            "fail",
+            f"validation error: {schema_source.name}: {key}: unsupported config schema version",
+            hard_failure=True,
+        )
+    except TypeError:
+        return ProbeResult(
+            "config", "fail", "validation error: config root must be a mapping", hard_failure=True
+        )
+    try:
+        RepoSettings.model_validate(migrated)
+    except ValidationError as exc:
+        # Paths under the checkout are shown relative to it: a table cell is narrow.
+        detail = "; ".join(validation_errors.config_error_lines(exc, sources.files)).replace(
+            f"{cwd}{os.sep}", ""
+        )
+        return ProbeResult("config", "fail", f"validation error: {detail}", hard_failure=True)
+    except (TypeError, ValueError) as exc:
+        return ProbeResult(
+            "config", "fail", f"validation error: {type(exc).__name__}", hard_failure=True
+        )
 
     contributing = ", ".join(str(path) for path in sources.files)
     if env_note:
@@ -280,13 +312,14 @@ def _workflow_auth_probe(root: Path) -> ProbeResult:
             name, "ok", f"no {DEFAULT_WORKFLOW_RELATIVE_PATH} (CI review not set up)"
         )
     try:
+        safe_load_unique(read_workflow_text(workflow))
         # CI runs with the committed config only, never config.local.yaml.
         raw = load_config_dict(config_path_for_root(root))
         settings = RepoSettings.model_validate(migrate_config(raw)) if raw else None
         slugs, require_all = _probe_slugs(raw, workflow)
         bindings = workflow_secret_bindings(workflow)
     except (OSError, ValueError, ValidationError, yaml.YAMLError, WorkflowAuthManifestError) as exc:
-        return ProbeResult(name, "warn", f"not evaluated ({type(exc).__name__})")
+        return ProbeResult(name, "fail", f"not evaluated ({type(exc).__name__})", hard_failure=True)
 
     providers: list[str] = []
     for slug in slugs:
@@ -346,13 +379,18 @@ def _mcp_probe() -> ProbeResult:
 def run_doctor_probes(cwd: Path) -> list[ProbeResult]:
     """Compose all doctor probes for a workspace."""
     root = cwd.resolve()
+    config = _config_probe(root)
+
+    def skipped(name: str) -> ProbeResult:
+        return ProbeResult(name, "warn", "config unreadable; not evaluated")
+
     return [
         _git_probe(root),
-        _provider_probe(),
-        _analyzer_probe(root),
+        skipped("provider") if config.hard_failure else _provider_probe(),
+        skipped("analyzer") if config.hard_failure else _analyzer_probe(root),
         _auth_probe(),
-        _config_probe(root),
-        _workflow_auth_probe(root),
+        config,
+        skipped("workflow auth") if config.hard_failure else _workflow_auth_probe(root),
         _mcp_probe(),
     ]
 

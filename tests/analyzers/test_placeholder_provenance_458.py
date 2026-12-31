@@ -144,6 +144,8 @@ def test_validate_manifest_accepts_empty_provenance_and_real_pin() -> None:
 
     pinned = _managed_manifest(sha256=_PAYLOAD_SHA)
     validate_manifest(pinned, check_provenance=True)
+    assert empty.provenance == {}
+    assert [entry.sha256 for entry in pinned.provenance.values()] == [_PAYLOAD_SHA]
 
 
 def test_catalog_ship_gate_rejects_all_zero_sha256(tmp_path: Path) -> None:
@@ -233,5 +235,5 @@ def test_empty_artifact_name_is_refused_before_download(
 
     assert download_calls == []
     cache_root = tmp_path / "cache"
-    cached_paths = list(cache_root.rglob("*")) if cache_root.exists() else []
-    assert all(path.name != "" for path in cached_paths), cached_paths
+    cached_files = [path.name for path in cache_root.rglob("*") if path.is_file()]
+    assert cached_files == [".provision.lock"]

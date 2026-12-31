@@ -18,7 +18,7 @@ def test_cache_has_a_size_ceiling_and_eviction(tmp_path: Path) -> None:
     cache.put("beta", b"y" * 120)
     assert cache.total_bytes() <= 200
     assert cache.get("beta") == b"y" * 120
-    assert cache.get("alpha") is None or cache.total_bytes() <= 200
+    assert cache.get("alpha") is None
 
 
 def test_concurrent_cli_runs_do_not_corrupt_the_cache(tmp_path: Path) -> None:

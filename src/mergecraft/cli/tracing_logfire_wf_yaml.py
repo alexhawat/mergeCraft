@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+from mergecraft.config.yaml_unique import safe_load_bounded
+from mergecraft.workflow.auth_manifest import read_workflow_text
 from mergecraft.workflow.yaml_edit import (
     ACTION_USES,
     create_env_block,
@@ -225,7 +227,7 @@ def _assert_wired_semantics(text: str, *, step_identifiers: list[str]) -> None:
     if not step_identifiers:
         return  # nothing to assert; a selector that matched zero steps is a separate error.
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         # ``_ensure_yaml_loadable`` runs first and would already have raised
         # on a syntax error; this is a belt-and-braces second guard.
@@ -294,7 +296,7 @@ def _assert_wired_semantics(text: str, *, step_identifiers: list[str]) -> None:
 def _assert_unwired_semantics(text: str, *, step_identifiers: list[str]) -> None:
     """Confirm every selected step has no surviving owned keys (for remove)."""
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError:
         return  # ``_ensure_yaml_loadable`` already raised; nothing to add.
     if not isinstance(parsed, dict):
@@ -355,7 +357,7 @@ def apply_logfire_wiring(
     key alone, preserving the pre-existing wiring shape.
     """
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except FileNotFoundError as exc:
         raise LogfireWorkflowError(f"workflow file not found: {workflow_path}") from exc
     except OSError as exc:
@@ -432,7 +434,7 @@ def remove_logfire_wiring(
 ) -> WiringChange:
     """Strip every owned key from every selected step in ``workflow_path``."""
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except FileNotFoundError as exc:
         raise LogfireWorkflowError(f"workflow file not found: {workflow_path}") from exc
     return _mutate_steps(

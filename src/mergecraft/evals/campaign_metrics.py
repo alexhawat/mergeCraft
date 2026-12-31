@@ -76,6 +76,8 @@ class RunRecords:
 
     rows: Sequence[CaseRecord]
     recorded_costs: Mapping[str, float]
+    #: Costs of attempts a later attempt replaced: spend, but not a review's cost.
+    superseded_costs: Sequence[float] = ()
 
 
 def score_case(
@@ -182,9 +184,11 @@ def provider_metrics(model: str, runs: Sequence[RunRecords]) -> dict[str, object
     per_run: list[dict[str, float | None]] = []
     costs: list[float] = []
     lower_bound_costs: list[float] = []
+    superseded_costs: list[float] = []
     latencies: list[float] = []
     for run in runs:
         lower_bound_costs.extend(run.recorded_costs.values())
+        superseded_costs.extend(run.superseded_costs)
         for row in run.rows:
             clusters.setdefault(row.case_id, []).append(row.counts)
             latencies.append(row.elapsed_seconds)
@@ -215,6 +219,7 @@ def provider_metrics(model: str, runs: Sequence[RunRecords]) -> dict[str, object
         stdev[f"{metric}_run_stdev"] = statistics.stdev(values) if len(values) > 1 else None
     reviews = len(latencies)
     cost_complete = len(costs) == reviews
+    spent = [*lower_bound_costs, *superseded_costs]
     return {
         "model": model,
         "provider": model.split("/", 1)[0],
@@ -239,7 +244,7 @@ def provider_metrics(model: str, runs: Sequence[RunRecords]) -> dict[str, object
         "median_latency_seconds": statistics.median(latencies) if latencies else 0.0,
         "cost_known_reviews": len(costs),
         "cost_partial_reviews": len(lower_bound_costs) - len(costs),
-        "known_spend_usd": math.fsum(lower_bound_costs) if lower_bound_costs else None,
+        "known_spend_usd": math.fsum(spent) if spent else None,
         "total_cost_usd": math.fsum(costs) if cost_complete else None,
         "median_cost_usd": statistics.median(costs) if cost_complete else None,
     }

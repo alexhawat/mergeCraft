@@ -91,6 +91,9 @@ permissions:
   # Post the mergecraft / mergecraft-approval check-runs.
   checks: write
 
+# No job here may save a cache; a manual run on the default branch otherwise could.
+cache-mode: read
+
 concurrency:
   # pull_request_target resolves github.ref to the default branch, so keying on
   # github.ref would collapse every open PR into one group and they would cancel
@@ -259,6 +262,62 @@ jobs:
             git branch -f "${base}" "origin/${base}"
           fi
 
+      # Restore only, and off until the HISTORY_INDEX_ENABLED repository variable is
+      # `true`: see docs/review-history.md. No outcome here changes the review.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        with:
+          enable-cache: false
+      - name: Restore the review history index
+        id: history_restore
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergecraft-history-v1-
+      - name: Check the restored review history index
+        id: history
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true' &&
+          vars.HISTORY_INDEX_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          status=""
+          reason=""
+          # Every command is part of the condition: this shell stops at a failure
+          # elsewhere, and would then leave an unchecked file in place.
+          if ! {
+            result="$(uv run --frozen --no-dev mergecraft history check --json)" &&
+              status="$(jq -r '.status // ""' <<< "${result}")" &&
+              reason="$(jq -r '.reason // ""' <<< "${result}")"
+          }; then
+            status=""
+          fi
+          case "${status}" in
+            valid | absent | rejected) ;;
+            *)
+              rm -f "${RUNNER_TEMP}/mergecraft/history/index.sqlite3"
+              status="rejected"
+              reason="could not be checked"
+              ;;
+          esac
+          echo "status=${status}" >> "${GITHUB_OUTPUT}"
+          echo "- Review history index: ${status}${reason:+ (${reason})}" >> "${GITHUB_STEP_SUMMARY}"
+
       # Every later step is gated on HAS_AUTH, so without this step a run that
       # reviewed nothing would conclude success. SKIPPED_REVIEW (job env above)
       # decides whether it fails or passes with a warning.
@@ -347,6 +406,27 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Empty unless this job restored the review history index. The index is
+          # opened only when this says `valid`, only after the review is published,
+          # and only when base `review.precedent.mode` is `shadow`.
+          MERGECRAFT_HISTORY_STATUS: ${{ steps.history.outputs.status }}
+
+      # Written after the review is published, and only when base
+      # `review.precedent.mode` is `shadow`. An operator reads it. No step here does,
+      # and it is not shown to the reviewer or the author.
+      - name: Upload the shadow precedent record
+        if: >-
+          always() &&
+          github.event_name == 'pull_request_target' &&
+          env.IS_SAME_REPO == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-precedent-shadow-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/mergecraft/precedent-shadow.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
       - name: mergeCraft review incomplete (non-fatal)
         if: env.HAS_AUTH == 'true' && steps.mergecraft.outcome != 'success'

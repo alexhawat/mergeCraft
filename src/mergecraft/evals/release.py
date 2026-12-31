@@ -131,6 +131,8 @@ class CampaignSummary(BaseModel):
     bootstrap_seed: int = 0
     label_receipt: dict[str, Any] = Field(default_factory=dict)
     providers: list[CampaignProviderSummary]
+    unversioned_models: list[str] = Field(default_factory=list)
+    operator_custody: bool = False
     synthetic: bool = False
 
 
@@ -144,6 +146,7 @@ class PublishedRunReceipt(BaseModel):
     repetition: int
     model: str
     recorded_costs: dict[str, float] = Field(default_factory=dict)
+    superseded_costs: list[float] = Field(default_factory=list)
     case_attempts: dict[str, int] = Field(default_factory=dict)
 
 
@@ -248,9 +251,15 @@ def _recomputed_error(
     """Recompute every stated number from the per-case records; name the first that differs."""
     if summary.bootstrap_samples != BOOTSTRAP_SAMPLES or summary.bootstrap_seed != BOOTSTRAP_SEED:
         return "published detection summary bootstrap does not match the recomputed one"
+    if summary.label_receipt.get("label_status") != label_receipt.label_status:
+        return (
+            "published detection summary label_receipt.label_status does not match the "
+            "recomputed value"
+        )
     if label_receipt.agreement is not None:
         stated_agreement = {
-            key: summary.label_receipt.get(key) for key in ("case_kappa", "location_agreement")
+            key: summary.label_receipt.get(key)
+            for key in ("case_kappa", "location_agreement", "raw_agreement")
         }
         drift = metrics_mismatch(
             stated_agreement,
@@ -307,7 +316,13 @@ def _recomputed_error(
                         cost_usd=execution.cost_usd,
                     )
                 )
-            runs.append(RunRecords(rows=rows, recorded_costs=receipt.recorded_costs))
+            runs.append(
+                RunRecords(
+                    rows=rows,
+                    recorded_costs=receipt.recorded_costs,
+                    superseded_costs=receipt.superseded_costs,
+                )
+            )
         computed = provider_metrics(model, runs)
         stated = stated_by_model[model].model_dump()
         drift = metrics_mismatch(stated, computed)
@@ -442,6 +457,14 @@ def check_published_detection(
     summary_models = {provider.model for provider in summary.providers}
     if summary_models != set(manifest.models):
         return _refused("published detection summary providers do not match the manifest")
+    if sorted(summary.unversioned_models) != sorted(manifest.unversioned_models):
+        return _refused(
+            "published detection summary does not disclose the manifest's unversioned models"
+        )
+    if summary.operator_custody != manifest.operator_custody:
+        return _refused(
+            "published detection summary does not match the manifest's operator custody disclosure"
+        )
     if summary.campaign_sha256 != sha256_file(manifest_path):
         return _refused(
             "published detection summary does not match the sealed manifest: campaign hash"

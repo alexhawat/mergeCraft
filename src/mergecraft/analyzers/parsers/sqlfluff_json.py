@@ -10,6 +10,8 @@ from mergecraft.analyzers.parsers._common import (
     load_json,
     map_confidence,
     map_native_severity,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -34,6 +36,12 @@ def _file_rows(payload: object) -> list[dict[str, Any]]:
 
 def parse_sqlfluff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = load_json(raw)
+    if isinstance(payload, list):
+        require_rows(payload)
+    elif isinstance(payload, dict) and "files" in payload:
+        require_fields(payload, files=list)
+    else:
+        require_fields(payload, violations=list)
     if not isinstance(payload, list | dict):
         msg = "sqlfluff JSON output must be an array or object"
         raise ValueError(msg)
@@ -41,6 +49,7 @@ def parse_sqlfluff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for row in _file_rows(payload):
+        require_fields(row, violations=list)
         path = resolve_repo_relative_path(
             str(row.get("filepath") or row.get("file") or ""), repo_root=repo_root
         )

@@ -4,8 +4,14 @@
  * draws what these functions return and the host answers `preview` and `plan`.
  */
 
-function rowText(row) {
-  return [row.agent, row.firstModel || "no model", row.credential, row.runs].join(" · ");
+function rowText(row, view) {
+  const parts = [row.agent, row.firstModel || "no model", row.credential, row.runs];
+  const agent = view?.agents?.find((item) => item.name === row.agent && item.origin === row.origin);
+  const chain = agent?.modelChain || [];
+  if (chain.length > 1 && row.firstModel && chain[0].slug === row.firstModel) {
+    parts.push("Fallbacks: " + chain.slice(1).map((slot) => slot.slug).join(" → "));
+  }
+  return parts.join(" · ");
 }
 
 /**
@@ -16,23 +22,26 @@ function rowText(row) {
  * `skip` is the `preview` reply's own words, shown above the rows; a plan never
  * carries one, because my-ci decides the skip and this page does not.
  */
-export function previewRows(plan, skip) {
+export function previewRows(plan, skip, view) {
   const levels = (plan && plan.levels) || [];
   const rows = [];
   levels.forEach((level, index) => {
     for (const row of level || []) {
+      if (row.agent === plan.verifier?.agent) continue;
       rows.push({
         agent: row.agent,
         level: index,
-        text: rowText(row),
+        text: rowText(row, view),
       });
     }
   });
-  const sentence =
-    skip && skip.message
-      ? `my-ci would not start this review: ${skip.code || "skip"}: ${skip.message}`
-      : null;
-  const verifier = plan && plan.verifier ? rowText(plan.verifier) : null;
+  let sentence = null;
+  if (skip?.message) {
+    sentence = skip.code === "skip-paths-undetermined"
+      ? "Path decision pending. " + skip.message
+      : `my-ci would not start this review: ${skip.code || "skip"}: ${skip.message}`;
+  }
+  const verifier = plan && plan.verifier ? rowText(plan.verifier, view) : null;
   return { skip: sentence, rows, verifier };
 }
 

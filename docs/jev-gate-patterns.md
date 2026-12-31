@@ -1,5 +1,7 @@
 # Jev gate — judgment patterns
 
+See the [Jev architecture checklist](jev-architecture-checklist.md) for call-site guidance.
+
 Design patterns for the pre-LLM screening gate in `src/mergecraft/jev/`. This
 records the intended shapes for question packs, thresholds, and layering so they
 are implemented deliberately rather than rediscovered.

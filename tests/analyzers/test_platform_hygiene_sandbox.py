@@ -110,7 +110,7 @@ def test_enabled_shell_override_is_only_the_literal_one(
 def test_enabled_shell_override_allows_proceed(monkeypatch: pytest.MonkeyPatch) -> None:
     _force_no_backend(monkeypatch)
     monkeypatch.setenv(_OVERRIDE, "1")
-    sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled")
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled") is None
 
 
 @pytest.mark.parametrize("shell", ["disabled", "restricted"])
@@ -118,7 +118,7 @@ def test_non_enabled_shell_does_not_require_a_backend(
     monkeypatch: pytest.MonkeyPatch, shell: str
 ) -> None:
     _force_no_backend(monkeypatch)
-    sandbox_mod.require_sandbox_for_enabled_shell(shell=shell)
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell=shell) is None
 
 
 def test_enabled_shell_proceeds_when_sandbox_exec_backend_exists(
@@ -127,7 +127,7 @@ def test_enabled_shell_proceeds_when_sandbox_exec_backend_exists(
     monkeypatch.delenv(_OVERRIDE, raising=False)
     monkeypatch.setattr(shell_mod, "detect_sandbox_method", lambda: "sandbox-exec")
     monkeypatch.setattr(shell_mod, "_detected_sandbox", "sandbox-exec")
-    sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled")
+    assert sandbox_mod.require_sandbox_for_enabled_shell(shell="enabled") is None
 
 
 def test_trusted_darwin_analyzer_argv_is_not_wrapped_by_sandbox_exec(
@@ -166,26 +166,15 @@ async def test_offline_analyze_enabled_shell_does_not_start_pipeline(
         "mergecraft.review.offline_stages.run_analyzer_pipeline",
         _pipeline,
     )
-    raised: BaseException | None = None
-    state: AnalyzerRunState | None = None
-    try:
-        state = await run_offline_analyze(
+    with pytest.raises((RuntimeError, PermissionError), match=re.escape(_OVERRIDE)):
+        await run_offline_analyze(
             cwd=tmp_path,
             materialization=_materialization(tmp_path),
             trust_tier="trusted",
             shell="enabled",
             analyzers_enabled=True,
         )
-    except (RuntimeError, PermissionError) as exc:
-        raised = exc
     assert called == [], "fail-closed gate must run before the analyzer pipeline"
-    assert raised is None or _OVERRIDE in str(raised)
-    if raised is not None:
-        return
-    assert state is not None
-    assert state.ran is False
-    assert state.reason is not None
-    assert _OVERRIDE in state.reason
 
 
 def test_sandbox_execution_context_names_local_cli(
@@ -343,6 +332,7 @@ def test_sandbox_exec_policy_keeps_credential_dirs_under_home_denied(secret_dir:
     allowed_paths = [
         allowed for rule in allow_rules for allowed in re.findall(r'\(subpath "([^"]+)"\)', rule)
     ]
+    assert allowed_paths
     assert all(
         target != allowed and not target.startswith(allowed.rstrip("/") + "/")
         for allowed in allowed_paths

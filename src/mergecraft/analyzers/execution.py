@@ -282,6 +282,17 @@ SCANNER_CONFIG_DIRS: dict[str, str] = {
 }
 SCANNER_CONFIG_RULE_ID = "scanner-config-changed"
 _SCANNER_CONFIG_TOOL = "scanner-config"
+#: mergeCraft's own settings files, at the repository root only. Their ``analyzers``
+#: block selects and configures the scan; on the untrusted tier it is read from the
+#: base revision or built-in defaults, and a change to either file is reported.
+ANALYZER_SETTINGS_PATHS: frozenset[str] = frozenset(
+    {".mergecraft/config.yaml", ".mergecraft/config.local.yaml"}
+)
+
+
+def is_analyzer_settings_path(path: str) -> bool:
+    """Whether ``path`` is one of mergeCraft's own settings files at the repository root."""
+    return Path(path.strip().removeprefix("./")).as_posix() in ANALYZER_SETTINGS_PATHS
 
 
 def scanner_config_tools(path: str) -> tuple[str, ...]:
@@ -334,7 +345,8 @@ def scanner_config_change_findings(
 
     The untrusted scan ran with mergeCraft's bundled configuration, so the
     change played no part in this review; the finding makes it visible so a
-    reviewer can check it before it applies to later trusted runs.
+    reviewer can check it before it applies to later trusted runs. The same
+    holds for mergeCraft's own settings files (:data:`ANALYZER_SETTINGS_PATHS`).
     """
     from mergecraft.analyzers.finding import make_finding
 
@@ -343,7 +355,30 @@ def scanner_config_change_findings(
     findings: list[Finding] = []
     for path in paths:
         tools = scanner_config_tools(path)
-        if not tools:
+        if tools:
+            message = (
+                f"This PR changes `{path}`, which configures {', '.join(tools)}. "
+                "This run is on the untrusted tier, so the scanners used mergeCraft's "
+                "bundled configuration and this change was not applied to the review; "
+                "check it before merging."
+            )
+            remediation = (
+                "Confirm the scanner configuration change is intended; it takes effect "
+                "from the next trusted run."
+            )
+        elif is_analyzer_settings_path(path):
+            message = (
+                f"This PR changes `{path}`, mergeCraft's own settings file, which selects "
+                "and configures the analyzers. This run is on the untrusted tier, so "
+                "analyzer selection and settings came from the base revision or built-in "
+                "defaults and this change was not applied to the review; check it before "
+                "merging."
+            )
+            remediation = (
+                "Confirm the settings change is intended; it applies to reviews once it "
+                "is on the base branch."
+            )
+        else:
             continue
         line = anchors.get(path)
         findings.append(
@@ -353,20 +388,12 @@ def scanner_config_change_findings(
                 category="Security & Privacy",
                 severity="Minor",
                 confidence="certain",
-                message=(
-                    f"This PR changes `{path}`, which configures {', '.join(tools)}. "
-                    "This run is on the untrusted tier, so the scanners used mergeCraft's "
-                    "bundled configuration and this change was not applied to the review; "
-                    "check it before merging."
-                ),
+                message=message,
                 path=path,
                 start_line=line,
                 end_line=line,
                 source="analyzer",
-                remediation=(
-                    "Confirm the scanner configuration change is intended; it takes effect "
-                    "from the next trusted run."
-                ),
+                remediation=remediation,
                 introduced_by_pr="true",
             )
         )
@@ -510,6 +537,7 @@ class ArgvRun:
     ``raw`` is the persisted parse surface: ``""`` when the tool wrote nothing,
     ``None`` when it never ran (then ``reason`` says why). It is never the
     human-readable display string, which carries version-note prose.
+    ``tool_error`` marks a run that started and was stopped before it reported.
     """
 
     raw: str | None
@@ -517,6 +545,7 @@ class ArgvRun:
     findings: list[Finding] = field(default_factory=list)
     exit_code: int | None = None
     pass_reason: str | None = None
+    tool_error: bool = False
 
 
 def run_argv(
@@ -599,7 +628,11 @@ def run_argv_result(
         return ArgvRun(raw=None, reason=outcome.output)
     if outcome.exit_code is None:
         # Ran but never finished (timeout): there is no report to read.
-        return ArgvRun(raw=None, reason=outcome.output or f"skipped {manifest.id}")
+        from mergecraft.analyzers.adapters import timed_out_reason
+
+        return ArgvRun(
+            raw=None, reason=timed_out_reason(manifest.id, outcome.output), tool_error=True
+        )
 
     # Only the persisted output is a parse surface; ``outcome.output`` is the
     # display string and carries ``plan.version_note`` prose on managed runs.

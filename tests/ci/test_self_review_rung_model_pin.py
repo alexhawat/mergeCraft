@@ -22,7 +22,6 @@ _MERGECRAFT_ACTION = "alexhawat/mergeCraft@"
 # indexed slot (see `_registered_credentials`).
 _PROVIDER_CREDENTIALS: dict[str, frozenset[str]] = {
     "openai": frozenset({"OPENAI_API_KEY", "CODEX_AUTH_JSON"}),
-    "anthropic": frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}),
 }
 
 
@@ -41,7 +40,7 @@ def _rungs() -> list[dict[str, Any]]:
         for step in self_review_steps()
         if isinstance(step.get("uses"), str) and step["uses"].startswith(_MERGECRAFT_ACTION)
     ]
-    assert len(rungs) == 3, f"expected three review rungs, found {len(rungs)}"
+    assert len(rungs) == 2, f"expected two review rungs, found {len(rungs)}"
     return rungs
 
 

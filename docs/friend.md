@@ -29,7 +29,7 @@ directory.
 |--------|---------|
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
-| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; it must be inside a git checkout. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; its git root is opened, and the directory must be inside a git checkout. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
 | `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 
@@ -37,6 +37,26 @@ There is no `--host` option: the bind address is always the literal loopback
 address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
+
+Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
+
+Cancelling a key prompt leaves your draft and undo history intact. Storing a
+key refreshes the names available to the editor. Saving settings acknowledges
+only the submitted changes. Later edits and changes for the other destination
+remain in the draft. A base pull request takes effect after it merges.
+
+Open a field’s **About** disclosure for its options, destination and available
+limits. Escape returns focus to the disclosure. Rejected settings stay visible
+beside their errors. Correct them before saving. For example, a timeout above
+the displayed maximum can be lowered without losing other draft edits.
+
+Filter models by provider or search the full ID. Filtering leaves the chain
+unchanged. Enter a supported `provider/model` under **Other model** for an
+unlisted ID. The base configuration only accepts registered models. Register
+those with the experimental `mergecraft model add` command first. For my-ci slots, review the credential
+name when changing providers. Moving a slot keeps its own credential name.
+
+Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.
 
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
@@ -132,13 +152,28 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
+- a graph with wrapping cards. Select a card with Enter or a click. F2,
+  right-click or a second click opens its editing controls. **Back to graph**
+  returns focus. Use **Find** for a card or model. Drag an agent vertically or
+  use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
+  spacing. Moving a card never changes execution order. To make B run after
+  A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
+  the target must come earlier in the roster. **Duplicate after** inserts a
+  dependent reviewer with the same model and credential names. **Insert
+  reviewer** uses new settings. Either insertion takes one Undo. The inspector
+  appears below the graph on small screens;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
-  state of its key — without a model call. my-ci stores no list of changed
-  paths, so the panel says that the plan is not narrowed by path. **Run the
+  state of its key. A separate verifier appears once after the reviewers.
+  Fallbacks come from the matching effective model chain. Changing a draft or
+  pull request clears the old preview. No preview calls a model or queues a
+  review. The editor cannot estimate cost or usage from a model name. my-ci
+  stores no list of changed paths, so path decisions stay pending until the
+  run sees the diff. **Run the
   saved pipeline on this pull request** asks the host to start the review and
   links the run it names; it is disabled with "save first: my-ci runs the saved
-  pipeline" while the draft has unsaved changes. The page never starts a review
+  pipeline" while the draft has unsaved changes. A blocked or skipped
+  review cannot be retried from the preview. The page never starts a review
   itself;
 - the free-tier warning on the review-and-save page when a first-level
   reviewer's first slot is a model the catalog marks free tier: the diff, the
@@ -150,7 +185,8 @@ What the page shows:
   the draft and are checked by `effective`, base-config items go through
   `compute edit`;
 - the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. The my-ci group takes effect at
+  changes handed to the host as a pull request. Reset either group separately
+  and use Undo on the pipeline page to restore it. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes
   effect after the pull request merges, because my-ci reads the base branch.
   The page draws its own YAML diff and never sends it; a group with no change is
@@ -268,7 +304,10 @@ repositories.** Everything else on the page keeps working.
 
 **Review and save** shows the two files' diffs, the issues and the places the
 document can go. Nothing is written until the primary button is pressed, and a
-document with an error cannot be saved.
+document with an error cannot be saved. A save checks an agent's timeout, lens
+and required flag by the rules of an edit, so a timeout outside 1–900 seconds is
+an error whichever way it reached the document. A configuration that cannot be
+parsed is never overwritten: the message names the file and the position.
 
 | Target | What it writes | When it is offered |
 |--------|----------------|--------------------|
@@ -277,14 +316,27 @@ document with an error cannot be saved.
 | **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
 | **Save to the library** | The pipeline's roster keys under a name in the library on this machine | Always. A name that already exists is refused with `409` unless you confirm that it may be replaced |
 
-Before a GitHub save the default branch is read again. If either pipeline file
-changed there since the repository was opened, the save is refused with `409` and
-nothing is created; the page offers **Reload from GitHub**. A save from a local
-workspace that found a file changed on disk keeps the choice the old dialog
-offered: **Reload** discards the open document and loads the files, and **Keep my
-version open** leaves the document untouched so it can be compared or copied.
-Neither choice writes anything. A clone whose two files differ from the ones
-fetched from GitHub is refused with `409`, naming the file.
+### Drafts and changes on disk
+
+The editor keeps a draft in memory in this tab. If you return to the pipeline
+after a file changed, **Recover draft** restores your edits for review.
+**Reload from disk** discards them. Closing the tab loses its draft.
+
+The editor only writes the version it read. Local saves check both the
+configuration and workflow, including whether either file was missing.
+A second tab, an external edit or a deletion makes a stale save fail with
+`409`. The disk version wins. **Reload** discards the draft and **Keep my
+version open** keeps it for comparison. To replace the disk version, select
+**Review latest files**, check the updated diff and choose **Use my draft**.
+Press **Write to local clone** to save. If either file changed again, the
+editor refuses the save again. Library replacements also require the version
+read for that name. Wait until a running review or dry-run finishes before
+saving. An attempted save during a run returns `409`.
+
+Before a GitHub save the editor reads the default branch again. A change to
+either file since opening the repository prevents the save and offers
+**Reload from GitHub**. A local clone that differs from the files fetched
+from GitHub also returns `409` and names the file.
 
 The pipeline routes — read, check, edit, preview and save — and every save
 target write both files through one confined writer, and read them the same
@@ -356,7 +408,9 @@ A library entry carries a roster and nothing else: the agents, the model list
 and fallbacks, `allowFallback`, `modelPin`, `review.rosterRequired`, and the
 `label` and `harness` of each provider. It never carries a credential, a trust
 setting, a provider URL, an `envIndex` or a path. A file edited by hand to
-contain anything else is refused when it is read, with the extra keys named.
+contain anything else is refused when it is read, with the extra keys named. The
+list still shows an entry that cannot be read, with the reason, and offers only
+**Delete** for it.
 
 Four templates start a pipeline:
 
@@ -473,6 +527,11 @@ The graph is computed from my-ci's own `effective` answer, so the page never
 re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
 driven over the loopback routes instead of the frame.
 
+Switching between the pipeline and its change summary keeps the current
+repository draft in memory. An invalid setting stays beside its explanation.
+Choose **Review unresolved my-ci settings** to correct it before saving either
+group. Pull request preview and retry are available in the dashboard only.
+
 Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
 API with one request and a revision check; a stale revision keeps the draft and
 offers a reload. Changes to the base config (a lens, the verifier, a gate, an
@@ -509,7 +568,10 @@ rebinding. Every request under `/api/` carries a bearer token made fresh at
 start, compared in constant time, and delivered in the URL fragment so the
 browser never sends it to a server in a path or query. A request that carries an
 `Origin` header must name the server's own origin, no cross-origin header is
-ever sent, and a request with a body must be JSON of at most 1 MiB. Responses
+ever sent, and a request with a body must be JSON of at most 1 MiB. JSON nesting
+is limited to 64 levels. JSON and YAML integer literals are limited to 512
+characters, including signs, prefixes and separators. Their decimal form must
+fit the same limit so a saved document can be opened again. Responses
 carry `default-src 'self'; frame-ancestors 'none'`, `nosniff` and `no-store`, the
 page loads nothing from another origin, and the token is never written to a
 file, an environment variable, a log line or the process arguments. The page
@@ -537,6 +599,16 @@ and drawn as text.
   ref, and never writes to a clone with a git command.
 
 ## Tests
+
+The optional extras job exercises the page in headless Chromium against a
+temporary checkout and an embedded test host. To run it locally in a
+development environment with the friend dependencies installed, use
+
+```bash
+uv pip install 'playwright==1.59.0'
+python -m playwright install --only-shell chromium
+python -m pytest -q -p no:randomly tests/friend/browser/check_editor.py
+```
 
 The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
 `Origin`, body limits, response headers), `tests/friend/test_session.py`,

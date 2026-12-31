@@ -91,10 +91,13 @@ def parse_trufflehog_jsonl(
             logger.debug("trufflehog: skipping undecodable JSONL line {}: {}", index, exc.msg)
             continue
         decoded_lines += 1
-        if not isinstance(item, dict):
+        if isinstance(item, dict) and item.get("level") and item.get("msg"):
             continue
-        if item.get("level") and item.get("msg"):
-            continue
+        if not isinstance(item, dict) or not (
+            item.get("DetectorName") or "DetectorType" in item or item.get("ExtraData")
+        ):
+            msg = "expected a JSONL detector result"
+            raise ValueError(msg)
         metadata = item.get("SourceMetadata") or {}
         if not isinstance(metadata, dict):
             metadata = {}

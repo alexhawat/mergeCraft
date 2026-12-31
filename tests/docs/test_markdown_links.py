@@ -5,8 +5,7 @@ Locked decision **PD-D9** — a pytest in ``tests/docs/`` (not a make target)
 using GitHub slug rules plus explicit ``<span id>`` / ``<a id>`` / ``<a name>``
 anchors; ``{#id}`` is **not** an anchor. Scope: ``docs/**/*.md``,
 ``README.md``, ``docs/REVIEW-CHECKS.md``, ``SECURITY.md``, ``.github/CONTRIBUTING.md``,
-``AGENTS-mergecraft.md``; ``CHANGELOG.md``, the verbatim historical
-``docs/changelog-archive.md`` and the generated ``docs/action-reference.md`` are excluded. Relative links resolve against the containing file's directory;
+``AGENTS-mergecraft.md``; ``CHANGELOG.md`` and the generated ``docs/action-reference.md`` are excluded. Relative links resolve against the containing file's directory;
 a directory target is valid.
 
 Links and anchors are extracted from renderer-faithful text: fenced code blocks

@@ -27,8 +27,10 @@ from mergecraft.analyzers.trust import (
     build_review_source,
     derive_source_trust_tier,
 )
+from mergecraft.analyzers.unfinished import unfinished_analyzers
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff, diff_lines
+from mergecraft.diff.sections import read_patch
 from mergecraft.evidence.merge import merge_findings
 from mergecraft.jev.client import AsyncJevClient
 from mergecraft.review.offline_agent import run_offline_agent_review
@@ -142,7 +144,7 @@ def build_offline_review_prompt(
     json_mode: bool = False,
 ) -> str:
     """Build the user prompt for an offline Review-mode run."""
-    summary = summarize_diff(diff_path.read_text(encoding="utf-8"))
+    summary = summarize_diff(read_patch(diff_path))
     base_line = f"Base ref: `{base_ref}`\n" if base_ref else "Base ref: (provided diff file)\n"
     extra_block = (
         "\n## Additional instructions\n\n" + _render_offline_extra_block(extra) + "\n"
@@ -287,6 +289,7 @@ def _write_incomplete_report(result: OfflineReviewResult, json_path: Path) -> Of
         # #1623 — what the reviewer had drafted when it stopped. Unverified, and
         # not findings: a publisher must not render or count them as such.
         "draft_notes": draft_notes,
+        "unfinished_analyzers": [item.as_record() for item in result.unfinished_analyzers],
     }
     try:
         json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -645,7 +648,7 @@ async def _run_shadow_jev_review(
     materialization = driver.materialization
     if materialization is None or materialization.empty:
         return
-    diff_text = materialization.path.read_text(encoding="utf-8")
+    diff_text = read_patch(materialization.path)
     findings = _findings_for_shadow_judge(driver, review_out)
     change_id = f"local/{driver.cwd.name}"
     packet = MergeEvidencePacket(
@@ -712,6 +715,7 @@ class _OfflineDiffReviewRun:
     shell: ShellPermission = "disabled"
     with_coverage: bool = False
     with_mutation: bool = False
+    opaque_files: list[str] = field(default_factory=list)
     local_findings: list[Finding] = field(default_factory=list)
     materialization: DiffMaterialization | None = None
     scope_reduction: ScopeReduction | None = None
@@ -727,12 +731,12 @@ class _OfflineDiffReviewRun:
             diff_file=self.diff_file,
         )
         if self.trust_tier == "untrusted":
-            diff_text = built.path.read_text(encoding="utf-8")
+            diff_text = read_patch(built.path)
             paths = changed_paths_in_diff(diff_text)
             kept = filter_confined_paths(self.cwd, paths)
             if kept != paths:
                 filtered = _filter_diff_to_paths(diff_text, kept)
-                built.path.write_text(filtered, encoding="utf-8")
+                built.path.write_bytes(filtered.encode("utf-8"))
                 built = DiffMaterialization(
                     path=built.path,
                     base_ref=built.base_ref,
@@ -740,13 +744,26 @@ class _OfflineDiffReviewRun:
                     empty=not filtered.strip(),
                     coverage_limitations=built.coverage_limitations,
                 )
-        diff_text = built.path.read_text(encoding="utf-8")
+        diff_text = read_patch(built.path)
+        from mergecraft.diff.hidden_text import opaque_files
+
+        self.opaque_files = opaque_files(
+            diff_text,
+            root=self.cwd if self.diff_file is None else None,
+            worktree=self.spec.unstaged
+            or not (self.spec.staged or self.spec.head or self.spec.commit_range),
+            gaps=[
+                note.partition(": ")[2]
+                for note in built.coverage_limitations
+                if note.startswith("file without readable text not reviewed: ")
+            ],
+        )
         reduced_text, self.scope_reduction = apply_diff_line_budget(
             diff_text,
             max_lines=self.run_bounds.max_diff_lines,
         )
         if self.scope_reduction is not None:
-            built.path.write_text(reduced_text, encoding="utf-8")
+            built.path.write_bytes(reduced_text.encode("utf-8"))
             built = DiffMaterialization(
                 path=built.path,
                 base_ref=built.base_ref,
@@ -787,7 +804,7 @@ class _OfflineDiffReviewRun:
         settings = load_repo_settings(root=self.cwd, load_learnings_files=False)
         backend = detect_sandbox_method()
         try:
-            diff = self.materialization.path.read_text(encoding="utf-8")
+            diff = read_patch(self.materialization.path)
         except OSError as exc:
             logger.warning("local evidence: failed to read diff: {}", exc)
             return
@@ -870,16 +887,21 @@ class _OfflineDiffReviewRun:
                     )
             return OfflineReviewResult(
                 success=True,
-                output="no changes to review (empty diff).",
+                output="Dry run: no review ran. There are no changes to review (empty diff)."
+                if self.dry_run
+                else "no changes to review (empty diff).",
+                dry_run=self.dry_run,
                 diff_path=str(self.materialization.path),
                 empty_diff=True,
-                outcome=outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
+                outcome=None
+                if self.dry_run
+                else outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
                 scope_reduction=self.scope_reduction,
             )
 
         if limitations:
             logger.warning(
-                "review coverage limited: {} path(s) excluded — {}",
+                "review coverage limited: {} path(s) excluded or shown in part — {}",
                 len(limitations),
                 "; ".join(limitations),
             )
@@ -900,10 +922,11 @@ class _OfflineDiffReviewRun:
         if self.dry_run:
             return OfflineReviewResult(
                 success=True,
-                output=prompt,
+                output="Dry run: no review ran.\n" + prompt,
+                dry_run=True,
                 diff_path=str(self.materialization.path),
                 empty_diff=False,
-                outcome=outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
+                outcome=None,
                 scope_reduction=self.scope_reduction,
             )
 
@@ -962,9 +985,16 @@ class _OfflineDiffReviewRun:
             findings_from_analyzer_run(self.analyzer_run) + self.local_findings,
         )
 
+    def _name_unfinished_analyzers(self, result: OfflineReviewResult) -> None:
+        """Put this run's unfinished analyzers on ``result``, a cached one included."""
+        result.opaque_files = self.opaque_files
+        if self.analyzer_run is not None:
+            result.unfinished_analyzers = unfinished_analyzers(self.analyzer_run.analyzers)
+
     async def publish(self, review_out: OfflineReviewResult) -> OfflineReviewResult:
         from mergecraft.tracing.tracer import get_tracer_from_settings
 
+        self._name_unfinished_analyzers(review_out)
         settings = self.settings or load_repo_settings(root=self.cwd, load_learnings_files=False)
         tracer = get_tracer_from_settings(settings)
         with tracer.start_span(
@@ -1174,6 +1204,8 @@ async def _run_offline_diff_review(
             result = await _execute_offline_lifecycle(
                 runner, driver, settings=settings, provider_budget=provider_budget
             )
+            # A run that stopped before ``publish`` still names them.
+            driver._name_unfinished_analyzers(result)
             if not result.success:
                 root_span.set_status("error", result.error or "review failed")
             return result

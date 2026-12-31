@@ -254,10 +254,11 @@ def test_campaign_reuses_receipts_and_scores_by_case(
             run_campaign(protocol, results)
         assert seen == {(models[0], 1): 1}
         result = json.loads((results / "repeat-001-anthropic.json").read_bytes())
-        assert result["detection"]["cases_failed"] == 3
+        assert result["detection"]["cases_failed"] == 1, "the cap uses up no other attempt"
         return
-    run_campaign(protocol, results)
     if failure is not None:
+        with pytest.raises(ValueError, match="6 reviews failed; resume the campaign"):
+            run_campaign(protocol, results)
         with pytest.raises(ValueError, match="partial or failed"):
             summarize_campaign(protocol, results)
         expected_message = {
@@ -275,6 +276,7 @@ def test_campaign_reuses_receipts_and_scores_by_case(
             assert set(seen) == {(model, case) for model in models for case in (2, 3)}
         assert expected_message[failure] in result["detection"]["failed_case_errors"]["case-1"]
         return
+    run_campaign(protocol, results)
     report = summarize_campaign(protocol, results)
     assert len(seen) == 6
     assert set(seen.values()) == {3}

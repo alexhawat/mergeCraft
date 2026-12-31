@@ -140,7 +140,7 @@ jobs:
         with:
           python-version: "3.14"
         env:
-          # Exporter unit tests need the tracing extra (ci.yml test job, D14 / TH8).
+          # make setup installs the tracing extra; keep it explicit for exporter unit tests (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Unit tests (random order)
         run: make test

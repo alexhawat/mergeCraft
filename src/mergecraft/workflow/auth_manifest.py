@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from mergecraft.config.yaml_unique import ConfigParseError, safe_load_bounded
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -129,47 +131,11 @@ def _labels_from_env_map(env_map: dict[str, Any]) -> set[str]:
     return wired
 
 
-def _iter_mergecraft_env_maps(workflow_path: Path) -> tuple[dict[str, Any], ...]:
-    try:
-        text = workflow_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        msg = f"could not read {workflow_path}: {exc}"
-        raise WorkflowAuthManifestError(msg) from exc
-    try:
-        parsed = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        msg = f"could not parse {workflow_path}: {exc}"
-        raise WorkflowAuthManifestError(msg) from exc
-    if not isinstance(parsed, dict):
-        msg = f"{workflow_path} must be a mapping at the top level"
-        raise WorkflowAuthManifestError(msg)
-
-    env_maps: list[dict[str, Any]] = []
-    jobs = parsed.get("jobs")
-    if not isinstance(jobs, dict):
-        return ()
-    for job_def in jobs.values():
-        if not isinstance(job_def, dict):
-            continue
-        steps = job_def.get("steps")
-        if not isinstance(steps, list):
-            continue
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            uses = step.get("uses")
-            if not isinstance(uses, str) or not is_mergecraft_action_uses(uses):
-                continue
-            env_map = step.get("env")
-            if isinstance(env_map, dict):
-                env_maps.append(env_map)
-    return tuple(env_maps)
-
-
 def workflow_secret_bindings(workflow_path: Path) -> tuple[tuple[str, str], ...]:
     """Return ``(env_key, secret_name)`` pairs wired on mergeCraft review steps."""
     bindings: list[tuple[str, str]] = []
-    for env_map in _iter_mergecraft_env_maps(workflow_path):
+    for step in iter_mergecraft_action_steps(workflow_path):
+        env_map = step["env"]
         for key, value in env_map.items():
             if not isinstance(key, str):
                 continue
@@ -178,15 +144,24 @@ def workflow_secret_bindings(workflow_path: Path) -> tuple[tuple[str, str], ...]
     return tuple(bindings)
 
 
+def read_workflow_text(path: Path) -> str:
+    """Read workflow YAML without exposing undecodable content in diagnostics."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        msg = f"{path}: workflow must be UTF-8"
+        raise ConfigParseError(msg) from None
+
+
 def iter_mergecraft_action_steps(workflow_path: Path) -> tuple[dict[str, Any], ...]:
     """Return mergeCraft action steps with job metadata from a workflow file."""
     try:
-        text = workflow_path.read_text(encoding="utf-8")
+        text = read_workflow_text(workflow_path)
     except OSError as exc:
         msg = f"could not read {workflow_path}: {exc}"
         raise WorkflowAuthManifestError(msg) from exc
     try:
-        parsed = yaml.safe_load(text)
+        parsed = safe_load_bounded(text)
     except yaml.YAMLError as exc:
         msg = f"could not parse {workflow_path}: {exc}"
         raise WorkflowAuthManifestError(msg) from exc
@@ -226,8 +201,8 @@ def iter_mergecraft_action_steps(workflow_path: Path) -> tuple[dict[str, Any], .
 def parse_auth_manifest(workflow_path: Path) -> frozenset[str]:
     """Return provider labels CI can authenticate from mergeCraft review steps."""
     wired: set[str] = set()
-    for env_map in _iter_mergecraft_env_maps(workflow_path):
-        wired.update(_labels_from_env_map(env_map))
+    for step in iter_mergecraft_action_steps(workflow_path):
+        wired.update(_labels_from_env_map(step["env"]))
     return frozenset(wired)
 
 

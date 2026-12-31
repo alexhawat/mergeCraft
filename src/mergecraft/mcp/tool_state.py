@@ -120,9 +120,13 @@ class CoverageRecord:
     """
 
     authoritative_diff: str | None = None
+    delivered_diffs: dict[str, str] = field(default_factory=dict)
+    opaque_files: list[str] = field(default_factory=list)
     unreviewable_paths: list[str] = field(default_factory=list)
     diff_truncated: bool = False
     promotion_credit: PromotionCredit | None = None
+    # A failed checkout check invalidates source reads until the next checkout.
+    checkout_changed: bool = False
 
 
 @dataclass(slots=True)
@@ -233,6 +237,7 @@ class AnalyzerStatusRow:
     status: str
     reason: str | None = None
     finding_count: int = 0
+    could_not_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)

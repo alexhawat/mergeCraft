@@ -57,6 +57,9 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     payload_shell_mode,
     provider_error_metadata,
+    refused_result,
+    run_private_dir,
+    run_private_path_forms,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -204,6 +207,21 @@ def _safe_codex_home_parent(ctx: AgentRunContext) -> Path:
     return cache / tmp.name
 
 
+_CODEX_HOME_DIRNAME = ".codex"
+
+
+def codex_home_root(ctx: AgentRunContext) -> Path:
+    """Return the directory that holds every Codex run home of this run.
+
+    The run temp dir's private ``.codex`` child when the temp dir is usable;
+    otherwise the same name under the relocated parent (see :func:`_codex_home`).
+    """
+    parent = _safe_codex_home_parent(ctx)
+    if parent == Path(ctx.tmpdir):
+        return run_private_dir(ctx.tmpdir, _CODEX_HOME_DIRNAME)
+    return parent / _CODEX_HOME_DIRNAME
+
+
 def _codex_home(ctx: AgentRunContext) -> Path:
     """Return ``$CODEX_HOME`` for this run.
 
@@ -211,7 +229,7 @@ def _codex_home(ctx: AgentRunContext) -> Path:
     ``/tmp`` (world-writable temp). Prefer the run tmpdir when it is safe;
     otherwise relocate under ``RUNNER_TEMP`` / workspace / cache.
     """
-    return _safe_codex_home_parent(ctx) / ".codex" / ctx.codex_home_id
+    return codex_home_root(ctx) / ctx.codex_home_id
 
 
 def _toml_string(value: str) -> str:
@@ -250,7 +268,7 @@ def _render_toml(table: TomlTable, path: tuple[str, ...] = ()) -> list[str]:
     ``tomli_w.dumps`` produces byte-identical output on the real config shape;
     this stays hand-rolled on dependency grounds, written up under "Deferred
     designs the review rounds declined" in
-    ``docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     scalars = {key: value for key, value in table.items() if not isinstance(value, dict)}
     tables = {key: value for key, value in table.items() if isinstance(value, dict)}
@@ -425,8 +443,9 @@ def export_refreshed_codex_auth(
         codex_home: The run's ``$CODEX_HOME``.
         original: The ``CODEX_AUTH_JSON`` body the run started with.
         export_path: Destination; its parent is created ``0700`` and the file
-            is written ``0600``, then handed to the owner of the nearest
-            existing ancestor (the host runner user under ``$RUNNER_TEMP``).
+            is created ``0600`` as a fresh file that replaces whatever the path
+            named before, then handed to the owner of the nearest existing
+            ancestor (the host runner user under ``$RUNNER_TEMP``).
         credential_expired: The run reported ``reviewer_credential_expired``;
             a login that failed to refresh must not be written back.
     """
@@ -469,10 +488,7 @@ def export_refreshed_codex_auth(
     try:
         export_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         _chown_to_parent_owner(export_path.parent)
-        fd = os.open(export_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(current)
-        os.chmod(export_path, 0o600)
+        write_private_file(export_path, current)
         _chown_to_parent_owner(export_path)
     except OSError as exc:
         logger.warning("could not export refreshed Codex login to {}: {}", export_path, exc)
@@ -583,7 +599,7 @@ def _codex_mcp_tool_preamble() -> str:
         f"subagent uses `[mcp_servers.{MERGECRAFT_VERIFIER_MCP_NAME}]` at "
         f"``{MCP_VERIFIER_ENDPOINT}``. Tool names are "
         f"prefixed: e.g. `{MERGECRAFT_MCP_NAME}_checkout_pr`, "
-        f"`{MERGECRAFT_MCP_NAME}_create_pull_request_review`, "
+        f"`{MERGECRAFT_MCP_NAME}_submit_review_verdict`, "
         f"`{MERGECRAFT_MCP_NAME}_get_check_suite_logs`.\n\n"
         "Do **not** install, request, enable, or wait for any GitHub plugin / "
         "GitHub integration — those are unrelated to mergeCraft and will never "
@@ -827,12 +843,48 @@ def _add_mcp_server_table(config: TomlTable, ctx: AgentRunContext) -> None:
     # these tools for the primary agent either.
 
 
-def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
+def codex_isolation_config() -> TomlTable:
+    """Config keys that keep Codex from loading project docs and repository skills."""
+    return {
+        # project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
+        # skills.include_instructions=false keeps repository skills out of the
+        # model context.
+        "project_doc_max_bytes": 0,
+        "skills": {"include_instructions": False},
+    }
+
+
+def render_codex_config(config: TomlTable) -> str:
+    """Render a Codex config table to TOML text with a trailing newline."""
+    return "\n".join(_render_toml(config)) + "\n"
+
+
+def _private_directory_filesystem_table(ctx: AgentRunContext) -> TomlTable:
+    """``filesystem`` entries that close the private run directories to Codex commands.
+
+    Every private run directory (``run_private_path_forms``) is ``"none"``. The
+    directory that holds the Codex run homes is the exception: commands keep the
+    run's own home, and only each home's ``auth.json`` is closed. A ``none``
+    directory cannot be reopened for one child, so the home root is never listed
+    as a whole.
+    """
+    root = codex_home_root(ctx)
+    root_forms = list(dict.fromkeys((root.as_posix(), root.resolve().as_posix())))
+    table: TomlTable = {
+        form: "none" for form in run_private_path_forms(ctx) if form not in root_forms
+    }
+    for form in root_forms:
+        table[f"{form}/*/auth.json"] = "none"
+    return table
+
+
+def _add_read_only_mcp_network_profile(config: TomlTable, ctx: AgentRunContext) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
     config["permissions"] = {
         profile: {
             "extends": ":read-only",
+            "filesystem": _private_directory_filesystem_table(ctx),
             "network": {
                 "enabled": True,
                 "allow_local_binding": True,
@@ -862,20 +914,18 @@ def write_mcp_config(
         instructions_parts.append(ctx.instructions.system)
     instructions_parts.append(_build_subagent_instructions(subagent_block))
     instructions_path = codex_home / "mergecraft-instructions.md"
-    instructions_path.write_text("\n\n".join(instructions_parts), encoding="utf-8")
+    # Owner-only from creation, like the drivers' other run config files.
+    write_private_file(instructions_path, "\n\n".join(instructions_parts))
 
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
         # The reviewed tree is untrusted input: model_instructions_file is the
         # key Codex 0.174 reads (experimental_instructions_file was renamed and
-        # ignored); project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
-        # skills.include_instructions=false keeps repository skills out of the
-        # model context. Codex runs refuse an older CLI in _run (version floor).
+        # ignored); codex_isolation_config stops project docs and skills.
         "model_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
-        "project_doc_max_bytes": 0,
-        "skills": {"include_instructions": False},
+        **codex_isolation_config(),
         # Commands Codex starts must not inherit either broker credential.
         "shell_environment_policy": {
             "ignore_default_excludes": False,
@@ -892,7 +942,7 @@ def write_mcp_config(
     if handle is not None:
         add_broker_openai_config(config, handle.base_url)
     if _codex_use_permission_profiles(ctx):
-        _add_read_only_mcp_network_profile(config)
+        _add_read_only_mcp_network_profile(config, ctx)
     else:
         config["sandbox_mode"] = sandbox_mode
         if ctx.mcp_server_url and sandbox_mode == "workspace-write":
@@ -902,7 +952,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text("\n".join(_render_toml(config)) + "\n", encoding="utf-8")
+    write_private_file(config_path, render_codex_config(config))
     return str(config_path)
 
 
@@ -1065,8 +1115,22 @@ def _run_codex_streaming(
         tool_state=ctx.tool_state,
     )
 
+    saw_turn_completed = False
+
     def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        if session is not None and event.get("type") == "thread.started":
+        nonlocal saw_turn_completed
+        event_type = event.get("type")
+        # The pre-streaming Codex single-blob payload is one untyped JSON object
+        # carrying ``result`` plus ``usage`` or ``total_cost_usd``. Only that
+        # legacy payload completes a stream without ``turn.completed``.
+        legacy_result_blob = (
+            "type" not in event
+            and isinstance(event.get("result"), str)
+            and (isinstance(event.get("usage"), dict) or "total_cost_usd" in event)
+        )
+        if event_type == "turn.completed" or legacy_result_blob:
+            saw_turn_completed = True
+        if session is not None and event_type == "thread.started":
             thread_id = event.get("thread_id")
             if isinstance(thread_id, str) and thread_id.strip():
                 session.setdefault("thread_id", thread_id.strip())
@@ -1155,6 +1219,17 @@ def _run_codex_streaming(
                 ),
                 prompt,
             )
+        if not saw_turn_completed:
+            return with_prompt(
+                AgentResult(
+                    success=False,
+                    output=output or None,
+                    error="codex stream ended before turn.completed",
+                    usage=usage,
+                    metadata={"retryable": True},
+                ),
+                prompt,
+            )
         return with_prompt(AgentResult(success=True, output=output or None, usage=usage), prompt)
 
     return run_cli_attempt(
@@ -1215,16 +1290,6 @@ def _version_refusal(cli: str) -> str | None:
     return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
 
 
-def _refused_result(reason: str) -> AgentResult:
-    """A failed result that carries no verdict and lets the chain advance."""
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
-
-
 async def _run(ctx: AgentRunContext) -> AgentResult:
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
@@ -1235,7 +1300,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
 
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return _refused_result(refusal)
+        return refused_result(refusal)
 
     credential_env = _resolved_parent_credentials(ctx)
     resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")

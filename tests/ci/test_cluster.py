@@ -49,7 +49,4 @@ def test_cluster_groups_by_fingerprint_before_command() -> None:
     ]
     keys = [cluster.cluster_key(item) for item in normalized]
     assert keys[0] == keys[1]
-    assert (
-        keys[0] != keys[2]
-        or normalized[0]["failure_fingerprint"] != normalized[2]["failure_fingerprint"]
-    )
+    assert keys[0] != keys[2]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
@@ -58,15 +59,12 @@ def test_mcp_page_answers_three_questions() -> None:
 
 def test_mcp_page_has_separate_openai_and_anthropic_sections() -> None:
     text = _read(_MCP_PAGE)
-    assert re.search(r"openai|chatgpt", text, re.IGNORECASE)
-    assert re.search(r"anthropic|claude", text, re.IGNORECASE)
-    openai_pos = text.lower().find("openai")
-    chatgpt_pos = text.lower().find("chatgpt")
-    anthropic_pos = text.lower().find("anthropic")
-    claude_pos = text.lower().find("claude desktop")
-    assert max(openai_pos, chatgpt_pos) >= 0
-    assert max(anthropic_pos, claude_pos) >= 0
-    assert openai_pos != anthropic_pos or chatgpt_pos != claude_pos
+    headings = [line.lower() for line in text.splitlines() if line.startswith("#")]
+    openai = [line for line in headings if re.search(r"openai|chatgpt", line)]
+    anthropic = [line for line in headings if re.search(r"anthropic|claude", line)]
+    assert openai
+    assert anthropic
+    assert set(openai).isdisjoint(anthropic)
 
 
 def test_readme_agent_section_links_docs_mcp() -> None:
@@ -95,3 +93,32 @@ def test_generated_mcp_tools_page_matches_public_tool_names() -> None:
 def test_readme_has_mcp_name_ownership_string() -> None:
     text = _read(_README)
     assert "mcp-name: io.github.alexhawat/mergecraft" in text
+
+
+_COUNTED_PAGES = (
+    "docs/_mcp_reviewer_tools.md",
+    "docs/agent-loop.md",
+    "docs/agents.md",
+    "docs/distribution.md",
+    "docs/mcp-tools.md",
+    "docs/mcp.md",
+    "docs/opencode.md",
+    "integrations/opencode/README.md",
+    "integrations/opencode/commands/mergecraft/mcp.md",
+    "llms.txt",
+    "server.json",
+    "skills/mergecraft/SKILL.md",
+    "skills/shared/mergecraft/SKILL.md",
+)
+
+
+@pytest.mark.parametrize("page", _COUNTED_PAGES)
+def test_pages_that_count_the_public_tools_agree_with_the_catalog(page: str) -> None:
+    words = ("six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+    counted = re.findall(
+        rf"\b({'|'.join(words)})[- ](?:review-only |semantic |public )?tools?\b",
+        _read(REPO_ROOT / page),
+        re.IGNORECASE,
+    )
+    assert counted, "premise: the page states a count"
+    assert {word.lower() for word in counted} == {words[len(PUBLIC_TOOL_NAMES) - 6]}

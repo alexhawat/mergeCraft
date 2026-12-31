@@ -335,7 +335,8 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     accepted = submission_state == "accepted"
     assert result.terminal_submission_received is accepted
     assert result.terminal_submission_id == ("sub-before-exit" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
+    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
+    assert result.diagnostics.get("attempt_id") == expected_attempt
     expected_reason = (
         None
         if accepted
@@ -348,11 +349,10 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
-@pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale", "tampered"])
-async def test_http_timeout_finalizes_the_recorded_verdict(
+async def _run_with_http_timeout(
     tmp_path: Path, monkeypatch: MonkeyPatch, submission_state: str
-) -> None:
-    """A timeout after submission preserves the verdict unless integrity fails."""
+) -> AgentResult:
+    """Run one server turn that records ``submission_state`` and then times out."""
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
     ctx.tool_state.selected_mode = "Review"
     ctx.tool_state.attempt_id = 1
@@ -395,22 +395,37 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     assert requests == ["/session", "/session/ses_timeout/message"]
     handle.close.assert_called_once_with()
     assert result.success is False
-    tampered = submission_state == "tampered"
-    assert not tampered or "checkout integrity failure" in (result.error or "")
-    assert not tampered or result.terminal_submission_received is False
-    assert not tampered or result.terminal_submission_id is None
-    assert not tampered or _classify_skip_reason(result, chain_index=1) is not None
-    if tampered:
-        return
+    return result
+
+
+async def test_http_timeout_keeps_no_verdict_when_integrity_fails(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    result = await _run_with_http_timeout(tmp_path, monkeypatch, "tampered")
+
+    assert "checkout integrity failure" in (result.error or "")
+    assert result.terminal_submission_received is False
+    assert result.terminal_submission_id is None
+    assert _classify_skip_reason(result, chain_index=1) is not None
+
+
+@pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale"])
+async def test_http_timeout_finalizes_the_recorded_verdict(
+    tmp_path: Path, monkeypatch: MonkeyPatch, submission_state: str
+) -> None:
+    """A timeout after submission preserves a valid verdict from this attempt."""
+    result = await _run_with_http_timeout(tmp_path, monkeypatch, submission_state)
+
+    accepted = submission_state == "accepted"
+    assert result.terminal_submission_received is accepted
+    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
     assert result.error == (
         "opencode provider request timed out: timed out reading response\n\n"
         "recent opencode serve output:\nprovider response stalled"
     )
     assert result.metadata["retryable"] is True
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
+    expected_attempt = {"missing": None, "stale": 0}.get(submission_state, 1)
+    assert result.diagnostics.get("attempt_id") == expected_attempt
     expected_reason = (
         None
         if accepted
@@ -500,7 +515,12 @@ def test_a_2x_turn_sums_the_tokens_of_every_step(tmp_path: Path, monkeypatch: Mo
 def test_a_2x_turn_without_reported_tokens_carries_no_usage(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    stdout = json.dumps({"type": "text", "sessionID": "ses_9", "part": {"text": "ok"}}) + "\n"
+    stdout = (
+        json.dumps({"type": "text", "sessionID": "ses_9", "part": {"text": "ok"}})
+        + "\n"
+        + json.dumps({"type": "step_finish", "sessionID": "ses_9", "part": {}})
+        + "\n"
+    )
     monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(
@@ -784,3 +804,290 @@ def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: Mo
 
     assert result.success is False
     assert result.error == "opencode reported an error: model overloaded"
+
+
+def _split_payload() -> dict[str, Any]:
+    return {
+        "event": {"trigger": "workflow_dispatch", "issue_number": 42, "is_pr": True},
+        "prompt": "Review part 2 of 2 of pull request #42. First call the mergecraft MCP tool mergecraft_checkout_pr. Read lines 13-22.",
+    }
+
+
+@pytest.mark.parametrize("submits", [True, False])
+async def test_v2_resumes_a_split_review_that_never_started_once(
+    tmp_path: Path, monkeypatch: MonkeyPatch, submits: bool
+) -> None:
+    from mergecraft.agents.resolution.chain import is_incomplete_review_success
+    from mergecraft.agents.shared import AgentUsage
+
+    ctx = make_agent_run_context(tmp_path, resolved_model="opencode-go/deepseek-v4.1-flash")
+    ctx.payload = _split_payload()
+    ctx.tool_state.pr_number = 42
+    ctx.instructions = ResolvedInstructions(user=ctx.payload["prompt"])
+    calls: list[list[str]] = []
+
+    def turn(*, cmd: list[str], session: dict[str, str], **kwargs: Any) -> AgentResult:
+        calls.append(cmd)
+        session.setdefault("id", "ses_split")
+        if len(calls) == 2 and submits:
+            ctx.tool_state.selected_mode = "Review"
+            ctx.tool_state.terminal_submission = TerminalSubmission(
+                id="sub-42",
+                verdict="approve",
+                summary="No blockers in this part.",
+                findings=[],
+                payload_hash="abc",
+                submitted_at="2026-12-24T18:00:00+00:00",
+                attempt_id=ctx.tool_state.attempt_id,
+            )
+        return AgentResult(
+            success=True,
+            output="done",
+            usage=AgentUsage(
+                agent="opencode",
+                input_tokens=4912,
+                output_tokens=120,
+            ),
+        )
+
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", turn)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=ctx.resolved_model)
+    assert len(calls) == 2
+    assert calls[1][calls[1].index("--session") + 1] == "ses_split"
+    assert calls[1][calls[1].index("--model") + 1] == ctx.resolved_model
+    assert "checkout_pr" in calls[1][-1]
+    assert "submit_review_verdict" in calls[1][-1]
+    assert result.usage is not None
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (9824, 240)
+    assert result.terminal_submission_received is submits
+    assert is_incomplete_review_success(result, ctx.tool_state) is not submits
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "integration",
+        "wrong_pr",
+        "no_session",
+        "non_pr",
+        "other_trigger",
+        "tools",
+        "rejection",
+        "conflict",
+        "token_limit",
+        "tool_limit",
+        "cost_limit",
+        "build",
+    ],
+)
+async def test_v2_does_not_restart_other_tasks_or_spent_split_attempts(
+    tmp_path: Path, monkeypatch: MonkeyPatch, reason: str
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    payload = _split_payload()
+    ctx.payload = payload
+    state = ctx.tool_state
+    state.pr_number = 42
+    tracker = _ceiling_tracker()
+    ctx.budget_tracker = tracker
+    if reason == "integration":
+        payload["prompt"] = "Integrate the two part reports."
+    elif reason == "wrong_pr":
+        state.pr_number = 7
+    elif reason == "non_pr":
+        payload["event"]["is_pr"] = False
+    elif reason == "other_trigger":
+        payload["event"]["trigger"] = "issue_comment"
+    elif reason == "tools":
+        state.tool_calls.append(object())
+    elif reason == "rejection":
+        state.last_terminal_rejection = "scope_unavailable"
+    elif reason == "conflict":
+        state.terminal_submission_conflict = True
+    elif reason == "token_limit":
+        tracker.tokens_used = tracker.bounds.token_ceiling
+    elif reason == "tool_limit":
+        tracker.tool_calls = tracker.bounds.tool_call_budget
+    elif reason == "cost_limit":
+        tracker.cost_used = tracker.bounds.cost_budget_usd
+    elif reason == "build":
+        state.selected_mode = "Build"
+
+    calls: list[list[str]] = []
+    recorder = _streaming_recorder(calls, session_id="" if reason == "no_session" else "ses_split")
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", recorder)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=None)
+    assert len(calls) == 1
+    assert not result.terminal_submission_received
+
+
+def _review_payload(
+    monkeypatch: MonkeyPatch, tmp_path: Path, *, event_name: str = "pull_request_target"
+) -> dict[str, Any]:
+    """The payload of an ordinary review, with the event mergeCraft builds from GitHub's file."""
+    from mergecraft.utils.payload import resolve_native_event
+
+    event_file = tmp_path / "event.json"
+    event_file.write_text(
+        json.dumps(
+            {
+                "action": "synchronize",
+                "number": 42,
+                "pull_request": {"number": 42, "head": {"ref": "topic"}, "title": "t", "body": "b"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    event = resolve_native_event()
+    assert event is not None
+    return {
+        "event": event,
+        "prompt": "Review pull request #42. First call the mergecraft MCP tool mergecraft_checkout_pr.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("event_name", "prompt"),
+    [
+        ("pull_request_target", None),
+        ("pull_request", "Review this pull request."),
+        ("pull_request_target", "Review the current pull request."),
+        ("workflow_dispatch", None),
+    ],
+)
+@pytest.mark.parametrize("submits", [True, False])
+async def test_v2_resumes_a_review_that_never_started_once(
+    tmp_path: Path, monkeypatch: MonkeyPatch, event_name: str, prompt: str | None, submits: bool
+) -> None:
+    from mergecraft.agents.resolution.chain import is_incomplete_review_success
+    from mergecraft.agents.shared import AgentUsage
+
+    ctx = make_agent_run_context(tmp_path, resolved_model="opencode-go/deepseek-v4.1-flash")
+    payload = _review_payload(monkeypatch, tmp_path, event_name=event_name)
+    payload["prompt"] = prompt or payload["prompt"]
+    ctx.payload = payload
+    ctx.tool_state.pr_number = 42
+    ctx.instructions = ResolvedInstructions(user=payload["prompt"])
+    calls: list[list[str]] = []
+
+    def turn(*, cmd: list[str], session: dict[str, str], **kwargs: Any) -> AgentResult:
+        calls.append(cmd)
+        session.setdefault("id", "ses_review")
+        if len(calls) == 2 and submits:
+            ctx.tool_state.selected_mode = "Review"
+            ctx.tool_state.terminal_submission = TerminalSubmission(
+                id="sub-42",
+                verdict="approve",
+                summary="No blockers.",
+                findings=[],
+                payload_hash="abc",
+                submitted_at="2026-12-30T03:00:00+00:00",
+                attempt_id=ctx.tool_state.attempt_id,
+            )
+        return AgentResult(
+            success=True,
+            output="done",
+            usage=AgentUsage(agent="opencode", input_tokens=100, output_tokens=10),
+        )
+
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", turn)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=ctx.resolved_model)
+
+    assert len(calls) == 2
+    assert calls[1][calls[1].index("--session") + 1] == "ses_review"
+    assert "checkout_pr" in calls[1][-1]
+    assert "submit_review_verdict" in calls[1][-1]
+    assert result.usage is not None
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (200, 20)
+    assert result.terminal_submission_received is submits
+    # A second empty turn stays inconclusive: the restart never stands in for a verdict.
+    assert is_incomplete_review_success(result, ctx.tool_state) is not submits
+
+
+async def test_v2_restarted_review_still_gets_the_verdict_reminder(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A restarted review that forgets its verdict is reminded like any other review."""
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    ctx.payload = _review_payload(monkeypatch, tmp_path)
+    ctx.tool_state.pr_number = 42
+    calls: list[list[str]] = []
+
+    def turn(*, cmd: list[str], session: dict[str, str], **kwargs: Any) -> AgentResult:
+        calls.append(cmd)
+        session.setdefault("id", "ses_review")
+        if len(calls) == 2:
+            ctx.tool_state.selected_mode = "Review"
+        return AgentResult(success=True, output="done")
+
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", turn)
+    await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=None)
+
+    assert len(calls) == 3
+    assert "stopped before starting" in calls[1][-1]
+    assert "stopped before starting" not in calls[2][-1]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "comment",
+        "wrong_pr",
+        "no_pr",
+        "other_prompt",
+        "other_number",
+        "dispatch_without_number",
+        "no_session",
+        "tools",
+        "mode",
+        "rejection",
+        "token_limit",
+        "failed",
+    ],
+)
+async def test_v2_does_not_restart_other_requests_or_started_reviews(
+    tmp_path: Path, monkeypatch: MonkeyPatch, reason: str
+) -> None:
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    payload = _review_payload(monkeypatch, tmp_path)
+    ctx.payload = payload
+    state = ctx.tool_state
+    state.pr_number = 42
+    tracker = _ceiling_tracker()
+    ctx.budget_tracker = tracker
+    if reason == "comment":
+        payload["event"]["trigger"] = "issue_comment_created"
+    elif reason == "wrong_pr":
+        state.pr_number = 7
+    elif reason == "no_pr":
+        state.pr_number = None
+    elif reason == "other_prompt":
+        payload["prompt"] = "Summarize the release notes. Review pull request #42."
+    elif reason == "other_number":
+        payload["prompt"] = "Review pull request #421."
+    elif reason == "dispatch_without_number":
+        payload["event"] = {"trigger": "workflow_dispatch", "authorPermission": "write"}
+        payload["prompt"] = "Review the current pull request."
+    elif reason == "tools":
+        state.tool_calls.append(object())
+    elif reason == "mode":
+        state.selected_mode = "Build"
+    elif reason == "rejection":
+        state.last_terminal_rejection = "scope_unavailable"
+    elif reason == "token_limit":
+        tracker.tokens_used = tracker.bounds.token_ceiling
+
+    calls: list[list[str]] = []
+
+    def turn(*, cmd: list[str], session: dict[str, str], **kwargs: Any) -> AgentResult:
+        calls.append(cmd)
+        session.setdefault("id", "" if reason == "no_session" else "ses_review")
+        return AgentResult(success=reason != "failed", output="ok")
+
+    monkeypatch.setattr(oc, "_run_opencode_cli_streaming", turn)
+    result = await oc._run_v2(cli="/bin/opencode", ctx=ctx, env={}, model=None)
+
+    assert len(calls) == 1
+    assert not result.terminal_submission_received

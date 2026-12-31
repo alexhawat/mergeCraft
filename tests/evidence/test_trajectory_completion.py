@@ -110,7 +110,7 @@ def test_missing_completion_stays_quiet_for_the_in_flight_terminal_call() -> Non
         in_flight_tool="create_pull_request_review",
     )
 
-    assert all(f.rule_id != "missing-completion-signal" for f in findings)
+    assert findings == []
 
 
 def test_an_in_flight_non_terminal_tool_does_not_count_as_completion() -> None:
@@ -179,7 +179,9 @@ async def test_a_run_that_never_submitted_records_no_publish_step(
     await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert github.review_payloads == []
-    assert all(call.tool != _ORCHESTRATOR_PUBLISH for call in ctx.tool_state.tool_calls)
+    checked_calls = list(ctx.tool_state.tool_calls)
+    assert checked_calls
+    assert all(call.tool != _ORCHESTRATOR_PUBLISH for call in checked_calls)
     assert build_trajectory_record(ctx.tool_state).completion_claims == []
 
 

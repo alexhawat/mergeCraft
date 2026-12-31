@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import secrets
 import threading
@@ -60,6 +61,7 @@ from mergecraft.mcp.ports import (
     wait_for_bound_port,
 )
 from mergecraft.mcp.pr_info import get_pull_request_tool
+from mergecraft.mcp.read_diff import read_diff_tool
 from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.review_comments import (
     get_review_comments_tool,
@@ -123,6 +125,8 @@ def _shell_tools_available(ctx: ToolContext) -> bool:
 
 
 def build_common_tools(ctx: ToolContext, output_schema: JsonSchema | None = None) -> list[ToolSpec]:
+    # Native workflow dispatch can bind a PR after the event was parsed.
+    is_pr = ctx.payload.event.is_pr or ctx.tool_state.pr_number is not None
     tools: list[ToolSpec] = [
         start_dependency_installation_tool(ctx),
         await_dependency_installation_tool(ctx),
@@ -135,7 +139,9 @@ def build_common_tools(ctx: ToolContext, output_schema: JsonSchema | None = None
         get_issue_tool(ctx),
         get_issue_comments_tool(ctx),
         get_issue_events_tool(ctx),
-        create_pull_request_review_tool(ctx),
+        # The legacy publication adapter also records a verdict. Advisory PR
+        # agents must use submit_review_verdict alone and let the run publish.
+        *([] if ctx.comment_only_review and is_pr else [create_pull_request_review_tool(ctx)]),
         get_pull_request_tool(ctx),
         get_commit_info_tool(ctx),
         checkout_pr_tool(ctx),
@@ -151,6 +157,7 @@ def build_common_tools(ctx: ToolContext, output_schema: JsonSchema | None = None
         remove_labels_tool(ctx),
         git_tool(ctx),
         git_fetch_tool(ctx),
+        read_diff_tool(ctx),
         upload_file_tool(ctx),
         # C6 — agent-authored findings reach the verifier through these two.
         # Registered unconditionally: the reviewer writes findings on every
@@ -482,10 +489,16 @@ def _serve_in_thread(
     Returns ``(server, thread, loop)`` so callers can stop the server
     (``server.should_exit = True``), join the thread, and schedule
     cleanup on the loop.
+
+    The thread runs in a copy of the caller's :mod:`contextvars` context, taken
+    here, so request handlers observe the review context and enterprise controls
+    that were bound when the server was started. Later rebinding in the caller
+    is not visible to the thread.
     """
     server = uvicorn.Server(config)
     loop = asyncio.new_event_loop()
     serve_errors = attach_serve_error_sink(server)
+    context = contextvars.copy_context()
 
     def _run() -> None:
         try:
@@ -494,7 +507,7 @@ def _serve_in_thread(
         except BaseException as exc:
             serve_errors.append(exc)
 
-    thread = threading.Thread(target=_run, name=thread_name, daemon=True)
+    thread = threading.Thread(target=context.run, args=(_run,), name=thread_name, daemon=True)
     thread.start()
     return server, thread, loop
 

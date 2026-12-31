@@ -43,7 +43,7 @@ def test_bad_names_are_refused(tmp_path: Path, name: str) -> None:
     with pytest.raises(LibraryError) as caught:
         save(name, PIPELINE, directory=tmp_path / "library")
     assert caught.value.status == 400
-    assert not (tmp_path / "library").exists() or not any((tmp_path / "library").glob("*"))
+    assert not (tmp_path / "library").exists()
 
 
 def test_a_symlink_inside_the_directory_is_not_followed(tmp_path: Path) -> None:

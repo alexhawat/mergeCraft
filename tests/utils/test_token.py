@@ -17,6 +17,7 @@ import asyncio
 import builtins
 import sys
 import types
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -322,6 +323,42 @@ async def test_revoke_installation_token_logs_http_failures_at_warning(
     assert await revoke_installation_token("ghs_secret_value") is None
     assert messages == [f"Failed to revoke installation token: HTTP {status_code}"]
     assert "ghs_secret_value" not in messages[0]
+
+
+async def test_a_failed_revocation_is_named_in_the_step_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    _install_client(monkeypatch, _FakeClient(delete_error=RuntimeError("ghs_secret_value")))
+
+    await revoke_installation_token("ghs_secret_value")
+
+    text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+    assert "could not be revoked" in text
+    assert "RuntimeError" in text
+    assert "ghs_secret_value" not in text
+
+
+async def test_an_unwritable_step_summary_does_not_fail_the_revocation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing" / "summary.md"))
+    _install_client(monkeypatch, _FakeClient(delete_error=RuntimeError("network down")))
+
+    assert await revoke_installation_token("ghs_x") is None
+
+
+async def test_a_successful_revocation_adds_nothing_to_the_step_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    _install_client(monkeypatch, _FakeClient())
+
+    await revoke_installation_token("ghs_x")
+
+    assert not summary.exists()
 
 
 # ── resolve_tokens ───────────────────────────────────────────────────────────

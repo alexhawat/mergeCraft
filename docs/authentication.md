@@ -72,7 +72,7 @@ Not in the provider catalog:
 
 | Integration | Credential | Recommended model |
 |-------------|------------|-------------------|
-| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` |
+| Cursor Cloud | `mergecraft auth cursor --scope github` (legacy shim) → `CURSOR_API_KEY` (harness `cursor`) | `cursor/cloud-agent` — does not review pull requests |
 | OpenAI-compatible (custom) | `MERGECRAFT_CUSTOM_PROVIDER_BASE_URL` + `MERGECRAFT_CUSTOM_PROVIDER_API_KEY` (indexed `_1`/`_2` …); harness `opencode` | `<your-prefix>/<your-model>` — see [Custom OpenAI-compatible provider](#custom-openai-compatible-provider) |
 | Logfire tracing | `mergecraft auth logfire` → `MERGECRAFT_LOGFIRE_TOKEN` + `MERGECRAFT_TRACING_PROJECT` (local) and `LOGFIRE_TOKEN` (Actions) — see [`docs/TRACING.md`](TRACING.md) | — |
 
@@ -456,7 +456,8 @@ when their permissions or repository scopes differ. The current repository
 always remains in the reviewer and Git token scopes; configured cross-repository
 targets cannot displace it. Cleanup attempts to revoke every internally minted token,
 including tokens minted before a later role fails. Caller-owned `GH_TOKEN` and
-the job-token fallback are never revoked by mergeCraft.
+the job-token fallback are never revoked by mergeCraft. A revocation that fails
+does not change the run's outcome; the log and the step summary name it.
 
 If the reviewer App is absent or minting fails, review attempts retain the
 job-token fallback. `prApproveEnabled: false` makes normal publication COMMENT,

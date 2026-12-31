@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from agents import FunctionTool, function_tool
 from mergecraft.agents.shared import payload_shell_mode
+from mergecraft.analyzers.run import MAX_OUTPUT_CHARS
 from mergecraft.analyzers.sandbox import plan_sandbox
 from mergecraft.evidence.trajectory import record_driver_exec, record_driver_read, record_tool_call
 from mergecraft.mcp.tool_state import primary_repo_state
@@ -36,17 +37,22 @@ def workspace_tools(ctx: AgentRunContext, *, primary: bool) -> list[FunctionTool
         def excerpt() -> tuple[list[str], bool]:
             from itertools import islice
 
-            with Path(path).open(encoding="utf-8", errors="replace") as handle:
+            with Path(path).open(encoding="utf-8", errors="replace", newline="\n") as handle:
                 rows = list(islice(handle, first_line - 1, first_line - 1 + lines))
-            return [line[:2000] for line in rows], any(len(line) > 2000 for line in rows)
+            return [line[:2000].removesuffix("\n") for line in rows], any(
+                len(line) > 2000 for line in rows
+            )
 
         rows, truncated = await asyncio.to_thread(excerpt)
         # A specialist reading the patch cannot fulfill the primary reviewer's coverage.
         if primary and rows and not truncated:
             record_driver_read(
-                ctx.tool_state, path=path, span=(first_line, first_line + len(rows) - 1)
+                ctx.tool_state,
+                path=path,
+                span=(first_line, first_line + len(rows) - 1),
+                returned=rows,
             )
-        return "".join(f"{n}: {row.rstrip()}\n" for n, row in enumerate(rows, first_line))
+        return "".join(f"{n}: {row}\n" for n, row in enumerate(rows, first_line))
 
     @function_tool
     async def run_workspace_check(command: str) -> str:
@@ -90,6 +96,7 @@ def workspace_tools(ctx: AgentRunContext, *, primary: bool) -> list[FunctionTool
             failed=not outcome.passed,
             output=outcome.output,
             timed_out=outcome.status == "timed_out",
+            output_cut=len(outcome.output) > MAX_OUTPUT_CHARS,
         )
         return f"{outcome.status}: {outcome.output}"
 

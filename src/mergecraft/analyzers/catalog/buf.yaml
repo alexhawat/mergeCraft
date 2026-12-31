@@ -28,3 +28,4 @@ provenance:
     sha256: "4a215517d0bcb37c47b9178e2668d7651a7fef9a482cef482227ad09796cdfc0"
 network_allowlist: []
 exclusive_group: null
+findings_exits: [100]

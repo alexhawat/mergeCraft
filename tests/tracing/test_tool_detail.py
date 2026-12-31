@@ -1,7 +1,7 @@
 """Tool-call detail enrichment — OB3.1 RED suite (part 4 of 4).
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB3,
-sub-wave OB3.1). Test-plan doc: ``docs/test-plans/04-observability-eval.md``.
+sub-wave OB3.1). Test-plan doc: ``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
 
 Pins the OB3.2 File 3 additions to ``tracing/_tool_attrs.py``:
 
@@ -88,6 +88,7 @@ def test_mcp_vs_native_tool_is_distinguished(recording_sink: Any) -> None:
     assert sink.events[1].attrs["tool.origin"] == "native"
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_existing_tool_attrs_unchanged(recording_sink: Any) -> None:
     """Regression pin — pre-OB3 call signatures keep emitting the pre-OB3 attrs.
 

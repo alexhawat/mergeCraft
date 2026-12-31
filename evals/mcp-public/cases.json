@@ -29,5 +29,25 @@
     "id": "policy-check",
     "prompt": "What gate rules and trust tier apply here?",
     "expected_tool": "get_policy"
+  },
+  {
+    "id": "why-was-pr-blocked",
+    "prompt": "Why was pull request 1833 blocked?",
+    "expected_tool": "get_pr_history"
+  },
+  {
+    "id": "file-flagged-before",
+    "prompt": "Has src/retry.py been flagged before?",
+    "expected_tool": "search_history"
+  },
+  {
+    "id": "past-decision",
+    "prompt": "What did we decide about retries?",
+    "expected_tool": "search_history"
+  },
+  {
+    "id": "findings-like-this",
+    "prompt": "Show findings like this one and how they ended.",
+    "expected_tool": "similar_findings"
   }
 ]

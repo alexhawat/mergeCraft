@@ -13,7 +13,7 @@ import unicodedata
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from mergecraft.diff import (
@@ -210,8 +210,7 @@ def test_property_parser_recovers_every_path_git_writes(
     """For any set of awkward names, the paths git diffs are the paths we read back."""
     names = [unicodedata.normalize("NFC", n) for n in names]
     # A path that is a prefix-directory of another cannot coexist on disk.
-    if any(a != b and b.startswith(a + "/") for a in names for b in names):
-        return
+    assume(not any(a != b and b.startswith(a + "/") for a in names for b in names))
     repo = tmp_path_factory.mktemp("prop") / "repo"
     body = "".join(f"row {i}\n" for i in range(12))
     base = _init(repo, {"seed.txt": body, **dict.fromkeys(names, "old\n")})

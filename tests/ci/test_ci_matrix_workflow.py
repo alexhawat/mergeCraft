@@ -36,6 +36,7 @@ def test_the_matrix_covers_the_advertised_interpreters_macos_and_the_extras() ->
     assert _matrix_values(doc, "compat-unit", "python") == ["3.12", "3.13"]
     assert job(doc, "macos-unit")["runs-on"] == "macos-latest"
     extras = job(doc, "extras")
+    assert extras["runs-on"] == "ubuntu-24.04"
     setup = next(s for s in extras["steps"] if s.get("uses") == "./.github/actions/bootstrap")
     assert "agents" in setup["env"]["MERGECRAFT_UV_EXTRAS"]
     assert "harbor" not in setup["env"]["MERGECRAFT_UV_EXTRAS"]
@@ -52,6 +53,7 @@ def test_no_new_job_name_collides_with_a_required_check(job_id: str) -> None:
     name = str(job(load_workflow(_MATRIX), job_id)["name"])
     rendered = re.sub(r"\$\{\{[^}]*\}\}", "X", name)
     assert not rendered.startswith("Verify"), "the Verify prefix is reserved for required checks"
+    assert _REQUIRED
     assert all(rendered != re.sub(r"\$\{\{[^}]*\}\}", "X", req) for req in _REQUIRED)
 
 

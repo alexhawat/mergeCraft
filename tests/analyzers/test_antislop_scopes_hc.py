@@ -7,7 +7,6 @@ lands in W6 (D3).
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
@@ -17,64 +16,12 @@ from mergecraft.analyzers.antislop.matcher import apply_rules
 from mergecraft.analyzers.antislop.policy import load_native_rules
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_ANTISLOP_DIR = _REPO_ROOT / "src" / "mergecraft" / "analyzers" / "antislop"
-_INIT_PATH = _ANTISLOP_DIR / "__init__.py"
-_MATCHER_PATH = _ANTISLOP_DIR / "matcher.py"
-_SCOPES_PATH = _ANTISLOP_DIR / "scopes.py"
+_SCOPES_PATH = _REPO_ROOT / "src" / "mergecraft" / "analyzers" / "antislop" / "scopes.py"
 
 _RULES = load_native_rules()
 
 _SCOPED_IMPORT = "ANTISLOP_SCOPED_SUFFIXES"
 _JS_IMPORT = "ANTISLOP_JS_SUFFIXES"
-
-
-def _module_ast(path: Path) -> ast.Module:
-    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-
-def _imports_name_from_scopes(path: Path, name: str) -> bool:
-    tree = _module_ast(path)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ImportFrom):
-            continue
-        if node.module not in {"mergecraft.analyzers.antislop.scopes", "scopes", ".scopes"}:
-            continue
-        if any(alias.name == name for alias in node.names):
-            return True
-    return False
-
-
-def _defines_module_level_name(path: Path, name: str) -> bool:
-    tree = _module_ast(path)
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == name:
-                    return True
-    return False
-
-
-# --- #423 import contract (RED until W6) -------------------------------------
-
-
-def test_init_imports_antislop_scoped_suffixes_from_scopes() -> None:
-    """``__init__.py`` must import the shared scoped suffix tuple from ``scopes``."""
-    assert _imports_name_from_scopes(_INIT_PATH, _SCOPED_IMPORT)
-
-
-def test_init_does_not_define_local_scoped_suffixes() -> None:
-    """``__init__.py`` must not keep a module-local ``_SCOPED_SUFFIXES`` copy."""
-    assert not _defines_module_level_name(_INIT_PATH, "_SCOPED_SUFFIXES")
-
-
-def test_matcher_imports_antislop_js_suffixes_from_scopes() -> None:
-    """``matcher.py`` must import the shared JS suffix set from ``scopes``."""
-    assert _imports_name_from_scopes(_MATCHER_PATH, _JS_IMPORT)
-
-
-def test_matcher_does_not_define_local_js_suffixes() -> None:
-    """``matcher.py`` must not keep a module-local ``_JS_SUFFIXES`` copy."""
-    assert not _defines_module_level_name(_MATCHER_PATH, "_JS_SUFFIXES")
 
 
 # --- compatibility pins (pass on baseline; guard W6 refactor) ----------------

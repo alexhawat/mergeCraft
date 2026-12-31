@@ -2,7 +2,7 @@
 
 RED suite for PR EV2 (sub-wave EV2.1; implementation EV2.2). Wave plan:
 ``.ignorelocal/waves/04-observability-eval-wave-plan.md``; test-plan doc:
-``docs/test-plans/04-observability-eval.md``.
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/04-observability-eval.md``.
 
 Merge gating deserves its own number (plan §EV2.1): a review that is precise
 overall but wrong on blocker-severity findings is a materially worse gate than
@@ -104,4 +104,6 @@ def test_blocker_precision_regression_is_detectable() -> None:
     assert run_b.corpus_confirmed_precision == pytest.approx(0.5)
     assert run_a.blocker_precision == pytest.approx(1.0)
     assert run_b.blocker_precision == pytest.approx(0.0)
+    assert run_a.blocker_precision is not None
+    assert run_b.blocker_precision is not None
     assert run_a.blocker_precision > run_b.blocker_precision

@@ -161,7 +161,8 @@ def test_record_does_not_report_passed_beside_a_request_changes_terminal_verdict
         verdict_diagnostic=VerdictDiagnostic.approved,
     )
 
-    assert not (_OUTCOME_PASSED in block and "request_changes" in block), (
+    assert "request_changes" in block
+    assert _OUTCOME_PASSED not in block, (
         "a record that names a request_changes terminal verdict may not also read as "
         f"Outcome: passed:\n{block}"
     )

@@ -326,9 +326,9 @@ def test_provider_status_cwd_selects_config_workflow_and_registry_targets(
 
     reviewer_ids = {row.get("agentId") or row.get("agent_id") for row in payload["reviewers"]}
     assert "reviewer2" in reviewer_ids
-    assert all(
-        "reviewer2" not in str(slot.get("model", "")) for slot in payload["reviewers"][0]["slots"]
-    )
+    checked_slots = list(payload["reviewers"][0]["slots"])
+    assert checked_slots
+    assert all("reviewer2" not in str(slot.get("model", "")) for slot in checked_slots)
 
 
 def test_provider_status_is_read_only(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:

@@ -203,6 +203,7 @@ def publication_ctx(
     primary = primary_repo_state(ctx.tool_state)
     assert primary.diff_path is not None
     (tmp_path / "diff.patch").write_text(diff_text, encoding="utf-8")
+    ctx.tool_state.coverage.delivered_diffs[primary.diff_path] = diff_text
     # A real review reads the diff it was handed. Without that observation the
     # changed-line coverage gate reads ``not_observed`` and the run is
     # inconclusive by design, which would make every finalize test here assert
@@ -222,6 +223,7 @@ def publication_ctx(
         tool="shell",
         arguments={"command": f"cat {primary.diff_path}"},
         ok=True,
+        output=diff_text,
     )
     return ctx
 
@@ -304,6 +306,8 @@ def record_accepted(
     if reviewed_sha is _BIND_CONTEXT:
         bound = primary_repo_state(state).checkout_sha
     else:
+        if reviewed_sha is not None and not isinstance(reviewed_sha, str):
+            raise TypeError("expected a commit SHA or None")
         bound = reviewed_sha
     submission = TerminalSubmission(
         id=f"accepted-{verdict}",

@@ -14,7 +14,10 @@ from mergecraft.tracing.tracer import get_tracer_from_settings, reset_process_tr
 
 def _ensure_remote_export_ready() -> None:
     """Pin OTLP export on — xdist workers may inherit enterprise opt-out leaks."""
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
 
@@ -81,6 +84,12 @@ def test_get_tracer_exports_after_stale_memory_handoff() -> None:
         }
     )
     tracer = get_tracer_from_settings(otel_settings)
+    from mergecraft.tracing.sinks import MultiSink, RedactingSink
+    from mergecraft.tracing.tracer import Tracer
+
+    assert isinstance(tracer, Tracer)
+    assert isinstance(tracer.sink, RedactingSink)
+    assert isinstance(tracer.sink.inner, MultiSink)
     child = tracer.sink.inner.sinks[0]
     assert isinstance(child, OTLPSink)
     assert not isinstance(child, MemorySink)

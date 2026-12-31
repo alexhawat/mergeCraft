@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("otlp_exporter_installed")
+
 # ---------------------------------------------------------------------------
 # W7.1 — `logfire` and `otel` share one code path (D5).
 # ---------------------------------------------------------------------------
@@ -118,6 +120,7 @@ def test_logfire_and_otel_share_endpoint_resolution() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_otel_sink_exports_to_arbitrary_endpoint_and_headers(
     trace_event_payload: dict[str, Any],
 ) -> None:
@@ -204,6 +207,7 @@ def test_otel_sink_uses_default_endpoint_when_unset() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_remote_sink_failure_never_fails_the_run(
     trace_event_payload: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -270,5 +274,5 @@ def test_remote_sink_flush_is_idempotent_when_unreachable(
     ).tracing
     sink = sink_factory(settings)
     sink.write(TraceEvent.model_validate(trace_event_payload))
-    sink.flush()
-    sink.flush()  # second flush must also be a no-op (convention 6)
+    assert sink.flush() is None
+    assert sink.flush() is None  # second flush must also be a no-op (convention 6)

@@ -73,7 +73,9 @@ def test_resolve_config_sources_lists_committed_and_local(tmp_path: Path, monkey
     sources = _sources(tmp_path)
     assert _names(sources) == ("config.yaml", "config.local.yaml")
     assert sources.env_config_missing is False
-    assert all(Path(path).is_absolute() for path in sources.files)
+    checked_paths = list(sources.files)
+    assert checked_paths
+    assert all(Path(path).is_absolute() for path in checked_paths)
     assert sources.files[0].parent == (tmp_path / ".mergecraft").resolve()
 
 

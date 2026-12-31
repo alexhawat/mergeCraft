@@ -167,8 +167,9 @@ model's own findings — was the one source that never got checked. `verify_agen
 withdrawn-memory skip, and a dispatch cap.
 
 **Review round cap (`review.maxReviewRounds`, default 3).** After this many mergeCraft-authored
-review rounds on one PR, the run injects one Major finding asking the author to reconsider the
-approach, then continues on the incremental diff only. The cap never auto-approves; it is not
+review rounds on one PR, the run injects one Minor finding asking the author to reconsider the
+approach, then continues on the incremental diff only. The finding is advisory: the cap never
+changes the approval, so a blocker still blocks and a clean diff can still pass. It is not
 a substitute for human judgment. Repeated reviews of the same head and base-only updates
 with an unchanged author patch use the same round. An unavailable historical patch is counted
 conservatively by commit.
@@ -436,7 +437,12 @@ refusals are the design: a skipped run is stated as such on the check and the
 record, never grants approval, only counts a pin bump when its verifying check
 passed on the head SHA from a `pinBump.trustedCheckApps` GitHub App (a check
 name alone is set by its creator), reads its config from the base ref only, and
-treats any failure to read the pull request as a reason to review.
+treats any failure to read the pull request as a reason to review. One predicate
+is consulted before every content-based shortcut: a file that steers reviews (an
+instruction or skill file, a file a review skill inlines, agent or `.mergecraft/`
+configuration) is never `skip` or `lite` in triage, never ignored by a glob and
+never carried over by re-approval. The predicate is built on what instruction
+discovery can load, so the two cannot drift.
 `review.fastPath.reapproval` is the one triage outcome that carries a pass:
 it reuses a trusted earlier pass, never invents one. The same-head skip carries
 only a block: it reuses requested changes from the newest verified review of the
@@ -649,6 +655,13 @@ mergeCraft separates three layers that older review flows conflated:
    terminal submission — probe or health-check strings are hard failures when
    a submission is bound.
 
+   For PRs with `review_event: comment`, the MCP server omits the legacy
+   `create_pull_request_review` tool. That adapter can itself record a verdict,
+   so calling both tools can produce conflicting submissions. Use
+   `submit_review_verdict` alone. If preflight refuses the submission, address
+   the missing evidence and retry. Once accepted, stop. The orchestrator
+   handles publication as COMMENT.
+
    The receipt binds what was published: the head, the verdict, and the
    finding markers in the body and inline comments. Publication is idempotent
    per head and verdict. Against the recorded submission, the same verdict
@@ -695,6 +708,21 @@ rejects `approve`, so skipping verification is not a route to approval.
 that returns process success without a usable terminal submission maps to
 `RunOutcome.inconclusive` (`neutral` check conclusion), not `passed`. Build and
 other non-review modes are unchanged.
+
+**Split review recovery.** If OpenCode 2.x finishes its first turn successfully
+without selecting a mode or using a tool, a bound workflow-dispatched split
+part can resume the same session once. The follow-up asks for checkout and
+the originally assigned reads before submission. Both turns count toward
+usage. This recovery requires a session ID and remaining budget. It does
+not retry provider failures or substitute a verdict for missing evidence.
+A second empty turn remains inconclusive.
+
+**Review restart.** An ordinary OpenCode 2.x review gets the same single restart
+when its first turn ends without selecting a mode or using a tool. It applies to
+pull request events, and to manual runs whose prompt names the bound pull
+request. The prompt must open by asking for the review; comment requests and
+other tasks are never restarted. A review that then starts but submits no verdict
+still gets the usual reminder. The conditions and limits above apply here too.
 
 **Fallback.** The semantic-fallback chain advances on
 `not terminal_submission_received`, not on verdict content. A valid

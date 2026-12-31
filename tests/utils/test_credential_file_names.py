@@ -98,9 +98,8 @@ NEAR_MISSES = [
     "public.pem.md",
     "docs/credentials.md",
     "config.json",
-    "aws/credentials",
+    "aws/credentials.py",
     "kube/config",
-    "service-account.yaml",
     "netrc.py",
     "npmrc.md",
     "src/keys.py",
@@ -212,4 +211,132 @@ def test_terraform_and_packer_variable_and_state_files_are_credential_files(
 )
 def test_tfvars_example_and_sample_names_stay_source(tmp_path: Path, rel: str) -> None:
     """Characterisation: example and sample files are not real variable files."""
+    assert is_credential_file(rel, root=tmp_path) is False
+
+
+KUBECONFIG_FILES = [
+    "kubeconfig",
+    ".kubeconfig",
+    "kubeconfig.yaml",
+    "kubeconfig.yml",
+    "prod.kubeconfig",
+    "kubeconfig-prod",
+    "kubeconfig.dev",
+    "nested/PROD.KUBECONFIG",
+    "nested/KUBECONFIG-PROD",
+]
+
+KUBECONFIG_SOURCE_FILES = [
+    "kubeconfig.go",
+    "test_kubeconfig.py",
+    "kubeconfig_loader.ts",
+    "docs/kubeconfig.md",
+    "src/kubeconfig.ts",
+    "kubeconfig.py",
+    "kubeconfig.md",
+    "kubeconfig.json.md",
+    "kubeconfig_test.go",
+]
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_FILES)
+def test_kubeconfig_files_are_credential_files(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is True
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_SOURCE_FILES)
+def test_kubeconfig_source_and_document_names_stay_source(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is False
+
+
+def test_nested_stores(tmp_path: Path) -> None:
+    from mergecraft.utils.credential_files import is_credential_file
+
+    for name in [
+        ".htpasswd",
+        "kubeconfig",
+        ".kubeconfig",
+        "kubeconfig.dev",
+        "prod.env",
+        "app.env",
+        "credentials",
+        ".cargo/credentials.toml",
+        ".config/gh/hosts.yml",
+        "application_default_credentials.json",
+        "client_secret_x.json",
+        "auth.json",
+        "token.json",
+        ".m2/settings.xml",
+        "secrets.ini",
+        "secrets.properties",
+        "a.p8",
+        "a.ppk",
+        "a.pkcs12",
+        "a.ovpn",
+        ".s3cfg",
+        ".boto",
+        ".vault-token",
+        ".terraformrc",
+        ".azure/accessTokens.json",
+    ]:
+        assert is_credential_file("nested/" + name.upper(), root=tmp_path), name
+        for suffix in (".sample", ".pub", ".example", ".template"):
+            assert not is_credential_file(name + suffix, root=tmp_path)
+    for name in ("settings.xml", "hosts.yml", "secrets.py"):
+        assert not is_credential_file(name, root=tmp_path)
+
+
+#: Names tools and consoles give to downloaded or stored credentials.
+STORED_CREDENTIAL_NAMES = [
+    "service_account.json",
+    "service_account_prod.json",
+    "serviceAccountKey.json",
+    "serviceAccountKey-prod.json",
+    "credentials.yml",
+    "credentials.yaml",
+    "credentials.csv",
+    "credentials.json",
+    "secret.yml",
+    "secret.yaml",
+    "secret.json",
+    ".claude/.credentials.json",
+    ".mylogin.cnf",
+    "rclone.conf",
+    ".config/rclone/rclone.conf",
+]
+
+
+def test_stored_credential_names_are_credential_files(tmp_path: Path) -> None:
+    missed = [
+        spelling
+        for name in STORED_CREDENTIAL_NAMES
+        for spelling in (name, f"nested/dir/{name}", name.upper(), f"{name}. ")
+        if not is_credential_file(spelling, root=tmp_path)
+    ]
+    assert missed == []
+
+
+@pytest.mark.parametrize("suffix", [".pub", ".example", ".sample", ".template", ".md"])
+def test_examples_of_stored_credentials_stay_source(tmp_path: Path, suffix: str) -> None:
+    withheld = [
+        name for name in STORED_CREDENTIAL_NAMES if is_credential_file(name + suffix, root=tmp_path)
+    ]
+    assert withheld == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "service_account.py",
+        "serviceAccountKey.ts",
+        "credentials.py",
+        "credentials.go",
+        "secret.go",
+        "secret.py",
+        "rclone.md",
+        "rclone.conf.go",
+        "mylogin.cnf",
+    ],
+)
+def test_names_close_to_stored_credentials_stay_source(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is False

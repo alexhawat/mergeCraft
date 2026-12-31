@@ -81,6 +81,7 @@ def test_models_list_every_non_hidden_alias_once_with_its_free_tier_flag(
     expected = {alias.slug: alias.is_free for alias in visible}
     assert {row["slug"]: row["freeTier"] for row in rows} == expected
     assert {row["provider"] for row in rows} == {alias.provider for alias in visible}
+    assert rows
     assert all(isinstance(row["freeTier"], bool) for row in rows)
 
 
@@ -145,6 +146,7 @@ def test_every_template_is_a_valid_shape_two_pipeline_once_names_are_filled(
     lenses = [
         reviewer["lens"] for template in body["templates"] for reviewer in template["pipeline"]
     ]
+    assert lenses
     assert all(lens is None or isinstance(lens, str) for lens in lenses)
     pipelines = []
     for template in body["templates"]:

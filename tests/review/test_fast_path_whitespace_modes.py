@@ -40,9 +40,10 @@ class ModeScm(FakeScm):
         is_contents = "/contents/" in path
         is_tree = "/git/trees/" in path
         sha = path.rsplit("/", 1)[-1] if is_tree else ""
-        assert not is_contents or params == {"ref": HEAD}
-        assert not is_tree or sha in {BASE, HEAD}
-        assert not is_tree or params is None
+        expected = {"per_page": 100, "page": 1} if path.endswith("/files") else None
+        assert params == ({"ref": HEAD} if is_contents else expected)
+        assert sha in ({BASE, HEAD} if is_tree else {""})
+
         if path.endswith("/pulls/7"):
             return {
                 "base": {"sha": BASE},
@@ -83,7 +84,8 @@ async def test_api_patch_requires_unchanged_regular_file_modes(
         operator_owned=True,
     )
     assert decision.tier == expected
-    assert expected != "skip" or scm.refs == [BASE, HEAD]
+    # A symlink on the base side already decides: the head tree is not read.
+    assert scm.refs == ([BASE] if before_mode == "120000" else [BASE, HEAD])
 
 
 @pytest.mark.parametrize("problem", ["missing-tree", "missing-path", "truncated", "moved-head"])

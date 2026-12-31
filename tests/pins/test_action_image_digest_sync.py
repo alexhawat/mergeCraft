@@ -53,7 +53,11 @@ def test_signed_image_verification_is_required_before_promotion() -> None:
     workflow = load_workflow("ci-cd.yml")
     verify = job(workflow, "verify-images")
     assert set(as_list(verify.get("needs"))) == {"build-images", "sign-attest"}
-    assert not verify.get("if")
+    # The condition may only restate the direct needs, never make verification optional.
+    assert verify.get("if") == (
+        "!cancelled() && needs.build-images.result == 'success' && "
+        "needs.sign-attest.result == 'success'"
+    )
     assert not verify.get("continue-on-error")
     execution = next(
         step for step in verify["steps"] if step.get("run") == "make action-images-verify"

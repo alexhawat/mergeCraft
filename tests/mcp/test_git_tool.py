@@ -279,7 +279,10 @@ async def test_sibling_prefix_without_separator_rejected(
 async def test_repo_root_itself_still_accepted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
-    """Hardening containment must not turn into a blanket refusal of the root."""
+    """Hardening containment must not turn into a blanket refusal of the root.
+
+    git receives the resolved directory, whatever spelling the caller used.
+    """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)
 
@@ -287,7 +290,7 @@ async def test_repo_root_itself_still_accepted(
     given = f"{root}{suffix}"
     result = await git_tool(_ctx(root)).execute({"command": "status", "args": ["-C", given]})
     assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [["-C", given, "status"]]
+    assert recorder.calls == [["-C", str(root), "status"]]
 
 
 async def test_nested_path_inside_repo_root_still_accepted(
@@ -1072,7 +1075,7 @@ async def test_relative_c_is_resolved_against_the_repo_checkout(
     result = await git_tool(_ctx(tmp_path)).execute({"command": "status", "args": ["-C", "pkg"]})
 
     assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [["-C", "pkg", "status"]]
+    assert recorder.calls == [["-C", str(nested.resolve()), "status"]]
     assert nested.is_dir()
 
 

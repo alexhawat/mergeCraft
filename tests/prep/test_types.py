@@ -126,7 +126,6 @@ def test_package_manager_literals() -> None:
 @pytest.mark.asyncio
 async def test_run_prep_phase_empty_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    # no package.json / python configs → empty results (or skipped)
+    # no package.json / python configs → no step applies
     results = await run_prep_phase(PrepOptions(ignore_scripts=True))
-    assert isinstance(results, list)
-    assert all(isinstance(r, PrepResult) for r in results)
+    assert results == []

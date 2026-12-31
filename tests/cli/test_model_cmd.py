@@ -25,7 +25,7 @@ from tests.cli.support_provider_registry import (
     read_env_file,
     scaffold_mergecraft_home,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -48,8 +48,8 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str, **kwargs: object) -> object:
-    return runner.invoke(app, list(argv), env=_DUMB_ENV, **kwargs)
+def _invoke(*argv: str) -> Result:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
 def _require_model_command() -> None:
@@ -170,6 +170,7 @@ def test_model_add_does_not_write_env_by_default(
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, result.stdout + result.stderr
 
     env = read_env_file(tmp_path)
+    assert env
     assert not any(key.startswith("LLM_PROVIDER_") and "_MODEL_" in key for key in env)
 
 

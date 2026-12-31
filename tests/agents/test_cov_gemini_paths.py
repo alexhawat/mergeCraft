@@ -296,7 +296,7 @@ def test_settings_omit_the_bearer_header_when_no_mcp_token_was_issued(tmp_path: 
 
 
 def test_settings_carry_the_bearer_header_when_a_token_is_issued(tmp_path: Path) -> None:
-    """A per-run token becomes the MCP ``Authorization`` header, beside the caller marker."""
+    """A per-run token is named in the MCP ``Authorization`` header, beside the caller marker."""
     from dataclasses import replace
 
     from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
@@ -308,9 +308,10 @@ def test_settings_carry_the_bearer_header_when_a_token_is_issued(tmp_path: Path)
     settings = _written_settings(gemini_mod.write_mcp_config(ctx))
 
     assert settings["mcpServers"][MERGECRAFT_MCP_NAME]["headers"] == {
-        "Authorization": "Bearer run-token",
+        "Authorization": "Bearer ${MERGECRAFT_MCP_TOKEN}",
         GEMINI_CALLER_HEADER: "1",
     }
+    assert gemini_mod._build_env(ctx)["MERGECRAFT_MCP_TOKEN"] == "run-token"
 
 
 def _stdin_prompt(ctx: Any, monkeypatch: MonkeyPatch, **kwargs: Any) -> str:
@@ -700,6 +701,7 @@ def test_tool_use_without_an_id_opens_no_span() -> None:
     assert _spans(sink, "tool.call") == []
 
 
+@pytest.mark.usefixtures("trusted_review_context")
 def test_recorded_tool_calls_each_open_and_close_one_span() -> None:
     """Every recorded ``tool_use`` / ``tool_result`` pair is one ``tool.call`` span.
 
@@ -797,8 +799,10 @@ def test_a_failed_tool_result_is_traced_as_a_failed_call() -> None:
     assert failed_span.attrs["tool.exit_code"] == "error"
     assert failed_span.attrs["tool.error_class"] == failed["error"]["type"]
     assert by_id
-    assert all(span.status == "ok" for span in by_id.values())
-    assert all(span.attrs["tool.exit_code"] == "ok" for span in by_id.values())
+    checked_spans = list(by_id.values())
+    assert checked_spans
+    assert all(span.status == "ok" for span in checked_spans)
+    assert all(span.attrs["tool.exit_code"] == "ok" for span in checked_spans)
     assert acc.stream_error is None
 
 
@@ -998,6 +1002,7 @@ def test_assistant_message_is_not_captured_without_a_capture_policy() -> None:
     close_all()
 
     attrs = _spans(sink, "llm.call")[0].attrs
+    assert attrs
     assert not any(key.startswith("gen_ai.output.messages") for key in attrs)
     assert acc.final_output == _recorded("ok", "message", role="assistant")["content"]
 

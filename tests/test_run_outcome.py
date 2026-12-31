@@ -15,7 +15,7 @@ triggers (bad-``timeout`` → ``configuration_error``, prep failure →
 ``test_configuration_error_outcome_on_workspace_path_escape`` (W3/W5 path).
 
 Interpretation pinned for the impl wave (recorded in
-``docs/test-plans/production-readiness.md``): the enum lives at
+``https://github.com/alexhawat/mergeCraft/blob/3ef7745a803f4737d3093944cab5f20823e1ba51/docs/test-plans/production-readiness.md``): the enum lives at
 ``mergecraft.main.RunOutcome`` (re-exported from wherever it is defined) and
 ``MainResult.outcome`` carries it.
 """
@@ -270,9 +270,7 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         assert conclusion in valid_conclusions, (
             f"outcome {name} mapped to invalid conclusion {conclusion!r}"
         )
-        assert name == "passed" or conclusion != "success", (
-            f"non-passed outcome {name} reported success"
-        )
+        assert (conclusion == "success") is (name == "passed"), f"{name} reported {conclusion}"
 
 
 class TestConfigurationErrorClassification:
