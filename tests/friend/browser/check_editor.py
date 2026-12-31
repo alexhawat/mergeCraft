@@ -242,7 +242,7 @@ def test_recover_after_delete(editor: Any) -> None:
 
 
 @pytest.fixture
-def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
+def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> Iterator[Any]:
     """Stand in for the embedding host. Use real framing, module loads and compute routes."""
     import json
 
@@ -257,7 +257,13 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
         Path(__file__).parents[1] / "hosted/contract/compute/view-two-my-ci-reviewers.request.json"
     )
     view = json.loads(fixture.read_text())["body"]
+    mode = getattr(request, "param", "")
+    workspace = json.loads((fixture.parents[1] / "workspace.json").read_text())
     loaded = answer("repo")["body"]
+    if mode == "long":
+        loaded["secretNames"] = view["effective"]["secretNames"] = []
+        for chain in view["pipeline"]:
+            chain[0]["model"] = "openai/" + "long-model-" * 8
     loaded = {k: loaded[k] for k in ("secretNames", "revision", "base")}
     loaded.update(
         baseText=(friend_repo / ".mergecraft/config.yaml").read_text(),
@@ -279,11 +285,13 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
                     const frame=document.querySelector("iframe");
                     if(event.source!==frame.contentWindow || event.origin!=="null") return;
                     const {id,type,payload}=event.data;
+                    if (type==="workspace" && (!messages.some(m=>m.type==="ready") ||
+                        !Number.isSafeInteger(id) || id<1)) return;
                     messages.push({type,payload});
                     const result=await host(type,payload);
                     event.source.postMessage({friend:1,id,...result},"*");
                 });
-                </script><iframe sandbox="allow-scripts" width="1160" height="780"
+                </script><button>Search repositories</button><br><iframe sandbox="allow-scripts" width="1160" height="780"
                     src="https://editor.example/hosted.html"></iframe>""",
                 )
                 return
@@ -297,6 +305,12 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
             reply: Any = {}
             if kind == "ready":
                 reply = {"contract": 2, "readOnly": False, "repo": "o/r", "theme": "light"}
+            elif kind == "workspace":
+                if mode == "legacy":
+                    return {"ok": False, "error": workspace["refusal"]["error"]}
+                if payload not in [item["payload"] for item in workspace["requests"]]:
+                    raise ValueError("Invalid workspace action")
+                reply = workspace["success"]["payload"]
             elif kind == "load":
                 reply = loaded
             elif kind == "effective":
@@ -314,6 +328,9 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
                         "modelChain": [slot["model"] for slot in chain],
                     }
                 reply["origins"]["agents"] = {name: "my-ci" for name in agents}
+                if mode == "long":
+                    agents["verifier"] = {"role": "verifier", "modelChain": ["openai/gpt-5"]}
+                    reply["origins"]["agents"]["verifier"] = "base"
                 reply["config"]["agents"] = agents
                 base = yaml.safe_load(payload["baseText"])
                 reply["config"].pop("analyzers", None)
@@ -568,3 +585,119 @@ def test_rejected_setting_in_issues(hosted: Any) -> None:
     timeout.press("Tab")
     page.wait_for_function("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty===false")
     assert "The draft keeps" not in frame.locator("body").inner_text()
+
+
+def _fits_frame(frame: Any) -> None:
+    assert frame.locator("html").evaluate("""root => {
+        const field = document.activeElement.getBoundingClientRect();
+        return root.scrollWidth <= root.clientWidth + 1 &&
+            field.left >= -1 && field.right <= innerWidth + 1 &&
+            field.top >= -1 && field.bottom <= innerHeight + 1 &&
+            [...document.querySelectorAll('.toolbar, .graph-tools, .inspector-pane, .catalog-tools, .slot-row')]
+                .every(el => el.scrollWidth <= el.clientWidth + 1);
+    }""")
+
+
+@pytest.mark.parametrize("width", [286, 474, 844])
+@pytest.mark.parametrize("zoom", [1, 2])
+def test_hosted_reflow(hosted: Any, width: int, zoom: int) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    page.locator("iframe").evaluate("(el,w)=>el.width=w", width)
+    frame.locator("html").evaluate("(el,z)=>el.style.zoom=z", zoom)
+    frame.get_by_text("Add lens", exact=True).click()
+    frame.get_by_label("Search lenses").fill("security")
+    _fits_frame(frame)
+    frame.get_by_text("+ Reviewer", exact=True).click()
+    frame.get_by_text("Add reviewer", exact=True).focus()
+    _fits_frame(frame)
+    card = frame.locator('[data-node="reviewer-2"]')
+    card.click()
+    assert frame.locator(".inspector-pane").evaluate(
+        "el=>el.matches(':modal')===(el.parentElement.clientWidth<=760)"
+    )
+    field = frame.locator('.slot-row[data-slot="1"]').get_by_label("Other model", exact=True)
+    field.fill("invalid")
+    field.press("Tab")
+    frame.get_by_text("Enter a provider/model ID of at most 180 characters.").first.wait_for()
+    field.focus()
+    _fits_frame(frame)
+    frame.get_by_text("Back to graph", exact=True).click()
+    assert card.evaluate("el=>el===document.activeElement")
+    frame.get_by_role("link", name="Review and save").click()
+    frame.get_by_role("button", name="Back to editor").focus()
+    _fits_frame(frame)
+
+
+@pytest.mark.parametrize("hosted", ["long"], indirect=True)
+def test_graph_bounds(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(5000)
+    frame.locator(".graph-tool-fit").click()
+    frame.locator('[data-node="verifier"]').wait_for()
+    frame.locator('[data-node="publish"]').wait_for()
+    frame.locator('[data-node="verdict"]').wait_for()
+    assert frame.locator(".graph-tools").evaluate("""tools => {
+        const rect = tools.getBoundingClientRect();
+        return [...document.querySelectorAll('.graph-node')].every(node => {
+            const box = node.getBoundingClientRect();
+            return (box.top >= rect.bottom || box.bottom <= rect.top) &&
+                parseFloat(getComputedStyle(node).fontSize)*box.width/node.offsetWidth >= 10;
+        });
+    }""")
+    frame.locator(".graph-tool-reset").click()
+    warning = frame.locator(".graph-node .node-line").filter(has_text="key missing")
+    assert warning.count() >= 2
+    warning.last.scroll_into_view_if_needed()
+    assert frame.locator(".graph-edges").evaluate("""svg => {
+        const paths = [...svg.querySelectorAll('path[data-edge]')];
+        return paths.length && paths.every(path => {
+            const id = path.dataset.edge.split('|')[1];
+            const box = document.querySelector('[data-node="'+id+'"]').getBoundingClientRect();
+            const p = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+            return p.x >= box.left-2 && p.x <= box.right+2 &&
+                p.y >= box.top-2 && p.y <= box.bottom+2 &&
+                Math.min(Math.abs(p.x-box.left), Math.abs(p.x-box.right),
+                         Math.abs(p.y-box.top)) < 2;
+        });
+    }""")
+    frame.locator('[data-node="reviewer-2"]').click()
+    field = frame.get_by_label("Other model", exact=True).first
+    field.fill("openai/draft")
+    page.locator("iframe").evaluate("el=>{el.width=474; el.height=920}")
+    frame.locator(".inspector-pane:modal").wait_for()
+    assert field.input_value() == "openai/draft"
+    assert field.evaluate("el=>el===document.activeElement")
+    field.press("Escape")
+    assert frame.locator('[data-node="reviewer-2"]').evaluate("el=>el===document.activeElement")
+
+
+def _exercise_workspace(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    expand = frame.get_by_text("Expand graph", exact=True)
+    expand.press("Control+k")
+    page.wait_for_function("messages.some(m=>m.type==='workspace')")
+    expand.click()
+    frame.locator(".graph-full").wait_for()
+    page.keyboard.press("Escape")
+    assert expand.evaluate("el=>el===document.activeElement")
+
+
+@pytest.mark.parametrize("hosted", ["legacy"], indirect=True)
+def test_workspace_legacy(hosted: Any) -> None:
+    page, frame = hosted
+    _exercise_workspace(hosted)
+    frame.get_by_text("Search repositories outside the editor", exact=False).wait_for()
+    page.get_by_text("Search repositories", exact=True).wait_for()
+
+
+def test_workspace(hosted: Any) -> None:
+    page, _ = hosted
+    _exercise_workspace(hosted)
+    page.wait_for_function("messages.filter(m=>m.type==='workspace').length===3")
+    assert page.evaluate("messages.filter(m=>m.type==='workspace').map(m=>m.payload)") == [
+        {"action": "search"},
+        {"action": "expand"},
+        {"action": "restore"},
+    ]

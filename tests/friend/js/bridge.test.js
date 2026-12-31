@@ -264,3 +264,33 @@ test("call rejects any other path without posting", async () => {
   );
   assert.equal(posted.length, 0);
 });
+
+test("workspace forwards only the recorded actions in a ready session", async () => {
+  const { readFileSync } = await import("node:fs");
+  const fixture = JSON.parse(readFileSync(new URL("../hosted/contract/workspace.json", import.meta.url)));
+  const { bridge: link, posted, emit } = await bridge();
+  const early = link.request("workspace", { action: "search" });
+  assert.equal(posted.length, 0);
+  await assert.rejects(early);
+  const ready = link.request("ready", { contract: 2 });
+  emit({ friend: 1, id: 1, ok: true, payload: { contract: 2, repo: "o/r", readOnly: false, theme: "light" } });
+  await ready;
+  await assert.rejects(link.request("workspace", { action: "expand", text: "private" }));
+  await assert.rejects(link.request("workspace", { action: "open" }));
+  for (const request of fixture.requests) {
+    const result = link.request("workspace", request.payload);
+    assert.deepEqual(posted.at(-1), { message: request, origin: ORIGIN });
+    const answer = { ...fixture.success, id: request.id };
+    emit({ ...answer, payload: { handled: true, extra: true } });
+    emit({ ...answer, ok: "true" });
+    emit({ ...answer, payload: { handled: false } });
+    emit(answer);
+    assert.deepEqual(await result, { handled: true });
+  }
+  const legacy = link.request("workspace", { action: "search" });
+  emit({ ...fixture.refusal, id: 5 });
+  await assert.rejects(legacy, { code: "unknown-type" });
+  emit({ friend: 1, type: "closing", payload: {} });
+  await assert.rejects(link.request("workspace", { action: "search" }));
+  assert.equal(posted.length, 5);
+});
