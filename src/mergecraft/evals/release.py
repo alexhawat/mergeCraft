@@ -132,6 +132,7 @@ class CampaignSummary(BaseModel):
     label_receipt: dict[str, Any] = Field(default_factory=dict)
     providers: list[CampaignProviderSummary]
     unversioned_models: list[str] = Field(default_factory=list)
+    operator_custody: bool = False
     synthetic: bool = False
 
 
@@ -459,6 +460,10 @@ def check_published_detection(
     if sorted(summary.unversioned_models) != sorted(manifest.unversioned_models):
         return _refused(
             "published detection summary does not disclose the manifest's unversioned models"
+        )
+    if summary.operator_custody != manifest.operator_custody:
+        return _refused(
+            "published detection summary does not match the manifest's operator custody disclosure"
         )
     if summary.campaign_sha256 != sha256_file(manifest_path):
         return _refused(

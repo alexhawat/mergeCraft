@@ -21,6 +21,7 @@ from mergecraft.evals.benchmark import (
     ReviewingModelPin,
     run_structural_replay,
 )
+from mergecraft.evals.campaign import OPERATOR_CUSTODY_DISCLOSURE
 from mergecraft.evals.judge_calibration import (
     CalibrationSplitReport,
     calibration_report_sha256,
@@ -693,6 +694,18 @@ def test_a_known_cost_is_published_as_a_possible_list_price_estimate(tmp_path: P
     assert "$0.2500" in report
     assert disclosure in report
     assert "Actual cost" not in report
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_operator_custody_is_disclosed_only_when_declared(tmp_path: Path, held: bool) -> None:
+    manifest, results = _campaign(tmp_path)
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["operator_custody"] = held
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+
+    summary = build_publication(manifest, results)
+
+    assert (OPERATOR_CUSTODY_DISCLOSURE in summary.limitations) is held
 
 
 def test_human_receipt_prevents_manifest_from_flipping_closed_world(tmp_path: Path) -> None:

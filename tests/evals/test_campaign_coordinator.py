@@ -296,6 +296,7 @@ def _file_campaign(
         mode="file",
         models=["a/1", "b/2"],
         unversioned_models=["b/2"],
+        operator_custody=True,
         reviewers={"alice": 1, "bob": 2},
     )
     folder = tmp_path / "submissions"
@@ -332,7 +333,9 @@ def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file
     )
     assert cp.verify_draw(tmp_path) == sheet
     assert cc._tree(inputs) == frozen
-    assert cc._read(inputs / "manifest.json")["unversioned_models"] == ["b/2"]
+    manifest = cc._read(inputs / "manifest.json")
+    assert manifest["unversioned_models"] == ["b/2"]
+    assert manifest["operator_custody"] is True
 
 
 def _settled(folder: Path) -> dict[str, Any]:

@@ -661,7 +661,25 @@ with the approved bytes and rechecks the release gate before writing
 ## Private six-language campaign preflight
 
 Use a private directory outside the checkout with mode 0700. Keep it under
-independent custody when the operator also reviews. Prepare `$ROOT/preflight.json`
+independent custody when the operator also reviews. If nobody independent is
+available, the operator may keep it under these conditions:
+
+- Set `operator_custody` to `true` in `$ROOT/campaign.json` before G1. The report
+  then discloses it, and the release gate refuses a detection summary that does not.
+- Keep the directory on a machine that neither rater labels on. Someone else, or an
+  agent, runs the steps and shows only gates, digests and totals.
+- While the raters label, keep the directory encrypted with a public key whose private
+  half only the other rater holds. After the draw, copy out the sheet, encrypt the
+  directory, check that the encrypted copy restores, then delete the original and any
+  other copy. The other rater releases the key once both label files are final and
+  each rater has the other file's SHA-256. If the other rater cannot hold a key,
+  record that before G1.
+- Until G2 is approved, the operator reads nothing in the directory. They receive
+  `inputs/sheet.md` and the template of disagreements as copies, like the other rater.
+- If the operator sees anything else before G2, record it and stop. The affected
+  cases cannot count as labelled blind.
+
+Prepare `$ROOT/preflight.json`
 with the actual candidate and exposure records. This small example deliberately
 falls short of a full cohort.
 

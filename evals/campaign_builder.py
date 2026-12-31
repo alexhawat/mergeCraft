@@ -408,6 +408,7 @@ def write_manifest(
     timeout_seconds: int,
     token_limit: int,
     unversioned_models: list[str] | None = None,
+    operator_custody: bool = False,
 ) -> dict[str, int]:
     """Write the answer keys, the manifest and the repeat protocol.
 
@@ -423,6 +424,8 @@ def write_manifest(
         token_limit (int): Advisory token target of one review.
         unversioned_models (list[str] | None): Those of ``models`` whose provider
             publishes no versioned identifier; the report discloses them.
+        operator_custody (bool): Whether the operator keeps the private files and
+            is also one of the raters; the report discloses it.
 
     Returns:
         dict[str, int]: Settled cases per class.
@@ -490,6 +493,7 @@ def write_manifest(
         "models": models,
         "model_pins": {model: model for model in models},
         "unversioned_models": unversioned_models or [],
+        "operator_custody": operator_custody,
         "per_review_timeout_seconds": timeout_seconds,
         "per_review_token_limit": token_limit,
         "per_review_cost_budget_usd": review_budget_usd,
@@ -543,6 +547,7 @@ def _main(argv: list[str] | None = None) -> int:
     manifest.add_argument(
         "--unversioned-model", action="append", default=[], dest="unversioned_models"
     )
+    manifest.add_argument("--operator-custody", action="store_true")
     manifest.add_argument("--review-budget-usd", type=float, required=True)
     manifest.add_argument("--ceiling-usd", type=float, required=True)
     manifest.add_argument("--timeout-seconds", type=int, default=1800)
@@ -564,6 +569,7 @@ def _main(argv: list[str] | None = None) -> int:
                 timeout_seconds=args.timeout_seconds,
                 token_limit=args.token_limit,
                 unversioned_models=args.unversioned_models,
+                operator_custody=args.operator_custody,
             )
             sys.stdout.write(json.dumps(counts, sort_keys=True) + "\n")
             if min(counts.values()) < RELEASE_BAR_CASES_PER_CLASS:

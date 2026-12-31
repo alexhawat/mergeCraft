@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from mergecraft.evals.campaign import OPERATOR_CUSTODY_DISCLOSURE
 from mergecraft.evals.release import CampaignSummary
 
 SYNTHETIC_BANNER = "SYNTHETIC — not a result"
@@ -176,6 +177,8 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             f"{summary.get('campaign_date')} and {summary.get('last_run_date')}, when these "
             f"runs started, and may differ now."
         )
+    if summary.get("operator_custody"):
+        lines.append(f"- {OPERATOR_CUSTODY_DISCLOSURE}")
     lines.extend(
         [
             "- Costs are what the provider's CLI reported or, where it reports none, an "
