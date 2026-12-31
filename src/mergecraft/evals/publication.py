@@ -19,6 +19,7 @@ from mergecraft.evals.benchmark import (
 )
 from mergecraft.evals.campaign import (
     ALLOWED_CASE_LICENCES,
+    OPERATOR_CUSTODY_DISCLOSURE,
     BenchmarkCampaignManifest,
     CampaignCase,
     CampaignCaseProvenance,
@@ -547,6 +548,7 @@ def build_publication(
                 "the campaign."
                 for model in manifest.unversioned_models
             ],
+            *([OPERATOR_CUSTODY_DISCLOSURE] if manifest.operator_custody else []),
             "Cost is what the provider's CLI reported or, where it reports none, an estimate "
             "at published list prices. Neither is a bill for a subscription login. Where no "
             "estimate is possible, cost stays unknown and is never rendered as zero.",

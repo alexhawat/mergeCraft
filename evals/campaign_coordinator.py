@@ -191,6 +191,7 @@ class Config(BaseModel):
     mode: Literal["hitl", "file"] = "hitl"
     models: list[str]
     unversioned_models: list[str] = Field(default_factory=list)
+    operator_custody: bool = False
     reviewers: dict[str, PositiveInt]
     endpoint: str = ""
     workflow_digest: str = ""
@@ -304,6 +305,7 @@ def _freeze(inputs: Path, config: Config, limits: Limits) -> dict[str, int]:
         timeout_seconds=config.timeout_seconds,
         token_limit=config.token_limit,
         unversioned_models=config.unversioned_models,
+        operator_custody=config.operator_custody,
     )
     a, b = _labels(inputs)
     receipt.parent.mkdir(exist_ok=True)
@@ -669,6 +671,7 @@ def _freeze_live(book: Journal, config: Config, limits: Limits) -> str:
     if (
         campaign.manifest.models != config.models
         or campaign.manifest.unversioned_models != config.unversioned_models
+        or campaign.manifest.operator_custody != config.operator_custody
         or campaign.manifest.per_review_cost_budget_usd != limits.per_review
         or campaign.manifest.total_campaign_spend_ceiling_usd != limits.ceiling
         or campaign.protocol.synthetic
