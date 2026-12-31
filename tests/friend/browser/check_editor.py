@@ -39,8 +39,8 @@ def browser() -> Iterator[Any]:
 
 
 @pytest.fixture
-def context(browser: Any) -> Iterator[Any]:
-    session = browser.new_context()
+def context(browser: Any, request: pytest.FixtureRequest) -> Iterator[Any]:
+    session = browser.new_context(has_touch=getattr(request, "param", False))
     session.set_default_timeout(6000)
     errors: list[str] = []
     expected: list[tuple[str, int]] = []
@@ -603,7 +603,12 @@ def _fits_frame(frame: Any) -> None:
 def test_hosted_reflow(hosted: Any, width: int, zoom: int) -> None:
     page, frame = hosted
     page.set_default_timeout(4000)
-    page.locator("iframe").evaluate("(el,w)=>el.width=w", width)
+    page.set_viewport_size({"width": {286: 320, 474: 768, 844: 1280}[width], "height": 740})
+    page.locator("iframe").evaluate("(el,w)=>{el.width=w; el.height=690}", width)
+    page.evaluate("""() => document.querySelector("iframe").contentWindow.postMessage(
+        {friend:1, type:"theme", payload:{theme:"dark"}}, "*")""")
+    frame.locator("html.theme-dark").wait_for()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     frame.locator("html").evaluate("(el,z)=>el.style.zoom=z", zoom)
     frame.get_by_text("Add lens", exact=True).click()
     frame.get_by_label("Search lenses").fill("security")
@@ -629,11 +634,13 @@ def test_hosted_reflow(hosted: Any, width: int, zoom: int) -> None:
     _fits_frame(frame)
 
 
+@pytest.mark.parametrize("context", [True], indirect=True)
 @pytest.mark.parametrize("hosted", ["long"], indirect=True)
 def test_graph_bounds(hosted: Any) -> None:
     page, frame = hosted
     page.set_default_timeout(5000)
-    frame.locator(".graph-tool-fit").click()
+    page.emulate_media(reduced_motion="reduce")
+    frame.locator(".graph-tool-fit").tap()
     frame.locator('[data-node="verifier"]').wait_for()
     frame.locator('[data-node="publish"]').wait_for()
     frame.locator('[data-node="verdict"]').wait_for()
@@ -645,10 +652,19 @@ def test_graph_bounds(hosted: Any) -> None:
                 parseFloat(getComputedStyle(node).fontSize)*box.width/node.offsetWidth >= 10;
         });
     }""")
+    assert frame.locator(".graph-viewport").evaluate("""pane =>
+        [pane.scrollWidth - pane.clientWidth, pane.scrollHeight - pane.clientHeight]
+    """) == [0, 0]
     frame.locator(".graph-tool-reset").click()
     warning = frame.locator(".graph-node .node-line").filter(has_text="key missing")
     assert warning.count() >= 2
-    warning.last.scroll_into_view_if_needed()
+    assert warning.evaluate_all("""lines => lines.every(line => {
+        line.scrollIntoView({block:"center",inline:"center"});
+        const box = line.getBoundingClientRect();
+        const pane = line.closest('.graph-viewport').getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.top >= pane.top &&
+            box.bottom <= pane.bottom && box.left >= pane.left && box.right <= pane.right;
+    })""")
     assert frame.locator(".graph-edges").evaluate("""svg => {
         const paths = [...svg.querySelectorAll('path[data-edge]')];
         return paths.length && paths.every(path => {
@@ -668,6 +684,13 @@ def test_graph_bounds(hosted: Any) -> None:
     frame.locator(".inspector-pane:modal").wait_for()
     assert field.input_value() == "openai/draft"
     assert field.evaluate("el=>el===document.activeElement")
+    page.locator("iframe").evaluate("el=>{el.width=1160; el.height=740}")
+    frame.locator(".inspector-pane:not(:modal)").wait_for()
+    assert field.input_value() == "openai/draft"
+    assert field.evaluate("el=>el===document.activeElement")
+    page.locator("iframe").evaluate("el=>{el.width=474; el.height=920}")
+    frame.locator(".inspector-pane:modal").wait_for()
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
     field.press("Escape")
     assert frame.locator('[data-node="reviewer-2"]').evaluate("el=>el===document.activeElement")
 
@@ -693,7 +716,7 @@ def test_workspace_legacy(hosted: Any) -> None:
 
 
 def test_workspace(hosted: Any) -> None:
-    page, _ = hosted
+    page, frame = hosted
     _exercise_workspace(hosted)
     page.wait_for_function("messages.filter(m=>m.type==='workspace').length===3")
     assert page.evaluate("messages.filter(m=>m.type==='workspace').map(m=>m.payload)") == [
@@ -701,3 +724,8 @@ def test_workspace(hosted: Any) -> None:
         {"action": "expand"},
         {"action": "restore"},
     ]
+    frame.get_by_text("Expand graph", exact=True).press("Meta+k")
+    page.wait_for_function("messages.filter(m=>m.type==='workspace').length===4")
+    assert page.evaluate("messages.filter(m=>m.type==='workspace').at(-1).payload") == {
+        "action": "search"
+    }
