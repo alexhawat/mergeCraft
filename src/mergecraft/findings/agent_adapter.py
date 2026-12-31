@@ -98,7 +98,8 @@ def finding_to_agent_draft(
         path=finding.path,
         body=finding.message,
         severity=finding.severity,
-        line=finding.start_line,
+        line=finding.end_line,
+        start_line=finding.start_line,
         fingerprint=finding.fingerprint,
     )
 

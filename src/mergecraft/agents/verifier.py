@@ -284,6 +284,13 @@ class AgentFinding(BaseModel):
         self.end_line = None
         return self
 
+    def anchor(self) -> str:
+        """Return ``path``, ``path:line`` or ``path:first-last`` for display."""
+        if not self.line:
+            return self.path
+        first = f"{self.start_line}-" if self.start_line else ""
+        return f"{self.path}:{first}{self.line}"
+
     def identity(self) -> str:
         """Return this finding's fingerprint, deriving one when absent.
 
@@ -345,9 +352,8 @@ def build_verifier_brief(
     withdrawn_section: str,
 ) -> str:
     """Compose the dispatch prompt for one agent-authored finding (C6)."""
-    anchor = f"{finding.path}:{finding.line}" if finding.line else finding.path
     parts = [
-        f"Verify one finding the reviewing agent wrote about `{anchor}` and graded "
+        f"Verify one finding the reviewing agent wrote about `{finding.anchor()}` and graded "
         f"**{finding.severity}**. It is a hypothesis until you have read the code.",
         "",
         "### Finding",

@@ -52,6 +52,20 @@ def test_the_gate_refuses_a_summary_that_hides_a_declared_model(tmp_path: Path) 
     assert "does not disclose the manifest's unversioned models" in check.reason
 
 
+@pytest.mark.parametrize("field", ["campaign_date", "last_run_date"])
+@pytest.mark.parametrize("value", [None, "1999-01-01"])
+def test_the_gate_refuses_missing_or_wrong_run_dates(
+    tmp_path: Path, field: str, value: str | None
+) -> None:
+    campaign, _ = _campaign(tmp_path, FLOATING)
+    summary = json.loads(campaign.summary_path.read_text(encoding="utf-8"))
+    summary[field] = value
+    campaign.summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    check = check_published_detection(campaign.root)
+    assert not check.passed
+    assert "does not state the run dates of its unversioned models" in check.reason
+
+
 def test_versioned_models_get_no_disclosure(tmp_path: Path) -> None:
     campaign, page = _campaign(tmp_path)
     assert "is not a fixed version" not in page

@@ -202,3 +202,48 @@ def test_header_after_a_completed_hunk_is_not_anchored_as_content() -> None:
     checked_items = list(index.anchors)
     assert checked_items
     assert all(path == "one.txt" for path, _line, _side in checked_items)
+
+
+#: Two hunks: new lines 1-3 and 20-22.
+_TWO_HUNKS = (
+    "diff --git a/a.py b/a.py\n"
+    "--- a/a.py\n"
+    "+++ b/a.py\n"
+    "@@ -1,2 +1,3 @@\n"
+    " a\n"
+    "+b\n"
+    " c\n"
+    "@@ -19,2 +20,3 @@\n"
+    " x\n"
+    "+y\n"
+    " z\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        (1, 3, (1, 3)),  # inside one hunk
+        (2, 21, (None, 21)),  # GitHub refuses a range over two hunks
+        (15, 21, (None, 21)),  # only the end is in the diff
+        (2, 10, (None, 2)),  # only the start is in the diff
+    ],
+)
+def test_a_range_outside_one_hunk_becomes_a_single_line(
+    start: int, end: int, expected: tuple[int | None, int]
+) -> None:
+    comment = {"path": "a.py", "line": end, "side": "RIGHT", "body": "b"}
+    comment |= {"start_line": start, "start_side": "RIGHT"}
+    adjusted = adjust_inline_comment_anchor(
+        comment, index=build_inline_anchor_index(_TWO_HUNKS)
+    ).comment
+    assert adjusted is not None
+    assert (adjusted.get("start_line"), adjusted["line"]) == expected
+    assert ("start_side" in adjusted) is (expected[0] is not None)
+
+
+def test_a_range_outside_the_diff_is_still_demoted() -> None:
+    comment = {"path": "a.py", "line": 12, "start_line": 10, "side": "RIGHT", "body": "b"}
+    result = adjust_inline_comment_anchor(comment, index=build_inline_anchor_index(_TWO_HUNKS))
+    assert result.comment is None
+    assert result.action == "demoted"

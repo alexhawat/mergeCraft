@@ -17,6 +17,31 @@ if TYPE_CHECKING:
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+#: Line fields of a drafted finding, shared by every tool that takes one. A range
+#: bound may be null because a recorded finding is written with every field.
+FINDING_LINE_PROPERTIES: dict[str, dict[str, Any]] = {
+    "line": {
+        "type": "integer",
+        "minimum": 1,
+        "description": (
+            "Line the finding is on; for a range, its last line. Omit for a file-level finding."
+        ),
+    },
+    "start_line": {
+        "type": ["integer", "null"],
+        "minimum": 1,
+        "description": "First line of a multi-line range.",
+    },
+    "end_line": {
+        "type": ["integer", "null"],
+        "minimum": 1,
+        "description": (
+            "Last line of a range; another spelling of line. Must equal line when both are sent."
+        ),
+    },
+}
+
+
 @dataclass(frozen=True, slots=True)
 class InlineAnchorIndex:
     """Valid single-line anchors and per-side hunk ranges from a unified diff."""
@@ -180,6 +205,27 @@ def format_demoted_inline_comment(comment: Mapping[str, Any]) -> str:
     return f"**`{anchor}`** (demoted inline finding)"
 
 
+def _is_one_hunk_range(
+    path: str,
+    start: tuple[int, str],
+    end: tuple[int, str],
+    *,
+    index: InlineAnchorIndex,
+) -> bool:
+    """Return whether GitHub would take ``start`` to ``end`` as one comment range."""
+    (first, first_side), (last, last_side) = start, end
+    if first_side == last_side and first >= last:
+        return False
+    sides = index.hunk_ranges[path]
+    # Both sides list the hunks in the same order.
+    return any(
+        first_range[0] <= first <= first_range[1] and last_range[0] <= last <= last_range[1]
+        for first_range, last_range in zip(
+            sides.get(first_side, []), sides.get(last_side, []), strict=False
+        )
+    )
+
+
 def adjust_inline_comment_anchor(
     comment: Mapping[str, Any],
     *,
@@ -226,6 +272,25 @@ def adjust_inline_comment_anchor(
         adjusted.setdefault("side", side)
         logger.warning("re-anchoring inline comment on {}:None → {}:{}", path, path, nearest)
         return InlineAnchorAdjustment(comment=adjusted, demoted_body=None, action="reanchored")
+
+    if start_line is not None and not _is_one_hunk_range(
+        path, (start_line, start_side or side), (line, side), index=index
+    ):
+        # Keep the comment on one line instead: the last one, or the first
+        # when only that is in the diff.
+        comment = {k: v for k, v in comment.items() if k not in {"start_line", "start_side"}}
+        first_side = start_side or side
+        if (
+            _nearest_line_in_hunks(path, side=side, requested_line=line, index=index) is None
+            and _nearest_line_in_hunks(
+                path, side=first_side, requested_line=start_line, index=index
+            )
+            is not None
+        ):
+            line, side = start_line, first_side
+            comment |= {"line": line, "side": side}
+        start_line = start_side = None
+        logger.warning("range on {} is not inside one hunk — commenting on line {}", path, line)
 
     anchor_points = _anchor_points(
         path,
@@ -388,6 +453,7 @@ def refused_review_event_422(response: object) -> str | None:
 
 
 __all__ = [
+    "FINDING_LINE_PROPERTIES",
     "InlineAnchorAdjustment",
     "InlineAnchorIndex",
     "adjust_inline_comment_anchor",
