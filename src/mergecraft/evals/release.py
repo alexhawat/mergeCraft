@@ -131,6 +131,7 @@ class CampaignSummary(BaseModel):
     bootstrap_seed: int = 0
     label_receipt: dict[str, Any] = Field(default_factory=dict)
     providers: list[CampaignProviderSummary]
+    unversioned_models: list[str] = Field(default_factory=list)
     synthetic: bool = False
 
 
@@ -455,6 +456,10 @@ def check_published_detection(
     summary_models = {provider.model for provider in summary.providers}
     if summary_models != set(manifest.models):
         return _refused("published detection summary providers do not match the manifest")
+    if sorted(summary.unversioned_models) != sorted(manifest.unversioned_models):
+        return _refused(
+            "published detection summary does not disclose the manifest's unversioned models"
+        )
     if summary.campaign_sha256 != sha256_file(manifest_path):
         return _refused(
             "published detection summary does not match the sealed manifest: campaign hash"

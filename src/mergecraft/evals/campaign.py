@@ -283,6 +283,9 @@ class BenchmarkCampaignManifest(BaseModel):
     judge_calibration_receipt_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     models: list[str]
     model_pins: dict[str, str]
+    # Models whose provider publishes no versioned identifier. Their pin names
+    # what was requested, not a fixed build, and every report has to say so.
+    unversioned_models: list[str] = Field(default_factory=list)
     per_review_timeout_seconds: int = Field(gt=0)
     per_review_token_limit: int = Field(gt=0)
     per_review_cost_budget_usd: float = Field(gt=0.0, allow_inf_nan=False)
@@ -331,6 +334,10 @@ class BenchmarkCampaignManifest(BaseModel):
             raise ValueError(
                 "each requested model slug must directly name its declared immutable pin"
             )
+        if len(set(self.unversioned_models)) != len(self.unversioned_models) or not set(
+            self.unversioned_models
+        ) <= set(self.models):
+            raise ValueError("unversioned_models must name distinct models of the campaign")
         case_ids = [case.case_id for case in self.cases]
         if not case_ids or len(case_ids) != len(set(case_ids)):
             raise ValueError("campaign cases must be non-empty with unique IDs")

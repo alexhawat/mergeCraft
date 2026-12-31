@@ -298,7 +298,11 @@ approved conservative reservation without presenting it as measured spend.
 The model pin is explicitly operator-declared and must equal the requested
 slug; this runner does not prove that a provider alias resolved to a particular
 backend revision. A floating slug is therefore not suitable for a publication
-manifest. No independently labelled campaign manifest or live result is
+manifest, with one exception. If the provider publishes no versioned identifier
+for a model, name it in the manifest's `unversioned_models`. The report then
+states that its version is not fixed, and the release gate refuses a detection
+summary that leaves this out. Never use the exception when a versioned
+identifier exists. No independently labelled campaign manifest or live result is
 committed yet.
 
 `make test-wheel-corpus` installs the built wheel in a temporary target and

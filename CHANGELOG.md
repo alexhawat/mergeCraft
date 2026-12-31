@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `review.precedent.mode: shadow` records earlier findings like the ones a review
   published, and how they ended, in `precedent-shadow.json`. It is for the operator only:
   no reviewer or author sees it, and no finding, verdict or check changes. Off by default.
+- Codex reviews with GPT-6.1 Terra now record a cost, estimated from the token counts at
+  OpenAI's list prices and marked as an estimate. Codex reports no cost itself. A
+  configured review cost budget now counts these reviews too.
+- A detection campaign can name a model that has no fixed version in
+  `unversioned_models`. The report says so, and the release gate refuses a summary that
+  leaves it out.
 - GPT-6.1 Terra is in the model catalog as `openai/gpt-6.1-terra`, so it can be set as
   the judge model. mergeCraft previously ignored that setting as an unknown model.
 - Detection campaigns can collect two independent reviews through a pinned HITL

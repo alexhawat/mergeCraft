@@ -167,7 +167,11 @@ def compute_review_cost_usd(
 def apply_catalog_cost_to_usage(
     usage: AgentUsage | None, *, model: str | None
 ) -> AgentUsage | None:
-    """Fill ``cost_usd`` on *usage* from the catalog when the provider omitted it."""
+    """Fill ``cost_usd`` on *usage* when the provider omitted it.
+
+    The curated catalog comes first. A Codex review of a model with a known
+    OpenAI list price is estimated from its tokens and says so in ``cost_note``.
+    """
     if usage is None:
         return usage
     total_tokens = usage.input_tokens + usage.output_tokens + (usage.cache_read_tokens or 0)
@@ -191,6 +195,20 @@ def apply_catalog_cost_to_usage(
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,
     )
+    cost_note = usage.cost_note
+    if computed is None and usage.agent == "codex":
+        from mergecraft.agents.openai_pricing import (
+            CODEX_ESTIMATED_COST_NOTE,
+            estimate_codex_cost,
+        )
+
+        computed = estimate_codex_cost(
+            model=model,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=usage.cache_read_tokens or 0,
+        )
+        cost_note = CODEX_ESTIMATED_COST_NOTE
     if computed is None or computed <= 0:
         return usage
     return AgentUsage(
@@ -200,7 +218,7 @@ def apply_catalog_cost_to_usage(
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
         cost_usd=computed,
-        cost_note=usage.cost_note,
+        cost_note=cost_note,
     )
 
 

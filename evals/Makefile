@@ -56,7 +56,7 @@ campaign-exclude:
 	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder exclude "$(INPUTS)" "$(CASE)" "$(REASON)"
 
 campaign-manifest:
-	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder manifest "$(INPUTS)" --model "$(MODEL_A)" --model "$(MODEL_B)" --review-budget-usd "$(REVIEW_BUDGET_USD)" --ceiling-usd "$(CEILING_USD)" $(if $(TIMEOUT_SECONDS),--timeout-seconds "$(TIMEOUT_SECONDS)",) $(if $(TOKEN_LIMIT),--token-limit "$(TOKEN_LIMIT)",)
+	@cd .. && $(UV) run --no-sync python -m evals.campaign_builder manifest "$(INPUTS)" --model "$(MODEL_A)" --model "$(MODEL_B)" $(if $(UNVERSIONED_MODEL),--unversioned-model "$(UNVERSIONED_MODEL)",) --review-budget-usd "$(REVIEW_BUDGET_USD)" --ceiling-usd "$(CEILING_USD)" $(if $(TIMEOUT_SECONDS),--timeout-seconds "$(TIMEOUT_SECONDS)",) $(if $(TOKEN_LIMIT),--token-limit "$(TOKEN_LIMIT)",)
 
 campaign-cases-check:
 	@cd .. && $(UV) run --no-sync python -m evals.campaign_cases validate "$(CASES)" $(if $(MANIFEST),--manifest "$(MANIFEST)",)

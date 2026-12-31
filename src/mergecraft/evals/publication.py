@@ -541,6 +541,12 @@ def build_publication(
             "Detection model pins are operator-declared and must equal the requested model "
             "slug; this does not verify the provider's execution identity or make a "
             "floating alias immutable.",
+            *[
+                f"`{model}` is not a fixed version: its provider publishes no versioned "
+                "identifier, so the model behind the name may have changed during or after "
+                "the campaign."
+                for model in manifest.unversioned_models
+            ],
             "Providers are reported separately; this report does not average or rank them.",
             "Corpus-confirmed precision is a lower bound for open-world cases; unmatched "
             "findings are unadjudicated, not false positives.",
