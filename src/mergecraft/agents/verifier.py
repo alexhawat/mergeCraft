@@ -253,6 +253,7 @@ class AgentFinding(BaseModel):
     body: str
     severity: str
     line: int | None = None
+    suggestion: str | None = None
     start_line: int | None = Field(default=None, ge=1)
     end_line: int | None = Field(default=None, ge=1)
     fingerprint: str = ""

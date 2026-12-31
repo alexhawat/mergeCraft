@@ -1746,6 +1746,10 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                                 "enum": list(FINDING_SEVERITIES),
                             },
                             "body": {"type": "string"},
+                            "suggestion": {
+                                "type": "string",
+                                "description": "Replacement text for the exact cited lines.",
+                            },
                             "fingerprint": {"type": "string"},
                         },
                         "required": ["path", "body", "severity"],
