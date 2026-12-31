@@ -246,6 +246,7 @@ function toolbar(state, context) {
   if (!state.readOnly) {
     const save = element("a", "toolbar-item", "Review and save");
     save.setAttribute("href", saveTarget(context));
+    if (context.openReview) save.addEventListener("click", context.openReview);
     bar.appendChild(save);
   }
   return bar;

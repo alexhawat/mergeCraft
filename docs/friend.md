@@ -189,6 +189,10 @@ What the page shows:
   the summary to return to the selected card without saving. The draft, Undo
   history and unresolved settings stay in the editor. **Review unresolved my-ci
   settings** takes you straight to the field that needs correction.
+  Browser Back and Forward move between these views in the same session.
+  If you opened the summary directly, use **Back to editor**. Reloading or
+  leaving the repository can discard the draft. Follow the host’s warning
+  and cancel the exit to keep editing.
   Reset either group separately
   and use Undo on the pipeline page to restore it. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes

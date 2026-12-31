@@ -70,7 +70,6 @@ const state = {
   templateId: "",
   templateNames: {},
   pulls: [],
-  pullsLoaded: false,
   previewSequence: 0,
   effectiveDraft: null,
   retryPending: false,
@@ -326,10 +325,6 @@ async function loadCatalog() {
 }
 
 async function loadPulls() {
-  if (state.pullsLoaded) {
-    return;
-  }
-  state.pullsLoaded = true;
   if (state.absent.preview) {
     return;
   }
@@ -455,11 +450,59 @@ function redraw() {
   });
 }
 
+// Keep only route metadata in history. If the browser restricts history
+// updates, the links can still use ordinary same-document fragments.
+function writeRoute(route, push = false) {
+  const history = window.history;
+  const method = push ? "pushState" : "replaceState";
+  if (!history?.[method]) return false;
+  try {
+    history[method]({ route, fromEditor: push }, "", "#/" + route);
+    return true;
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+    return false;
+  }
+}
+
+function openReview(event) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (window.location.hash === "#/save") {
+    event.preventDefault();
+    return;
+  }
+  if (writeRoute("save", true)) {
+    event.preventDefault();
+    redraw();
+  }
+}
+
+// A direct load (including a reload on #/save) has no known editor entry
+// behind it. Only step back from an entry this document pushed.
+let returning = false;
+function backToEditor() {
+  if (returning) return;
+  const history = window.history;
+  if (history?.state?.fromEditor && history.back) {
+    returning = true;
+    history.back();
+  } else if (writeRoute("pipeline")) {
+    routeChanged();
+  } else {
+    window.location.hash = "#/pipeline";
+  }
+}
+
+function routeChanged() {
+  returning = false;
+  if (window.location.hash !== "#/save") clearPreview();
+  redraw();
+}
+
 const context = {
   mode: "hosted",
-  backToEditor() {
-    window.location.hash = "#/pipeline";
-  },
+  openReview,
+  backToEditor,
   host: bridge,
   api: bridge.call,
   readOnly: false,
@@ -660,9 +703,10 @@ const context = {
   },
 };
 
-// Keep view coordinates local to this editor. The store already owns the
-// selection, draft and undo stack across page changes.
+// Like selection and undo history, scroll positions belong to this session.
 let editorPosition = null;
+let pullsRequest;
+let drawSequence = 0;
 
 function rememberEditor() {
   const page = main.querySelector(".hosted-pipeline");
@@ -682,10 +726,11 @@ function restoreEditor(page) {
     page.querySelector(selector)?.scrollTo?.(x, y);
   }
   window.scrollTo?.(position.x, position.y);
-  page.querySelector('a.toolbar-item')?.focus?.({ preventScroll: true });
+  page.querySelector("a.toolbar-item")?.focus?.({ preventScroll: true });
 }
 
 async function draw() {
+  const sequence = ++drawSequence;
   const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
   const reviewing = matched?.route === ROUTES[1];
   if (reviewing) rememberEditor();
@@ -701,10 +746,13 @@ async function draw() {
     back.type = "button";
     back.addEventListener("click", context.backToEditor);
     shell.content.appendChild(back);
-    await loadPulls();
+    pullsRequest ??= loadPulls();
+    await pullsRequest;
+    if (sequence !== drawSequence) return;
   }
   try {
     const page = await matched.route.render(state, context);
+    if (sequence !== drawSequence) return;
     shell.content.appendChild(page);
     if (!reviewing) restoreEditor(page);
   } catch (error) {
@@ -836,10 +884,13 @@ async function start() {
     return;
   }
   await loadCatalog();
+  const hash = window.location.hash || "#/pipeline";
+  const matched = matchRoute(ROUTES, hash);
+  if (matched) {
+    writeRoute(matched.route.path.slice(1));
+  }
+  window.addEventListener("hashchange", routeChanged);
   await refresh();
-  window.addEventListener("hashchange", () => {
-    draw().catch(() => {});
-  });
 }
 
 start();

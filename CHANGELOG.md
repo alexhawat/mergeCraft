@@ -308,6 +308,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The hosted pipeline editor now offers **Back to editor** on every review
+  summary. Browser Back and Forward between the editor and review keep the
+  selected card, unsaved model order and Undo history in the same session.
+
 - `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
   listed both in its schema and then refused them as unknown fields, so a finding that
   followed the schema failed the whole submission. A finding over a range is now published
