@@ -595,7 +595,11 @@ def _payload_signature(
 def _without_suggestion(comment: dict[str, Any]) -> dict[str, Any]:
     """Discard a replacement before GitHub 422 recovery changes its target."""
     body = str(comment.get("body") or "")
-    return {**comment, "body": body.partition("\n```suggestion\n")[0]}
+    prose, marker = _split_inline_marker(body)
+    before, separator, replacement = prose.rpartition("\n```suggestion\n")
+    if separator and replacement.endswith("\n```"):
+        return {**comment, "body": before + marker}
+    return comment
 
 
 def _demote_inline_comment_from_payload(
@@ -645,6 +649,12 @@ _INLINE_FINDING_MARKER_RE = re.compile(r"\n\n<!-- mergecraft-finding:v1:[^>]*-->
 INLINE_COMMENT_MAX_CHARS = 65_000
 
 
+def _split_inline_marker(body: str) -> tuple[str, str]:
+    """Keep the durable fingerprint at the end when editing an inline comment."""
+    match = _INLINE_FINDING_MARKER_RE.search(body)
+    return (body[: match.start()], match.group(0)) if match else (body, "")
+
+
 def truncate_inline_comment_body(body: str) -> str:
     """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker.
 
@@ -655,9 +665,7 @@ def truncate_inline_comment_body(body: str) -> str:
     """
     if len(body) <= INLINE_COMMENT_MAX_CHARS:
         return body
-    match = _INLINE_FINDING_MARKER_RE.search(body)
-    tail = match.group(0) if match else ""
-    head = body[: match.start()] if match else body
+    head, tail = _split_inline_marker(body)
     # Binary search the longest prefix whose prefix plus marker still fits; the
     # marker's digit count depends on how much is dropped, so recompute it per
     # candidate rather than assuming a fixed suffix length.
@@ -1766,8 +1774,9 @@ async def publish_github_review(
             and item.get("line") == line
             and item.get("start_line") == c.get("start_line")
         ):
-            suggested = f"{item['body']}\n```suggestion\n{c['suggestion']}\n```"
-            if truncate_inline_comment_body(suggested) == suggested:
+            prose, marker = _split_inline_marker(item["body"])
+            suggested = f"{prose}\n```suggestion\n{c['suggestion']}\n```{marker}"
+            if len(suggested) <= INLINE_COMMENT_MAX_CHARS:
                 item["body"] = suggested
         inline.append(item)
     if review_settings.recall_pass:

@@ -370,3 +370,17 @@ async def test_non_dependency_or_mixed_changes_review(files: list[str]) -> None:
     ctx = _ctx(files)
     assert await _ignore_paths_gate(ctx) is None
     assert ctx.tool_state.review_ignore.is_ignored("uv.lock")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["pkg/Pipfile.lock", "pkg/go.sum"])
+async def test_operator_ignored_lockfile_still_blocks(filename: str) -> None:
+    from mergecraft.policy.review import ensure_policy_evaluated
+
+    settings = RepoSettings.model_validate(
+        {"review": {"ignorePathDefaults": False, "ignorePaths": ["**/*.lock", "**/go.sum"]}}
+    )
+    ctx = _ctx([filename], settings=settings)
+    assert isinstance(await _ignore_paths_gate(ctx), SkipAgentReview)
+    (finding,) = ensure_policy_evaluated(ctx.tool_context)
+    assert (finding.path, finding.severity) == (filename, "Major")

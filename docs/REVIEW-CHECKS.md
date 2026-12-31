@@ -380,8 +380,10 @@ its source and its new name and leaves review only when both are ignored, so
 `git mv src/auth.py CHANGELOG.md` is still reviewed. `checkout_pr` names them
 in `ignoredPaths`, and the review body lists them under "Not reviewed (ignored
 by config)". The globs are the `ignore_paths` Action input, `review.ignorePaths`
-and, unless `review.ignorePathDefaults: false`, the defaults: `**/CHANGELOG.md`,
-`**/*.lock`, `**/package-lock.json`, and minified `*.min.js` / `*.min.css` files.
+and, unless `review.ignorePathDefaults: false`, the built-in defaults. At any depth
+these cover `CHANGELOG.md`, minified `*.min.js` / `*.min.css` files and the
+[known dependency lockfiles](workflows.md#ignoring-paths). Other `*.lock`
+files stay in scope unless an operator glob matches them.
 A directory named `generated` is not proof of generator output, so its files are
 reviewed unless a glob such as `**/generated/**` names them. Globs use the same
 dialect as policy `scope.path` and declared Scope paths: `*` stays inside one
@@ -395,9 +397,10 @@ this before any glob, so neither the default `**/CHANGELOG.md` nor an operator's
 `.mergecraft/config.yaml` out of the reviewer's diff, and a pull request that
 changes one is never an all-ignored skip. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
-the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
-review", and `mergecraft-approval` is left to a human. Ignored paths are not
-reviewed by the agent, but they are still subject to policy: before the skip,
+the run records `Tier: skip (ignorePaths)`. A changed dependency lockfile in
+that listing creates a Major change-scoped finding and fails `mergecraft-approval`,
+even if only an operator glob ignored it. Other skips leave approval neutral unless
+a policy rule blocks it. Before the skip,
 the repository's policy rules are evaluated on the complete changed-path list,
 exactly as on a reviewed pull request, and a blocking rule (one scoped over
 `**/*.lock`, say) fails `mergecraft-approval` instead of leaving it neutral. If
@@ -409,9 +412,9 @@ event does not name both, a pull request that moved meanwhile, or a truncated
 listing is not proof, and the agent runs. A run the gate does not
 skip — a comment-driven review, or a failed or truncated listing — is never
 handed an empty scope it could approve: when the checkout's complete diff holds
-only ignored files, it records the same skip tier, so `mergecraft-approval` stays
-neutral and no GitHub approval is posted whatever the agent submits; when the
-files-API listing was truncated, nothing is filtered and the whole diff is
+only ignored files, it records the same skip tier and applies the same lockfile
+rule. No GitHub approval is posted. When the files-API listing was truncated,
+nothing is filtered and the whole diff is
 reviewed. The coverage gate likewise never filters down to an empty scope.
 
 **Fallback interaction.** Semantic fallback advances when

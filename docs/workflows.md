@@ -629,7 +629,8 @@ changelog-only and minified-only changes, still skip review with neutral approva
 
 Defaults cover `CHANGELOG.md`, minified files and these dependency lockfiles at
 any depth: `uv.lock`, `poetry.lock`, `Cargo.lock`, `yarn.lock`, `Gemfile.lock`,
-`composer.lock`, `pnpm-lock.yaml` and `package-lock.json`. Other names such as
+`composer.lock`, `pnpm-lock.yaml`, `package-lock.json`, `Pipfile.lock` and `go.sum`.
+Other names such as
 `notes.lock` stay in scope. `review.ignorePaths` in `.mergecraft/config.yaml` adds
 globs, and `review.ignorePathDefaults: false` reviews the defaults again. A
 renamed file is ignored only when both its old and new names match. The

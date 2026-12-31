@@ -238,11 +238,13 @@ inputs:
     description: >-
       Globs (newline- or comma-separated, `**` crosses directories) whose changed
       files are left out of the diff the reviewer sees. The review lists them as
-      "not reviewed (ignored by config)", and a pull request whose every changed
-      file is ignored finishes with a passing "nothing to review" result, approval
-      left to a human. Matched against the whole repo-relative path, like a
-      workflow `paths` filter. Added to the built-in defaults (`**/CHANGELOG.md`,
-      `**/*.lock`, `**/package-lock.json`, minified `*.min.js` / `*.min.css` files)
+      "not reviewed (ignored by config)". When every file is ignored, a changed
+      dependency lockfile blocks approval for human review. Otherwise approval
+      stays neutral unless a policy rule blocks it. Globs match the whole
+      repository-relative path. Added to the built-in defaults (CHANGELOG.md,
+      uv.lock, poetry.lock, Cargo.lock, yarn.lock, Gemfile.lock, composer.lock,
+      pnpm-lock.yaml, package-lock.json, Pipfile.lock, go.sum and minified
+      `*.min.js` / `*.min.css` files at any depth)
       and to `review.ignorePaths` from the base branch's `.mergecraft/config.yaml`;
       set `review.ignorePathDefaults: false` there to review the defaults. A
       `generated/` directory is reviewed unless a glob such as `**/generated/**`

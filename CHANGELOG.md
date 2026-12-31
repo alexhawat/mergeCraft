@@ -305,6 +305,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Include Pipfile.lock and go.sum in lockfile review policy. Preserve suggestion ranges
+  during verification and keep the finding marker intact on GitHub comment recovery.
 - Require human review when every changed file is ignored and a dependency lockfile changed.
 - Fail the starter job when same-repository pull requests lack verified approval.
 - Allow discovered checks without a verdict and identify exhausted provider outages.

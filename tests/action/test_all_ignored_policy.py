@@ -296,8 +296,11 @@ async def test_an_operator_owned_policy_skips_without_the_base_commit(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_lockfile_alone_fails_approval_without_repo_rules(tmp_path: Path) -> None:
-    run, github = _run(tmp_path, rules=[], files=["poetry.lock"])
+@pytest.mark.parametrize("filename", ["poetry.lock", "pkg/Pipfile.lock", "go.sum"])
+async def test_lockfile_alone_fails_approval_without_repo_rules(
+    tmp_path: Path, filename: str
+) -> None:
+    run, github = _run(tmp_path, rules=[], files=[filename])
     out = await _ignore_paths_gate(run)
     assert isinstance(out, SkipAgentReview)
     _skip_without_review_diff(run, out)

@@ -57,6 +57,7 @@ from mergecraft.classify.generated_files import (
 from mergecraft.classify.path_globs import path_full_matches_glob
 from mergecraft.context.instruction_discovery import steers_review
 from mergecraft.diff import parse_diff
+from mergecraft.review_policy.manifest_names import LOCKFILE_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -64,26 +65,16 @@ if TYPE_CHECKING:
     from mergecraft.config.settings import RepoSettings, ReviewSettings
     from mergecraft.scm.protocol import ScmProvider
 
-DEPENDENCY_LOCKFILES: Final = (
-    "uv.lock",
-    "poetry.lock",
-    "Cargo.lock",
-    "yarn.lock",
-    "Gemfile.lock",
-    "composer.lock",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-)
 DEFAULT_IGNORE_PATHS: Final[tuple[str, ...]] = (
     "**/CHANGELOG.md",
-    *(f"**/{name}" for name in DEPENDENCY_LOCKFILES),
+    *(f"**/{name}" for name in sorted(LOCKFILE_NAMES)),
 )
 """Minified files are matched separately by generated-file classification."""
 
 
 def ignored_lockfiles(paths: Sequence[str]) -> list[str]:
     """Identify dependency locks independently of which glob ignored them."""
-    return [path for path in paths if path.rpartition("/")[2] in DEPENDENCY_LOCKFILES]
+    return [path for path in paths if path.rpartition("/")[2] in LOCKFILE_NAMES]
 
 
 def all_ignored_reason(paths: Sequence[str]) -> str:

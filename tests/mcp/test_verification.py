@@ -389,3 +389,29 @@ async def test_malformed_diff_refuses_verification_dispatch(tmp_path: Path) -> N
     assert payload["ready"] is False
     assert payload["dispatch"] == []
     assert "diff could not establish changed paths" in payload["reason"]
+
+
+@pytest.mark.asyncio
+async def test_suggestion_survives_verification_and_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.agents import verifier
+    from mergecraft.mcp.verdict import _dispatch_row_as_agent_finding
+
+    ctx = _ctx(tmp_path)
+    schema = verify_agent_findings_tool(ctx).input_schema["properties"]["findings"]["items"]
+    assert schema["properties"]["suggestion"]["type"] == "string"
+    draft = {**_finding("Handle empty input"), "start_line": 10, "suggestion": "return None"}
+    planned: list[verifier.AgentFinding] = []
+    plan = verifier.plan_agent_verifications
+
+    def capture(findings: list[verifier.AgentFinding], **kwargs: Any) -> verifier.VerificationPlan:
+        planned.extend(findings)
+        return plan(findings, **kwargs)
+
+    monkeypatch.setattr(verifier, "plan_agent_verifications", capture)
+    await _plan(ctx, [draft])
+    dispatched = _dispatch_row_as_agent_finding(draft)
+    assert dispatched is not None
+    for finding in (planned[0], dispatched):
+        assert (finding.start_line, finding.line, finding.suggestion) == (10, 12, "return None")

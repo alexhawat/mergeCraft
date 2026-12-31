@@ -183,6 +183,7 @@ async def test_suggestion_requires_original_anchor(
     )
     # The fake rejects inline comments with 422, exercising recovery too.
     payload = github.review_payloads[0]
+    assert "mergecraft-finding:v1:" in str(github.review_payloads[-1])
     assert "suggestion" not in str(github.review_payloads[-1])
     assert "may be None" in str(github.review_payloads[-1])
     assert "may be None" in str(payload)

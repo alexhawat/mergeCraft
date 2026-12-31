@@ -1180,7 +1180,8 @@ class ReviewSettings(BaseModel):
         alias="ignorePathDefaults",
         description=(
             "Also ignore changelogs, known dependency lockfiles (uv.lock, poetry.lock, "
-            "Cargo.lock, yarn.lock, Gemfile.lock, composer.lock, pnpm-lock.yaml, package-lock.json) "
+            "Cargo.lock, yarn.lock, Gemfile.lock, composer.lock, pnpm-lock.yaml, "
+            "package-lock.json, Pipfile.lock, go.sum) "
             "and minified files. An entirely ignored change containing a dependency "
             "lockfile blocks approval for human review. ``false`` disables these defaults. "
             "A ``generated/`` directory is "
