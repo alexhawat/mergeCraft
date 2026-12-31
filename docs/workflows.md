@@ -2,6 +2,11 @@
 
 Advanced workflow patterns, local review, and `pull_request_target` gotchas moved off the landing README.
 
+Require the starter workflow's `mergecraft` job in branch protection. On same-repository
+pull requests it checks `mergecraft-approval` on the head commit and fails unless
+it succeeds, including when the result is neutral, missing or unreadable after retries.
+Fork pull requests skip enforcement because reviewer secrets are unavailable.
+
 <details>
 <summary><b>Trust tiers & comment authorization</b> (click to expand)</summary>
 

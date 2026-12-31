@@ -83,6 +83,31 @@ jobs:
           # TOKENHUB_API_KEY: ${{ secrets.TOKENHUB_API_KEY }}   # + model: tokenhub/hy3
           # GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}       # + model: google/gemini-*
 
+      # Fork PRs receive no reviewer secrets, so there is no approval to enforce.
+      - name: Enforce mergeCraft approval
+        if: >-
+          always() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs?check_name=mergecraft-approval&filter=all&per_page=100"
+          for attempt in 1 2 3; do
+            if checks=$(gh api "$endpoint") &&
+               jq -e --arg run "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" --arg head "$HEAD_SHA" '
+                 [.check_runs[] | select(.name == "mergecraft-approval" and .head_sha == $head
+                   and .external_id == $run and .app.slug == "github-actions")]
+                 | length == 1 and .[0].conclusion == "success"' <<<"$checks" >/dev/null; then
+              exit 0
+            fi
+            if (( attempt < 3 )); then sleep 5; fi
+          done
+          echo "::error::Could not confirm mergecraft-approval success on $HEAD_SHA"
+          exit 1
+
       # The event handler uses the GitHub API. It needs neither a checkout nor
       # any model credentials. Keep the Action pin equal to the PR review pin.
       - name: Report merge queue approval

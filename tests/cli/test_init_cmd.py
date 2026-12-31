@@ -122,14 +122,18 @@ def test_scaffolded_workflow_handles_merge_groups_without_review_credentials(
         assert all(match is not None for match in allowed_events), condition
         return any(match is not None and event == match[1] for match in allowed_events)
 
-    checkout, review, queue = job["steps"]
+    checkout, review, gate, queue = job["steps"]
+    assert "github.event_name == 'pull_request'" in gate["if"]
+    assert "merge_group" not in gate["if"]
     for event, expected in (
         ("merge_group", [queue]),
         ("pull_request", [checkout, review]),
         ("workflow_dispatch", [checkout, review]),
     ):
         assert enabled(job["if"], event)
-        assert [step for step in job["steps"] if enabled(step["if"], event)] == expected
+        assert [
+            step for step in (checkout, review, queue) if enabled(step["if"], event)
+        ] == expected
 
     assert workflow["permissions"]["checks"] == "write"
     assert checkout["uses"].startswith("actions/checkout@")
@@ -161,8 +165,9 @@ def test_scaffolded_queue_step_stays_credential_free_when_wiring_all_review_step
     )
 
     wired = yaml.safe_load(change.new_text)
-    _, review, queue = wired["jobs"]["mergecraft"]["steps"]
+    _, review, gate, queue = wired["jobs"]["mergecraft"]["steps"]
     assert review["env"]["LLM_PROVIDER_1_API_KEY"]
+    assert gate == original["jobs"]["mergecraft"]["steps"][-2]
     assert queue == original["jobs"]["mergecraft"]["steps"][-1]
 
 
