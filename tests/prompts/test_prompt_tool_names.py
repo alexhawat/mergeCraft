@@ -161,8 +161,8 @@ def test_pr_summary_format_has_no_bare_registered_tool_names() -> None:
 
 @pytest.mark.parametrize(
     "agent_id",
-    ["claude", "codex", "opencode", "gemini"],
-    ids=["claude", "codex", "opencode", "gemini"],
+    ["claude", "codex", "opencode", "gemini", "cursor", "agents-sdk"],
+    ids=["claude", "codex", "opencode", "gemini", "cursor", "agents-sdk"],
 )
 @pytest.mark.parametrize("signed", [False, True], ids=["unsigned", "signed"])
 def test_full_system_prompt_names_only_live_git_tools(agent_id: str, signed: bool) -> None:
@@ -173,12 +173,16 @@ def test_full_system_prompt_names_only_live_git_tools(agent_id: str, signed: boo
     agent = cast("AgentId", agent_id)
     settings = RepoSettings.model_validate({"signedCommits": signed})
     assert "signedCommits" not in settings.model_dump(by_alias=True)
-    rendered = resolve_instructions(
+    resolved = resolve_instructions(
         payload={"event": {"trigger": "pull_request"}, "shell": "restricted"},
         repo=RepoInfo(owner="acme", name="demo"),
         modes=compute_modes(agent),
         agent_id=agent,
-    ).full
+    )
+    assert "PROCEDURE" in resolved.system
+    assert format_mcp_tool_ref(agent, "select_mode") in resolved.system
+    assert resolved.full == f"{resolved.system}\n\n{resolved.user}"
+    rendered = resolved.full
     registered = _registered_tool_names()
     referenced = set(
         re.findall(r"(?:mcp__mergecraft__|mcp_mergecraft_|mergecraft_)([a-z_]+)", rendered)

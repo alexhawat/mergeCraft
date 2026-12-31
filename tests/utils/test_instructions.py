@@ -120,7 +120,8 @@ def test_resolve_instructions_assembles_sections() -> None:
     assert "YOUR TASK" in resolved.full
     assert "SYSTEM" in resolved.full
     assert "LEARNINGS" in resolved.full
-    assert "RUNTIME" in resolved.full
-    assert resolved.user == "say hello"
+    assert "RUNTIME" not in resolved.full
+    assert "say hello" in resolved.user
+    assert resolved.full == f"{resolved.system}\n\n{resolved.user}"
     assert "mergecraft" in resolved.system.lower() or "MCP" in resolved.system
     assert "say hello" in resolved.full

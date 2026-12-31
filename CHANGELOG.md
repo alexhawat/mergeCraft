@@ -305,6 +305,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Deliver mode selection and fenced review context to every reviewer harness.
 - `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
   listed both in its schema and then refused them as unknown fields, so a finding that
   followed the schema failed the whole submission. A finding over a range is now published
