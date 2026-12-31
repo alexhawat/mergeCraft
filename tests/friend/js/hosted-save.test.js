@@ -208,7 +208,7 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
 async function start(options = {}) {
   const answers = answersFor(options);
   const dom = installDom();
-  const page = createFakeHost({ origin: ORIGIN, answers, hash: "#/pipeline" });
+  const page = createFakeHost({ origin: ORIGIN, answers, hash: options.hash || "#/pipeline" });
   globalThis.window = page;
   const copy = prepareHostedPage({ origin: ORIGIN });
   try {
@@ -839,12 +839,13 @@ test("a reload event with a dirty draft shows a banner and does not reload", asy
   }
 });
 
-test("with readOnly the save page lists the groups and has no button", async () => {
+test("with readOnly the save page lists the groups without write controls", async () => {
   const running = await start({ readOnly: true });
   try {
     await makeEdits(running);
     await goToSave(running);
     const text = textOf(running.dom.app);
+    assert.ok(buttonByText(running.dom.app, "Back to editor"));
     assert.ok(text.includes(READ_ONLY) || text.includes(MY_CI_EFFECT), text);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined);
@@ -1308,8 +1309,11 @@ test("settings help, invalid draft blocking and stale timeout refusals", async (
     assert.equal(timeout().getAttribute("aria-invalid"), "true");
     await goToSave(running);
     assert.equal(saveButton(dom.app, "save in my-ci").disabled, true);
-    page.location.hash = "#/pipeline";
+    const back = buttonByText(dom.app, "Back to editor");
+    assert.ok(back);
+    back.fire("click");
     await flush();
+    assert.equal(timeout().getAttribute("aria-invalid"), "true");
     assert.equal(timeout().value, "3060");
     page.withhold();
     change("3070");
@@ -1401,6 +1405,7 @@ for (const pending of [true, false]) {
       const parse = computeMessages(page, "stage-parse").at(-1);
       page.resume();
       await goToSave(running);
+      assert.ok(buttonByText(dom.app, "Back to editor"));
       assert.ok(buttonByText(dom.app, "Review unresolved my-ci settings"));
       buttonByText(dom.app, "Reset settings and reviewers").fire("click");
       await flush();
@@ -1420,3 +1425,41 @@ for (const pending of [true, false]) {
     }
   });
 }
+
+test("direct review entry can return without a prior history entry or open pulls", async () => {
+  const running = await start({
+    hash: "#/save",
+    state: { answers: { preview: () => ({ pulls: [], pull: null, skip: null }) } },
+  });
+  try {
+    const back = buttonByText(running.dom.app, "Back to editor");
+    assert.ok(back);
+    back.fire("click");
+    await flush();
+    assert.ok(buttonByText(running.dom.app, "Undo"));
+    assert.equal(running.page.sent("ready").length, 1);
+  } finally {
+    running.done();
+  }
+});
+
+test("return while pulls load ignores a late preview response", async () => {
+  const running = await start({ state: { answers: { preview: previewAnswer } } });
+  const { page, dom } = running;
+  try {
+    page.withhold();
+    await goToSave(running);
+    const request = page.sent("preview").at(-1);
+    const back = buttonByText(dom.app, "Back to editor");
+    page.resume();
+    back?.fire("click");
+    await flush();
+    page.deliver({ data: { friend: 1, id: request.id, ok: true, payload: previewAnswer({ pull: null }) } });
+    await flush();
+    assert.ok(back);
+    assert.ok(buttonByText(dom.app, "Undo"));
+    assert.equal(buttonByText(dom.app, "Back to editor"), undefined);
+  } finally {
+    running.done();
+  }
+});

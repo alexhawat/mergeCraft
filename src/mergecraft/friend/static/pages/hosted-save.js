@@ -368,7 +368,8 @@ export async function render(state, context) {
     back.addEventListener("click", () => {
       state.focusInvalidSetting = true;
       context.select("my-ci");
-      window.location.hash = context.pipelineHref || "#/pipeline";
+      if (context.backToEditor) context.backToEditor();
+      else window.location.hash = context.pipelineHref || "#/pipeline";
     });
     section.appendChild(back);
     if (!summary.length && context.resetGroup && !state.readOnly) {
