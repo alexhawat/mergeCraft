@@ -311,6 +311,7 @@ def build(
     synthetic: bool = True,
     line_slack: int | None = None,
     campaign_id: str | None = None,
+    unversioned_models: tuple[str, ...] = (),
 ) -> SyntheticCampaign:
     """Write a campaign with ``clean`` and ``defective`` cases below ``root``.
 
@@ -318,6 +319,7 @@ def build(
     docstring); pass it only for a tree under a test's ``tmp_path``.
     ``line_slack`` is declared in the manifest when given; the runs use it.
     ``campaign_id`` overrides the fixture default for dry-run tests.
+    ``unversioned_models`` is declared in the manifest as given.
     """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "synthetic-" if synthetic else ""
@@ -494,6 +496,7 @@ def build(
         "scoring": "location",
         "models": list(MODELS),
         "model_pins": {model: model for model in MODELS},
+        **({"unversioned_models": list(unversioned_models)} if unversioned_models else {}),
         "per_review_timeout_seconds": 60,
         "per_review_token_limit": 1000,
         "per_review_cost_budget_usd": 0.5,

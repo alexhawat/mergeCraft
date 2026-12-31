@@ -1163,6 +1163,11 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         },
         "providers": providers,
     }
+    if campaign.manifest.unversioned_models:
+        summary["unversioned_models"] = campaign.manifest.unversioned_models
+        summary["last_run_date"] = (
+            max(result.pins.recorded_at for result in loaded_runs).date().isoformat()
+        )
     if campaign.protocol.synthetic:
         summary["synthetic"] = True
     return summary

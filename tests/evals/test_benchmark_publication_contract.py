@@ -673,6 +673,28 @@ def test_reported_cost_above_operator_limit_is_rejected(tmp_path: Path) -> None:
         build_publication(manifest, results)
 
 
+def test_a_known_cost_is_published_as_a_possible_list_price_estimate(tmp_path: Path) -> None:
+    """A Codex review's cost is estimated, so no report may call it the actual cost."""
+    manifest, results = _campaign(tmp_path)
+    for path in results:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        receipt = payload["detection"]["case_results"][0]["execution_receipt"]
+        receipt |= {"cost_known": True, "cost_usd": 0.25}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    summary = build_publication(manifest, results)
+    summary_path, report_path = write_publication(summary, output_dir=tmp_path / "published")
+
+    assert [provider.cost_usd for provider in summary.providers] == [0.25, 0.25]
+    disclosure = "where it reports none, an estimate at published list prices"
+    published = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert any(disclosure in limitation for limitation in published["limitations"])
+    report = report_path.read_text(encoding="utf-8")
+    assert "$0.2500" in report
+    assert disclosure in report
+    assert "Actual cost" not in report
+
+
 def test_human_receipt_prevents_manifest_from_flipping_closed_world(tmp_path: Path) -> None:
     manifest, results = _campaign(tmp_path)
     payload = json.loads(manifest.read_text(encoding="utf-8"))

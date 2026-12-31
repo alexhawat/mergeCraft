@@ -366,6 +366,7 @@ Use the opaque identifier in `$ROOT/.run` for HITL custody. Save
 | Field | Value |
 |---|---|
 | `models` | Two immutable `provider/model` versions on distinct providers |
+| `unversioned_models` | Optional. Those of `models` whose provider publishes no versioned identifier. G1 approves them and the report discloses them |
 | `reviewers` | Object mapping two distinct publication aliases to verified numeric GitHub IDs |
 | `mode` | Defaults to `hitl`. Use `file` only with separate approval |
 | `endpoint`, `workflow_digest` | Approved HITL origin and pinned workflow SHA-256 from `evals/campaign_hitl.py`. Omit for file mode |
@@ -427,8 +428,11 @@ authenticate an operator.
   None of them sees reviewer output before labelling. A case the two raters
   cannot agree on is excluded from the campaign with a written reason, within
   the draw's exclusion limit.
-- Provider keys for the two pinned reviewers, and a spend ceiling approved
-  after the pilot.
+- Provider keys or subscription logins for the two pinned reviewers, and a
+  spend ceiling approved after the pilot. With a subscription, turn off extra
+  paid usage first, because the subscription is then the provider-side cap.
+  Costs are list-price values there, not a bill. Codex reports none, so
+  mergeCraft estimates them from the token counts.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
   bar in [evals/release-criteria.md](../evals/release-criteria.md).
 

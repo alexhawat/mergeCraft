@@ -423,6 +423,8 @@ No approved campaign manifest or real comparative result is committed. The
 agent-seeded smoke manifest remains an integrity/readiness artifact only. Model
 pins are operator declarations that must exactly equal the requested slug; the
 runner does not turn a floating provider alias into verified immutable identity.
+Name a model without a versioned identifier in `unversioned_models`, so the
+report discloses it.
 
 ## See also
 

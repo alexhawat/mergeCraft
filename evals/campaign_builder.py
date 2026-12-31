@@ -407,6 +407,7 @@ def write_manifest(
     ceiling_usd: float,
     timeout_seconds: int,
     token_limit: int,
+    unversioned_models: list[str] | None = None,
 ) -> dict[str, int]:
     """Write the answer keys, the manifest and the repeat protocol.
 
@@ -420,6 +421,8 @@ def write_manifest(
         ceiling_usd (float): Approved spend for the whole campaign.
         timeout_seconds (int): Time bound of one review.
         token_limit (int): Advisory token target of one review.
+        unversioned_models (list[str] | None): Those of ``models`` whose provider
+            publishes no versioned identifier; the report discloses them.
 
     Returns:
         dict[str, int]: Settled cases per class.
@@ -486,6 +489,7 @@ def write_manifest(
         "scoring": "location",
         "models": models,
         "model_pins": {model: model for model in models},
+        "unversioned_models": unversioned_models or [],
         "per_review_timeout_seconds": timeout_seconds,
         "per_review_token_limit": token_limit,
         "per_review_cost_budget_usd": review_budget_usd,
@@ -536,6 +540,9 @@ def _main(argv: list[str] | None = None) -> int:
     manifest = commands.add_parser("manifest", help="Write the manifest from the settled labels.")
     manifest.add_argument("root", type=Path)
     manifest.add_argument("--model", action="append", required=True, dest="models")
+    manifest.add_argument(
+        "--unversioned-model", action="append", default=[], dest="unversioned_models"
+    )
     manifest.add_argument("--review-budget-usd", type=float, required=True)
     manifest.add_argument("--ceiling-usd", type=float, required=True)
     manifest.add_argument("--timeout-seconds", type=int, default=1800)
@@ -556,6 +563,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ceiling_usd=args.ceiling_usd,
                 timeout_seconds=args.timeout_seconds,
                 token_limit=args.token_limit,
+                unversioned_models=args.unversioned_models,
             )
             sys.stdout.write(json.dumps(counts, sort_keys=True) + "\n")
             if min(counts.values()) < RELEASE_BAR_CASES_PER_CLASS:

@@ -22,7 +22,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
 from evals import adjudication_pair, campaign_builder
 from evals import repeated_detection as runner
@@ -190,6 +190,7 @@ class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     mode: Literal["hitl", "file"] = "hitl"
     models: list[str]
+    unversioned_models: list[str] = Field(default_factory=list)
     reviewers: dict[str, PositiveInt]
     endpoint: str = ""
     workflow_digest: str = ""
@@ -302,6 +303,7 @@ def _freeze(inputs: Path, config: Config, limits: Limits) -> dict[str, int]:
         ceiling_usd=limits.ceiling,
         timeout_seconds=config.timeout_seconds,
         token_limit=config.token_limit,
+        unversioned_models=config.unversioned_models,
     )
     a, b = _labels(inputs)
     receipt.parent.mkdir(exist_ok=True)
@@ -666,6 +668,7 @@ def _freeze_live(book: Journal, config: Config, limits: Limits) -> str:
     campaign = runner._load_campaign(inputs / "protocol.json")
     if (
         campaign.manifest.models != config.models
+        or campaign.manifest.unversioned_models != config.unversioned_models
         or campaign.manifest.per_review_cost_budget_usd != limits.per_review
         or campaign.manifest.total_campaign_spend_ceiling_usd != limits.ceiling
         or campaign.protocol.synthetic
@@ -690,6 +693,8 @@ def _live(book: Journal) -> None:
         or len(set(config.reviewers.values())) != 2
     ):
         raise ValueError("need two providers and two reviewers")
+    if not set(config.unversioned_models) <= set(config.models):
+        raise ValueError("unversioned_models must name models of the campaign")
     client = None
     if config.mode == "hitl":
         client = CampaignHitl(
