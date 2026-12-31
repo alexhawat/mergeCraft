@@ -133,6 +133,12 @@ pages:
     generator: null
     purpose: Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch.
 
+  - path: docs/ui-proof-evidence.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: UI visual proof gate — Evidence block format, configuration, and how mergeCraft binds proof to the reviewed head SHA.
+
   - path: docs/policy-evidence.md
     audience: consumer
     template: consumer

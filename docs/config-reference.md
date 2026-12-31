@@ -79,6 +79,11 @@ A surviving mutant is evidence of a weak test. Finding zero survivors is not pro
 | `mutation.pathAllowlist` | list of string | `[]` | Restrict mutation testing to matching paths. |
 | `revertProof` | object | `see below` | Configure evidence from reverting a fix. |
 | `revertProof.mode` | shadow / enforce | `"shadow"` | Record or enforce evidence from reverting the fix. |
+| `uiProof` | object | `see below` | Require visual proof when UI paths change. |
+| `uiProof.enabled` | boolean | `false` | Require visual proof for UI file changes. |
+| `uiProof.paths` | list of string | `[]` | Globs for paths that count as UI (built-in defaults apply when empty). |
+| `uiProof.severity` | advisory / blocking | `"advisory"` | `advisory` is a Minor finding; `blocking` is Major. |
+| `uiProof.exemptLabels` | list of string | `[]` | Pull request labels that skip the UI proof gate. |
 | `analyzers` | object | `see below` | Select static analysis behavior. |
 | `analyzers.enabled` | boolean | `true` | Run static analyzers. |
 | `analyzers.inlineBudget` | integer | `8` | Maximum number of inline analyzer findings. |
