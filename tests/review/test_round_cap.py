@@ -12,6 +12,10 @@ from mergecraft.review.round_cap import (
 )
 
 
+def _settings(cap: int) -> RepoSettings:
+    return RepoSettings(review=ReviewSettings.model_validate({"maxReviewRounds": cap}))
+
+
 def test_under_at_over_cap_boundaries() -> None:
     cap = 3
     assert not review_round_cap_exceeded(round_index=2, cap=cap)
@@ -20,7 +24,7 @@ def test_under_at_over_cap_boundaries() -> None:
 
 
 def test_cap_finding_only_once() -> None:
-    settings = RepoSettings(review=ReviewSettings(max_review_rounds=3))
+    settings = _settings(3)
     first = round_cap_findings_for_run(round_index=4, settings=settings, already_posted=False)
     second = round_cap_findings_for_run(round_index=4, settings=settings, already_posted=True)
     assert len(first) == 1
@@ -44,7 +48,7 @@ def _blocker() -> Finding:
 
 
 def _cap_finding(round_index: int = 5) -> Finding:
-    settings = RepoSettings(review=ReviewSettings(max_review_rounds=3))
+    settings = _settings(3)
     return round_cap_findings_for_run(
         round_index=round_index, settings=settings, already_posted=False
     )[0]
@@ -89,6 +93,6 @@ def test_cap_does_not_lift_a_blocker_or_an_untrusted_run() -> None:
 
 
 def test_zero_cap_disables() -> None:
-    settings = RepoSettings(review=ReviewSettings(max_review_rounds=0))
+    settings = _settings(0)
     assert max_review_rounds(settings) == 0
     assert round_cap_findings_for_run(round_index=99, settings=settings, already_posted=False) == []

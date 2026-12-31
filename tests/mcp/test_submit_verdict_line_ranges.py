@@ -8,7 +8,7 @@ schema was rejected and a finding could never be published over a range.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -18,9 +18,13 @@ from mergecraft.findings.agent_adapter import agent_finding_to_finding
 from mergecraft.mcp.review_publish import _comments_from_submission_findings
 from mergecraft.mcp.verdict import SubmitReviewVerdictParams, submit_review_verdict_tool
 
+if TYPE_CHECKING:
+    from mergecraft.mcp.context import ToolContext
+
 
 def _item_schema() -> dict[str, Any]:
-    tool = submit_review_verdict_tool(SimpleNamespace())  # type: ignore[arg-type]
+    # Building the tool only binds the context; nothing reads it until a call.
+    tool = submit_review_verdict_tool(cast("ToolContext", SimpleNamespace()))
     return tool.input_schema["properties"]["findings"]["items"]
 
 
