@@ -50,9 +50,7 @@ async def record_ui_proof_comment_sources(ctx: RunContext) -> None:
                 params=query,
             )
 
-        listing = await collect_list_pages(
-            _page, label=f"PR #{number} ui-proof issue comment"
-        )
+        listing = await collect_list_pages(_page, label=f"PR #{number} ui-proof issue comment")
         comments = listing.rows
     except Exception as err:
         logger.warning("ui_proof: could not list issue comments ({})", type(err).__name__)
