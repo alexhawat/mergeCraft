@@ -185,7 +185,11 @@ What the page shows:
   the draft and are checked by `effective`, base-config items go through
   `compute edit`;
 - the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. Reset either group separately
+  changes handed to the host as a pull request. Choose **Back to editor** above
+  the summary to return to the selected card without saving. The draft, Undo
+  history and unresolved settings stay in the editor. **Review unresolved my-ci
+  settings** takes you straight to the field that needs correction.
+  Reset either group separately
   and use Undo on the pipeline page to restore it. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes
   effect after the pull request merges, because my-ci reads the base branch.

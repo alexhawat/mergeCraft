@@ -457,6 +457,9 @@ function redraw() {
 
 const context = {
   mode: "hosted",
+  backToEditor() {
+    window.location.hash = "#/pipeline";
+  },
   host: bridge,
   api: bridge.call,
   readOnly: false,
@@ -657,22 +660,55 @@ const context = {
   },
 };
 
+// Keep view coordinates local to this editor. The store already owns the
+// selection, draft and undo stack across page changes.
+let editorPosition = null;
+
+function rememberEditor() {
+  const page = main.querySelector(".hosted-pipeline");
+  if (!page) return;
+  const panes = [".graph-pane", ".inspector-pane"].map((selector) => {
+    const pane = page.querySelector(selector);
+    return { selector, x: pane.scrollLeft, y: pane.scrollTop };
+  });
+  editorPosition = { panes, x: window.scrollX, y: window.scrollY };
+}
+
+function restoreEditor(page) {
+  const position = editorPosition;
+  editorPosition = null;
+  if (!position || state.focusInvalidSetting) return;
+  for (const { selector, x, y } of position.panes) {
+    page.querySelector(selector)?.scrollTo?.(x, y);
+  }
+  window.scrollTo?.(position.x, position.y);
+  page.querySelector('a.toolbar-item')?.focus?.({ preventScroll: true });
+}
+
 async function draw() {
+  const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
+  const reviewing = matched?.route === ROUTES[1];
+  if (reviewing) rememberEditor();
   const shell = drawShell();
   drawBaseLine(shell.header);
-  const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
   if (!matched) {
     shell.content.replaceChildren(notice("Unknown page."));
     return;
   }
-  if (matched.route === ROUTES[1]) {
+  if (reviewing) {
+    // Navigation stays available while the host computes the summary.
+    const back = element("button", "small", "Back to editor");
+    back.type = "button";
+    back.addEventListener("click", context.backToEditor);
+    shell.content.appendChild(back);
     await loadPulls();
   }
   try {
     const page = await matched.route.render(state, context);
-    shell.content.replaceChildren(page);
+    shell.content.appendChild(page);
+    if (!reviewing) restoreEditor(page);
   } catch (error) {
-    shell.content.replaceChildren(notice(error.message));
+    shell.content.appendChild(notice(error.message));
   }
 }
 
