@@ -31,7 +31,8 @@ async def record_ui_proof_comment_sources(ctx: RunContext) -> None:
     number = pull.get("number")
     if not isinstance(number, int):
         return
-    repo = ctx.tool_context.repo
+    tool_context = ctx.tool_context
+    repo = tool_context.repo
     try:
         from mergecraft.action.review_pull import _pull_request_body
 
@@ -42,7 +43,7 @@ async def record_ui_proof_comment_sources(ctx: RunContext) -> None:
         from mergecraft.mcp.list_pages import collect_list_pages
 
         async def _page(query: dict[str, Any]) -> list[dict[str, Any]]:
-            return await ctx.tool_context.scm.list_issue_comments(
+            return await tool_context.scm.list_issue_comments(
                 repo.owner,
                 repo.name,
                 number,
