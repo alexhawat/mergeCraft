@@ -667,6 +667,39 @@ export function draftChanges(draft, baseline) {
   return { settings, pipeline, base, myCi: settings || pipeline, dirty: settings || pipeline || base };
 }
 
+/** An edit reply must describe the same change in its text and diff. */
+export function validBaseOutput(answer, baseline, requireDiff = true) {
+  if (typeof answer?.configText !== "string") return false;
+  // Loopback can return just the YAML. The frame requires the host diff.
+  if (!requireDiff && answer.diff === undefined) return true;
+  return typeof answer.diff === "string" &&
+    Boolean(answer.diff.trim()) === (answer.configText !== baseline);
+}
+
+/** One snapshot for the host guard, Issues, preview, and both save actions. */
+export function draftStatus(state) {
+  const changes = draftChanges(state.draft, state.store.original);
+  const issues = [];
+  for (const entries of [state.settingEdits, state.baseEdits, state.modelEdits]) {
+    for (const edit of entries?.values() || []) {
+      issues.push({
+        path: edit.path,
+        code: edit.message ? "not-applied" : "pending",
+        severity: edit.message ? "error" : "warning",
+        message: edit.message || "Checking this edit. The draft still uses the previous value.",
+      });
+    }
+  }
+  const checking = "effectiveDraft" in state && state.effectiveDraft !== state.draft;
+  if (checking && state.refreshFailure?.draft === state.draft) {
+    issues.push({ code: "validation", severity: "error", message: state.refreshFailure.message });
+  }
+  const failure = state.comparison?.draft === state.draft ? state.comparison.error : null;
+  if (failure) issues.push({ code: "comparison", severity: "error", message: failure });
+  const blocked = checking || issues.length > 0;
+  return { ...changes, issues, blocked, dirty: changes.dirty || blocked };
+}
+
 /** Return the controls a host that lacks the message keeps hidden. */
 export function absentControls() {
   return { preview: false, try: false };

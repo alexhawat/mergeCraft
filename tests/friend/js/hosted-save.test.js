@@ -1466,8 +1466,10 @@ test("return while pulls load ignores a late preview response", async () => {
   }
 });
 
-test("base replay with unchanged YAML and empty diff is clean despite retained operations", async () => {
-  const running = await start({ state: { diff: "" } });
+test("an empty base diff permits retry despite retained operations", async () => {
+  const running = await start({ state: {
+    diff: "", answers: { preview: previewAnswer }, plan: { levels: [], verifier: VERIFIER_ROW },
+  } });
   const { dom, page } = running;
   try {
     dom.app.querySelector('[data-node="verifier"]').fire("click");
@@ -1480,6 +1482,12 @@ test("base replay with unchanged YAML and empty diff is clean despite retained o
     assert.ok(textOf(dom.app).includes("Nothing has changed yet."));
     assert.equal(dirtyFlags(page).at(-1), false);
     assert.equal(buttonByText(dom.app, "Open a pull request"), undefined);
+    const pull = control(dom.app, "Pull request");
+    pull.value = "7";
+    pull.fire("change");
+    await flush();
+    assert.ok(!buttonByText(dom.app, "Run the saved pipeline on this pull request").disabled);
+    assert.equal(page.sent("try").length, 0);
     assert.equal(page.sent("save-base").length, 0);
   } finally {
     running.done();
@@ -1549,6 +1557,7 @@ test("late base computation cannot overwrite a corrected field or clear its guar
     const pending = computeMessages(page, "edit").at(-1);
     const protectedWhilePending = dirtyFlags(page).at(-1);
     page.resume();
+    page.reply(page.sent("dirty").at(-1));
     required.checked = false;
     required.fire("change");
     await flush();
@@ -1558,6 +1567,25 @@ test("late base computation cannot overwrite a corrected field or clear its guar
     assert.equal(page.sent("effective").at(-1).payload.baseText, BASE_TEXT);
     assert.equal(protectedWhilePending, true);
     assert.equal(dirtyFlags(page).at(-1), false);
+  } finally {
+    running.done();
+  }
+});
+
+test("failed replay after a partial save cannot replace newer YAML with the baseline", async () => {
+  const state = {};
+  const running = await start({ state });
+  const { dom, page } = running;
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    state.editText = BASE_TEXT;
+    saveButton(dom.app, "save in my-ci").fire("click");
+    await flush();
+    assert.equal(page.sent("save-my-ci").length, 1);
+    assert.equal(page.sent("effective").at(-1).payload.baseText, EDITED_TEXT);
+    assert.equal(dirtyFlags(page).at(-1), true);
+    assert.equal(page.sent("save-base").length, 0);
   } finally {
     running.done();
   }

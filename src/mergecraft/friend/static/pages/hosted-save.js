@@ -6,7 +6,7 @@
  */
 
 import { humanise } from "../forms.js";
-import { missingKeys, ownerOf, pipelinesEqual } from "../hosted-model.js";
+import { draftStatus, missingKeys, ownerOf, pipelinesEqual, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
 import { element, notice, renderDiff } from "../widgets.js";
@@ -203,7 +203,7 @@ function pullSelect(state, context, results) {
 }
 
 /** Draw the preview panel: the pulls, my-ci's skip, the plan and the try button. */
-function previewPanel(state, context) {
+function previewPanel(state, context, status) {
   if (state.absent.preview) {
     return null;
   }
@@ -269,10 +269,10 @@ function previewPanel(state, context) {
     if (state.retryPending || stopped) {
       run.disabled = true;
       run.appendChild(element("span", "muted", state.retryPending ? " — retry pending" : " — review blocked or skipped"));
-    } else if (state.needsReload || state.settingEdits?.size) {
+    } else if (state.needsReload || status.blocked) {
       run.disabled = true;
       run.appendChild(element("span", "muted", " — resolve draft conflicts first"));
-    } else if (state.store.isDirty()) {
+    } else if (status.dirty) {
       run.disabled = true;
       run.setAttribute("title", TRY_DIRTY);
       run.appendChild(element("span", "muted", ` — ${TRY_DIRTY}`));
@@ -361,7 +361,40 @@ export async function render(state, context) {
     section.appendChild(notice(routeError));
   }
 
+  let baseAnswer = null;
+  let baseFailure = null;
+  if (baseOps.length) {
+    try {
+      baseAnswer = await context.recomputeBase(baseOps);
+    } catch (error) {
+      baseFailure = error.message;
+    }
+  }
+  if (baseOps.length && !baseFailure &&
+      (!validBaseOutput(baseAnswer, state.loadBaseText, Boolean(state.requireBaseDiff)) ||
+       baseAnswer.configText !== draft.baseText)) {
+    baseFailure = "the base changes could not be reproduced";
+  }
+  context.comparison?.(draft, baseFailure);
+  const status = draftStatus(state);
+  const models = Array.from(state.modelEdits?.values() || []);
+  const baseChanged = status.base || baseFailure || state.baseEdits?.size ||
+    models.some((edit) => edit.owner === "base");
+  let unresolved = null;
+  if (status.blocked) unresolved = "Resolve pending or invalid edits first.";
+  if (state.needsReload) unresolved = "Review the conflict before reloading.";
+  if (baseFailure) unresolved = baseFailure;
+  if (unresolved) section.appendChild(notice(unresolved));
+  for (const issue of status.issues) {
+    if (issue.code !== "comparison") section.appendChild(notice(issue.message));
+  }
   const invalid = state.settingEdits?.size > 0;
+  if (!status.myCi && (invalid || models.some((edit) => edit.owner === "my-ci")) &&
+      context.resetGroup && !state.readOnly) {
+    section.appendChild(button(
+      "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+    ));
+  }
   if (invalid) {
     const back = element("button", "small", "Review unresolved my-ci settings");
     back.type = "button";
@@ -372,18 +405,12 @@ export async function render(state, context) {
       else window.location.hash = context.pipelineHref || "#/pipeline";
     });
     section.appendChild(back);
-    if (!summary.length && context.resetGroup && !state.readOnly) {
-      section.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
-      ));
-    }
   }
-  const blocked = invalid || refused.length > 0 || routeError !== null;
-  const blockedReason = invalid ? "Resolve pending or invalid settings first" : refused.length
+  const blockedReason = unresolved || (refused.length
     ? refused.map((entry) => entry.reason).join("; ")
-    : routeError;
+    : routeError);
 
-  if (summary.length) {
+  if (status.myCi) {
     const myCi = group("Saved in my-ci");
     const list = element("ul", "changes");
     for (const line of summary) {
@@ -393,8 +420,8 @@ export async function render(state, context) {
     myCi.appendChild(element("p", "muted", MY_CI_EFFECT));
     const save = button(
       "Save in my-ci",
-      () => context.saveMyCi(summary),
-      blocked ? blockedReason : null,
+      () => context.saveMyCi(summary, draft),
+      blockedReason,
       state.readOnly,
     );
     if (save) {
@@ -406,27 +433,10 @@ export async function render(state, context) {
     section.appendChild(myCi);
   }
 
-  let baseAnswer = null;
-  let baseFailure = null;
-  if (baseOps.length) {
-    try {
-      baseAnswer = await context.recomputeBase(baseOps);
-    } catch (error) {
-      baseFailure = error.message;
-    }
-  }
-  const baseChanged =
-    baseOps.length > 0 &&
-    (baseAnswer === null ||
-      baseAnswer.configText !== state.loadBaseText ||
-      (baseAnswer.diff || "").trim() !== "");
-
   if (baseChanged) {
     const base = group("Pull request to the host");
-    let reproducible = true;
     let baseIssue = null;
-    if (baseAnswer) {
-      reproducible = baseAnswer.configText === draft.baseText;
+    if (baseAnswer && !baseFailure) {
       const issues = Array.isArray(baseAnswer.issues) ? baseAnswer.issues : [];
       baseIssue = issues.find((issue) => issue.severity === "error") || null;
       const diff = element("div", "base-diff");
@@ -440,22 +450,13 @@ export async function render(state, context) {
       base.appendChild(element("p", "muted", line));
     }
     base.appendChild(element("p", "muted", BASE_EFFECT));
-    let reason = blocked ? blockedReason : null;
-    if (!reason && baseFailure) {
-      reason = baseFailure;
-    }
-    if (!reason && !reproducible) {
-      reason = "the base changes could not be reproduced";
-    }
-    if (!reason && baseIssue) {
-      reason = baseIssue.message;
-    }
+    const reason = blockedReason || baseIssue?.message;
     if (reason) {
       base.appendChild(notice(reason));
     }
     const save = button(
       "Open a pull request",
-      () => context.saveBase(describeBaseChanges(baseOps)),
+      () => context.saveBase(describeBaseChanges(baseOps), draft),
       reason,
       state.readOnly,
     );
@@ -468,10 +469,10 @@ export async function render(state, context) {
     section.appendChild(base);
   }
 
-  if (!invalid && !summary.length && !baseChanged) {
+  if (!status.dirty && !blockedReason) {
     section.appendChild(notice("Nothing has changed yet."));
   }
-  const preview = previewPanel(state, context);
+  const preview = previewPanel(state, context, status);
   if (preview) {
     section.appendChild(preview);
   }

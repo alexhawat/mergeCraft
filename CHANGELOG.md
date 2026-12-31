@@ -308,6 +308,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The hosted editor clears its unsaved warning when resetting an analyzer
+  restores the loaded configuration. Undo and Redo still work. Rejected
+  timeouts and model IDs stay visible in the editor and in Issues, and a
+  failed YAML comparison blocks saving.
+
 - The hosted pipeline editor now offers **Back to editor** on every review
   summary. Browser Back and Forward between the editor and review keep the
   selected card, unsaved model order and Undo history in the same session.

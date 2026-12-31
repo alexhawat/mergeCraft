@@ -1,5 +1,5 @@
 /** Shared settings validation for the framed and loopback editors. */
-import { applySettingsOperation, checkReply, ownerOf, draftChanges } from "./hosted-model.js";
+import { applySettingsOperation, checkReply, draftChanges, ownerOf, validBaseOutput } from "./hosted-model.js";
 
 export async function validateSetting({ state, host, commit, draw, sendDirty }, path, value) {
   const operation = { kind: "settings.set", path, value };
@@ -73,8 +73,9 @@ export async function reconcileSave({
       body: { configText: load.baseText, operations: baseOps },
     });
     if (state.store !== store) return;
-    if (draftNow() !== live || typeof answer.configText !== "string") {
-      state.banner = "Your draft changed during the save. Review it before reloading.";
+    if (draftNow() !== live || !validBaseOutput(answer, load.baseText, Boolean(state.requireBaseDiff)) ||
+        (load.baseText === state.loadBaseText && answer.configText !== live.baseText)) {
+      state.banner = "Could not reproduce your draft after saving. Review it before reloading.";
       state.needsReload = true;
       await draw();
       return;

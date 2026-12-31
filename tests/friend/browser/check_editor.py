@@ -322,6 +322,8 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
             elif kind == "compute":
                 path = payload["name"].replace("stage-", "stages/")
                 response = client.post("/api/hosted/" + path, json=payload["body"])
+                if path == "stages/parse" and response.status_code == 422:
+                    return {"ok": False, "error": response.json()["error"]}
                 response.raise_for_status()
                 reply = response.json()
             elif kind == "preview":
@@ -533,3 +535,36 @@ def test_unregistered_model_stays_unresolved(hosted: Any) -> None:
     field.press("Tab")
     page.wait_for_function("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty===false")
     assert message not in frame.locator("body").inner_text()
+
+
+def test_rejected_setting_in_issues(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="my-ci"]').click()
+    field = frame.locator('[data-field="timeoutSeconds"]')
+    timeout = field.locator("input")
+    timeout.fill("3000")
+    timeout.press("Tab")
+    page.wait_for_function(
+        "messages.filter(m=>m.type==='effective').at(-1).payload.settings.timeoutSeconds===3000"
+    )
+    frame.get_by_text("3000 s", exact=False).first.wait_for()
+    timeout.fill("3060")
+    timeout.press("Tab")
+    field.locator('[aria-invalid="true"]').wait_for()
+    assert timeout.input_value() == "3060"
+    assert "The draft keeps 3000." in field.inner_text()
+    assert "The draft keeps 3000." in frame.locator(".issues").inner_text()
+    assert (
+        page.evaluate(
+            "messages.filter(m=>m.type==='effective').at(-1).payload.settings.timeoutSeconds"
+        )
+        == 3000
+    )
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.get_by_role("button", name="Save in my-ci").is_disabled()
+    frame.get_by_text("Review unresolved my-ci settings").click()
+    assert timeout.input_value() == "3060"
+    timeout.fill("600")
+    timeout.press("Tab")
+    page.wait_for_function("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty===false")
+    assert "The draft keeps" not in frame.locator("body").inner_text()
