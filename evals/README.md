@@ -226,9 +226,32 @@ Before a draw, approve either the file handoff above or a dedicated HITL run.
 Use a private campaign root outside the checkout. Verify two distinct GitHub
 subjects and publication aliases. If the operator is a reviewer, someone else
 must control the coordinator token and private storage. Rehearse on a disposable
-HITL instance with synthetic data before using real cases. Require the exact
-[workflow](mergecraft-independent.json) digest, blind review v1 and settlement
-revisions. Older servers must wait for an upgrade.
+HITL instance with synthetic data before using real cases.
+
+HITL has no workflow built in. On the HITL side, for every instance:
+
+1. Turn on GitHub login and blind review (`HITL_BLIND_REVIEW=1`).
+2. Copy [mergecraft-independent.json](mergecraft-independent.json) to
+   `$HITL_DATA_DIR/workflows/`. It is the same definition as
+   `examples/blind/review.json` in HITL.
+3. Approve it with `HITL_BLIND_WORKFLOWS=mergecraft-independent@2` and restart.
+   Keep the approval until the settlement is imported: the adapter checks it on
+   every call, also for a running batch.
+4. Create the coordinator token for the run:
+   `hitl token create <name> --scope blind --run <run>`.
+
+The pinned `workflow_digest` is the SHA-256 of the definition as UTF-8 JSON with
+sorted keys and no whitespace, not of the file's bytes. Recompute it from this
+checkout before approving:
+
+```bash
+jq -cjS . evals/mergecraft-independent.json | sha256sum
+```
+
+The adapter computes the same value from its own copy. It refuses a server that
+does not advertise exactly this ID, version and digest, because anyone allowed
+to load workflows there could have used the ID first. A server or a digest from
+version 1 is refused too.
 
 The coordinator supplies a run-scoped blind credential through
 `HITL_BLIND_TOKEN` and an approved HTTPS origin (HTTP only on loopback).
@@ -240,6 +263,10 @@ their IDs and routing. A retry uses the same body and idempotency key.
 Never switch delivery mode or create a replacement batch on a timeout.
 Use `poll_seconds` for a bounded wait, up to 60 seconds. Polling reports
 counts and locks, with one alert after 24 hours of unchanged progress.
+A refusal names its cause without quoting the reply: 401 is an unknown, expired
+or revoked token, 404 is any other lack of access, 409 a closed action or a
+changed run, and 422 a request HITL did not accept. HITL does not compare a pull
+request URL with its repository, so the sheet parser refuses any mismatch.
 
 **Reviewer guide.** Use the assigned account and independent review screen.
 Work alone without AI assistance. Inspect only the change between the listed
@@ -248,7 +275,10 @@ private and local. Save clean with no locations, or defective with every
 distinct added-line location as `path:line`. Defer uncertain items and return
 before finishing. Finish locks the whole submission. After both locks,
 review only the disputed pairs. Choose one original answer and explain why,
-or give a permitted exclusion reason. Both reviewers must confirm the same
+or fill in only "Cannot be labelled because": `unavailable`,
+`not-a-pull-request`, `duplicate` or `labelling-impossible`, optionally followed
+by a colon, a space and an explanation, with no space at the end. HITL accepts
+some values that the import refuses. Both reviewers must confirm the same
 revision. Editing clears the earlier confirmations.
 
 The private `hitl/` directory holds both read-only originals, hashes, comparison
