@@ -292,7 +292,13 @@ def _file_campaign(
     monkeypatch.setattr(cc.campaign_builder, "write_context", fixture._context)
     proposal = cp.probe(tmp_path, github=fixture.Projects())
     sheet = cp.draw(tmp_path, proposal["digest"])
-    config = cc.Config(mode="file", models=["a/1", "b/2"], reviewers={"alice": 1, "bob": 2})
+    config = cc.Config(
+        mode="file",
+        models=["a/1", "b/2"],
+        unversioned_models=["b/2"],
+        operator_custody=True,
+        reviewers={"alice": 1, "bob": 2},
+    )
     folder = tmp_path / "submissions"
     answers: dict[str, Any] = {}
     other: dict[str, Any] = {}
@@ -327,6 +333,9 @@ def test_file_draw_to_frozen_protocol(  # honesty: allow text-only runs the file
     )
     assert cp.verify_draw(tmp_path) == sheet
     assert cc._tree(inputs) == frozen
+    manifest = cc._read(inputs / "manifest.json")
+    assert manifest["unversioned_models"] == ["b/2"]
+    assert manifest["operator_custody"] is True
 
 
 def _settled(folder: Path) -> dict[str, Any]:

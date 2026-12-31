@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from mergecraft.evals.campaign import OPERATOR_CUSTODY_DISCLOSURE
 from mergecraft.evals.release import CampaignSummary
 
 SYNTHETIC_BANNER = "SYNTHETIC — not a result"
@@ -169,8 +170,19 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             f"- Model pin: `{provider.get('model')}` ({provider.get('provider')}); "
             f"known cost: {_rate(provider.get('total_cost_usd')) if provider.get('total_cost_usd') is not None else 'unknown'}."
         )
+    for model in summary.get("unversioned_models") or []:
+        lines.append(
+            f"- `{model}` is not a fixed version. Its provider publishes no versioned "
+            f"identifier, so the model behind the name may have changed between "
+            f"{summary.get('campaign_date')} and {summary.get('last_run_date')}, when these "
+            f"runs started, and may differ now."
+        )
+    if summary.get("operator_custody"):
+        lines.append(f"- {OPERATOR_CUSTODY_DISCLOSURE}")
     lines.extend(
         [
+            "- Costs are what the provider's CLI reported or, where it reports none, an "
+            "estimate at published list prices. Neither is a bill for a subscription login.",
             f"- Protocol: `protocol_sha256:{summary.get('protocol_sha256')}`; "
             f"manifest `campaign_sha256:{summary.get('campaign_sha256')}`.",
             f"- Repetitions: {summary.get('repetitions')}; bootstrap: "

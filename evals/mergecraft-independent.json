@@ -1,8 +1,12 @@
 {
+  "schema_version": "1",
   "id": "mergecraft-independent",
-  "version": 1,
-  "schema": {
-    "item": {
+  "version": 2,
+  "title": "Independent code review labels",
+  "description": "Two people label the same pull requests without seeing each other's work. Synthetic example of one consumer's process.",
+  "item": {
+    "id_field": "pull_url",
+    "schema": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -16,12 +20,12 @@
         "repo": {
           "type": "string",
           "maxLength": 150,
-          "pattern": "^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"
+          "pattern": "^(?!\\.{1,2}/)(?!.*/\\.{1,2}$)[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"
         },
         "pull_url": {
           "type": "string",
           "maxLength": 200,
-          "pattern": "^https://github\\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/pull/[1-9][0-9]*$"
+          "pattern": "^https://github\\.com/(?!\\.{1,2}/)(?![^/]*/\\.{1,2}/)[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/pull/[1-9][0-9]*$"
         },
         "base": {
           "type": "string",
@@ -39,139 +43,148 @@
           "pattern": "^[a-zA-Z0-9.-]+$"
         }
       }
-    },
-    "answer": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "class",
-            "locations"
-          ],
-          "properties": {
-            "class": {
-              "const": "clean"
-            },
-            "locations": {
-              "type": "array",
-              "maxItems": 0
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "class",
-            "locations"
-          ],
-          "properties": {
-            "class": {
-              "const": "defective"
-            },
-            "locations": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 256,
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "maxLength": 512,
-                "pattern": "^[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
-                "not": {
-                  "pattern": "(^|/)\\.{1,2}(/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]"
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "decision": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "final",
-            "discussion"
-          ],
-          "properties": {
-            "final": {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "class",
-                    "locations"
-                  ],
-                  "properties": {
-                    "class": {
-                      "const": "clean"
-                    },
-                    "locations": {
-                      "type": "array",
-                      "maxItems": 0
-                    }
-                  }
-                },
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "class",
-                    "locations"
-                  ],
-                  "properties": {
-                    "class": {
-                      "const": "defective"
-                    },
-                    "locations": {
-                      "type": "array",
-                      "minItems": 1,
-                      "maxItems": 256,
-                      "uniqueItems": true,
-                      "items": {
-                        "type": "string",
-                        "maxLength": 512,
-                        "pattern": "^[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
-                        "not": {
-                          "pattern": "(^|/)\\.{1,2}(/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]"
-                        }
-                      }
-                    }
-                  }
-                }
-              ]
-            },
-            "discussion": {
-              "type": "string",
-              "maxLength": 2000,
-              "pattern": "\\S"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "exclude_reason"
-          ],
-          "properties": {
-            "exclude_reason": {
-              "type": "string",
-              "maxLength": 2000,
-              "pattern": "^(unavailable|not-a-pull-request|duplicate|labelling-impossible)(: .+)?$"
-            }
-          }
-        }
-      ]
     }
   },
-  "link": [
-    "pull_url",
-    "repo"
-  ]
+  "display": {
+    "blocks": [
+      {
+        "type": "facts",
+        "items": [
+          {
+            "label": "Repository",
+            "field": "repo",
+            "style": "mono"
+          },
+          {
+            "label": "Pull request",
+            "field": "pull_url",
+            "style": "mono"
+          },
+          {
+            "label": "Base",
+            "field": "base",
+            "style": "mono"
+          },
+          {
+            "label": "Head",
+            "field": "head",
+            "style": "mono"
+          },
+          {
+            "label": "Licence",
+            "field": "licence",
+            "style": "mono"
+          }
+        ]
+      }
+    ]
+  },
+  "question": {
+    "text": "Does this change introduce a defect?",
+    "help": "Work alone, without AI assistance. Open the pull request yourself: the address is shown as text."
+  },
+  "form": {
+    "fields": [
+      {
+        "name": "class",
+        "label": "Classification",
+        "type": "choice",
+        "required": true,
+        "options": [
+          {
+            "value": "clean",
+            "label": "Clean",
+            "help": "The change has no defect."
+          },
+          {
+            "value": "defective",
+            "label": "Defective",
+            "help": "Name every line that shows a defect."
+          }
+        ]
+      },
+      {
+        "name": "locations",
+        "label": "Locations",
+        "type": "text_list",
+        "help": "One path:line per line, for example src/main.rs:12.",
+        "required": true,
+        "max": 256,
+        "max_length": 512,
+        "pattern": "^(?!.*(?:(?:^|/)\\.{1,2}(?:/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]))[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
+        "show_if": {
+          "answer": "class",
+          "equals": "defective"
+        }
+      }
+    ]
+  },
+  "joint": {
+    "fields": [
+      {
+        "name": "exclude_reason",
+        "label": "Cannot be labelled because",
+        "type": "text",
+        "help": "Fill this in only when the item has to be left out. Start with unavailable, not-a-pull-request, duplicate or labelling-impossible, then a colon, a space and an explanation.",
+        "max_length": 2000,
+        "pattern": "^(unavailable|not-a-pull-request|duplicate|labelling-impossible)(: .+)?$"
+      },
+      {
+        "name": "final",
+        "label": "Proposed label",
+        "type": "group",
+        "required": true,
+        "show_if": {
+          "answer": "exclude_reason",
+          "present": false
+        },
+        "fields": [
+          {
+            "name": "class",
+            "label": "Classification",
+            "type": "choice",
+            "required": true,
+            "options": [
+              {
+                "value": "clean",
+                "label": "Clean",
+                "help": "The change has no defect."
+              },
+              {
+                "value": "defective",
+                "label": "Defective",
+                "help": "Name every line that shows a defect."
+              }
+            ]
+          },
+          {
+            "name": "locations",
+            "label": "Locations",
+            "type": "text_list",
+            "help": "One path:line per line, for example src/main.rs:12.",
+            "required": true,
+            "max": 256,
+            "max_length": 512,
+            "pattern": "^(?!.*(?:(?:^|/)\\.{1,2}(?:/|:)|//|/:|[\\u0000-\\u001F\\u007F-\\u009F]))[^\\s/:\\\\][^:\\\\]*:[1-9][0-9]*$",
+            "show_if": {
+              "answer": "class",
+              "equals": "defective"
+            }
+          }
+        ]
+      },
+      {
+        "name": "discussion",
+        "label": "Explanation",
+        "type": "textarea",
+        "required": true,
+        "max_length": 2000,
+        "pattern": "\\S",
+        "show_if": {
+          "answer": "exclude_reason",
+          "present": false
+        }
+      }
+    ]
+  }
 }

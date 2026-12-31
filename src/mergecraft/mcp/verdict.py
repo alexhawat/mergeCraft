@@ -26,7 +26,7 @@ from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
 )
-from mergecraft.mcp.inline_anchors import valid_finding_line
+from mergecraft.mcp.inline_anchors import FINDING_LINE_PROPERTIES, valid_finding_line
 from mergecraft.mcp.shared import ToolClass, ToolRefusedError, execute, tool
 from mergecraft.mcp.tool_state import TerminalSubmission, ToolState, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE
@@ -1122,6 +1122,7 @@ def validate_submission(
 
 
 _LINE_FIELD_KEYS: tuple[str, ...] = ("line", "start_line", "end_line")
+_OPTIONAL_RANGE_KEYS: frozenset[str] = frozenset({"start_line", "end_line"})
 
 
 def _line_field_error(index: int, key: str, value: object) -> str:
@@ -1137,6 +1138,11 @@ def _validate_finding_line_fields(item: object, index: int) -> None:
         return
     for key in _LINE_FIELD_KEYS:
         if key not in item:
+            continue
+        if item[key] is None and key in _OPTIONAL_RANGE_KEYS:
+            # A recorded finding is dumped with every field, so a single-line
+            # finding comes back with a null range bound. That is "no range",
+            # not a malformed line.
             continue
         if valid_finding_line(item[key]) is None:
             msg = _line_field_error(index, key, item[key])
@@ -1400,11 +1406,12 @@ def _dispatch_row_as_agent_finding(row: dict[str, Any]) -> Any | None:
             path=typed.path,
             body=typed.message,
             severity=typed.severity,
-            line=typed.start_line,
+            line=typed.end_line,
+            start_line=typed.start_line,
             fingerprint=typed.fingerprint,
             **provenance,
         )
-    allowed = {"path", "body", "severity", "line", "fingerprint"}
+    allowed = {"path", "body", "severity", "line", "start_line", "end_line", "fingerprint"}
     try:
         return AgentFinding.model_validate(
             {k: v for k, v in row.items() if k in allowed} | provenance
@@ -1714,9 +1721,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "start_line": {"type": "integer", "minimum": 1},
-                            "end_line": {"type": "integer", "minimum": 1},
+                            **FINDING_LINE_PROPERTIES,
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

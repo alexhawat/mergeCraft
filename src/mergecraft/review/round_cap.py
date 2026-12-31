@@ -2,7 +2,9 @@
 
 Counts only mergeCraft-authored prior reviews (same rule as
 :func:`mergecraft.mcp.checkout.review_round_index`). Exceeding the cap injects
-one blocking finding; it never auto-approves a PR.
+one advisory finding. The cap never changes the approval: a blocker still
+blocks, and a clean diff can still pass, so a pull request past the cap is
+not failed on every later push whatever its code looks like.
 """
 
 from __future__ import annotations
@@ -34,12 +36,16 @@ def review_round_cap_exceeded(*, round_index: int, cap: int) -> bool:
 
 
 def round_cap_finding(*, round_index: int, cap: int) -> Finding:
-    """Blocking finding asking the author to reconsider the approach."""
+    """Advisory finding asking the author to reconsider the approach.
+
+    ``Minor`` so the approval gate, which blocks on ``Critical`` and ``Major``,
+    is left to the findings about the code.
+    """
     return make_finding(
         tool=ROUND_CAP_TOOL,
         rule_id=ROUND_CAP_RULE_ID,
         category="Maintainability & Code Quality",
-        severity="Major",
+        severity="Minor",
         confidence="certain",
         message=(
             f"This pull request is on review round {round_index} (cap {cap}). "

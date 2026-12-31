@@ -75,7 +75,7 @@ def agent_finding_to_finding(
         confidence="likely",
         message=finding.body,
         path=finding.path,
-        start_line=int(finding.line or 1),
+        start_line=int(finding.start_line or finding.line or 1),
         end_line=int(finding.line or 1),
         source="agent",
         evidence=evidence,
@@ -98,7 +98,8 @@ def finding_to_agent_draft(
         path=finding.path,
         body=finding.message,
         severity=finding.severity,
-        line=finding.start_line,
+        line=finding.end_line,
+        start_line=finding.start_line,
         fingerprint=finding.fingerprint,
     )
 

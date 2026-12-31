@@ -167,8 +167,9 @@ model's own findings — was the one source that never got checked. `verify_agen
 withdrawn-memory skip, and a dispatch cap.
 
 **Review round cap (`review.maxReviewRounds`, default 3).** After this many mergeCraft-authored
-review rounds on one PR, the run injects one Major finding asking the author to reconsider the
-approach, then continues on the incremental diff only. The cap never auto-approves; it is not
+review rounds on one PR, the run injects one Minor finding asking the author to reconsider the
+approach, then continues on the incremental diff only. The finding is advisory: the cap never
+changes the approval, so a blocker still blocks and a clean diff can still pass. It is not
 a substitute for human judgment. Repeated reviews of the same head and base-only updates
 with an unchanged author patch use the same round. An unavailable historical patch is counted
 conservatively by commit.

@@ -31,15 +31,29 @@ from mergecraft.evidence.diff_coverage import parse_diff_toc
 from mergecraft.utils.atomic_write import write_bytes_atomically
 
 Document = dict[str, Any]
+#: The approved entry of HITL's ``blind_workflows``. The digest is that of the definition
+#: beside this module in canonical JSON, not of the file's bytes (see ``_workflow``).
 WORKFLOW: Document = {
     "id": "mergecraft-independent",
-    "version": 1,
-    "digest": "341d13de95dd146874b531198585411b6c2cd1ab0cb08817b67a0bbe8ade4fec",
+    "version": 2,
+    "digest": "8089b2317afa2d135104c303a7fb48c264410945ed49c0741fb80ca7d548b568",
+}
+_DEFINITION = Path(__file__).with_name("mergecraft-independent.json")
+#: Fixed sentences for the refusals an operator can act on. A reply's body is never quoted.
+_REFUSALS = {
+    401: "the coordinator credential is unknown, expired or revoked",
+    404: "blind review is off, or the credential has no access to this batch",
+    409: "the action is closed or conflicts with the state of the run",
+    422: "HITL did not accept the request",
 }
 _IDS = {f"case-{n:03}" for n in range(1, 85)}
 _ROW = re.compile(
     r"\| `(case-[0-9]{3})` \| `([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)` \| (https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/pull/[1-9][0-9]*) \| `([a-f0-9]{12})` \| `([a-f0-9]{12})` \| `([A-Za-z0-9.-]+)` \|"
 )
+
+
+class _RefusedError(ValueError):
+    """A refusal whose text is fixed, so it can be shown without exposing review content."""
 
 
 def _digest(data: bytes) -> str:
@@ -81,10 +95,84 @@ def _identifier(name: str) -> bool:
     }
 
 
-def _workflow() -> dict[str, Draft202012Validator]:
-    data = Path(__file__).with_name("mergecraft-independent.json").read_bytes()
-    _require(_digest(data) == WORKFLOW["digest"], "changed HITL workflow")
-    return {key: Draft202012Validator(schema) for key, schema in _decode(data)["schema"].items()}
+def _workflow() -> Document:
+    """The own copy of the pinned definition, checked against the digest HITL computes.
+
+    HITL hashes the definition as UTF-8 JSON with sorted keys and no whitespace, so the
+    layout of the file does not matter and any change of its content does.
+    """
+    definition = _decode(_DEFINITION.read_bytes())
+    canonical = json.dumps(
+        definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    own = {
+        "id": definition.get("id"),
+        "version": definition.get("version"),
+        "digest": _digest(canonical.encode()),
+    }
+    _require(own == WORKFLOW, "changed HITL workflow")
+    return definition
+
+
+def _blank(value: Any) -> bool:
+    """Whether HITL reads ``value`` as no answer."""
+    if isinstance(value, dict):
+        return all(map(_blank, value.values()))
+    return value is None or value in ("", [])
+
+
+def _shown(field: Document, answers: Document) -> bool:
+    """Evaluate the two kinds of condition the pinned definition uses."""
+    if "show_if" not in field:
+        return True
+    condition = dict(field["show_if"])
+    answer = answers.get(condition.pop("answer"))
+    ((test, expected),) = condition.items()
+    _require(test in {"equals", "present"})
+    return bool((answer is not None) == expected if test == "present" else answer == expected)
+
+
+def _value(field: Document, value: Any) -> Any:
+    """One answered field, checked as HITL checks it. An unknown field type is refused."""
+    kind = field["type"]
+    if kind == "group":
+        return _fill(field["fields"], value)
+    if kind == "choice":
+        _require(value in [option["value"] for option in field["options"]])
+        return value
+    _require(kind in {"text", "textarea", "text_list"})
+    texts = value if kind == "text_list" else [value]
+    _require(isinstance(texts, list) and all(isinstance(text, str) and text for text in texts))
+    _require(len(set(texts)) == len(texts) <= field.get("max", len(texts)))
+    _require(
+        all(
+            len(text) <= field["max_length"] and re.search(field["pattern"], text) for text in texts
+        )
+    )
+    return value
+
+
+def _fill(fields: list[Document], value: Any) -> Document:
+    """Return ``value`` in the one shape mergeCraft uses, or refuse what the form refuses.
+
+    HITL returns an answer as it was sent and takes ``null``, ``""``, ``[]`` and ``{}`` for
+    an absent one. Here an absent list is always ``[]`` and any other absent field is left
+    out, so a clean label is ``{"class": "clean", "locations": []}`` whoever sent it.
+    """
+    _require(isinstance(value, dict) and value.keys() <= {field["name"] for field in fields})
+    answers: Document = {}
+    lists: Document = {}
+    for field in fields:
+        name = field["name"]
+        given = value.get(name)
+        if field["type"] == "text_list":
+            lists[name] = []
+        if _blank(given):
+            _require(not (field.get("required") and _shown(field, answers)))
+        else:
+            _require(_shown(field, answers))
+            answers[name] = _value(field, given)
+    return lists | answers
 
 
 @dataclass(frozen=True)
@@ -129,7 +217,7 @@ def parse_sheet(sheet: bytes) -> list[Document]:
     rows = []
     items = []
     urls: set[str] = set()
-    validator = _workflow()["item"]
+    validator = Draft202012Validator(_workflow()["item"]["schema"])
     for line in sheet.decode().split("\n"):
         match = _ROW.fullmatch(line)
         if not match:
@@ -191,16 +279,16 @@ def _time(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _validate_answer(
-    inputs: Path, name: str, answer: Document, validator: Draft202012Validator
-) -> None:
-    _require(validator.is_valid(answer))
-    if answer["locations"]:
+def _label(inputs: Path, name: str, answer: Any, form: Document) -> Document:
+    """One label in mergeCraft's shape, on lines the case's own patch adds or keeps."""
+    label = _fill(form["fields"], answer)
+    if label["locations"]:
         patch = (inputs / "cases" / name / "task.patch").read_text()
         lines = {
             f"{file.path}:{line}" for file in parse_diff_toc(patch) for _, line in file.line_map
         }
-        _require(set(answer["locations"]) <= lines, "invalid HITL new-side location")
+        _require(set(label["locations"]) <= lines, "invalid HITL new-side location")
+    return label
 
 
 def _archive_slots(
@@ -208,7 +296,7 @@ def _archive_slots(
     inputs: Path,
     slots: list[Document],
     aliases: list[str],
-    validator: Draft202012Validator,
+    form: Document,
 ) -> tuple[Document, list[str]]:
     _require(
         isinstance(slots, list) and len(slots) == 2 and {s["alias"] for s in slots} == set(aliases)
@@ -221,9 +309,8 @@ def _archive_slots(
         finished.append(slot["finished_at"])
         answers = slot["answers"]
         _require(isinstance(answers, dict) and answers.keys() == _IDS)
-        for name, answer in answers.items():
-            _validate_answer(inputs, name, answer, validator)
-        document = {"rater": slot["alias"], "labeled_at": slot["finished_at"], "cases": answers}
+        labels = {name: _label(inputs, name, answer, form) for name, answer in answers.items()}
+        document = {"rater": slot["alias"], "labeled_at": slot["finished_at"], "cases": labels}
         LabelSet.model_validate(document)
         path = private / ("reviewer-a.json" if slot["alias"] == aliases[0] else "reviewer-b.json")
         data = _encode(document)
@@ -239,7 +326,7 @@ def _settle(
     aliases: list[str],
     finished: list[str],
     inputs: Path,
-    validators: dict[str, Draft202012Validator],
+    workflow: Document,
 ) -> dict[str, str]:
     cases = template["cases"]
     _require(
@@ -256,15 +343,13 @@ def _settle(
         _require(min(map(_time, times)) >= max(map(_time, finished)))
         signed = max(times, key=_time)
         latest = max(latest, signed, key=_time)
-        decision = row["decision"]
-        _require(validators["decision"].is_valid(decision))
+        decision = _fill(workflow["joint"]["fields"], row["decision"])
         if "exclude_reason" in decision:
             reason = decision["exclude_reason"]
             _require(reason == reason.strip() and exclusion_reason_code(reason) is not None)
             exclusions[name] = reason
         else:
-            final = decision["final"]
-            _validate_answer(inputs, name, final, validators["answer"])
+            final = _label(inputs, name, decision["final"], workflow["form"])
             _require(final in cases[name]["raters"].values())
             cases[name].update(decision, agreed_by=aliases, date=_time(signed).date().isoformat())
     template.update(resolved_by=aliases, resolved_at=latest)
@@ -388,9 +473,11 @@ class CampaignHitl:
                                 data.extend(chunk)
                                 _require(len(data) <= 32 * 1024 * 1024)
                             return _decode(bytes(data))
-                        _require(
-                            response.status_code in {429, 502, 503, 504}, "HITL request refused"
-                        )
+                        status = response.status_code
+                        if status not in {429, 502, 503, 504}:
+                            raise _RefusedError(
+                                _REFUSALS.get(status, f"HITL request refused with status {status}")
+                            )
                 except httpx.TransportError:
                     if attempt == 2:
                         raise ValueError("HITL unavailable") from None
@@ -399,17 +486,29 @@ class CampaignHitl:
         raise ValueError("HITL unavailable")
 
     def check(self) -> None:
-        """Check capability with a run-scoped coordinator credential."""
+        """Check the credential and that HITL offers exactly the own copy of the workflow.
+
+        Anyone allowed to load workflows could have taken its id first, so a server that
+        advertises another version or digest is refused, as is one from before version 2.
+        """
         _workflow()
         try:
             meta = self._request("meta")
+        except _RefusedError as refusal:
+            raise _RefusedError(f"HITL independent workflow unavailable: {refusal}") from None
+        except (ValueError, RecursionError, httpx.HTTPError):
+            raise ValueError("HITL independent workflow unavailable") from None
+        try:
             _require(
                 meta["features"]["blind_review_v1"] is True
                 and isinstance(meta["blind_workflows"], list)
                 and any(_encode(w) == _encode(WORKFLOW) for w in meta["blind_workflows"])
             )
-        except (ValueError, TypeError, KeyError, RecursionError, httpx.HTTPError):
-            raise ValueError("HITL independent workflow unavailable") from None
+        except (ValueError, TypeError, KeyError, RecursionError):
+            raise _RefusedError(
+                "HITL independent workflow unavailable: turn blind review on there, load and "
+                f"approve {WORKFLOW['id']} version {WORKFLOW['version']} from the same definition"
+            ) from None
 
     def advance(
         self,
@@ -425,6 +524,8 @@ class CampaignHitl:
             return self._advance(
                 root, sheet_sha256, slack, approved_exclusions_sha256, poll_seconds
             )
+        except _RefusedError as refusal:
+            raise ValueError(f"HITL transfer blocked: {refusal}") from None
         except (
             ValueError,
             TypeError,
@@ -533,9 +634,9 @@ class CampaignHitl:
             )
             return _progress(private, progress)
 
-        validators = _workflow()
+        workflow = _workflow()
         slots = get("export", "slots")["slots"]
-        hashes, finished = _archive_slots(private, source, slots, aliases, validators["answer"])
+        hashes, finished = _archive_slots(private, source, slots, aliases, workflow["form"])
         comparison = private / "comparison.json"
         if comparison.exists():
             saved = _decode(comparison.read_bytes())
@@ -569,7 +670,7 @@ class CampaignHitl:
             return _progress(private, progress)
         _require(progress["state"] == "complete")
         decisions = get("settlement", "decisions")["decisions"]
-        exclusions = _settle(template, decisions, aliases, finished, source, validators)
+        exclusions = _settle(template, decisions, aliases, finished, source, workflow)
         _check_exclusions(source, private, exclusions)
         _seal(private / "settlement.json", _encode(decisions))
         if exclusions:

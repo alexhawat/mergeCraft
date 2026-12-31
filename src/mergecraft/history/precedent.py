@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 PRECEDENT_SCHEMA_VERSION: Final = "1"
 PRECEDENT_FILE_NAME: Final[str] = "precedent-shadow.json"
 LOOKUP_BUDGET_S: float = 20.0
-"""How long checking the index and all lookups of one review may take together."""
 
 SkipReason = Literal["untrusted_tier", "index_unavailable", "no_findings", "lookup_error"]
 ResultT = TypeVar("ResultT")
