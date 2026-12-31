@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+
+if TYPE_CHECKING:
+    from mergecraft.scm.protocol import ScmProvider
 
 from mergecraft.agents.gates import blocking_findings
 from mergecraft.config.settings import RepoSettings, UiProofSettings
@@ -243,7 +246,7 @@ async def test_record_ui_proof_lists_comments_via_params(monkeypatch, tmp_path: 
         agent_id="claude",
         repo=RepoIdentity(owner="o", name="r"),
         payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request", issue_number=7)),
-        scm=_Scm(),
+        scm=cast("ScmProvider", _Scm()),
         modes=compute_modes("claude"),
         tool_state=state,
         mcp_server_url="",
