@@ -14,9 +14,14 @@ import pytest
 from pydantic import ValidationError
 
 from mergecraft.agents.verifier import AgentFinding
-from mergecraft.findings.agent_adapter import agent_finding_to_finding
+from mergecraft.findings.agent_adapter import agent_finding_to_finding, finding_to_agent_draft
 from mergecraft.mcp.review_publish import _comments_from_submission_findings
-from mergecraft.mcp.verdict import SubmitReviewVerdictParams, submit_review_verdict_tool
+from mergecraft.mcp.tool_call import argument_schema_error
+from mergecraft.mcp.verdict import (
+    SubmitReviewVerdictParams,
+    _dispatch_row_as_agent_finding,
+    submit_review_verdict_tool,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -138,6 +143,28 @@ def test_a_recorded_finding_can_be_submitted_again() -> None:
             mode="json", exclude={"raised_by", "raised_by_model", "raised_by_models"}
         )
         assert _submit(dumped).model_dump() == first.model_dump()
+
+
+def test_a_recorded_finding_passes_the_schema_check_of_a_real_call() -> None:
+    """The server validates arguments against the schema before the model sees them."""
+    tool = submit_review_verdict_tool(cast("ToolContext", SimpleNamespace()))
+    for lines in ({"line": 12}, {"start_line": 10, "end_line": 12}):
+        dumped = _submit({**_BASE, **lines}).model_dump(
+            mode="json", exclude={"raised_by", "raised_by_model", "raised_by_models"}
+        )
+        assert None in (dumped["start_line"], dumped["end_line"])
+        arguments = {"verdict": "request_changes", "summary": "s", "findings": [dumped]}
+        assert argument_schema_error(tool, arguments, {}) is None
+
+
+@pytest.mark.parametrize("lines", [{"line": 12}, {"line": 12, "start_line": 10}])
+def test_a_range_survives_the_normalized_finding_and_back(lines: dict[str, int]) -> None:
+    draft = _submit({**_BASE, **lines})
+    finding = agent_finding_to_finding(draft, rule_id="agent:draft", lens="")
+    folded = _dispatch_row_as_agent_finding(finding.model_dump(mode="json"))
+    assert folded is not None
+    for back in (finding_to_agent_draft(finding), folded):
+        assert (back.line, back.start_line) == (draft.line, draft.start_line)
 
 
 def test_a_null_line_is_still_refused() -> None:

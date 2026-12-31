@@ -26,7 +26,7 @@ from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
 )
-from mergecraft.mcp.inline_anchors import valid_finding_line
+from mergecraft.mcp.inline_anchors import FINDING_LINE_PROPERTIES, valid_finding_line
 from mergecraft.mcp.shared import ToolClass, ToolRefusedError, execute, tool
 from mergecraft.mcp.tool_state import TerminalSubmission, ToolState, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE
@@ -1406,7 +1406,8 @@ def _dispatch_row_as_agent_finding(row: dict[str, Any]) -> Any | None:
             path=typed.path,
             body=typed.message,
             severity=typed.severity,
-            line=typed.start_line,
+            line=typed.end_line,
+            start_line=typed.start_line,
             fingerprint=typed.fingerprint,
             **provenance,
         )
@@ -1729,34 +1730,14 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {
-                                "type": "integer",
-                                "minimum": 1,
-                                "description": (
-                                    "Line the finding is on; for a range, its last line. "
-                                    "Omit for a file-level finding."
-                                ),
-                            },
-                            "start_line": {
-                                "type": "integer",
-                                "minimum": 1,
-                                "description": "First line of a multi-line range.",
-                            },
-                            "end_line": {
-                                "type": "integer",
-                                "minimum": 1,
-                                "description": (
-                                    "Last line of a range; another spelling of line. "
-                                    "Must equal line when both are sent."
-                                ),
-                            },
+                            **FINDING_LINE_PROPERTIES,
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),
                             },
                             "body": {"type": "string"},
                             "suggestion": {
-                                "type": "string",
+                                "type": ["string", "null"],
                                 "description": "Replacement text for the exact cited lines.",
                             },
                             "fingerprint": {"type": "string"},

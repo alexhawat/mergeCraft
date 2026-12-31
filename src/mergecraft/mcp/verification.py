@@ -34,6 +34,7 @@ from mergecraft.findings.agent_adapter import (
     normalize_agent_findings_via_pipeline,
 )
 from mergecraft.findings.causality import CausalityValidationError, validate_blocking_finding
+from mergecraft.mcp.inline_anchors import FINDING_LINE_PROPERTIES
 from mergecraft.mcp.shared import ToolClass, execute, tool
 from mergecraft.mcp.tool_state import AnalyzerRunState, primary_repo_state
 from mergecraft.review_taxonomy import FINDING_SEVERITIES
@@ -493,6 +494,11 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                     "fingerprint": item.fingerprint,
                     "path": item.finding.path,
                     "line": item.finding.line,
+                    **(
+                        {"startLine": item.finding.start_line}
+                        if item.finding.start_line is not None
+                        else {}
+                    ),
                     "severity": item.finding.severity,
                     "citedFile": item.cited_file,
                     "prompt": item.brief,
@@ -527,10 +533,8 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
-                            "start_line": {"type": "integer", "minimum": 1},
-                            "end_line": {"type": "integer", "minimum": 1},
-                            "suggestion": {"type": "string"},
+                            **FINDING_LINE_PROPERTIES,
+                            "suggestion": {"type": ["string", "null"]},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

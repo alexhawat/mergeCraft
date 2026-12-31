@@ -79,8 +79,7 @@ def format_review_quality_block(
         summary if isinstance(summary, CampaignSummary) else CampaignSummary.model_validate(summary)
     )
     campaign_id = parsed.campaign_id
-    raw_date = (parsed.model_extra or {}).get("campaign_date")
-    campaign_date = raw_date if isinstance(raw_date, str) and raw_date else "date not recorded"
+    campaign_date = parsed.campaign_date or "date not recorded"
     lines = [
         f"> **Review quality is measured.** Published campaign `{campaign_id}` "
         f"({campaign_date}); see the [review-quality tracking issue]({QUALITY_ISSUE}) "

@@ -20,6 +20,7 @@ from mergecraft.mcp.context import (
     ToolContext,
 )
 from mergecraft.mcp.server import build_common_tools
+from mergecraft.mcp.tool_call import argument_schema_error
 from mergecraft.mcp.tool_state import AnalyzerRunState, init_tool_state
 from mergecraft.mcp.verification import (
     record_finding_verdict_tool,
@@ -399,9 +400,9 @@ async def test_suggestion_survives_verification_and_dispatch(
     from mergecraft.mcp.verdict import _dispatch_row_as_agent_finding
 
     ctx = _ctx(tmp_path)
-    schema = verify_agent_findings_tool(ctx).input_schema["properties"]["findings"]["items"]
-    assert schema["properties"]["suggestion"]["type"] == "string"
+    tool = verify_agent_findings_tool(ctx)
     draft = {**_finding("Handle empty input"), "start_line": 10, "suggestion": "return None"}
+    assert argument_schema_error(tool, {"findings": [draft]}, {}) is None
     planned: list[verifier.AgentFinding] = []
     plan = verifier.plan_agent_verifications
 
@@ -415,3 +416,26 @@ async def test_suggestion_survives_verification_and_dispatch(
     assert dispatched is not None
     for finding in (planned[0], dispatched):
         assert (finding.start_line, finding.line, finding.suggestion) == (10, 12, "return None")
+
+
+@pytest.mark.asyncio
+async def test_a_line_range_reaches_the_verifier_and_the_stored_row(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    row = {
+        "path": "src/app.py",
+        "body": "`user` may be None here.",
+        "severity": "Major",
+        "line": 12,
+        "start_line": 10,
+        "end_line": None,
+        "suggestion": None,
+    }
+    assert argument_schema_error(verify_agent_findings_tool(ctx), {"findings": [row]}, {}) is None
+
+    plan = await _plan(ctx, [row])
+
+    (queued,) = plan["dispatch"]
+    assert (queued["startLine"], queued["line"]) == (10, 12)
+    assert "`src/app.py:10-12`" in queued["prompt"]
+    (stored,) = ctx.tool_state.agent_findings
+    assert (stored["start_line"], stored["end_line"]) == (10, 12)

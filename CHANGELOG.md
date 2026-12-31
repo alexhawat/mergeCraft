@@ -27,8 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAI's list prices and marked as an estimate. Codex reports no cost itself. A
   configured review cost budget now counts these reviews too.
 - A detection campaign can name a model that has no fixed version in
-  `unversioned_models`. The report says so, and the release gate refuses a summary that
-  leaves it out.
+  `unversioned_models`. The report says so and gives the run dates, and the release gate
+  refuses a summary that leaves either out or states other dates.
+- An operator who is also a rater can keep a detection campaign's private files by
+  setting `operator_custody` before the draw. The report discloses it, and the release
+  gate refuses a summary that leaves it out.
 - GPT-6.1 Terra is in the model catalog as `openai/gpt-6.1-terra`, so it can be set as
   the judge model. mergeCraft previously ignored that setting as an unknown model.
 - Detection campaigns can collect two independent reviews through a pinned HITL
@@ -305,6 +308,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accept stored findings without a suggested replacement in verification and verdict calls.
 - Include Pipfile.lock and go.sum in lockfile review policy. Preserve suggestion ranges
   during verification and keep the finding marker intact on GitHub comment recovery.
 - Require human review when every changed file is ignored and a dependency lockfile changed.
@@ -315,7 +319,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
   listed both in its schema and then refused them as unknown fields, so a finding that
   followed the schema failed the whole submission. A finding over a range is now published
-  as a multi-line review comment.
+  as a multi-line review comment. The range also survives `verify_agent_findings` and the
+  merge of findings from other reviewers. A range that leaves its diff hunk becomes a
+  comment on one line.
 - A detection campaign checks the human settlement and its exclusions before it asks
   for approval or seals them. Invalid input previously blocked the run for good.
 - Detection campaigns work with the current HITL blind review again. They now use version 2
