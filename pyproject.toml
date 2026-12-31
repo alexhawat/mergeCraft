@@ -31,7 +31,7 @@ dependencies = [
     # so httpcore is declared directly rather than left to httpx's transitive tree.
     "httpcore>=1.0.9,<1.1",
     "rich>=15.0.0,<16.0",
-    "typer>=0.29.0,<0.30",
+    "typer>=0.29.0,<0.31",
     "pyyaml>=6.0,<7.0",
     "pydantic>=2.14.0,<3.0",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
@@ -65,8 +65,8 @@ mergecraft = "mergecraft.cli.entrypoint:main"
 [project.optional-dependencies]
 # Optional in-process OpenAI Agents SDK integration.
 agents = [
-    "openai-agents==0.28.0",
-    "openai==3.74.1",
+    "openai-agents==0.30.0",
+    "openai==3.76.1",
 ]
 # W8 / D6 — `tracing` extra behind which `logfire` and `opentelemetry-*` live.
 # Imports are lazy and guarded inside the sink factory; `make ci-resume` passes
@@ -89,9 +89,9 @@ dev = [
     "bandit[toml]==1.9.4",
     "pip-audit==2.10.1",
     "types-PyYAML==6.0.12.20260906",
-    "types-jsonschema==4.26.0.20261006",
+    "types-jsonschema==4.26.0.20261224",
     "pyright==1.1.414",
-    "basedpyright==1.40.2",
+    "basedpyright==1.40.3",
     "pytest-cov==7.1.0",
     "pytest-randomly==5.1.0",
     "pytest-split==0.11.0",
@@ -104,8 +104,8 @@ dev = [
     # Pinned to analyzers/catalog/typos.yaml — repo-native typo checker (#427).
     "typos==1.53.0",
     # BR0 / D14b — property-based tests for redaction transforms (BR1 RED suite).
-    "hypothesis==6.177.1",
-    "pydantic-evals==2.83.0",
+    "hypothesis==6.179.0",
+    "pydantic-evals==2.84.0",
 ]
 langfuse = [
     # Python SDK v5 requires Langfuse Cloud or self-hosted Langfuse >=4.59.0.
