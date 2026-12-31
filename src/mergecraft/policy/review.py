@@ -1582,6 +1582,40 @@ def evaluate_policy_without_review_diff(
 
 
 def ensure_policy_evaluated(ctx: Any) -> list[Finding]:
+    """Include unreviewed locks on both pre-dispatch and checkout skips."""
+    from mergecraft.analyzers.finding import make_finding
+    from mergecraft.review_policy.ignore_paths import ignored_lockfiles
+
+    rows = _repository_policy_findings(ctx)
+    state = ctx.tool_state
+    triage = getattr(state, "triage", None)
+    if triage is not None and triage.recognizer == "ignorePaths" and triage.tier == "skip":
+        locks = ignored_lockfiles(state.ignored_review_paths)
+        if locks:
+            rows.append(
+                make_finding(
+                    tool="policy",
+                    rule_id="unreviewed-dependency-lockfile",
+                    category="Security & Privacy",
+                    severity="Major",
+                    confidence="certain",
+                    message=(
+                        "Dependency lockfile changed without automated review. "
+                        "A human must verify the dependency changes before merging."
+                    ),
+                    path=locks[0],
+                    start_line=None,
+                    end_line=None,
+                    source="analyzer",
+                    scope="change",
+                    introduced_by_pr="true",
+                    evidence=locks,
+                )
+            )
+    return rows
+
+
+def _repository_policy_findings(ctx: Any) -> list[Finding]:
     """Return this run's policy findings, evaluating them once per diff path.
 
     One computed population serves every seam that decides a verdict: the

@@ -64,14 +64,34 @@ if TYPE_CHECKING:
     from mergecraft.config.settings import RepoSettings, ReviewSettings
     from mergecraft.scm.protocol import ScmProvider
 
+DEPENDENCY_LOCKFILES: Final = (
+    "uv.lock",
+    "poetry.lock",
+    "Cargo.lock",
+    "yarn.lock",
+    "Gemfile.lock",
+    "composer.lock",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+)
 DEFAULT_IGNORE_PATHS: Final[tuple[str, ...]] = (
     "**/CHANGELOG.md",
-    "**/*.lock",
-    "**/package-lock.json",
+    *(f"**/{name}" for name in DEPENDENCY_LOCKFILES),
 )
-"""Default globs. ``**/*.lock`` covers ``uv.lock``, ``Cargo.lock``, ``poetry.lock`` and
-``yarn.lock``; minified files are matched by
-:func:`mergecraft.classify.generated_files.classify_path` on top of these."""
+"""Minified files are matched separately by generated-file classification."""
+
+
+def ignored_lockfiles(paths: Sequence[str]) -> list[str]:
+    """Identify dependency locks independently of which glob ignored them."""
+    return [path for path in paths if path.rpartition("/")[2] in DEPENDENCY_LOCKFILES]
+
+
+def all_ignored_reason(paths: Sequence[str]) -> str:
+    """Explain skips that still require human review."""
+    if ignored_lockfiles(paths):
+        return "Dependency lockfile changed without automated review. Requires human review."
+    return f"nothing to review: all {len(paths)} changed file(s) are ignored by config"
+
 
 IGNORED_PATHS_HEADING: Final[str] = "### Not reviewed (ignored by config)"
 INPUT_ENV: Final[str] = "INPUT_IGNORE_PATHS"

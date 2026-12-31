@@ -72,7 +72,7 @@ async def _run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent: FakeAgent
 async def test_an_all_ignored_pr_records_the_ignore_reason_on_a_neutral_packet(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    listed = _listing(monkeypatch, ["CHANGELOG.md", "uv.lock"])
+    listed = _listing(monkeypatch, ["CHANGELOG.md", "app.min.js"])
     agent = FakeAgent()
 
     rec = await _run(monkeypatch, tmp_path, agent)
@@ -113,3 +113,14 @@ async def test_a_partially_ignored_pr_carries_no_ignore_reason(
     assert agent.calls, "a pull request with a reviewable file reaches the agent"
     packet = rec.report_status_calls[-1]["packet"]
     assert packet.triage is None
+
+
+async def test_lockfile_skip_cannot_take_the_neutral_workflow_exception(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _listing(monkeypatch, ["uv.lock"])
+    rec = await _run(monkeypatch, tmp_path, FakeAgent())
+    assert rec.raised is None, rec.raised
+    approval = {run["name"]: run for run in rec.status_check_runs}["mergecraft-approval"]
+    assert approval["conclusion"] == "failure"
+    assert rec.report_status_calls[-1]["packet"].decision.verdict == "failure"

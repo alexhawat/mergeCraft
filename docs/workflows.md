@@ -621,11 +621,16 @@ on:
             CHANGELOG.md
 ```
 
-Ignored files are listed in the review under "Not reviewed (ignored by config)",
-and a pull request whose every changed file is ignored passes quickly with
-"nothing to review", leaving approval to a human. Changelogs (`**/CHANGELOG.md`),
-lockfiles (`**/*.lock`, `**/package-lock.json`) and minified files are ignored by
-default (a `generated/` directory is reviewed unless `**/generated/**` is added); `review.ignorePaths` in `.mergecraft/config.yaml` adds
+Ignored files appear under "Not reviewed (ignored by config)". With other files in
+scope, review proceeds without the ignored files. When every file is ignored,
+a change to a dependency lockfile raises a Major finding and fails
+`mergecraft-approval` for human review. Other entirely ignored changes, including
+changelog-only and minified-only changes, still skip review with neutral approval.
+
+Defaults cover `CHANGELOG.md`, minified files and these dependency lockfiles at
+any depth: `uv.lock`, `poetry.lock`, `Cargo.lock`, `yarn.lock`, `Gemfile.lock`,
+`composer.lock`, `pnpm-lock.yaml` and `package-lock.json`. Other names such as
+`notes.lock` stay in scope. `review.ignorePaths` in `.mergecraft/config.yaml` adds
 globs, and `review.ignorePathDefaults: false` reviews the defaults again. A
 renamed file is ignored only when both its old and new names match. The
 config is read from the base branch only, so a pull request cannot opt its own
