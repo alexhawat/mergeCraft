@@ -311,6 +311,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a multi-line review comment.
 - A detection campaign checks the human settlement and its exclusions before it asks
   for approval or seals them. Invalid input previously blocked the run for good.
+- Detection campaigns work with the current HITL blind review again. They now use version 2
+  of the `mergecraft-independent` workflow, which the HITL operator loads and approves
+  (see [the steps](evals/README.md#independent-review-through-hitl)). The new digest covers
+  the definition's content instead of the file's bytes, so update `workflow_digest` in
+  `campaign.json`. A refused transfer now says whether the token, access, run state or
+  request was the cause.
 - The Action images ship node-tar 8.1.12 inside npm. This clears two high-severity
   advisories (CVE-2026-162048 and CVE-2026-162092) and stops the image scan failing.
 - An OpenCode review that stops before doing anything is now told once to start. Such
