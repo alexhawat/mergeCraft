@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from _pytest.monkeypatch import MonkeyPatch
-
 from mergecraft.agents.gates import blocking_findings
 from mergecraft.config.settings import RepoSettings, UiProofSettings
 from mergecraft.review.ui_proof import (
@@ -171,9 +169,7 @@ def test_parse_evidence_blocks_multiple() -> None:
     assert blocks[0][0].screenshots[0].endswith("a.png")
 
 
-def test_ensure_ui_proof_evaluated_caches_on_tool_state(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
+def test_ensure_ui_proof_evaluated_caches_on_tool_state(tmp_path: Path, monkeypatch) -> None:
     from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
     from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
     from mergecraft.utils.github import GitHubClient

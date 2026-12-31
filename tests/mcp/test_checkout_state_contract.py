@@ -48,6 +48,8 @@ RETAINED_TOOL_FIELDS = {
     "final_summary_written",
     "finalize_failure",
     "fix_labels",
+    "pull_request_body_cached",
+    "pull_request_comment_bodies",
     "pull_request_labels",
     "pull_request_title",
     "red_green_declaration",

@@ -1792,9 +1792,7 @@ async def publish_github_review(
     evidence_line = ui_proof_evidence_summary_line(evaluation)
     if evidence_line:
         agent_body = (
-            f"{agent_body.rstrip()}\n\n{evidence_line}"
-            if agent_body.strip()
-            else evidence_line
+            f"{agent_body.rstrip()}\n\n{evidence_line}" if agent_body.strip() else evidence_line
         )
     from mergecraft.findings.ledger import (
         hydrate_finding_ledger_from_progress_comment,

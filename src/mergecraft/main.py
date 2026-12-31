@@ -133,7 +133,6 @@ from mergecraft.action.review_pull import (
     _resolve_run_risk_config,
     _resolve_run_risk_grade,
 )
-from mergecraft.review.ui_proof_gate import record_ui_proof_comment_sources
 from mergecraft.action.review_pull import (
     _resolve_run_pull_request_metadata as _resolve_run_pull_request_metadata,
 )
@@ -167,6 +166,7 @@ from mergecraft.action.review_verdict import (
 from mergecraft.action.review_verdict import (
     publication_skip_reason as publication_skip_reason,
 )
+from mergecraft.review.ui_proof_gate import record_ui_proof_comment_sources
 
 
 class RunContext(ActionRunState):

@@ -72,6 +72,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |
 | [trust-policy](trust-policy.md) | consumer | Two-axis trust policy — execution vs authority, selfReview levels, approval and the merge gate, base snapshot rule. |
+| [ui-proof-evidence](ui-proof-evidence.md) | consumer | UI visual proof gate — Evidence block format, configuration, and how mergeCraft binds proof to the reviewed head SHA. |
 | [ultramarine-second-reviewer](ultramarine-second-reviewer.md) | consumer | Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring. |
 | [uninstall](uninstall.md) | consumer | Pause reviews or remove mergeCraft, its credentials and its integrations from a repository. |
 | [upgrade](upgrade.md) | consumer | Move the CLI and the GitHub Action pin to a new release together, and roll back. |
