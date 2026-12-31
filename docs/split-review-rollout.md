@@ -58,6 +58,34 @@ original filtered diffs. The run counts include one integration pass.
 
 These plans do not establish review quality or authorize automatic execution.
 
+## Codex backup reviewer sizing
+
+On 2026-12-31 the Codex backup reviewer completed 200 of 200 eligible parts with
+`openai/gpt-6.1-terra` on Codex 0.179.0 and the Action image
+`sha256:ef408b67f22bb4eb433623643336d8a0843864c31330c1beaa1af7d3c34e9037`.
+The one-sided 95% Wilson lower bound is 98.67%, above the 90% requirement. The
+observed maxima are 54 changed hunks and 2,914 diff lines per part. There were no
+exclusions, retries, fallbacks or rate limits.
+
+The parts replay historical changes from 21 source PRs on isolated drafts. The
+reviews ran in local containers with a ChatGPT login and a read-only GitHub
+token, so none could publish. Two reviews were suspended for about 45 minutes
+and finished on their first attempt.
+
+The [part ledger](../evals/labeled_pr_accuracy/split_sizing_terra_2026-12-31.csv)
+lists each part's size, verdict, finding count and the SHA-256 of its archived
+record. The ledger alone cannot prove coverage. Use the archived records with
+the reducer to regenerate the row.
+
+An earlier run of the same 200 parts, with `openai/gpt-5.6-terra` on an older
+image, completed 182. Its 18 unfinished parts were first repeated as a separate
+trial, which is not counted here. The model and the image both changed, so the
+improvement cannot be credited to either one.
+
+This row covers the backup reviewer only. The primary reviewer's row was measured
+on an older image and does not apply to this one. The result shows that reviews
+finish. It does not measure review quality or authorize automatic execution.
+
 ## Paired boundary corpus
 
 `evals/labeled_pr_accuracy/cases/rollout_boundary_cases.yaml` extends the synthetic
