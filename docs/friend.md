@@ -310,6 +310,21 @@ repositories.** Everything else on the page keeps working.
 
 ## Saving
 
+In the hosted editor, **Review and save** compares the current settings,
+reviewers in order (including each slot’s credential name) and resulting
+base YAML with the loaded version. For example, turn on an inherited
+analyzer and choose **Reset**. If the YAML matches again and nothing else
+changed, the host clears the unsaved warning. **Undo** restores the override
+and **Redo** returns to the inherited setting.
+
+A pending or rejected edit keeps the warning active. Check **Issues** and
+correct the value in its field. For example, entering 3060 for a timeout
+limited to 3000 leaves the last accepted timeout in the draft. To discard
+one group, reset it in **Review and save**. If the editor cannot reproduce
+the YAML, it blocks both saves. Review the remaining edits before using
+**Reload**, which discards the local draft. Retry uses the saved configuration
+and stays unavailable while changes or unresolved edits remain.
+
 **Review and save** shows the two files' diffs, the issues and the places the
 document can go. Nothing is written until the primary button is pressed, and a
 document with an error cannot be saved. A save checks an agent's timeout, lens

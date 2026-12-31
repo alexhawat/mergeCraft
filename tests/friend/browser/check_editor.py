@@ -316,11 +316,14 @@ def hosted(context: Any, friend_repo: Path) -> Iterator[Any]:
                 reply["origins"]["agents"] = {name: "my-ci" for name in agents}
                 reply["config"]["agents"] = agents
                 base = yaml.safe_load(payload["baseText"])
+                reply["config"].pop("analyzers", None)
                 if "analyzers" in base:
                     reply["config"]["analyzers"] = base["analyzers"]
             elif kind == "compute":
                 path = payload["name"].replace("stage-", "stages/")
                 response = client.post("/api/hosted/" + path, json=payload["body"])
+                if path == "stages/parse" and response.status_code == 422:
+                    return {"ok": False, "error": response.json()["error"]}
                 response.raise_for_status()
                 reply = response.json()
             elif kind == "preview":
@@ -478,3 +481,90 @@ def test_review_return_keeps_chain(hosted: Any, traverse: bool) -> None:
     types = page.evaluate("messages.map(m=>m.type)")
     assert types.count("ready") == types.count("load") == 1
     assert not {"save-base", "save-my-ci", "try", "set-key"}.intersection(types)
+
+
+def test_analyzer_net_changes(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Analyzers", exact=True).click()
+    frame.get_by_placeholder("Search analyzers").fill("actionlint")
+    library = frame.locator(".analyzer-library")
+
+    def count(n: int) -> None:
+        library.get_by_text(f"1 shown · {n} of 70 on.", exact=False).wait_for()
+
+    def dirty() -> bool:
+        return page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+
+    count(3)
+    library.get_by_text("actionlint · auto · inherited").click()
+    library.get_by_role("button", name="actionlint On", exact=True).click()
+    count(4)
+    assert dirty()
+    library.get_by_role("button", name="actionlint Reset").click()
+    count(3)
+    frame.get_by_role("link", name="Review and save").click()
+    frame.get_by_text("Nothing has changed yet.").wait_for()
+    assert frame.locator(".base-diff, .save-button").count() == 0
+    assert not dirty()
+    frame.get_by_role("button", name="Back to editor").click()
+    frame.get_by_text("Undo", exact=True).click()
+    count(4)
+    assert dirty()
+    frame.get_by_text("Redo", exact=True).click()
+    count(3)
+    assert not dirty()
+    assert not page.evaluate("messages.some(m=>m.type.startsWith('save-'))")
+
+
+def test_unregistered_model_stays_unresolved(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="reviewer"]').click()
+    field = frame.get_by_label("Other model", exact=True).first
+    field.fill("unregistered/my-model")
+    field.press("Tab")
+    message = "Register provider unregistered in the trusted base configuration first."
+    frame.locator(".model-picker").get_by_text(message).wait_for()
+    assert message in frame.locator(".issues").inner_text()
+    assert page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+    frame.get_by_role("link", name="Review and save").click()
+    frame.get_by_role("heading", name="Review and save").wait_for()
+    assert "Nothing has changed yet." not in frame.locator("body").inner_text()
+    frame.get_by_role("button", name="Back to editor").click()
+    assert field.input_value() == "unregistered/my-model"
+    field.fill("openai/gpt-5")
+    field.press("Tab")
+    page.wait_for_function("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty===false")
+    assert message not in frame.locator("body").inner_text()
+
+
+def test_rejected_setting_in_issues(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="my-ci"]').click()
+    field = frame.locator('[data-field="timeoutSeconds"]')
+    timeout = field.locator("input")
+    timeout.fill("3000")
+    timeout.press("Tab")
+    page.wait_for_function(
+        "messages.filter(m=>m.type==='effective').at(-1).payload.settings.timeoutSeconds===3000"
+    )
+    frame.get_by_text("3000 s", exact=False).first.wait_for()
+    timeout.fill("3060")
+    timeout.press("Tab")
+    field.locator('[aria-invalid="true"]').wait_for()
+    assert timeout.input_value() == "3060"
+    assert "The draft keeps 3000." in field.inner_text()
+    assert "The draft keeps 3000." in frame.locator(".issues").inner_text()
+    assert (
+        page.evaluate(
+            "messages.filter(m=>m.type==='effective').at(-1).payload.settings.timeoutSeconds"
+        )
+        == 3000
+    )
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.get_by_role("button", name="Save in my-ci").is_disabled()
+    frame.get_by_text("Review unresolved my-ci settings").click()
+    assert timeout.input_value() == "3060"
+    timeout.fill("600")
+    timeout.press("Tab")
+    page.wait_for_function("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty===false")
+    assert "The draft keeps" not in frame.locator("body").inner_text()

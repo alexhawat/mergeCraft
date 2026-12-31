@@ -20,6 +20,7 @@ const BASE_TEXT = [
   "    - docs/**",
   "",
 ].join("\n");
+const EDITED_TEXT = BASE_TEXT.replace("{role: verifier}", "{role: verifier, required: true}");
 const MY_CI_EFFECT = "takes effect at the next run or retry; queued runs keep their settings";
 const BASE_EFFECT = "takes effect after the pull request merges, because my-ci reads the base branch";
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
@@ -176,8 +177,9 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
         editCalls += 1;
         return {
           configText:
-            editCalls > 1 && status.editText !== undefined ? status.editText : body.configText,
-          diff: status.diff || "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
+            editCalls > 1 && status.editText !== undefined ? status.editText :
+              status.diff === "" ? body.configText : EDITED_TEXT,
+          diff: status.diff ?? "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
           issues: status.editIssues || [],
           commentWarnings: [],
         };
@@ -388,7 +390,7 @@ test("save-base carries exactly baseCommit, configText and summary, and the diff
     const sent = running.page.sent("save-base").at(-1);
     assert.deepEqual(Object.keys(sent.payload).sort(), ["baseCommit", "configText", "summary"]);
     assert.equal(sent.payload.baseCommit, COMMIT);
-    assert.equal(sent.payload.configText, BASE_TEXT);
+    assert.equal(sent.payload.configText, EDITED_TEXT);
     assert.ok(Array.isArray(sent.payload.summary));
     assert.ok(!JSON.stringify(running.page.messages()).includes("DIFF-SENTINEL"));
   } finally {
@@ -1459,6 +1461,131 @@ test("return while pulls load ignores a late preview response", async () => {
     assert.ok(back);
     assert.ok(buttonByText(dom.app, "Undo"));
     assert.equal(buttonByText(dom.app, "Back to editor"), undefined);
+  } finally {
+    running.done();
+  }
+});
+
+test("an empty base diff permits retry despite retained operations", async () => {
+  const running = await start({ state: {
+    diff: "", answers: { preview: previewAnswer }, plan: { levels: [], verifier: VERIFIER_ROW },
+  } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="verifier"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    await goToSave(running);
+    assert.ok(textOf(dom.app).includes("Nothing has changed yet."));
+    assert.equal(dirtyFlags(page).at(-1), false);
+    assert.equal(buttonByText(dom.app, "Open a pull request"), undefined);
+    const pull = control(dom.app, "Pull request");
+    pull.value = "7";
+    pull.fire("change");
+    await flush();
+    assert.ok(!buttonByText(dom.app, "Run the saved pipeline on this pull request").disabled);
+    assert.equal(page.sent("try").length, 0);
+    assert.equal(page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a replay mismatch blocks both destinations, including a real my-ci change", async () => {
+  const running = await start({ state: { editText: "unexpected YAML" } });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.equal(saveButton(running.dom.app, "save in my-ci").disabled, true);
+    assert.equal(dirtyFlags(running.page).at(-1), true);
+  } finally {
+    running.done();
+  }
+});
+
+test("Issues keeps rejected timeout separate from the accepted draft until correction", async () => {
+  const state = { properties: {
+    timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 },
+  } };
+  const running = await start({ state });
+  const { page, dom } = running;
+  try {
+    dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const change = async (value) => {
+      const field = dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      field.value = value;
+      field.fire("change");
+      await flush();
+    };
+    await change("3000");
+    const rejection = "Must be at most 3000 seconds";
+    state.parseRefusal = { code: "invalid", message: rejection };
+    await change("3060");
+    assert.equal(page.sent("effective").at(-1).payload.settings.timeoutSeconds, 3000);
+    assert.match(textOf(dom.app.querySelector(".issues")), /Must be at most 3000 seconds.*draft keeps 3000/);
+    page.withhold();
+    await change("3060");
+    const old = computeMessages(page, "stage-parse").at(-1);
+    page.resume();
+    state.parseRefusal = null;
+    await change("600");
+    page.deliver({ data: { friend: 1, id: old.id, ok: false,
+      error: { code: "invalid", message: rejection } } });
+    await flush();
+    assert.equal(dirtyFlags(page).at(-1), false);
+    assert.doesNotMatch(textOf(dom.app), /Must be at most 3000 seconds/);
+  } finally {
+    running.done();
+  }
+});
+
+test("late base computation cannot overwrite a corrected field or clear its guard", async () => {
+  const running = await start({ state: { diff: "" } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="verifier"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    page.withhold();
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    const pending = computeMessages(page, "edit").at(-1);
+    const protectedWhilePending = dirtyFlags(page).at(-1);
+    page.resume();
+    page.reply(page.sent("dirty").at(-1));
+    required.checked = false;
+    required.fire("change");
+    await flush();
+    page.deliver({ data: { friend: 1, id: pending.id, ok: true,
+      payload: { configText: EDITED_TEXT, diff: "+required", issues: [], commentWarnings: [] } } });
+    await flush();
+    assert.equal(page.sent("effective").at(-1).payload.baseText, BASE_TEXT);
+    assert.equal(protectedWhilePending, true);
+    assert.equal(dirtyFlags(page).at(-1), false);
+  } finally {
+    running.done();
+  }
+});
+
+test("failed replay after a partial save cannot replace newer YAML with the baseline", async () => {
+  const state = {};
+  const running = await start({ state });
+  const { dom, page } = running;
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    state.editText = BASE_TEXT;
+    saveButton(dom.app, "save in my-ci").fire("click");
+    await flush();
+    assert.equal(page.sent("save-my-ci").length, 1);
+    assert.equal(page.sent("effective").at(-1).payload.baseText, EDITED_TEXT);
+    assert.equal(dirtyFlags(page).at(-1), true);
+    assert.equal(page.sent("save-base").length, 0);
   } finally {
     running.done();
   }

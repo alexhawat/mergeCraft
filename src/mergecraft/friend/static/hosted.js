@@ -12,10 +12,12 @@ import {
   applyPipelineOperation,
   checkReply,
   createRefresher,
+  draftChanges,
+  draftStatus,
   hideAfterRefusal,
   ownerOf,
-  pipelinesEqual,
   toShape2,
+  validBaseOutput,
 } from "./hosted-model.js";
 import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
@@ -61,6 +63,9 @@ const state = {
   writing: false,
   reloadAsked: false,
   settingEdits: new Map(),
+  baseEdits: new Map(),
+  requireBaseDiff: true,
+  modelEdits: new Map(),
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
@@ -158,7 +163,7 @@ function draftNow() {
 }
 
 function sendDirty() {
-  const dirty = state.store.isDirty() || state.settingEdits.size > 0;
+  const dirty = draftStatus(state).dirty;
   if (dirty === state.lastDirty) {
     return;
   }
@@ -166,11 +171,14 @@ function sendDirty() {
   bridge.request("dirty", { dirty }).catch(() => {});
 }
 
+let refreshSequence = 0;
+
 /**
  * Ask my-ci for the effective config of the current draft, then the view, and
  * draw. Failures keep the draft and are shown as a notice.
  */
 async function refresh() {
+  const sequence = ++refreshSequence;
   clearPreview();
   state.effectiveDraft = null;
   const draft = draftNow();
@@ -183,6 +191,7 @@ async function refresh() {
         pipeline: draft.pipeline,
       }),
     );
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     const view = checkReply(
       "view",
       await bridge.request("compute", {
@@ -195,13 +204,19 @@ async function refresh() {
         },
       }),
     );
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     state.effectiveDraft = draft;
+    state.refreshFailure = null;
     state.effective = effective;
-    state.view = view;
+    state.view = { ...view };
+    state.viewIssues = view.issues || [];
     state.message = null;
   } catch (error) {
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     state.message = error.message;
+    state.refreshFailure = { draft, message: error.message };
   }
+  sendDirty();
   await draw();
 }
 
@@ -209,7 +224,7 @@ const scheduleRefresh = createRefresher(() => refresh());
 
 /** Take a reload the host asked for: at once, or on request when the draft has edits. */
 function hostReload() {
-  if (state.store && (state.store.isDirty() || state.settingEdits.size)) {
+  if (state.store && draftStatus(state).dirty) {
     state.banner = CHANGED_ELSEWHERE;
     state.needsReload = true;
     redraw();
@@ -263,19 +278,37 @@ function commit(next, logEntries) {
 }
 
 async function editBase(operations) {
-  const draft = draftNow();
-  try {
-    const answer = await bridge.request("compute", {
-      name: "edit",
-      body: { configText: draft.baseText, operations },
-    });
-    if (typeof answer.configText !== "string") {
-      throw new Error("my-ci's edit answer did not carry a configuration text");
+  const [op] = operations;
+  // Only edits that replace a field supersede one another. Keep separate
+  // requests for additive operations such as adding two lens agents.
+  const key = op.path || op.field || op.kind === "chain.assign" || op.kind === "skipPaths.set"
+    ? JSON.stringify([op.kind, op.path, op.name, op.field, op.slot])
+    : Symbol(op.kind);
+  const entry = { operations, path: op.path || op.name || op.kind };
+  state.baseEdits.set(key, entry);
+  sendDirty();
+  // Rebuild from the loaded text so Reset compares against the same YAML
+  // as Review. A correction supersedes the older request for that field.
+  while (state.baseEdits.get(key) === entry) {
+    const draft = draftNow();
+    const previous = operationsFor(draft.log, state.effective.origins, "base");
+    try {
+      const answer = await context.recomputeBase([...previous, ...operations]);
+      if (state.baseEdits.get(key) !== entry) return;
+      if (draft !== draftNow()) continue;
+      if (!validBaseOutput(answer, state.loadBaseText)) {
+        throw new Error("The base edit did not return consistent configuration text and diff.");
+      }
+      state.baseEdits.delete(key);
+      commit({ baseText: answer.configText }, operations);
+    } catch (error) {
+      if (state.baseEdits.get(key) !== entry) return;
+      if (draft !== draftNow()) continue;
+      entry.message = error.message;
+      state.message = error.message;
+      await draw();
+      return;
     }
-    commit({ baseText: answer.configText }, operations);
-  } catch (error) {
-    state.message = error.message;
-    await draw();
   }
 }
 
@@ -367,7 +400,7 @@ async function previewPull(number) {
   const sequence = state.previewSequence;
   const current = () => sequence === state.previewSequence && draftNow() === draft;
   state.previewPull = number;
-  if (state.effectiveDraft !== draft || state.settingEdits?.size) {
+  if (draftStatus(state).blocked) {
     state.pullError = "Check your draft and resolve pending settings before previewing.";
     return draw();
   }
@@ -405,8 +438,8 @@ async function tryRun(selected) {
   const number = state.previewPull;
   const sequence = state.previewSequence;
   if (number !== selected || number === null || !state.plan || state.readOnly ||
-      (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined") || state.store.isDirty() ||
-      state.settingEdits?.size || state.retryPending || state.needsReload) return;
+      (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined") || draftStatus(state).dirty ||
+      state.retryPending || state.needsReload) return;
   state.retryPending = true;
   try {
     const answer = checkReply("try", await bridge.request("try", { pull: number }));
@@ -427,6 +460,10 @@ function resetGroup(group) {
   if (state.writing) return;
   // validateSetting checks the exact map entry again after each await.
   // Clearing it also retires any responses still in flight.
+  if (group === "base") state.baseEdits.clear();
+  for (const [path, edit] of state.modelEdits) {
+    if (edit.owner === group) state.modelEdits.delete(path);
+  }
   if (group === "my-ci") {
     state.settingEdits.clear();
     state.focusInvalidSetting = false;
@@ -634,8 +671,9 @@ const context = {
       name: "edit",
       body: { configText: state.loadBaseText, operations },
     }),
-  saveMyCi: async (summary) => {
-    if (state.readOnly || state.settingEdits.size) {
+  saveMyCi: async (summary, reviewed) => {
+    const status = draftStatus(state);
+    if (state.readOnly || state.needsReload || status.blocked || !status.myCi || reviewed !== draftNow()) {
       return;
     }
     const draft = draftNow();
@@ -656,8 +694,9 @@ const context = {
       await handleRefusal(error);
     }
   },
-  saveBase: async (summary) => {
-    if (state.readOnly || state.settingEdits.size) {
+  saveBase: async (summary, reviewed) => {
+    const status = draftStatus(state);
+    if (state.readOnly || state.needsReload || status.blocked || !status.base || reviewed !== draftNow()) {
       return;
     }
     const draft = draftNow();
@@ -729,6 +768,47 @@ function restoreEditor(page) {
   page.querySelector("a.toolbar-item")?.focus?.({ preventScroll: true });
 }
 
+// A picker that rejects a manual ID sets custom validity without emitting
+// a slot operation. Keep that text outside the accepted pipeline.
+function connectModelFields(page) {
+  const name = state.selection?.id;
+  if (!name) return;
+  page.querySelectorAll(".slot-row, .chain-row").forEach((row, index) => {
+    const field = row.querySelector('[aria-label="Other model"]');
+    if (!field) return;
+    const owner = row.classList.contains("slot-row") ? "my-ci" : "base";
+    const path = `agents.${name}.modelChain.${index}`;
+    const refused = Array.from(state.baseEdits.values()).find(({ operations }) => {
+      const [op] = operations;
+      return op.kind === "chain.assign" && op.name === name && op.slot === "p" + index;
+    });
+    const edit = state.modelEdits.get(path) || refused;
+    if (edit) {
+      field.value = edit.value ?? edit.operations[0].slug;
+      if (edit.message) {
+        field.setAttribute("aria-invalid", "true");
+        field.setCustomValidity?.(edit.message);
+        row.querySelector('[role="status"]').textContent = edit.message;
+      }
+    }
+    function validate() {
+      if (field.validity?.customError) {
+        state.modelEdits.set(path, { owner, path, value: field.value, message: field.validationMessage });
+        sendDirty();
+        redraw();
+      } else if (state.modelEdits.delete(path)) {
+        sendDirty();
+      }
+    }
+    const select = row.querySelector('[aria-label="Model"]');
+    row.addEventListener("change", (event) => {
+      if (event.target === field || (event.target === select && select.value && select.value !== "*")) {
+        validate();
+      }
+    });
+  });
+}
+
 async function draw() {
   const sequence = ++drawSequence;
   const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
@@ -751,10 +831,23 @@ async function draw() {
     if (sequence !== drawSequence) return;
   }
   try {
-    const page = await matched.route.render(state, context);
+    if (state.view) {
+      state.view.issues = [...state.viewIssues, ...draftStatus(state).issues];
+    }
+    const page = await matched.route.render(state, reviewing ? {
+      ...context,
+      comparison(draft, error) {
+        if (sequence !== drawSequence || draft !== draftNow()) return;
+        state.comparison = { draft, error };
+        sendDirty();
+      },
+    } : context);
     if (sequence !== drawSequence) return;
     shell.content.appendChild(page);
-    if (!reviewing) restoreEditor(page);
+    if (!reviewing) {
+      connectModelFields(page);
+      restoreEditor(page);
+    }
   } catch (error) {
     shell.content.appendChild(notice(error.message));
   }
@@ -765,6 +858,8 @@ async function reloadBase() {
   // Only an explicit reload discards uncommitted input. Save acknowledgements
   // must preserve newer pending validations and rejected text across applyLoad.
   state.settingEdits.clear();
+  state.baseEdits.clear();
+  state.modelEdits.clear();
   applyLoad(load);
   sendDirty();
   await refresh();
@@ -785,13 +880,8 @@ function applyLoad(load) {
     pipeline: toShape2(load.pipeline),
     log: [],
   };
-  // A changed-back setting or slot may still have operations in the replay log.
-  state.store = createStore(state.draft, (live, original) =>
-    live.baseText === original.baseText &&
-    JSON.stringify(live.settings) === JSON.stringify(original.settings) &&
-    pipelinesEqual(live.pipeline, original.pipeline) &&
-    !operationsFor(live.log, state.effective?.origins || {}, "base").length,
-  );
+  state.store = createStore(state.draft, (live, original) => !draftChanges(live, original).dirty);
+  state.draft = draftNow();
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }
