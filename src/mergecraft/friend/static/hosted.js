@@ -19,7 +19,7 @@ import {
   toShape2,
   validBaseOutput,
 } from "./hosted-model.js";
-import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
+import { operationsFor, commitDraft, reconcileSave, syncDraft, validateBase, validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
 import { element, notice, workspaceShortcutAllowed } from "./widgets.js";
@@ -231,7 +231,6 @@ async function refresh() {
     state.refreshFailure = null;
     state.effective = effective;
     state.view = { ...view };
-    state.viewIssues = view.issues || [];
     state.message = null;
   } catch (error) {
     if (sequence !== refreshSequence || draft !== draftNow()) return;
@@ -287,14 +286,7 @@ function clearFeedback() {
 
 function commit(next, logEntries) {
   clearFeedback();
-  const draft = draftNow();
-  state.store.push({
-    baseText: next.baseText === undefined ? draft.baseText : next.baseText,
-    settings: next.settings === undefined ? draft.settings : next.settings,
-    pipeline: next.pipeline === undefined ? draft.pipeline : next.pipeline,
-    log: [...(draft.log || []), ...(logEntries || [])],
-  });
-  state.draft = state.store.current();
+  commitDraft(state, next, logEntries);
   sendDirty();
   scheduleRefresh().catch(() => {});
 }
@@ -310,7 +302,7 @@ async function applyAnalyzerPreset(operations, draft) {
   if (operations.some((op) => ownerOf(op, origins) !== "base")) {
     throw new Error("The host controls one of these settings. Preview again.");
   }
-  const replay = [...operationsFor(draft.log, origins, "base"), ...operations];
+  const replay = [...operationsFor(draft.log, "base"), ...operations];
   if (replay.length > 64) {
     throw new Error("The editor accepts up to 64 base edits together. Review existing edits or change fewer checks individually.");
   }
@@ -335,39 +327,8 @@ async function applyAnalyzerPreset(operations, draft) {
   }
 }
 
-async function editBase(operations) {
-  const [op] = operations;
-  // Only edits that replace a field supersede one another. Keep separate
-  // requests for additive operations such as adding two lens agents.
-  const key = op.path || op.field || op.kind === "chain.assign" || op.kind === "skipPaths.set"
-    ? JSON.stringify([op.kind, op.path, op.name, op.field, op.slot])
-    : Symbol(op.kind);
-  const entry = { operations, path: op.path || op.name || op.kind };
-  state.baseEdits.set(key, entry);
-  sendDirty();
-  // Rebuild from the loaded text so Reset compares against the same YAML
-  // as Review. A correction supersedes the older request for that field.
-  while (state.baseEdits.get(key) === entry) {
-    const draft = draftNow();
-    const previous = operationsFor(draft.log, state.effective.origins, "base");
-    try {
-      const answer = await context.recomputeBase([...previous, ...operations]);
-      if (state.baseEdits.get(key) !== entry) return;
-      if (draft !== draftNow()) continue;
-      if (!validBaseOutput(answer, state.loadBaseText)) {
-        throw new Error("The base edit did not return consistent configuration text and diff.");
-      }
-      state.baseEdits.delete(key);
-      commit({ baseText: answer.configText }, operations);
-    } catch (error) {
-      if (state.baseEdits.get(key) !== entry) return;
-      if (draft !== draftNow()) continue;
-      entry.message = error.message;
-      state.message = error.message;
-      await draw();
-      return;
-    }
-  }
+function editBase(operations) {
+  return validateBase({ state, host: bridge, commit, draw, sendDirty }, operations);
 }
 
 function commitPipeline(operation) {
@@ -530,7 +491,7 @@ function resetGroup(group) {
   const defaults = group === "base"
     ? { baseText: state.loadBaseText }
     : { pipeline: state.loadPipeline, settings: state.loadSettings };
-  const log = draft.log.filter((op) => ownerOf(op, state.effective.origins) !== group);
+  const log = draft.log.filter((entry) => entry.owner !== group);
   state.store.push({ ...draft, ...defaults, log });
   state.draft = draftNow();
   clearFeedback();
@@ -603,6 +564,7 @@ const context = {
   api: bridge.call,
   readOnly: false,
   reload: redraw,
+  sendDirty,
   select: (id) => {
     const isAgent = ((state.view && state.view.agents) || []).some((agent) => agent.name === id);
     state.selection = { kind: isAgent ? "agent" : "stage", id };
@@ -670,14 +632,14 @@ const context = {
     state.templateNames[`${reviewerIndex}:${slotIndex}`] = name;
     redraw();
   },
-  applyTemplate: (pipeline) => {
+  applyTemplate: (pipeline, insert = false) => {
     state.setupPanel = "";
     state.templateId = "";
     state.templateNames = {};
     const next = toShape2(pipeline);
     // The replacement is logged like any other my-ci edit, so a later reload
     // replays it; `local` keeps it off the wire (the host has no such operation).
-    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next }]);
+    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next, insert }]);
   },
   addLensAgent: (lens, after) => {
     state.setupPanel = "";
@@ -786,7 +748,7 @@ const context = {
     if (!state.store.undo()) {
       return;
     }
-    state.draft = draftNow();
+    syncDraft(state);
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
@@ -795,7 +757,7 @@ const context = {
     if (!state.store.redo()) {
       return;
     }
-    state.draft = draftNow();
+    syncDraft(state);
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
@@ -829,47 +791,6 @@ function restoreEditor(page) {
   page.querySelector("a.toolbar-item")?.focus?.({ preventScroll: true });
 }
 
-// A picker that rejects a manual ID sets custom validity without emitting
-// a slot operation. Keep that text outside the accepted pipeline.
-function connectModelFields(page) {
-  const name = state.selection?.id;
-  if (!name) return;
-  page.querySelectorAll(".slot-row, .chain-row").forEach((row, index) => {
-    const field = row.querySelector('[aria-label="Other model"]');
-    if (!field) return;
-    const owner = row.classList.contains("slot-row") ? "my-ci" : "base";
-    const path = `agents.${name}.modelChain.${index}`;
-    const refused = Array.from(state.baseEdits.values()).find(({ operations }) => {
-      const [op] = operations;
-      return op.kind === "chain.assign" && op.name === name && op.slot === "p" + index;
-    });
-    const edit = state.modelEdits.get(path) || refused;
-    if (edit) {
-      field.value = edit.value ?? edit.operations[0].slug;
-      if (edit.message) {
-        field.setAttribute("aria-invalid", "true");
-        field.setCustomValidity?.(edit.message);
-        row.querySelector('[role="status"]').textContent = edit.message;
-      }
-    }
-    function validate() {
-      if (field.validity?.customError) {
-        state.modelEdits.set(path, { owner, path, value: field.value, message: field.validationMessage });
-        sendDirty();
-        redraw();
-      } else if (state.modelEdits.delete(path)) {
-        sendDirty();
-      }
-    }
-    const select = row.querySelector('[aria-label="Model"]');
-    row.addEventListener("change", (event) => {
-      if (event.target === field || (event.target === select && select.value && select.value !== "*")) {
-        validate();
-      }
-    });
-  });
-}
-
 async function draw() {
   const sequence = ++drawSequence;
   const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
@@ -895,9 +816,6 @@ async function draw() {
     if (sequence !== drawSequence) return;
   }
   try {
-    if (state.view) {
-      state.view.issues = [...state.viewIssues, ...draftStatus(state).issues];
-    }
     const page = await matched.route.render(state, reviewing ? {
       ...context,
       comparison(draft, error) {
@@ -909,7 +827,6 @@ async function draw() {
     if (sequence !== drawSequence) return;
     shell.content.appendChild(page);
     if (!reviewing) {
-      connectModelFields(page);
       restoreEditor(page);
       if (focusedCard) page.querySelector(".graph-node.selected")?.focus();
     }

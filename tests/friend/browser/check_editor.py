@@ -260,7 +260,7 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
     mode = getattr(request, "param", "")
     workspace = json.loads((fixture.parents[1] / "workspace.json").read_text())
     loaded = answer("repo")["body"]
-    if mode in {"base", "fallback"}:
+    if mode in {"base", "fallback", "no-catalog"}:
         view["pipeline"] = view["pipeline"][:1] if mode == "fallback" else []
     if mode == "long":
         loaded["secretNames"] = view["effective"]["secretNames"] = []
@@ -285,6 +285,8 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
         pipeline=view["pipeline"],
         settings=view["settings"],
     )
+    if mode == "no-catalog":
+        loaded["baseText"] = REGISTERED_CONFIG_YAML
     if mode == "mixed-presets":
         loaded["baseText"] += """
 analyzers:
@@ -388,7 +390,7 @@ analyzers:
                     reply["origins"]["agents"]["verifier"] = "base"
                 reply["config"]["agents"] = agents
                 base = yaml.safe_load(payload["baseText"])
-                if mode in {"base", "fallback"} and not payload["pipeline"]:
+                if mode in {"base", "fallback", "no-catalog"} and not payload["pipeline"]:
                     reply["config"] = base
                     reply["origins"]["agents"] = dict.fromkeys(base["agents"], "base")
                 reply["config"].pop("analyzers", None)
@@ -396,10 +398,12 @@ analyzers:
                     reply["config"]["analyzers"] = base["analyzers"]
             elif kind == "compute":
                 path = payload["name"].replace("stage-", "stages/")
+                if mode == "no-catalog" and path == "catalog":
+                    return {"ok": False, "error": workspace["refusal"]["error"]}
                 if mode == "reject-preset" and path == "edit":
                     payload["body"]["operations"][-1]["path"] = "unknown.stage"
                 response = client.post("/api/hosted/" + path, json=payload["body"])
-                if mode == "reject-preset" and path == "edit" and response.is_error:
+                if mode in {"reject-preset", "no-catalog"} and path == "edit" and response.is_error:
                     return {"ok": False, "error": response.json()["error"]}
                 if path == "stages/parse" and response.status_code == 422:
                     return {"ok": False, "error": response.json()["error"]}
@@ -473,7 +477,7 @@ analyzers:
         page.goto(ORIGIN)
         frame = page.frame_locator("iframe")
         frame.get_by_text(
-            "Analyzers" if mode == "readonly-presets" else "Templates", exact=True
+            "Analyzers" if mode in {"readonly-presets", "no-catalog"} else "Templates", exact=True
         ).wait_for()
         yield page, frame
         assert (friend_repo / ".mergecraft/config.yaml").read_text() == CONFIG_YAML
@@ -1523,3 +1527,96 @@ def test_missing_backup_issue_without_host_blocker(hosted: Any) -> None:
     assert "key missing" in issues.inner_text().lower()
     issues.locator(".issue-details summary").press("Enter")
     assert "agents.reviewer-2.modelChain.1" in issues.inner_text()
+
+
+@pytest.mark.parametrize("hosted", ["base"], indirect=True)
+def test_base_edit_survives_managed_shadow(hosted: Any) -> None:
+    page, frame = hosted
+    latest = "messages.filter(m=>m.type==='effective').at(-1).payload"
+    frame.locator('[data-node="reviewer"]').click()
+    timeout = frame.locator(".inspector-pane input[type=number]").first
+    timeout.fill("123")
+    timeout.press("Tab")
+    page.wait_for_function(latest + ".baseText.includes('timeoutS: 123')")
+    frame.get_by_text("+ Reviewer", exact=True).click()
+    form = frame.locator(".add-slot").first
+    form.get_by_label("Label", exact=True).fill("Audit")
+    form.get_by_label("Model", exact=True).fill("openai/gpt-5")
+    form.get_by_label("Credential", exact=True).fill("API_KEY")
+    form.get_by_text("Add reviewer", exact=True).click()
+    frame.locator(".slot-row").first.wait_for()
+    assert page.evaluate(latest)["pipeline"][0]["name"] == "reviewer"
+    frame.locator('[data-node="analyzers"]').click()
+    library = frame.locator(".analyzer-library")
+    library.get_by_text("actionlint · auto · inherited").click()
+    library.get_by_role("button", name="actionlint On", exact=True).click()
+    page.wait_for_function(latest + ".baseText.includes('actionlint')")
+    assert (
+        yaml.safe_load(page.evaluate(latest)["baseText"])["agents"]["reviewer"]["timeoutS"] == 123
+    )
+    frame.get_by_text("Undo", exact=True).click()
+    page.wait_for_function("!" + latest + ".baseText.includes('actionlint')")
+    frame.get_by_text("Redo", exact=True).click()
+    page.wait_for_function(latest + ".baseText.includes('actionlint')")
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.locator('[data-help-id="save.base"]').is_enabled()
+    frame.locator('[data-help-id="reset.host"]').click()
+    frame.locator('[data-help-id="save.host"]').wait_for(state="detached")
+    assert "timeoutS: 123" in frame.locator(".base-diff").inner_text()
+
+
+def test_removed_reviewer_retires_invalid_slot(hosted: Any) -> None:
+    _, frame = hosted
+    card = frame.locator('[data-node="reviewer-2"]')
+    card.click()
+    field = frame.get_by_label("Other model", exact=True).first
+    field.fill("oops")
+    field.press("Tab")
+    frame.locator(".issues").get_by_text("Enter a provider/model", exact=False).first.wait_for()
+    frame.get_by_text("Remove reviewer", exact=True).click()
+    card.wait_for(state="detached")
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.locator('[data-help-id="save.host"]').is_enabled()
+
+
+@pytest.mark.parametrize("hosted", ["no-catalog"], indirect=True)
+def test_manual_base_model_requires_server_acceptance(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="reviewer"]').click()
+    field = frame.locator(".chain-row").first.get_by_label("Other model", exact=True)
+    latest = "messages.filter(m=>m.type==='effective').at(-1).payload.baseText"
+    field.fill("anthropic/not-registered")
+    field.press("Tab")
+    frame.locator(".issues").get_by_text("unregistered model", exact=False).first.wait_for()
+    assert page.evaluate(latest) == REGISTERED_CONFIG_YAML
+    assert field.input_value() == "anthropic/not-registered"
+    field.fill("anthropic/claude-opus")
+    field.press("Tab")
+    page.wait_for_function(
+        "messages.filter(m=>m.payload.name==='edit').length===2 && "
+        "messages.filter(m=>m.type==='effective').length===2"
+    )
+    assert yaml.safe_load(page.evaluate(latest))["agents"]["reviewer"]["modelChain"] == [
+        "anthropic/claude-opus"
+    ]
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.locator('[data-help-id="save.base"]').is_enabled()
+
+
+def test_template_retires_old_credential_for_reused_name(hosted: Any) -> None:
+    _, frame = hosted
+    frame.locator('[data-node="reviewer"]').click()
+    field = frame.locator(".slot-row").first.get_by_label("Credential", exact=True)
+    field.fill("invalid")
+    field.press("Tab")
+    frame.locator(".issues").get_by_text("Invalid credential name", exact=False).first.wait_for()
+    frame.get_by_text("Templates", exact=True).click()
+    frame.get_by_label("Starter template").select_option("single-reviewer")
+    credential = frame.get_by_label("Credential for Primary")
+    credential.fill("TEAM_API_KEY")
+    credential.press("Tab")
+    frame.get_by_role("button", name="Apply template").click()
+    frame.get_by_text("key missing: TEAM_API_KEY").first.wait_for()
+    assert field.input_value() == "TEAM_API_KEY"
+    frame.get_by_role("link", name="Review and save").click()
+    assert frame.locator('[data-help-id="save.host"]').is_enabled()

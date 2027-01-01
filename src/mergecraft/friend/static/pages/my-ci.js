@@ -10,10 +10,11 @@ import {
   applyPipelineOperation,
   checkReply,
   createRefresher,
+  draftStatus,
   ownerOf,
 } from "../hosted-model.js";
 import { stageApi } from "../bridge.js";
-import { reconcileSave, validateSetting } from "../setting-editor.js";
+import { commitDraft, reconcileSave, syncDraft, validateBase, validateSetting } from "../setting-editor.js";
 import { matchRoute } from "../router.js";
 import { createStore } from "../store.js";
 import { element, notice } from "../widgets.js";
@@ -28,6 +29,15 @@ import { render as renderSave } from "./hosted-save.js";
 // Only the currently mounted shell can resume the same repository's save
 // or edit view. A new page or API session always starts from a fresh load.
 const mounted = new WeakMap();
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("beforeunload", (event) => {
+    const shell = document.getElementById("app")?.firstElementChild;
+    if (mounted.get(shell)?.state.lastDirty) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+}
 const ROUTES = [{ path: "/my-ci/:owner/:name" }];
 const THEMES = ["light", "dark"];
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
@@ -69,7 +79,11 @@ export function myCiSaveHref(owner, name) {
  * caller that applies a fresh load; a stale refusal must not.
  */
 export function applyLoadState(state, load, { preserveEdits = false } = {}) {
-  if (!preserveEdits) state.settingEdits?.clear();
+  if (!preserveEdits) {
+    state.settingEdits?.clear();
+    state.modelEdits?.clear();
+    state.baseEdits?.clear();
+  }
   state.base = load.base;
   state.revision = load.revision;
   state.secretNames = load.secretNames;
@@ -83,7 +97,6 @@ export function applyLoadState(state, load, { preserveEdits = false } = {}) {
     log: [],
   };
   state.store = createStore(state.draft);
-  state.lastDirty = false;
   return state;
 }
 
@@ -188,6 +201,8 @@ export async function render({ api, session, previous }) {
     addingBackup: null,
     lastDirty: false,
     settingEdits: new Map(),
+    baseEdits: new Map(),
+    modelEdits: new Map(),
     analyzerFilters: {},
     absent: { preview: true, try: true },
     message: null,
@@ -215,14 +230,13 @@ export async function render({ api, session, previous }) {
     go: (hash) => {
       window.location.hash = hash;
     },
-    onDirty: () => {},
     onOpen: (url) => window.open(url, "_blank", "noopener,noreferrer"),
   });
 
   const draftNow = () => state.store.current();
   const refresh = createRefresher(() => reloadView());
   const sendDirty = () => {
-    const dirty = state.store.isDirty() || state.settingEdits.size > 0;
+    const dirty = draftStatus(state).dirty;
     if (dirty === state.lastDirty) {
       return;
     }
@@ -233,6 +247,7 @@ export async function render({ api, session, previous }) {
   function applyLoad(load, options) {
     const previous = state.base;
     applyLoadState(state, load, options);
+    if (!options?.preserveEdits) sendDirty();
     if (previous && previous.commit !== load.base.commit) {
       state.banner = "The default branch has moved since this page read it";
     }
@@ -262,6 +277,7 @@ export async function render({ api, session, previous }) {
         : `No \`.mergecraft/config.yaml\` on ${state.base.branch}`;
       node.appendChild(line);
     }
+    if (state.lastDirty) node.appendChild(drawText("span", "status", "Unsaved changes"));
     if (state.readOnly) {
       node.appendChild(notice(state.readOnlyReason || READ_ONLY));
     }
@@ -315,33 +331,13 @@ export async function render({ api, session, previous }) {
   }
 
   function commit(next, logEntries) {
-    const draft = draftNow();
-    state.store.push({
-      baseText: next.baseText === undefined ? draft.baseText : next.baseText,
-      settings: next.settings === undefined ? draft.settings : next.settings,
-      pipeline: next.pipeline === undefined ? draft.pipeline : next.pipeline,
-      log: [...(draft.log || []), ...(logEntries || [])],
-    });
-    state.draft = state.store.current();
+    commitDraft(state, next, logEntries);
     sendDirty();
     refresh().catch(() => {});
   }
 
-  async function editBase(operations) {
-    const draft = draftNow();
-    try {
-      const answer = await host.request("compute", {
-        name: "edit",
-        body: { configText: draft.baseText, operations },
-      });
-      if (typeof answer.configText !== "string") {
-        throw new Error("my-ci's edit answer did not carry a configuration text");
-      }
-      commit({ baseText: answer.configText }, operations);
-    } catch (error) {
-      state.message = error.message;
-      await draw();
-    }
+  function editBase(operations) {
+    return validateBase({ state, host, commit, draw, sendDirty }, operations);
   }
 
   function commitPipeline(operation) {
@@ -404,12 +400,14 @@ export async function render({ api, session, previous }) {
 
   const context = {
     mode: "hosted",
+    catalogSupported: false,
     host,
     api: stageApi(host.request),
     pipelineHref: myCiSaveHref(route.owner, route.name).split("?")[0],
     saveHref: myCiSaveHref(route.owner, route.name),
     readOnly: state.readOnly,
     reload: () => draw().catch(() => {}),
+    sendDirty,
     select: (id) => {
       const isAgent = ((state.view && state.view.agents) || []).some((agent) => agent.name === id);
       state.selection = { kind: isAgent ? "agent" : "stage", id };
@@ -473,7 +471,7 @@ export async function render({ api, session, previous }) {
         body: { configText: state.loadBaseText, operations },
       }),
     saveMyCi: async (summary) => {
-      if (state.writing || state.readOnly || state.settingEdits.size) {
+      if (state.writing || state.readOnly || state.needsReload || draftStatus(state).blocked) {
         return;
       }
       state.writing = true;
@@ -497,7 +495,7 @@ export async function render({ api, session, previous }) {
       }
     },
     saveBase: async (summary) => {
-      if (state.writing || state.readOnly || state.settingEdits.size) {
+      if (state.writing || state.readOnly || state.needsReload || draftStatus(state).blocked) {
         return;
       }
       state.writing = true;
@@ -531,7 +529,7 @@ export async function render({ api, session, previous }) {
       if (!state.store.undo()) {
         return;
       }
-      state.draft = draftNow();
+      syncDraft(state);
       sendDirty();
       refresh().catch(() => {});
     },
@@ -539,7 +537,7 @@ export async function render({ api, session, previous }) {
       if (!state.store.redo()) {
         return;
       }
-      state.draft = draftNow();
+      syncDraft(state);
       sendDirty();
       refresh().catch(() => {});
     },
@@ -583,6 +581,6 @@ export async function render({ api, session, previous }) {
     state.message = error.message;
   }
   await reloadView();
-  mounted.set(shell, { api, repo, route, draw });
+  mounted.set(shell, { api, repo, route, draw, state });
   return shell;
 }

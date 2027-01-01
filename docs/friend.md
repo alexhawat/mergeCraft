@@ -365,6 +365,11 @@ analyzer and choose **Reset**. If the YAML matches again and nothing else
 changed, the host clears the unsaved warning. **Undo** restores the override
 and **Redo** returns to the inherited setting.
 
+Base edits stay with the base file even if a managed reviewer temporarily
+hides a base reviewer with the same name. Correcting a rejected rename
+supersedes the previous attempt. Removing a reviewer or replacing the roster
+discards rejected input for the removed slots.
+
 A pending or rejected edit keeps the warning active. Check **Issues** and
 correct the value in its field. For example, entering 3060 for a timeout
 limited to 3000 leaves the last accepted timeout in the draft. To discard
@@ -453,6 +458,12 @@ never runs these commands. After merge, choose **Refresh catalog** and
 select the registered ID. If the repository revision has changed, preserve
 your edits and reopen the repository to load the new base. Refresh leaves
 the current slot untouched.
+
+When the catalog is unavailable, including in the laptop my-ci editor, enter
+a full registered ID in **Other model**. The server checks the base configuration
+before applying the change. With a catalog, choose a listed model or register
+it first. A rejected credential name stays local and blocks saving until you
+correct it or remove the affected reviewer.
 
 For a supported my-ci provider, you can also enter a full ID such as
 `openai/Custom-V1` for validation with the draft. Enter a credential **name**

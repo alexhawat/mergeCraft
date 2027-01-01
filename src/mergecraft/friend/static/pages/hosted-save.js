@@ -5,8 +5,9 @@
  * message carries a key value.
  */
 
+import { operationsFor } from "../setting-editor.js";
 import { humanise } from "../forms.js";
-import { draftStatus, missingKeys, ownerOf, pipelinesEqual, validBaseOutput } from "../hosted-model.js";
+import { draftStatus, missingKeys, pipelinesEqual, toShape2, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
 import { element, explain, issueLocation, notice, renderDiff, slotLabel } from "../widgets.js";
@@ -331,9 +332,17 @@ function group(title) {
  */
 export async function render(state, context) {
   const draft = state.draft;
-  const origins = state.effective.origins;
+  const origins = structuredClone(state.effective.origins);
   const log = draft.log || [];
-  const baseOps = log.filter((operation) => ownerOf(operation, origins) === "base");
+  const baseOps = operationsFor(log, "base");
+  // Route the base binding under its original owner when the managed roster
+  // shadows it. A fixed binding still goes through the host's refusal path.
+  const managed = new Set(toShape2(draft.pipeline).map((item) => item.name));
+  for (const { name } of baseOps) {
+    if (name && origins.agents[name] === "my-ci" && managed.has(name)) {
+      origins.agents[name] = "base";
+    }
+  }
   const summary = describeMyCiChanges(state);
 
   const section = element("section", "hosted-save");
@@ -346,7 +355,7 @@ export async function render(state, context) {
   let routeError = null;
   try {
     const route = await context.route(
-      log.filter((operation) => !operation.local),
+      log.map((entry) => entry.operation).filter((operation) => !operation.local),
       origins,
     );
     refused = Array.isArray(route.refused) ? route.refused : [];

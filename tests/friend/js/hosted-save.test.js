@@ -1612,3 +1612,125 @@ test("a missing primary key leads the plan even when the host says yes", async (
     running.done();
   }
 });
+
+test("correcting a refused rename retires its failure and ignores late replies", async () => {
+  const answers = answersFor();
+  const running = await start({ state: { answers: {
+    compute(name, body) {
+      if (name === "edit" && body.operations.at(-1).to === "reviewer") {
+        return { __refuse: { code: "op-refused", message: "Duplicate name" } };
+      }
+      return answers.compute(name, body);
+    },
+  } } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    const rename = async (name) => {
+      const field = dom.app.querySelector('[aria-label="New agent name"]');
+      field.value = name;
+      field.fire("input");
+      buttonByText(dom.app, "Rename").fire("click");
+      await flush();
+    };
+    await rename("reviewer");
+    assert.match(textOf(dom.app.querySelector(".issues")), /Duplicate name/);
+    page.withhold();
+    await rename("stale");
+    const late = computeMessages(page, "edit").at(-1);
+    page.resume();
+    await rename("audit");
+    page.reply(late);
+    await flush();
+    await goToSave(running);
+    assert.deepEqual(computeMessages(page, "edit").at(-1).payload.body.operations,
+      [{kind: "agent.rename", name: "security", to: "audit"}]);
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});
+
+test("a managed save replays the original base edit even under a same-name reviewer", async () => {
+  const answers = answersFor();
+  const running = await start({ pipeline: [], state: { answers: {
+    effective({ pipeline }) {
+      const effective = structuredClone(EFFECTIVE);
+      effective.origins.agents.reviewer = pipeline.length ? "my-ci" : "base";
+      return effective;
+    },
+    compute(name, body) {
+      if (name === "view") {
+        const view = structuredClone(VIEW);
+        view.agents[0].origin = body.effective.origins.agents.reviewer;
+        return view;
+      }
+      return answers.compute(name, body);
+    },
+  } } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    buttonByText(dom.app, "+ Reviewer").fire("click");
+    await flush();
+    const form = dom.app.querySelector(".add-slot");
+    for (const [label, value] of [["Label", "Audit"], ["Model", SLOT.model], ["Credential", SLOT.credential]]) {
+      form.querySelector('[aria-label="' + label + '"]').value = value;
+    }
+    buttonByText(form, "Add reviewer").fire("click");
+    await flush();
+    await goToSave(running);
+    const route = computeMessages(page, "route").at(-1).payload.body;
+    assert.equal(route.origins.agents.reviewer, "base");
+    assert.equal(route.operations.length, 2);
+    assert.ok(route.operations.every((op) => !("owner" in op)));
+    const edits = computeMessages(page, "edit").length;
+    saveButton(dom.app, "Save in my-ci").fire("click");
+    await flush();
+    const replay = computeMessages(page, "edit").slice(edits);
+    assert.ok(replay.length > 0);
+    for (const request of replay) {
+      assert.deepEqual(request.payload.body.operations,
+        [{ kind: "agent.set", name: "reviewer", field: "required", value: true }]);
+    }
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});
+
+test("a late base slot reply cannot edit a removed binding", async () => {
+  const running = await start();
+  const { page, dom } = running;
+  try {
+    dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    page.withhold();
+    const field = dom.app.querySelector('[aria-label="Other model"]');
+    field.value = "anthropic/claude-sonnet";
+    field.fire("change");
+    await flush();
+    const late = computeMessages(page, "edit").at(-1);
+    page.resume();
+    page.reply(page.sent("dirty").at(-1));
+    const rename = dom.app.querySelector('[aria-label="New agent name"]');
+    rename.value = "audit";
+    rename.fire("input");
+    buttonByText(dom.app, "Rename").fire("click");
+    await flush();
+    page.reply(late);
+    await flush();
+    await goToSave(running);
+    assert.deepEqual(computeMessages(page, "edit").at(-1).payload.body.operations,
+      [{kind: "agent.rename", name: "security", to: "audit"}]);
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});

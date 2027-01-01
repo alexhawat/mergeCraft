@@ -305,6 +305,23 @@ test("laptop validation survives save navigation, preserves newer edits and hide
       await flush();
     };
     await select("reviewer");
+    const credential = () => shell.querySelector('[aria-label="Credential"]');
+    const original = credential().value;
+    const enter = async (value) => {
+      credential().value = value;
+      credential().fire("change");
+      await flush();
+    };
+    await enter("invalid-key");
+    assert.match(textOf(shell), /Unsaved changes/);
+    await navigate(address + "?save");
+    assert.match(textOf(shell), /Invalid credential name/);
+    assert.doesNotMatch(textOf(shell), /Nothing has changed/);
+    await navigate(address);
+    assert.equal(credential().value, "invalid-key");
+    await enter(original);
+    assert.doesNotMatch(textOf(shell), /Unsaved changes|Invalid credential name/);
+    assert.ok(!JSON.stringify(calls).includes("invalid-key"));
     const required = shell.querySelector('[aria-label="Required"]');
     required.checked = false;
     required.fire("change");

@@ -68,7 +68,7 @@ function chainRows(agent, catalog, handlers) {
     if (catalog?.models || handlers.hosted) {
       row.appendChild(modelPicker(catalog, entry.slug, (slug) =>
         handlers.edit?.({ kind: "chain.assign", name: agent.name, slot: `p${index}`, slug }),
-      { base: true, refreshCatalog: handlers.refreshCatalog }));
+      { base: true, serverValidation: handlers.hosted, refreshCatalog: handlers.refreshCatalog }));
     }
     row.appendChild(
       button(
@@ -128,7 +128,7 @@ function addFallback(agent, catalog, handlers) {
       add.value = slug;
       add.disabled = false;
       add.textContent = `+ Add ${slug}`;
-    }, { base: true, refreshCatalog: handlers.refreshCatalog, label }));
+    }, { base: true, serverValidation: handlers.hosted, refreshCatalog: handlers.refreshCatalog, label }));
     row.appendChild(add);
     return row;
   }
