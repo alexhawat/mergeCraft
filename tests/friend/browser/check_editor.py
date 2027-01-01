@@ -343,6 +343,16 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                     return {"ok": False, "error": response.json()["error"]}
                 response.raise_for_status()
                 reply = response.json()
+                if mode == "translated" and path == "catalog":
+                    reply["lenses"] = [
+                        {"id": "future", "title": "陌生" * 100},
+                        {
+                            "id": "sample",
+                            "title": "Sample",
+                            "purpose": "<b>説明</b>" * 80,
+                            "example": "Beispiel",
+                        },
+                    ]
             elif kind == "preview":
                 if payload["pull"] == 8:
                     return {
@@ -730,3 +740,90 @@ def test_workspace(hosted: Any) -> None:
     assert page.evaluate("messages.filter(m=>m.type==='workspace').at(-1).payload") == {
         "action": "search"
     }
+
+
+def _check_guidance(frame: Any) -> None:
+    missing = frame.locator(".hosted-shell").evaluate("""root =>
+        [...root.querySelectorAll('button, a[href], input, select, option, textarea, summary')]
+        .filter(el => !el.closest('.control-help, .field-help') &&
+            !(el.dataset.helpId && (el.getAttribute('aria-description') || el.title)))
+        .map(el => el.getAttribute('aria-label') || el.id || el.textContent.slice(0, 60))""")
+    assert missing == []
+
+
+def test_control_inventory(hosted: Any) -> None:
+    _, frame = hosted
+    frame.get_by_text("Templates", exact=True).click()
+    frame.get_by_label("Starter template").select_option("single-reviewer")
+    frame.get_by_text("Apply template", exact=True).wait_for()
+    _check_guidance(frame)
+    frame.get_by_text("Add lens", exact=True).click()
+    assert frame.locator('[aria-label="New lens agent lens"] option').count() == 21
+    _check_guidance(frame)
+    frame.get_by_text("+ Reviewer", exact=True).click()
+    frame.locator('[data-node="reviewer-2"]').click()
+    frame.locator(".slot-row").first.wait_for()
+    _check_guidance(frame)
+    frame.locator('[data-node="my-ci"]').click()
+    frame.locator('[data-field="failureThreshold"]').wait_for()
+    _check_guidance(frame)
+    frame.locator('[data-node="analyzers"]').click()
+    frame.get_by_placeholder("Search analyzers").wait_for()
+    _check_guidance(frame)
+    frame.get_by_role("link", name="Review and save").click()
+    frame.get_by_label("Pull request", exact=True).select_option("7")
+    frame.locator(".preview-results").wait_for()
+    _check_guidance(frame)
+
+
+@pytest.mark.parametrize("context", [True], indirect=True)
+def test_browse_lens_help(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Add lens", exact=True).click()
+    search = frame.get_by_label("Search lenses", exact=True)
+    search.focus()
+    lens = frame.get_by_label("New lens agent lens", exact=True)
+    search.press("Tab")
+    page.keyboard.press("Tab")
+    assert lens.evaluate("el=>el===document.activeElement")
+    hint = frame.locator(".help-hint:visible")
+    assert "review" in hint.inner_text().lower()
+    about = frame.locator('[data-about="lens"] summary')
+    lens.press("Tab")
+    assert about.evaluate("el=>el===document.activeElement")
+    about.press("Enter")
+    security = frame.locator('[data-about="lens"] [data-choice="security"]')
+    assert "injection" in security.inner_text()
+    assert "tenant" in security.inner_text()
+    assert "Runs after" not in security.inner_text()
+    about.press("Escape")
+    assert about.evaluate("el=>el===document.activeElement")
+    assert not security.is_visible()
+    about.tap()
+    assert security.is_visible()
+    about.tap()
+    assert lens.input_value() == ""
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
+    lens.select_option("security")
+    selected = frame.locator('[data-selected-help="lens"]')
+    assert "injection" in selected.inner_text()
+    assert "tenant" in selected.inner_text()
+    assert not frame.locator("label details, button details, summary button, button button").count()
+    assert not page.evaluate("messages.some(m=>m.type.startsWith('save'))")
+
+
+@pytest.mark.parametrize("hosted", ["translated"], indirect=True)
+def test_unknown_and_translated_help(hosted: Any) -> None:
+    page, frame = hosted
+    page.locator("iframe").evaluate("el=>el.width=286")
+    frame.get_by_text("Add lens", exact=True).click()
+    lens = frame.get_by_label("New lens agent lens", exact=True)
+    lens.hover()
+    frame.locator(".help-hint:visible").wait_for()
+    frame.locator('[data-about="lens"] summary').click()
+    panel = frame.locator('[data-about="lens"]')
+    assert "no description" in panel.inner_text().lower()
+    assert "<b>説明</b>" in panel.inner_text()
+    assert panel.locator("b").count() == 0
+    assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+    assert lens.input_value() == ""
