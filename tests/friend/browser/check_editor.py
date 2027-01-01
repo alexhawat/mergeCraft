@@ -1243,9 +1243,12 @@ def test_base_security_lens(hosted: Any) -> None:
     entry = yaml.safe_load(draft["baseText"])["agents"]["security"]
     assert entry["lens"] == "security"
     assert entry["after"] == "reviewer2"
-    assert "modelChain" not in entry
+    assert entry["modelChain"] == []
+    frame.get_by_text("No usable model for security.", exact=False).wait_for()
     lens.click()
-    assert "default model chain" in frame.locator(".inspector-pane").inner_text()
+    assert "No usable model" in frame.locator(".inspector-pane").inner_text()
+    frame.get_by_text("+ Add primary model", exact=True).wait_for()
+    _check_guidance(frame)
     frame.get_by_text("Undo", exact=True).click()
     lens.wait_for(state="detached")
     assert page.evaluate(latest)["baseText"] == CONFIG_YAML

@@ -314,6 +314,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The hosted editor recognises existing reviewers across configuration
+  sources. Templates show which reviewers change, and lens setup lists
+  eligible base dependencies and flags missing models.
+
 - The hosted pipeline editor wraps forms and opens the inspector as a sheet
   in narrow frames. Graph controls have their own space above the canvas.
   **Fit** keeps labels readable and **100%** shows full credential warnings.

@@ -578,3 +578,22 @@ test("an empty lens chain has an actionable explanation", async () => {
     running.done();
   }
 });
+
+test("lens inspector distinguishes inherited and assigned models", async () => {
+  const lens = { ...baseReviewer, lens: "security" };
+  const assigned = { ...lens, name: "audit2" };
+  const answers = rosterAnswers([lens, assigned]);
+  delete answers.effective.config.agents.audit.modelChain;
+  const running = await start({ answers });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="audit"]').fire("click");
+    await flush();
+    assert.match(textOf(app), /inherits the default model chain/);
+    app.querySelector('[data-node="audit2"]').fire("click");
+    await flush();
+    assert.match(textOf(app), /configured on its base binding/);
+  } finally {
+    running.done();
+  }
+});

@@ -101,7 +101,7 @@ export function missingTemplateModels(template, catalog) {
   return [...new Set(models.filter((model) => !available.has(model)))];
 }
 
-function templateCard(state, context) {
+function templateCard(state, context, roster) {
   const card = element("div", "card catalog-tools");
   card.appendChild(element("h2", null, "Starter templates"));
   const templates = (state.catalog && state.catalog.templates) || [];
@@ -120,15 +120,32 @@ function templateCard(state, context) {
   }
   card.appendChild(element("p", "muted", chosen.summary));
   const filled = filledTemplate(state);
-  const old = state.draft.pipeline.map((agent) => agent.name || agent.label || "Reviewer");
-  card.appendChild(element("p", null, old.length
-    ? "Replaces these my-ci reviewers in the draft: " + old.join(", ")
-    : "Creates a reviewer roster in this draft."));
+  const describe = (agent) => {
+    const source = agent.locked ? "fixed" : agent.origin || "unknown source";
+    const inherited = source === "base" && agent.explicit === false ? " · inherited" : "";
+    return agent.name + " (" + source + ")" + inherited;
+  };
+  const names = (agents) => agents.map(describe).join(", ") || "none";
+  card.appendChild(element("h3", null, "Before"));
+  card.appendChild(element("p", null, "Reviewers: " + names(roster.reviewers)));
+  card.appendChild(element("p", null, "Verifiers: " + names(roster.verifiers)));
+  const managed = roster.reviewers.filter((agent) => agent.origin === "my-ci");
+  card.appendChild(element("h3", null, "After applying to the draft"));
+  card.appendChild(element("p", null, managed.length
+    ? "Replaces these my-ci reviewers: " + names(managed) + "."
+    : "Creates a my-ci roster."));
+  card.appendChild(element("p", null,
+    "The my-ci roster takes precedence over base reviewers. The base file stays unchanged. " +
+    "Verifiers and fixed bindings stay under their current owner."));
   const flow = element("ul", "template-flow");
   for (const agent of filled.pipeline) {
+    const peers = filled.pipeline.some((other) => other !== agent && other.after === agent.after);
     const start = agent.after ? "After " + agent.after : "Start";
-    const models = agent.chain.map((slot) => slot.model).join(" → fallback ");
-    flow.appendChild(element("li", null, start + " → " + agent.name + " · " + models));
+    const models = agent.chain.map((slot) => slot.model +
+      " (" + (slot.credential || "credential name required") + ")").join(" → fallback ");
+    const role = agent.lens ? agent.name + " · " + agent.lens : agent.name;
+    flow.appendChild(element("li", null, start + (peers ? " in parallel" : "") +
+      " → " + role + " (my-ci) · " + models));
   }
   card.appendChild(flow);
   const missing = missingTemplateModels(filled, state.catalog);
@@ -174,16 +191,14 @@ function templateCard(state, context) {
   return card;
 }
 
-function lensCard(state, context) {
+function lensCard(state, context, roster) {
   const card = element("div", "card catalog-tools");
   card.appendChild(element("h2", null, "Lens agents"));
   const lenses = (state.catalog && state.catalog.lenses) || [];
-  const reviewers = [];
-  (state.draft.pipeline || []).forEach((reviewer) => {
-    if (reviewer && reviewer.name) {
-      reviewers.push([reviewer.name, reviewer.name]);
-    }
-  });
+  // agent.create resolves its predecessor in the base document. A host
+  // slot is not evidence that the same name exists in that document.
+  const eligible = roster.reviewers.filter((agent) => agent.origin === "base" && !agent.locked);
+  const reviewers = eligible.map((agent) => [agent.name, agent.name]);
   let lens = "";
   let after = "";
   const search = element("input");
@@ -212,7 +227,20 @@ function lensCard(state, context) {
   }
   search.addEventListener("input", filterLenses);
   filterLenses();
-  card.appendChild(element("p", "muted", "This agent changes the base configuration. Select a reviewer to wait for its result, or choose nothing to run in parallel."));
+  card.appendChild(element("p", "muted",
+    "Check the new lens before saving. Without an override it inherits the default model chain " +
+    "if one resolves. If the chain is empty, assign a primary model. " +
+    "Runs after controls timing only. Choose nothing to run in parallel."));
+  if (eligible.length !== roster.reviewers.length || !eligible.length) {
+    card.appendChild(element("p", "muted",
+      "Only editable base reviewers can be selected here. A my-ci or locked reviewer " +
+      "cannot be used as a dependency in the base configuration." +
+      (eligible.length ? "" : " No eligible base reviewer is available.")));
+  }
+  if (eligible.some((agent) => agent.explicit === false)) {
+    card.appendChild(element("p", "muted",
+      "Choosing an inherited reviewer records its binding in the base draft."));
+  }
   card.appendChild(
     selectField(
       "Runs after",
@@ -437,6 +465,7 @@ function drawInspector(container, state, context, connect, connectionError) {
     hosted: true,
     refreshCatalog: catalogReader(state, context),
     connectionError,
+    binding: state.effective?.config?.agents?.[agent.name],
     edit: (operation) => operation.field === "after"
       ? connect(agent.name, operation.value) : context.editBase([operation]),
   });
@@ -836,8 +865,10 @@ export async function render(state, context) {
   if (message) section.appendChild(notice(message));
   if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
     if (state.setupPanel) {
-      section.appendChild(state.setupPanel === "templates"
-        ? templateCard(state, context) : lensCard(state, context));
+      if (!["loading", "unavailable"].includes(roster.status)) {
+        section.appendChild(state.setupPanel === "templates"
+          ? templateCard(state, context, roster) : lensCard(state, context, roster));
+      }
       section.appendChild(button("setup.cancel", "Cancel setup", () => context.showSetup("")));
     } else if (["empty", "verifier-only"].includes(roster.status) && !state.addingReviewer) {
       const start = element("div", "card");
@@ -876,6 +907,16 @@ export async function render(state, context) {
     );
   }
   section.appendChild(element("h2", null, "Issues"));
-  section.appendChild(issueList(view.issues || []));
+  const issues = [...(view.issues || [])];
+  for (const agent of roster.reviewers) {
+    if (!agent.lens || agent.modelChain?.length) continue;
+    const fix = agent.locked ? "Ask the host administrator to configure this lens."
+      : "Open the lens and assign a primary model before saving.";
+    issues.push({
+      severity: "error", code: "missing-model", path: "agents." + agent.name + ".modelChain",
+      message: "No usable model for " + agent.name + ". " + fix,
+    });
+  }
+  section.appendChild(issueList(issues));
   return section;
 }
