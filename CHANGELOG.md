@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same as `search_history`, `get_pr_history` and `similar_findings`, nine tools in all.
 - `mergecraft history check` (experimental) says whether an index restored from a cache
   can be used, and deletes it if not. In this repository a daily workflow can keep the
-  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set.
+  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set. The index is
+  restored and checked in a job without secrets, and the review job takes it only when its
+  SHA-256 matches. The check also rejects computed columns in the search tables and files
+  that use write-ahead logging.
 - `review.precedent.mode: shadow` records earlier findings like the ones a review
   published, and how they ended, in `precedent-shadow.json`. It is for the operator only:
   no reviewer or author sees it, and no finding, verdict or check changes. Off by default.

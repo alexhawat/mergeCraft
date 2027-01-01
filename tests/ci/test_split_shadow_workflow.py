@@ -26,6 +26,7 @@ _BASELINE_JOBS = {
     "changes",
     "image-review",
     "wait-for-ci",
+    "history",
     "review",
     "review-codex",
     "review-backstop",

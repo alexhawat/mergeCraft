@@ -146,11 +146,68 @@ def test_index_without_the_current_tables_is_rejected(restored: Path) -> None:
     _assert_rejected(restored, "not_an_index")
 
 
-def test_check_leaves_no_file_beside_an_index_in_wal_mode(restored: Path) -> None:
+def test_index_in_wal_mode_is_rejected_without_a_file_left_beside_it(restored: Path) -> None:
+    """Even a read-only open of such a file writes two more next to it."""
     _edit(restored, "PRAGMA journal_mode = WAL")
     assert list(restored.parent.iterdir()) == [restored]
-    assert _check(restored).status == "valid"
-    assert list(restored.parent.iterdir()) == [restored]
+    _assert_rejected(restored, "journal_mode")
+
+
+def _rewrite_schema(path: Path, statement: str, *values: str) -> None:
+    """Change ``sqlite_master`` itself, as only somebody who edits the file can."""
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA writable_schema = ON")
+        connection.execute(statement, values)
+        connection.commit()
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "CREATE TABLE 'history_fts_config'(k PRIMARY KEY, v, x AS (abs(k))) WITHOUT ROWID",
+        "CREATE TABLE 'history_fts_config'(k PRIMARY KEY, v CHECK (v)) WITHOUT ROWID",
+        "CREATE TABLE 'history_fts_config'(k PRIMARY KEY, v DEFAULT (abs(1))) WITHOUT ROWID",
+        "CREATE VIRTUAL TABLE 'history_fts_config' USING fts5(k, v)",
+    ],
+    ids=["generated", "check", "default", "virtual"],
+)
+def test_search_table_that_computes_something_is_rejected(restored: Path, planted: str) -> None:
+    """FTS5 writes the SQL of these tables, so it is not compared word for word."""
+    _rewrite_schema(
+        restored, "UPDATE sqlite_master SET sql = ? WHERE name = 'history_fts_config'", planted
+    )
+    result = _check(restored)
+    assert (result.status, result.reason) in {
+        ("rejected", "not_an_index"),
+        ("rejected", "damaged"),
+    }
+    assert not restored.exists()
+
+
+def test_second_entry_for_a_table_is_rejected(restored: Path) -> None:
+    """Two equal entries look like one when the schemas are compared as sets."""
+    _rewrite_schema(
+        restored, "INSERT INTO sqlite_master SELECT * FROM sqlite_master WHERE name = 'finding'"
+    )
+    result = _check(restored)
+    assert result.status == "rejected"
+    assert not restored.exists()
+
+
+@pytest.mark.parametrize("name", ["NULL", "7", "x'ff'"])
+def test_schema_entry_that_is_not_text_is_rejected(restored: Path, name: str) -> None:
+    _rewrite_schema(
+        restored, f"INSERT INTO sqlite_master VALUES ('table', {name}, {name}, 0, NULL)"
+    )
+    assert _check(restored).status == "rejected"
+    assert not restored.exists()
+
+
+@pytest.mark.skipif(sqlite3.sqlite_version_info < (3, 44), reason="FTS5 is not checked before 3.44")
+def test_damaged_search_table_is_rejected(restored: Path) -> None:
+    """The query code matches against these pages, so they count as content."""
+    _edit(restored, "UPDATE history_fts_data SET block = zeroblob(40) WHERE id > 10")
+    _assert_rejected(restored, "damaged")
 
 
 def test_symbolic_link_is_rejected_and_its_target_kept(restored: Path, tmp_path: Path) -> None:

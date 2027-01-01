@@ -17,6 +17,7 @@ Exports:
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import stat
 from contextlib import closing
@@ -36,13 +37,23 @@ if TYPE_CHECKING:
 
 MAX_INDEX_BYTES: Final[int] = 200 * 1024 * 1024
 _SQLITE_HEADER: Final[bytes] = b"SQLite format 3\x00"
+# Bytes 18 and 19 of the header: 1 is the rollback journal, 2 is WAL.
+_ROLLBACK_JOURNAL: Final[bytes] = b"\x01\x01"
 # FTS5 creates these itself, and their SQL may differ between SQLite versions.
 _FTS_SHADOW_PREFIX: Final[str] = "history_fts_"
+# So their SQL is held to a shape: plain columns, and no word that makes SQLite
+# compute something or refer to another table.
+_FTS_SHADOW_SQL: Final[re.Pattern[str]] = re.compile(
+    r"CREATE TABLE '\w+'\((?!.*\b(?:AS|CHECK|COLLATE|DEFAULT|GENERATED|REFERENCES)\b)"
+    r"[\w, ()]*\)(?: WITHOUT ROWID)?",
+    re.ASCII | re.IGNORECASE,
+)
 
 RejectReason = Literal[
     "not_a_file",
     "too_large",
     "not_sqlite",
+    "journal_mode",
     "recovery_file",
     "not_an_index",
     "other_repository",
@@ -114,20 +125,26 @@ def _reject_reason(
         with path.open("rb") as handle:
             if handle.read(len(_SQLITE_HEADER)) != _SQLITE_HEADER:
                 return "not_sqlite"
+            handle.seek(18)
+            # Even a read-only open of a WAL file writes two more files beside it.
+            if handle.read(2) != _ROLLBACK_JOURNAL:
+                return "journal_mode"
         if recovery_files(path):
             return "recovery_file"
         # ``immutable`` keeps SQLite from locking the file or creating one beside it.
         uri = f"{path.absolute().as_uri()}?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             return _content_reason(connection, repository)
-    except (sqlite3.Error, OSError, IndexUnreadableError):
-        # Metadata of the wrong shape raises ``IndexUnreadableError``.
+    except (sqlite3.Error, OSError, UnicodeDecodeError, IndexUnreadableError):
+        # Metadata of the wrong shape raises ``IndexUnreadableError``. Text that does
+        # not decode raises either of the two errors for it, depending on the query.
         return "damaged"
 
 
 def _content_reason(connection: sqlite3.Connection, repository: str) -> RejectReason | None:
     """Compare the schema before any query names a table the file defines."""
     connection.execute("PRAGMA trusted_schema = OFF")
+    connection.execute("PRAGMA cell_size_check = ON")
     with closing(create_index(repository)) as expected:
         if _schema(connection) != _schema(expected):
             return "not_an_index"
@@ -141,9 +158,21 @@ def _content_reason(connection: sqlite3.Connection, repository: str) -> RejectRe
     return None
 
 
-def _schema(connection: sqlite3.Connection) -> set[tuple[str, str, str | None]]:
+def _schema(connection: sqlite3.Connection) -> list[tuple[str, str, str, str]]:
     """Return every object the database defines, with its SQL where that is ours."""
-    return {
-        (kind, name, None if name.startswith(_FTS_SHADOW_PREFIX) else sql)
-        for kind, name, sql in connection.execute("SELECT type, name, sql FROM sqlite_master")
-    }
+    return sorted(
+        (kind, name, table, _comparable_sql(name, sql))
+        for kind, name, table, sql in connection.execute(
+            # Text whatever the file holds: an altered entry can be NULL or a number.
+            "SELECT CAST(ifnull(type, '') AS TEXT), CAST(ifnull(name, '') AS TEXT),"
+            " CAST(ifnull(tbl_name, '') AS TEXT), CAST(ifnull(sql, '') AS TEXT)"
+            " FROM sqlite_master"
+        )
+    )
+
+
+def _comparable_sql(name: str, sql: str) -> str:
+    """Return the SQL to compare, or a fixed word where FTS5 wrote a plain table."""
+    if name.startswith(_FTS_SHADOW_PREFIX) and _FTS_SHADOW_SQL.fullmatch(sql):
+        return "plain search table"
+    return sql
