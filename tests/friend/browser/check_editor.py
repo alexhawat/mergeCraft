@@ -1081,6 +1081,13 @@ def test_graph_actions(hosted: Any) -> None:
     frame.get_by_text("Undo", exact=True).click()
     frame.locator('[data-node="reviewer-3"]').wait_for(state="detached")
     assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+    card.press("Shift+F10")
+    menu.get_by_text("Rename", exact=True).click()
+    frame.get_by_label("Reviewer label", exact=True).fill("Security review")
+    frame.get_by_text("Rename", exact=True).click()
+    card.get_by_text("Security review", exact=True).wait_for()
+    frame.get_by_text("Undo", exact=True).click()
+    card.get_by_text("Security review", exact=True).wait_for(state="detached")
 
 
 def _drag_card(page: Any, source: Any, target: Any) -> None:
@@ -1135,8 +1142,21 @@ def test_graph_dependencies(hosted: Any) -> None:
     menu.get_by_text("reviewer-2 runs after reviewer", exact=True).press("Enter")
     menu.get_by_text("Insert between", exact=True).press("Enter")
     frame.locator('[data-node="reviewer-3"]').wait_for()
-    assert [r["after"] for r in page.evaluate(pipeline)] == [None, "reviewer", "reviewer-3"]
+    inserted = page.evaluate(pipeline)
+    assert [r["after"] for r in inserted] == [None, "reviewer", "reviewer-3"]
+    frame.locator(".graph-tool-dependencies").press("Enter")
+    menu.get_by_text("reviewer-2 runs after reviewer-3", exact=True).press("Enter")
+    menu.get_by_text("Redirect", exact=True).press("Enter")
+    frame.locator('select[data-help-id="dependency"]:focus').wait_for()
+    assert field.evaluate("el=>el===document.activeElement")
+    field.press("ArrowUp")
+    edge.filter(has_text="reviewer-2 runs after reviewer-3").wait_for(state="detached")
+    assert page.evaluate(pipeline)[2]["after"] == "reviewer"
     frame.get_by_text("Undo", exact=True).click()
+    edge.filter(has_text="reviewer-2 runs after reviewer-3").wait_for()
+    assert page.evaluate(pipeline) == inserted
+    frame.get_by_text("Undo", exact=True).click()
+    frame.locator('[data-node="reviewer-3"]').wait_for(state="detached")
     edge.wait_for()
     assert page.evaluate(pipeline) == dragged
     frame.get_by_text("Undo", exact=True).click()

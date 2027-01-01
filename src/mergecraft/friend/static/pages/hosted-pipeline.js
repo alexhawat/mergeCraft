@@ -16,7 +16,7 @@ import {
   templateCanApply,
 } from "../hosted-model.js";
 import { addModelField, modelChoices } from "../model-picker.js";
-import { renderGraph } from "../graph.js";
+import { edgeLabel, renderGraph } from "../graph.js";
 import { agentRestrictions, renderInspector } from "../inspector.js";
 import { element, explain, issueList, notice } from "../widgets.js";
 import { stagePanelEntries } from "../stages.js";
@@ -374,7 +374,7 @@ function inspectorHandlers(state, context) {
   };
 }
 
-function drawInspector(container, state, context) {
+function drawInspector(container, state, context, connect, connectionError) {
   const selection = state.selection;
   const view = state.view || { stages: [], agents: [], issues: [] };
   if (!selection) {
@@ -424,14 +424,20 @@ function drawInspector(container, state, context) {
   }
   if (agent.origin === "my-ci") {
     container.appendChild(
-      renderReviewerForm(agent, state, inspectorHandlers(state, context)),
+      renderReviewerForm(agent, state, {
+        ...inspectorHandlers(state, context),
+        setReviewer: (index, key, value) => key === "after"
+          ? connect(agent.name, value) : context.setReviewer(index, key, value),
+      }),
     );
     return;
   }
   renderInspector(container, { kind: "agent", id: agent.name }, view, state.catalog, {
     hosted: true,
     refreshCatalog: catalogReader(state, context),
-    edit: (operation) => context.editBase([operation]),
+    connectionError,
+    edit: (operation) => operation.field === "after"
+      ? connect(agent.name, operation.value) : context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
     const manage = element("button", "small", "Manage in my-ci", "reviewer.manage");
@@ -460,6 +466,7 @@ export function withCredentialNames(view, pipeline) {
         : (reviewer && reviewer.chain) || [];
       return {
         ...agent,
+        ...(agent.origin === "my-ci" && reviewer?.label ? { reviewerLabel: reviewer.label } : {}),
         modelChain: agent.modelChain.map((entry, position) => {
           const slot = chain[position];
           if (
@@ -494,7 +501,7 @@ function actionMenu(parent, trigger, title, items, note) {
   const close = () => {
     dialog.close?.();
     dialog.remove();
-    trigger.focus();
+    trigger?.focus();
   };
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") event.stopPropagation();
@@ -579,6 +586,9 @@ function graphWorkspace(state, context, view) {
         return "Choose an earlier my-ci reviewer. A reviewer cannot depend on itself or a later reviewer.";
       }
     } else {
+      if (target && (target.origin === "my-ci" || target.origin === "fixed" || target.locked)) {
+        return "Choose an agent in the base configuration.";
+      }
       const seen = new Set([name]);
       for (let item = target; item; item = agents.get(item.after)) {
         if (seen.has(item.name)) return "That dependency would create a cycle.";
@@ -599,7 +609,7 @@ function graphWorkspace(state, context, view) {
   // Duplicate and insert use the existing page-only replacement operation.
   // The host sees the resulting roster, never a new command.
   const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
-  const insertAfter = (index, item) => {
+  const insertAfter = (index, item, dependent) => {
     const copy = structuredClone(item);
     let suffix = index + 2;
     do {
@@ -607,6 +617,9 @@ function graphWorkspace(state, context, view) {
     } while (agents.has(copy.name) || pipeline.some((entry) => entry.name === copy.name));
     copy.after = pipeline[index].name;
     const next = pipeline.slice();
+    if (dependent !== undefined) {
+      next[dependent] = { ...next[dependent], after: copy.name };
+    }
     next.splice(index + 1, 0, copy);
     context.applyTemplate(next);
   };
@@ -639,19 +652,45 @@ function graphWorkspace(state, context, view) {
         presentation.offsets.get(id) ? null : "Already at its automatic position."],
     ]);
   };
+  const edgeMenu = (edge, trigger) => {
+    const { from, to } = edge;
+    const fixed = edge.kind !== "after" ? "Stage order is fixed." : connectionError(to, null);
+    const index = reviewerIndex(pipeline, from);
+    const dependent = reviewerIndex(pipeline, to);
+    const insertReason = fixed || connectionError(to, from) ||
+      (!context.applyTemplate || !pipeline[index]?.name || !pipeline[dependent]?.name ||
+      agents.get(from)?.locked ? "Insert between two editable my-ci reviewers only." : limit);
+    const alternate = [...agents.keys()].some((name) => name !== from && !connectionError(to, name));
+    actionMenu(graph, trigger, edgeLabel(edge), [
+      ["inspect", "Inspect", "Open the destination card.", () => show(to, "inspector")],
+      ["redirect", "Redirect", "Choose another predecessor in Runs after.",
+        () => show(to, "dependency"), fixed || (!alternate && "No other eligible predecessor.")],
+      ["between", "Insert between", "Duplicate " + from + " and make " + to + " wait for the copy.",
+        () => insertAfter(index, pipeline[index], dependent), insertReason],
+      ["disconnect", "Disconnect", "Clear the Runs after dependency.", () => connect(to, null), fixed],
+    ]);
+  };
+  const dependencies = (edges, trigger) => {
+    const items = edges.map((edge) => [
+      "edge", edgeLabel(edge), "Inspect this connection and its available actions.",
+      () => edgeMenu(edge, trigger),
+    ]);
+    actionMenu(graph, trigger, "Dependencies", items,
+      "A → B means B runs after A. Stage flow is fixed.");
+  };
   renderGraph(graph, view, selected, {
     presentation,
     workspace: context.workspace,
     menu,
+    dependencies,
+    edgeMenu,
     select: (id, event) => {
       // Selection redraws the graph between the two native clicks.
-      if (id === selected && !presentation.dismissed && workspace.clientWidth > 760 && !state.convertTo) {
-        if (event.detail === 2 || (event.detail && presentation.click?.id === id &&
-            event.timeStamp - presentation.click.time < 400)) show(id, "expanded");
-        return;
-      }
       const last = presentation.click;
       const twice = event.detail === 2 || (event.detail && last?.id === id && event.timeStamp - last.time < 400);
+      if (!twice && id === selected && !presentation.dismissed && workspace.clientWidth > 760 && !state.convertTo) {
+        return;
+      }
       presentation.click = event.detail && !twice ? { id, time: event.timeStamp } : null;
       show(id, twice ? "expanded" : "node");
     },
@@ -708,6 +747,7 @@ function graphWorkspace(state, context, view) {
         }
         if (initial && focus && !active) {
           const field = {
+            dependency: 'select[data-help-id="dependency"]',
             rename: '.rename-row input',
             insert: '.insert-reviewer input',
           }[focus];
@@ -720,7 +760,7 @@ function graphWorkspace(state, context, view) {
       observer.observe(workspace);
     }
   }
-  drawInspector(inspector, state, context);
+  drawInspector(inspector, state, context, connect, connectionError);
   const agent = agents.get(selected);
   const index = reviewerIndex(pipeline, selected);
   const reviewer = pipeline[index];

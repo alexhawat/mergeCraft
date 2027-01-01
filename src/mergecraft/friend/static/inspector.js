@@ -159,7 +159,8 @@ function agentSection(agent, view, catalog, handlers) {
   );
 
   const others = (view.agents || [])
-    .filter((other) => other.name !== agent.name && other.role === agent.role)
+    .filter((other) => other.name !== agent.name && other.role === agent.role &&
+      (other.name === agent.after || !handlers.connectionError?.(agent.name, other.name)))
     .map((other) => ({ value: other.name, label: other.name }));
   section.appendChild(
     field(

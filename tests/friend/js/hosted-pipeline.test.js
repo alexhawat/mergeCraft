@@ -438,3 +438,26 @@ test("card menu explains role and ownership restrictions without editing", async
     running.done();
   }
 });
+
+test("locked agents cannot be changed from the graph menu", async () => {
+  const answers = baseAnswers();
+  const view = structuredClone(VIEW);
+  view.agents[0].locked = true;
+  const running = await start({ answers: {
+    ...answers, compute: (name, body) => name === "view" ? view : answers.compute(name, body),
+  } });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="reviewer"]').fire("contextmenu");
+    const menu = app.querySelector(".graph-menu");
+    assert.match(textOf(menu), /Locked by my-ci/);
+    for (const action of ["Rename", "Remove", "Insert after", "Duplicate after"]) {
+      assert.equal(buttonByText(menu, action).disabled, true, action);
+    }
+    buttonByText(menu, "Configure").fire("click");
+    await flush();
+    assert.equal(app.querySelector(".reviewer-form"), null);
+  } finally {
+    running.done();
+  }
+});

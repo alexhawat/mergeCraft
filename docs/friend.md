@@ -269,6 +269,18 @@ my-ci reviewer changes its label and keeps its dependency ID. Removing the
 last my-ci reviewer restores the base roster. **Reset position** clears only
 the selected card’s manual spacing.
 
+In the hosted graph, **A → B** means **B runs after A**. Hover over a card
+or focus it to trace upstream paths (dashed) and downstream paths (solid).
+Drag B’s arrow handle onto A or choose A under **Runs after** on B. A
+my-ci reviewer can only wait for an earlier reviewer. If a link would make
+a cycle, the editor explains the refusal and keeps the previous draft.
+
+Tap the line or open **Dependencies** with the keyboard. Choose **Inspect**
+to open B, **Redirect** to choose a different predecessor, or **Disconnect**
+to clear the dependency. **Insert between** copies A into a new my-ci
+reviewer and makes B wait for the copy. One **Undo** restores the original
+connection. Stage flow is fixed.
+
 The editor applies the same roster rules as the command line, and every edit is
 posted to the server as one operation that it checks before answering. A
 refused edit shows the command's own message next to the inspector and changes

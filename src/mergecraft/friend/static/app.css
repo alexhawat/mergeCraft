@@ -1286,3 +1286,23 @@ main:has(.hosted-pipeline) {
   width: min(64rem, 96vw);
   height: 92dvh;
 }
+
+.graph-workspace .edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 24;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.graph-workspace .edge.path-upstream,
+.graph-workspace .edge.path-downstream,
+.graph-workspace .edge.edge-hover {
+  stroke: var(--accent);
+  stroke-width: 5;
+}
+
+.graph-workspace .edge.path-upstream {
+  stroke-dasharray: 8 4;
+}
