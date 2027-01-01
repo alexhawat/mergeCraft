@@ -581,6 +581,18 @@ bounds all come from the configured settings model, so the page never carries a
 copy of them. The event and context cards describe the run and have no editable
 fields.
 
+In the hosted **Analyzer library**, search by tool or language and filter
+by category, state and source. **Shown** counts matches. **On** counts
+enabled settings across the entire catalog. Expand a check to see its
+purpose, file patterns, severity mapping, example and suggested fix. For
+example, actionlint can flag a workflow dependency on a missing job.
+
+**Auto** depends on changed files and, for some tools, project configuration.
+Even an enabled check needs matching files and a suitable runner and trust
+level. Turning off the group disables inherited checks. An explicit **On**
+or **Off** takes priority. **Reset** removes just that choice so the check
+inherits the group switch and catalog default again.
+
 A field whose key is not in the configuration shows its schema default as a
 placeholder and a **default** tag; leaving it alone keeps the key absent.
 Choosing **not set** on a nullable field removes the key, and removes any parent

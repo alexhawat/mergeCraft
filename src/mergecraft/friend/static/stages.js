@@ -120,10 +120,22 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
         text: "Inspect " + row.id + " defaults and overrides. " + (model.locked?.reason || "Overrides change the base configuration."),
       });
       item.appendChild(summary);
+      if (row.purpose && row.example && row.remedy) {
+        item.appendChild(element("p", null, row.purpose));
+        item.appendChild(element("p", null, "Example: " + row.example));
+        item.appendChild(element("p", null, "Remedy: " + row.remedy));
+      } else {
+        item.appendChild(element("p", "muted", "Guidance unavailable for this analyzer."));
+      }
       item.appendChild(element("p", "muted", [
-        row.category, row.scope, "default " + row.default, "Matches " + row.files.join(", "),
-      ].join(" · ")));
-      if (row.example) item.appendChild(element("p", null, "Example finding level: " + row.example));
+        row.category, row.scope, ...(row.languages || []),
+        "Matches " + (row.files?.join(", ") || "any file"),
+        "Severity: " + (row.severity || "no mapping supplied"),
+        "Default: " + (row.default === "auto" ? "auto" : row.default ? "on" : "off"),
+        "Effective: " + row.status + " (" + row.source + ")",
+        row.trust === "trusted" ? "Requires a trusted run" : "",
+      ].filter(Boolean).join(" · ")));
+      if (row.unavailable) item.appendChild(element("p", "warning-line", row.unavailable));
       if (model.locked) {
         item.appendChild(element("p", null, model.locked.reason));
       } else {
@@ -145,7 +157,8 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
     }
   }
   library.appendChild(element("h3", null, "Analyzer library"));
-  library.appendChild(element("p", "muted", "Explicit overrides take priority over the group switch. Reset inherits the group and catalog defaults. Review base edits before opening a pull request."));
+  library.appendChild(element("p", "muted", "Disabling the group turns off inherited checks. Explicit overrides take priority. Reset inherits the group and catalog defaults."));
+  library.appendChild(element("p", "muted", "On counts settings, not runs. Files must match. Auto also checks project configuration where required. Trust, tool availability and scanner selection can limit execution."));
   const known = new Set(all.map((row) => row.id));
   const unknown = Object.keys(config.overrides || {}).filter((key) => !known.has(key));
   if (unknown.length) {
