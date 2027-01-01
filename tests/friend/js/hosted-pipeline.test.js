@@ -597,3 +597,12 @@ test("lens inspector distinguishes inherited and assigned models", async () => {
     running.done();
   }
 });
+
+test("issues identify the model position and keep the original diagnostic in details", async () => {
+  installDom();
+  const { issueList } = await import("../../../src/mergecraft/friend/static/widgets.js");
+  const path = "agents.reviewer-2.modelChain.1.credential";
+  const list = issueList([{severity: "error", code: "missing-credential", path, message: "Add a key"}]);
+  assert.match(textOf(list), /Error.*reviewer-2.*Backup 1.*Credential/);
+  assert.ok(textOf(list.querySelector("details")).includes(path));
+});

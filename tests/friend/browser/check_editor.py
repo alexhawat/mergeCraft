@@ -317,6 +317,9 @@ analyzers:
                         !Number.isSafeInteger(id) || id<1)) return;
                     messages.push({type,payload});
                     const result=await host(type,payload);
+                    if (window.holdPreview && type==="preview" && payload.pull===7) {
+                        await new Promise(resolve=>{window.releasePreview=resolve;});
+                    }
                     if (window.holdView && type==="compute" && payload.name==="view") {
                         window.holdView=false;
                         await new Promise(resolve=>{window.resumeView=resolve;});
@@ -342,7 +345,7 @@ analyzers:
                     "contract": 2,
                     "readOnly": mode == "readonly-presets",
                     "repo": "o/r",
-                    "theme": "light",
+                    "theme": "dark" if mode == "preview-dark" else "light",
                 }
             elif kind == "workspace":
                 if mode == "legacy":
@@ -371,7 +374,16 @@ analyzers:
                     if mode == "graph" and isinstance(item, dict) and item.get("after"):
                         agents[name]["after"] = item["after"]
                 reply["origins"]["agents"] = {name: "my-ci" for name in agents}
-                if mode == "long":
+                if mode in {"preview-light", "preview-dark"}:
+                    reply["blockers"] = [
+                        {
+                            "code": "missing-credential",
+                            "agent": "reviewer-2",
+                            "slot": 1,
+                            "message": "Missing review credential TEAM_B_API_KEY",
+                        }
+                    ]
+                if mode in {"long", "preview-light", "preview-dark"}:
                     agents["verifier"] = {"role": "verifier", "modelChain": ["openai/gpt-5"]}
                     reply["origins"]["agents"]["verifier"] = "base"
                 reply["config"]["agents"] = agents
@@ -416,6 +428,28 @@ analyzers:
             elif kind == "set-key":
                 reply = {"stored": False}
             elif kind == "preview":
+                if mode in {"preview-light", "preview-dark"}:
+                    skip = {"code": "skip-paths-undetermined", "message": "Awaiting changed paths"}
+                    if payload["pull"] == 7:
+                        skip = {"code": "review-off", "message": "Stale PR result"}
+                    return {
+                        "ok": True,
+                        "payload": {
+                            "pulls": [
+                                {
+                                    "number": n,
+                                    "title": f"Change {n}",
+                                    "author": "team",
+                                    "labels": [],
+                                }
+                                for n in (7, 8)
+                            ],
+                            "skip": skip if payload["pull"] else None,
+                            "pull": {"author": "team", "labels": [], "bot": False}
+                            if payload["pull"]
+                            else None,
+                        },
+                    }
                 if payload["pull"] == 8:
                     return {
                         "ok": False,
@@ -1423,3 +1457,58 @@ def test_mixed_analyzer_preset(hosted: Any) -> None:
     frame.get_by_text("Undo", exact=True).click()
     library.get_by_text("70 shown · 1 of 70 on.", exact=False).wait_for()
     assert page.evaluate(latest) == initial
+
+
+def test_operator_card_and_stage_language(hosted: Any) -> None:
+    page, frame = hosted
+    original = page.evaluate("messages.filter(m=>m.type==='effective').at(-1).payload")
+    frame.locator(".graph-tool-reset").click()
+    card = frame.locator('[data-node="reviewer-2"]')
+    assert "Primary anthropic/claude-sonnet" in card.inner_text()
+    assert "Backup 1 anthropic/claude-haiku" in card.inner_text()
+    assert "p0 " not in card.inner_text()
+    card.press("Enter")
+    slot = frame.locator('.slot-row[data-slot="1"]')
+    slot.locator(".slot-details summary").press("Enter")
+    assert "p1" in slot.locator(".slot-details").inner_text()
+    assert "anthropic/claude-haiku" in slot.locator(".slot-details").inner_text()
+    frame.locator('[data-node="analyzers"]').click()
+    frame.locator(".stage-panel legend").first.wait_for()
+    assert "AnalyzersSettings" not in frame.locator(".stage-panel").inner_text()
+    frame.locator('[data-node="gates"]').click()
+    frequency = frame.locator('[data-field="review.triggers.frequency"] select')
+    assert frequency.locator('option[value="oncePerPr"]').inner_text() == "Once per pull request"
+    assert page.evaluate("messages.filter(m=>m.type==='effective').at(-1).payload") == original
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
+
+
+@pytest.mark.parametrize("hosted", ["preview-light", "preview-dark"], indirect=True)
+def test_blocked_preview_latest_pull(hosted: Any) -> None:
+    page, frame = hosted
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("window.holdPreview=true")
+    frame.get_by_role("link", name="Review and save").press("Enter")
+    select = frame.get_by_label("Pull request", exact=True)
+    select.press("ArrowDown")
+    page.wait_for_function("typeof window.releasePreview==='function'")
+    select.press("ArrowDown")
+    results = frame.locator(".preview-results")
+    results.locator(".plan-levels").wait_for()
+    page.evaluate("window.releasePreview()")
+    select.focus()
+    assert select.input_value() == "8"
+    text = results.inner_text()
+    assert "Stale PR result" not in text
+    assert "Awaiting changed paths" in text
+    assert "Blocked" in text
+    assert text.index("Blocked") < text.index("Level 1")
+    assert "TEAM_B_API_KEY" in text
+    assert "yes" not in text.lower().split()
+    assert "not-applicable" not in text
+    assert "pricing" in text
+    assert "token counts" in text
+    assert "$" not in text
+    assert text.index("anthropic/claude-sonnet") < text.index("Backup 1 anthropic/claude-haiku")
+    assert text.index("Backup 1 anthropic/claude-haiku") < text.index("Verifier, after")
+    assert results.locator(".save-button").is_disabled()
+    assert not page.evaluate("messages.some(m=>m.type==='try')")

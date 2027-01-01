@@ -47,6 +47,8 @@ test("the hosted flat catalog edits a specific base slot without rewriting its n
   renderInspector(container, { kind: "agent", id: agent.name }, { agents: [agent] },
     catalog, { edit: (op) => edits.push(op) });
   const row = container.querySelectorAll(".chain-row")[1];
+  assert.match(textOf(row), /Backup 1/);
+  assert.match(textOf(row.querySelector(".slot-details")), /p1.*openai\/Custom/);
   const provider = row.querySelector('[aria-label="Provider"]');
   const model = row.querySelector('[aria-label="Model"]');
   assert.equal(model.value, "openai/Custom");

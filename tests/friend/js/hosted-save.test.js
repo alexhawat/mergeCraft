@@ -310,6 +310,9 @@ test("only the groups with changes are drawn and both effect sentences are prese
     await makeEdits(running);
     await goToSave(running);
     const text = textOf(running.dom.app);
+    assert.match(text, /Changes to my-ci/);
+    assert.match(text, /Base configuration pull request/);
+    assert.doesNotMatch(text, /Saved in my-ci/);
     assert.ok(text.includes(MY_CI_EFFECT), text);
     assert.ok(text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"));
@@ -1586,6 +1589,25 @@ test("failed replay after a partial save cannot replace newer YAML with the base
     assert.equal(page.sent("effective").at(-1).payload.baseText, EDITED_TEXT);
     assert.equal(dirtyFlags(page).at(-1), true);
     assert.equal(page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a missing primary key leads the plan even when the host says yes", async () => {
+  const row = { ...VERIFIER_ROW, agent: "reviewer", origin: "my-ci", credential: "missing" };
+  const running = await previewWith({ levels: [[row]], verifier: VERIFIER_ROW });
+  try {
+    const results = running.dom.app.querySelector(".preview-results");
+    const text = textOf(results);
+    assert.match(text, /Blocked.*key missing/i);
+    assert.ok(text.indexOf("Blocked") < text.indexOf("Level 1"), text);
+    assert.doesNotMatch(text, /\byes\b|not-applicable|\$\d/i);
+    assert.match(text, /token counts/i);
+    assert.match(text, /pricing/i);
+    assert.match(text, /saved configuration/);
+    assert.ok(results.querySelector(".save-button").disabled);
+    assert.equal(running.page.sent("try").length, 0);
   } finally {
     running.done();
   }

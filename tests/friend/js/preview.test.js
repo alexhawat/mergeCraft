@@ -167,3 +167,18 @@ test("fallbacks come only from the matching effective chain and verifier is uniq
   assert.ok(result.rows.every((row) => row.agent !== "verifier"));
   assert.match(result.verifier, /^verifier ·/);
 });
+
+test("plan statuses reflect missing keys, conditional triggers, skips and unknown values", async () => {
+  const { previewRows } = await import(PREVIEW);
+  const plan = structuredClone(PLAN);
+  plan.levels[0][0].runs = "future-state";
+  const {rows} = previewRows(plan, null);
+  assert.match(rows[1].text, /Blocked.*key missing/i);
+  assert.match(rows[0].text, /Unknown/);
+  assert.match(rows[2].text, /Conditional/);
+  const skipped = previewRows(PLAN, { code: "skip-paths", message: "Only docs changed" });
+  assert.match(skipped.skip, /Skipped/);
+  assert.doesNotMatch(JSON.stringify(skipped), /\byes\b|not-applicable|decided-at-run-time/);
+  const planned = previewRows({ levels: [[PLAN.levels[0][0]]] }, null);
+  assert.match(planned.rows[0].text, /Planned/);
+});

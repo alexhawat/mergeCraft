@@ -199,3 +199,16 @@ test("preset scope ignores filters and excludes locked, unavailable and unrelate
   assert.deepEqual(analyzerPreset([], {}, "workflow", true, context).operations, []);
   assert.equal(JSON.stringify(config), original);
 });
+
+test("stage headings describe settings rather than schema classes", async () => {
+  const { fieldModels } = await import(FORMS);
+  const [group] = fieldModels({type: "object", properties: {
+    analyzers: {type: "object", title: "AnalyzersSettings", properties: {
+      pattern: {type: "object", title: "AnalyzerPatternSettings", properties: {
+        enabled: {type: "boolean"},
+      }},
+    }},
+  }}, {}, "");
+  assert.equal(group.label, "Analyzers");
+  assert.equal(group.children[0].label, "Pattern");
+});
