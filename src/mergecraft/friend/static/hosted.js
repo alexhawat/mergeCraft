@@ -22,7 +22,7 @@ import {
 import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
-import { element, notice } from "./widgets.js";
+import { element, notice, workspaceShortcutAllowed } from "./widgets.js";
 import { render as renderPipeline } from "./pages/hosted-pipeline.js";
 import { render as renderSave } from "./pages/hosted-save.js";
 
@@ -965,10 +965,10 @@ async function start() {
   context.readOnly = ready.readOnly;
   setTheme(ready.theme);
   const shortcut = (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
-        event.key.toLowerCase() !== "k" || event.defaultPrevented) return;
+    if (event.key.toLowerCase() !== "k" || event.ctrlKey === event.metaKey ||
+        !workspaceShortcutAllowed(event)) return;
     event.preventDefault();
-    if (!event.repeat) workspace("search");
+    workspace("search");
   };
   window.addEventListener("keydown", shortcut);
   bridge.onHostEvent((event) => {

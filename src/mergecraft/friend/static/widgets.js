@@ -7,6 +7,16 @@
 import { classifyDiffLines } from "./diff.js";
 import { motionAllowed } from "./motion.js";
 
+/** Leave composition, editing and already handled keys to the focused control. */
+export function workspaceShortcutAllowed(event) {
+  // Some IMEs report the processing key (229) at composition boundaries.
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.repeat || event.altKey || event.shiftKey) return false;
+  const editing = (node) => node?.isContentEditable ||
+    node?.closest?.('input, textarea, select, [role="textbox"], [role="searchbox"]');
+  return !editing(event.target) && !editing(document.activeElement);
+}
+
 /** Return a new element of *tag* with an optional class and text. */
 export function element(tag, className, text, helpId) {
   const node = document.createElement(tag);

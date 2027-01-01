@@ -171,7 +171,10 @@ What the page shows:
   credential details, then scroll the canvas or use **Reveal selection**.
   **Expand graph** asks my-ci for more space. **Escape** restores the previous
   view and returns focus to the expand button.
-  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories. If the
+  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories.
+  While a field has focus or you are composing text, the editor leaves
+  these shortcuts and **Escape** to the field. You can still click
+  **Search repositories** or **Exit expanded graph**. If the
   browser intercepts the shortcut or an older host declines the request, use
   the repository search outside the editor. Expansion still works inside the
   frame. These actions leave the draft and run order unchanged;

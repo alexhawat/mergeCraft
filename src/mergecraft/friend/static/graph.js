@@ -5,7 +5,7 @@
  * `textContent`.
  */
 
-import { explain } from "./widgets.js";
+import { explain, workspaceShortcutAllowed } from "./widgets.js";
 import { animateMotion, markEnter, motionAllowed, motionMs } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -872,7 +872,9 @@ function hostedTools(pane, mount, view, selected, handlers) {
   };
   expand.addEventListener("click", () => full(!pane.classList.contains("graph-full")));
   pane.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") full(false);
+    if (event.key !== "Escape" || event.ctrlKey || event.metaKey ||
+        !workspaceShortcutAllowed(event)) return;
+    full(false);
   });
   explain(expand, "graph.expand", "Expand graph");
   tools.appendChild(expand);

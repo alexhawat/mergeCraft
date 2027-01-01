@@ -829,3 +829,66 @@ def test_unknown_and_translated_help(hosted: Any) -> None:
     assert panel.locator("b").count() == 0
     assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
     assert lens.input_value() == ""
+
+
+def test_workspace_shortcut_guards(hosted: Any) -> None:
+    page, frame = hosted
+    expand = frame.get_by_text("Expand graph", exact=True)
+    consumed = expand.evaluate("""button => {
+        const consumed = [];
+        function probe(name, target, overrides = {}) {
+            target.focus();
+            const event = new KeyboardEvent("keydown", {
+                key: "k", ctrlKey: true, bubbles: true, cancelable: true, ...overrides
+            });
+            if (name === "prevented") event.preventDefault();
+            target.dispatchEvent(event);
+            if (event.defaultPrevented && name !== "prevented") consumed.push(name);
+        }
+        probe("composition", button, {isComposing: true});
+        probe("IME 229", button, {keyCode: 229});
+        probe("mixed", button, {metaKey: true});
+        probe("alt", button, {altKey: true});
+        probe("shift", button, {shiftKey: true});
+        probe("plain", button, {ctrlKey: false});
+        probe("repeat", button, {repeat: true});
+        probe("prevented", button);
+        probe("other", button, {key: "x"});
+        probe("input", document.querySelector(".graph-tool-find"));
+        for (const tag of ["textarea", "select", "div"]) {
+            const field = document.createElement(tag);
+            if (tag === "div") field.contentEditable = "true";
+            document.body.appendChild(field);
+            probe(tag, field);
+            field.remove();
+        }
+        return consumed;
+    }""")
+    # The next workspace action fences earlier postMessages from this frame.
+    expand.click()
+    page.wait_for_function("messages.some(m=>m.type==='workspace' && m.payload.action==='expand')")
+    actions = "messages.filter(m=>m.type==='workspace').map(m=>m.payload.action)"
+    assert (consumed, page.evaluate(actions)) == ([], ["expand"])
+
+
+def test_workspace_escape_guards(hosted: Any) -> None:
+    page, frame = hosted
+    actions = "messages.filter(m=>m.type==='workspace').map(m=>m.payload.action)"
+    frame.get_by_text("Expand graph", exact=True).click()
+    frame.get_by_text("Exit expanded graph", exact=True).evaluate("""button => {
+        for (const overrides of [{isComposing:true}, {ctrlKey:true}, {shiftKey:true}, {altKey:true},
+                                 {metaKey:true}, {repeat:true}, {prevented:true}]) {
+            const event = new KeyboardEvent("keydown", {
+                key:"Escape", bubbles:true, cancelable:true, ...overrides
+            });
+            if (overrides.prevented) event.preventDefault();
+            button.dispatchEvent(event);
+        }
+    }""")
+    assert frame.locator(".graph-full").count() == 1
+    frame.locator(".graph-tool-find").press("Escape")
+    assert frame.locator(".graph-full").count() == 1
+    frame.get_by_text("Exit expanded graph", exact=True).press("Escape")
+    frame.get_by_role("button", name="Search repositories", exact=True).click()
+    page.wait_for_function("messages.some(m=>m.type==='workspace' && m.payload.action==='search')")
+    assert page.evaluate(actions) == ["expand", "restore", "search"]
