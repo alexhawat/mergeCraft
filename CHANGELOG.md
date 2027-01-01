@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hosted pipeline editor separates provider and model searches, guides
+  trusted registration and explains credential name errors beside the field.
 - The pipeline editor explains controls on focus and hover. Open **About** to
   compare options, including examples for all 20 review lenses, before choosing.
 - `mergecraft history sync` (experimental) gathers past reviews, their findings and what

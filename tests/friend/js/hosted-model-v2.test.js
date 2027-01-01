@@ -374,3 +374,14 @@ test("a template applies only when every slot names a key", async () => {
   assert.equal(templateCanApply(hyphenated), false);
   assert.equal(templateCanApply({ pipeline: [] }), false);
 });
+
+test("duplicate IDs retain distinct credential references during a move", async () => {
+  const { applyPipelineOperation, isSlot } = await import(MODEL);
+  const duplicate = { ...SLOT, credential: "UI_AUDIT_API_KEY" };
+  assert.equal(isSlot({ ...duplicate, credential: "UI_AUDIT_MISSING" }), false);
+  assert.equal(isSlot(duplicate), true);
+  const pipeline = [[SLOT, duplicate]];
+  const moved = applyPipelineOperation(pipeline, { kind: "slot.move", reviewer: "reviewer", from: 1, to: 0 });
+  assert.deepEqual(moved, [[duplicate, SLOT]]);
+  assert.deepEqual(pipeline, [[SLOT, duplicate]]);
+});

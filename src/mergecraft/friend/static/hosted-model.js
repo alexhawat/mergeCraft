@@ -246,6 +246,10 @@ function isSettings(value) {
   );
 }
 
+export function isCredentialName(value) {
+  return isText(value, 101) && /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value);
+}
+
 export function isSlot(value) {
   if (!hasExactKeys(value, ["credential", "label", "model"])) {
     return false;
@@ -256,8 +260,7 @@ export function isSlot(value) {
     label.length <= 80 &&
     isText(value.model, 180) &&
     value.model.length > 0 &&
-    isText(value.credential, 101) &&
-    /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value.credential)
+    isCredentialName(value.credential)
   );
 }
 
@@ -436,7 +439,7 @@ function isTemplateSlot(value) {
     isText(value.model, 180) &&
     value.model.length > 0 &&
     typeof value.credential === "string" &&
-    (value.credential === "" || /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value.credential))
+    (value.credential === "" || isCredentialName(value.credential))
   );
 }
 
@@ -730,7 +733,7 @@ export function templateCanApply(template) {
       reviewer.chain.every(
         (slot) =>
           typeof slot.credential === "string" &&
-          /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(slot.credential),
+          isCredentialName(slot.credential),
       ),
   );
 }
