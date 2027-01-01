@@ -285,6 +285,19 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
         pipeline=view["pipeline"],
         settings=view["settings"],
     )
+    if mode == "mixed-presets":
+        loaded["baseText"] += """
+analyzers:
+  enabled: false
+  overrides:
+    actionlint:
+      enabled: false
+      ignore: [example.yml]
+    bandit:
+      enabled: true
+    external:
+      enabled: true
+"""
     with TestClient(
         create_hosted_app(settings), headers={"Authorization": "Bearer " + TOKEN}
     ) as client:
@@ -325,7 +338,12 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
         def host(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             reply: Any = {}
             if kind == "ready":
-                reply = {"contract": 2, "readOnly": False, "repo": "o/r", "theme": "light"}
+                reply = {
+                    "contract": 2,
+                    "readOnly": mode == "readonly-presets",
+                    "repo": "o/r",
+                    "theme": "light",
+                }
             elif kind == "workspace":
                 if mode == "legacy":
                     return {"ok": False, "error": workspace["refusal"]["error"]}
@@ -420,7 +438,9 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
         page.expose_function("host", host)
         page.goto(ORIGIN)
         frame = page.frame_locator("iframe")
-        frame.get_by_text("Templates").wait_for()
+        frame.get_by_text(
+            "Analyzers" if mode == "readonly-presets" else "Templates", exact=True
+        ).wait_for()
         yield page, frame
         assert (friend_repo / ".mergecraft/config.yaml").read_text() == CONFIG_YAML
         assert list(friend_repo.parent.iterdir()) == [friend_repo]
@@ -1325,7 +1345,7 @@ def test_analyzer_preset_transaction(hosted: Any) -> None:
     _check_guidance(frame)
     preview.get_by_text("Cancel", exact=True).click()
     assert page.evaluate(latest) == initial
-    assert not page.evaluate(dirty)
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
     workflow.click()
     preview.get_by_text("Apply preset", exact=True).click()
     library.get_by_text("0 shown · 5 of 70 on.", exact=False).wait_for()
@@ -1370,3 +1390,36 @@ def test_refused_analyzer_preset(hosted: Any) -> None:
         == CONFIG_YAML
     )
     assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+
+
+@pytest.mark.parametrize("hosted", ["readonly-presets"], indirect=True)
+def test_read_only_analyzer_preset(hosted: Any) -> None:
+    page, frame = hosted
+    library = _filtered_library(frame)
+    library.get_by_role("button", name="Preview workflow checks").click()
+    preview = library.locator(".preset-preview")
+    assert "0 changes" in preview.inner_text()
+    assert preview.get_by_text("Apply preset", exact=True).is_disabled()
+    assert preview.get_by_label("Replace explicit overrides").is_disabled()
+    assert not page.evaluate("messages.some(m=>m.type==='compute' && m.payload.name==='edit')")
+
+
+@pytest.mark.parametrize("hosted", ["mixed-presets"], indirect=True)
+def test_mixed_analyzer_preset(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="analyzers"]').click()
+    library = frame.locator(".analyzer-library")
+    latest = "messages.filter(m=>m.type==='effective').at(-1).payload.baseText"
+    initial = page.evaluate(latest)
+    library.get_by_role("button", name="Preview workflow checks").click()
+    preview = library.locator(".preset-preview")
+    assert "1 change " in preview.inner_text()
+    assert "Keep explicit override" in preview.inner_text()
+    preview.get_by_text("Apply preset", exact=True).click()
+    library.get_by_text("70 shown · 2 of 70 on.", exact=False).wait_for()
+    expected = yaml.safe_load(initial)
+    expected["analyzers"]["overrides"]["zizmor"] = {"enabled": True}
+    assert yaml.safe_load(page.evaluate(latest)) == expected
+    frame.get_by_text("Undo", exact=True).click()
+    library.get_by_text("70 shown · 1 of 70 on.", exact=False).wait_for()
+    assert page.evaluate(latest) == initial

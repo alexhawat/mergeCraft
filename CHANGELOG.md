@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hosted analyzer library explains findings and fixes for all 70
+  bundled checks. Preview workflow checks or catalog defaults, choose
+  whether to replace overrides and undo the batch in one step.
 - The hosted graph offers card actions, a larger editor and a keyboard
   dependency list. Select a line to inspect, redirect, insert or disconnect.
 - The hosted pipeline editor separates provider and model searches, guides

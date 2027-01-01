@@ -336,11 +336,15 @@ function addForm({ confirmLabel, onConfirm, catalog, refreshCatalog }) {
 }
 
 function stageContext(state, context) {
+  const draft = state.draft;
   const view = state.view || { stages: [], agents: [], issues: [] };
   return {
     api: context.api,
     mode: "hosted",
     analyzerFilters: state.analyzerFilters,
+    readOnly: state.readOnly,
+    applyAnalyzerPreset: context.applyAnalyzerPreset &&
+      ((operations) => context.applyAnalyzerPreset(operations, draft)),
     state: { view, commented: false, issues: view.issues || [] },
     effective: state.effective,
     formValues: () => (state.effective && state.effective.config) || {},

@@ -299,6 +299,42 @@ function commit(next, logEntries) {
   scheduleRefresh().catch(() => {});
 }
 
+// A preset is a review of one specific revision. Never rebase it silently
+// or retain a refused batch as pending input for an individual field.
+async function applyAnalyzerPreset(operations, draft) {
+  if (!operations.length || state.readOnly || state.writing || state.needsReload ||
+      draft !== draftNow() || draftStatus(state).blocked) {
+    throw new Error("Resolve pending edits and preview again on the current draft.");
+  }
+  const origins = state.effective.origins;
+  if (operations.some((op) => ownerOf(op, origins) !== "base")) {
+    throw new Error("The host controls one of these settings. Preview again.");
+  }
+  const replay = [...operationsFor(draft.log, origins, "base"), ...operations];
+  if (replay.length > 64) {
+    throw new Error("The editor accepts up to 64 base edits together. Review existing edits or change fewer checks individually.");
+  }
+  const key = Symbol("preset");
+  state.baseEdits.set(key, { operations, path: "analyzers" });
+  sendDirty();
+  try {
+    const answer = await context.recomputeBase(replay);
+    if (!state.baseEdits.has(key) || draft !== draftNow() || state.effectiveDraft !== draft ||
+        state.needsReload || state.baseEdits.size !== 1) {
+      throw new Error("The draft changed. Preview the preset again.");
+    }
+    const issue = answer?.issues?.find((item) => item.severity === "error");
+    if (issue) throw new Error(issue.message);
+    if (!validBaseOutput(answer, state.loadBaseText) || answer.configText === draft.baseText) {
+      throw new Error("The editor could not confirm the requested configuration changes.");
+    }
+    state.baseEdits.delete(key);
+    commit({ baseText: answer.configText }, operations);
+  } finally {
+    if (state.baseEdits.delete(key)) sendDirty();
+  }
+}
+
 async function editBase(operations) {
   const [op] = operations;
   // Only edits that replace a field supersede one another. Keep separate
@@ -659,6 +695,7 @@ const context = {
   },
   setSetting,
   setStageValue,
+  applyAnalyzerPreset,
   editBase,
   setSkipPaths: (lines) => editBase([{ kind: "skipPaths.set", value: lines }]),
   setKey: async (name) => {

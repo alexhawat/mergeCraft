@@ -188,7 +188,7 @@ test("preset scope ignores filters and excludes locked, unavailable and unrelate
     lockModels: (models) => models.map((m) => ({...m, locked: m.path.includes(".held.")})),
   };
   const plan = (name, replace, options = {}) =>
-    analyzerPreset(registry, config, name, replace, {...context, ...options});
+    analyzerPreset(registry, config, name, replace, {...context, ...options}).operations;
   const first = { kind: "stage.set", path: "analyzers.overrides.first.enabled", value: true };
   const second = { kind: "stage.set", path: "analyzers.overrides.second.enabled", value: true };
   assert.deepEqual(plan("workflow", false), [first]);
@@ -196,6 +196,6 @@ test("preset scope ignores filters and excludes locked, unavailable and unrelate
   assert.deepEqual(plan("defaults", false), []);
   assert.deepEqual(plan("defaults", true), [{kind: "stage.set", path: second.path, unset: true}]);
   assert.deepEqual(plan("workflow", true, {readOnly: true}), []);
-  assert.deepEqual(analyzerPreset([], {}, "workflow", true, context), []);
+  assert.deepEqual(analyzerPreset([], {}, "workflow", true, context).operations, []);
   assert.equal(JSON.stringify(config), original);
 });

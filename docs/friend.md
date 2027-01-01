@@ -593,6 +593,22 @@ level. Turning off the group disables inherited checks. An explicit **On**
 or **Off** takes priority. **Reset** removes just that choice so the check
 inherits the group switch and catalog default again.
 
+**Preview workflow checks** proposes **On** for available CI analyzers
+that match GitHub workflow files (actionlint and zizmor). **Preview catalog
+defaults** proposes removing explicit enablement choices. Both previews
+cover the full catalog, even while filtering. Check the before and after
+states, especially when the group is off. Select **Replace explicit
+overrides** to include checks already set to **On** or **Off**. Locked
+settings, unknown tools, other options and the group switch stay intact.
+
+Choose **Cancel** to leave the draft alone or **Apply preset** to validate
+the entire batch. One **Undo** reverses it. Review the base diff before
+opening a pull request. Read-only sessions can inspect the preview. If
+validation fails, the draft stays unchanged. Resolve the reported error
+and preview again. The editor accepts up to 64 base operations including
+earlier draft edits. If the batch exceeds that limit, change individual
+checks in smaller groups and review them separately.
+
 A field whose key is not in the configuration shows its schema default as a
 placeholder and a **default** tag; leaving it alone keeps the key absent.
 Choosing **not set** on a nullable field removes the key, and removes any parent
