@@ -185,7 +185,7 @@ function slotRow(slot, index, agent, state, handlers) {
   row.appendChild(textInput("Credential", pending?.value ?? slot.credential, (value) => {
     state.modelEdits?.delete(path);
     handlers.setSlot(agent.name, index, { ...slot, credential: value });
-  }, (value) => handlers.rejectCredential?.(path, value)));
+  }, (value) => handlers.rejectCredential?.(path, value, agent.name, index, slot.model)));
   if (pending) {
     row.appendChild(element("p", "error", "Correct this name first. The draft still uses " + slot.credential + "."));
   }
@@ -215,7 +215,7 @@ function slotRow(slot, index, agent, state, handlers) {
   const remove = element("button", "small", "Remove model", "slot.remove");
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeSlot(agent.name, index));
-  if ([...state.modelEdits?.keys() || []].some((key) => key.startsWith("agents." + agent.name + ".modelChain."))) {
+  if ([...state.modelEdits?.values() || []].some((edit) => edit.owner === "my-ci" && edit.name === agent.name)) {
     for (const action of [moveUp, moveDown, remove]) {
       action.disabled = true;
       action.setAttribute("title", "Correct the pending slot before changing the chain order.");

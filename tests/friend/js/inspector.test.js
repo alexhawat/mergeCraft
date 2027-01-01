@@ -92,7 +92,7 @@ test("provider discovery, manual registration and selection are independent", as
     models: [{ provider: "openai", slug: "openai/gpt-5", freeTier: false }],
   };
   const edits = [];
-  const picker = modelPicker(catalog, "openai/Legacy", (id) => edits.push(id), { base: true });
+  const picker = modelPicker(catalog, "openai/Legacy", (id) => edits.push(id), { base: true, serverValidation: true });
   assert.match(textOf(picker), /not listed/i);
   const control = (label) => picker.querySelector('[aria-label="' + label + '"]');
   const search = control("Search providers");
@@ -134,4 +134,19 @@ test("missing catalog and unavailable harness do not imply a usable base model",
   const picker = modelPicker({ providers: [{ label: "old", harness: "missing", models: ["old/M"] }] },
     "old/M", (id) => edits.push(id));
   assert.match(textOf(picker), /registered but unavailable/i);
+});
+
+test("hosted base slots without a catalog submit manual IDs to edit for validation", async () => {
+  installDom();
+  const { renderInspector } = await import(INSPECTOR);
+  const container = document.createElement("aside");
+  const agent = { name: "audit", role: "reviewer", origin: "base",
+    modelChain: [{slot: "p0", slug: "anthropic/claude-sonnet"}] };
+  const edits = [];
+  renderInspector(container, { kind: "agent", id: agent.name }, {agents: [agent]},
+    null, { hosted: true, edit: (op) => edits.push(op) });
+  const field = container.querySelector('[aria-label="Other model"]');
+  field.value = "anthropic/claude-opus";
+  field.fire("change");
+  assert.deepEqual(edits, [{kind: "chain.assign", name: "audit", slot: "p0", slug: field.value}]);
 });

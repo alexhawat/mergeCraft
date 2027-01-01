@@ -346,6 +346,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI checks both paths of a rename so moving code into documentation cannot
   skip code checks. Filenames retain whitespace and embedded newlines.
 
+- Base edits survive a managed reviewer with the same name, including during
+  Undo, Redo and partial saves. Correcting a rename or replacing a reviewer
+  clears obsolete validation errors.
+- The laptop my-ci editor keeps invalid credential names local and marks the
+  draft unsaved until corrected. Without a catalog, the editor asks the server
+  to validate manually entered base model IDs.
+
 - The hosted editor recognises existing reviewers across configuration
   sources. Templates show which reviewers change, and lens setup lists
   eligible base dependencies and flags missing models.

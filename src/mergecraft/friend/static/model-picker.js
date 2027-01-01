@@ -181,7 +181,7 @@ function metadata(entry) {
 
 let nextStatus = 0;
 
-export function modelPicker(catalog, current, onPick, { base = false, refreshCatalog, label = "Model", manualLabel = "Other model" } = {}) {
+export function modelPicker(catalog, current, onPick, { base = false, serverValidation = false, refreshCatalog, label = "Model", manualLabel = "Other model" } = {}) {
   const root = element("div", "model-picker");
   const registered = new Map();
   const providers = new Set();
@@ -266,7 +266,8 @@ export function modelPicker(catalog, current, onPick, { base = false, refreshCat
     }
     model.appendChild(option("*", "Other model"));
     model.value = rows.some((row) => row.slug === current) ? current : "";
-    if (!catalog) status.textContent = base
+    if (!catalog) status.textContent = base && serverValidation
+      ? "Catalog unavailable. Enter a registered ID for server validation." : base
       ? "Catalog unavailable. Refresh before choosing a base model."
       : "Catalog unavailable. Enter a supported provider/model ID.";
     else if (unlisted && model.value === current) status.textContent = current + " is not listed in this catalog. The current slot is unchanged.";
@@ -278,6 +279,10 @@ export function modelPicker(catalog, current, onPick, { base = false, refreshCat
     else status.textContent = current ? `Current model: ${current}` : "Choose a model or enter its full ID.";
   };
   const choose = (slug) => {
+    if (!slug) {
+      manual.setCustomValidity?.("");
+      manual.setAttribute("aria-invalid", "false");
+    }
     if (!slug || slug === "*") {
       if (slug === "*") guide(provider.value === "*" ? "" : provider.value);
       manual.focus?.();
@@ -289,14 +294,14 @@ export function modelPicker(catalog, current, onPick, { base = false, refreshCat
     const modelId = slug.slice(name.length + 1);
     if (!validSlug(slug)) {
       status.textContent = "Enter a provider/model ID of at most 180 characters.";
-    } else if (base && !catalog) {
+    } else if (base && !catalog && !serverValidation) {
       status.textContent = "Catalog unavailable. Refresh before choosing a base model.";
     } else if (unavailable(name)) {
       status.textContent = "Unsupported harness. Configure a supported harness in the base configuration.";
     } else if (catalog && !registered.has(name) && !BUILT_INS.has(name) && (!base || !choices.has(slug))) {
       guide(name, modelId);
       status.textContent = `Register provider ${name} in the trusted base configuration first.`;
-    } else if (base && (!choices.has(slug) || (unlisted && slug === current))) {
+    } else if (base && catalog && (!choices.has(slug) || (unlisted && slug === current))) {
       guide(name, modelId);
       status.textContent = "Model " + slug + " is not registered. Review the registration guide.";
     } else {

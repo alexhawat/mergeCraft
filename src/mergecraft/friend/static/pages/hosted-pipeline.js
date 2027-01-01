@@ -16,6 +16,7 @@ import {
   reviewerRoster,
   templateCanApply,
 } from "../hosted-model.js";
+import { baseEditKey } from "../setting-editor.js";
 import { addModelField, modelChoices } from "../model-picker.js";
 import { edgeLabel, renderGraph } from "../graph.js";
 import { agentRestrictions, renderInspector } from "../inspector.js";
@@ -355,7 +356,7 @@ function stageContext(state, context) {
 
 // Re-read through the existing host, never substitute a newer base under edits.
 function catalogReader(state, context) {
-  if (!context.host?.request) return undefined;
+  if (!context.host?.request || context.catalogSupported === false) return undefined;
   return async () => {
     const draft = state.draft;
     const before = state.catalog;
@@ -374,24 +375,71 @@ function catalogReader(state, context) {
   };
 }
 
+// A picker that rejects a manual ID sets custom validity without emitting
+// a slot operation. Keep that text outside the accepted pipeline.
+function connectModelFields(page, state, context) {
+  const name = state.selection?.id;
+  if (!name || !state.modelEdits) return;
+  page.querySelectorAll(".slot-row, .chain-row").forEach((row, index) => {
+    const field = row.querySelector('[aria-label="Other model"]');
+    if (!field) return;
+    const owner = row.classList.contains("slot-row") ? "my-ci" : "base";
+    const path = `agents.${name}.modelChain.${index}`;
+    const assignment = baseEditKey({ kind: "chain.assign", name, slot: "p" + index });
+    const key = owner + ":" + path;
+    const edit = state.modelEdits.get(key) || (owner === "base" && state.baseEdits.get(assignment));
+    if (edit) {
+      field.value = edit.value ?? edit.operations[0].slug;
+      if (edit.message) {
+        field.setAttribute("aria-invalid", "true");
+        field.setCustomValidity?.(edit.message);
+        row.querySelector('[role="status"]').textContent = edit.message;
+      }
+    }
+    function validate(target) {
+      // Invalid or cleared manual input does not start a new server request.
+      // Retire any older assignment before its reply can replace this field.
+      const cleared = target === field && !field.value.trim();
+      if (field.validity?.customError || cleared) {
+        const retired = owner === "base" && state.baseEdits.delete(assignment);
+        if (cleared) {
+          if (state.modelEdits.delete(key) || retired) {
+            context.sendDirty();
+            context.reload();
+          }
+          return;
+        }
+        const model = state.view.agents.find((agent) => agent.name === name)?.modelChain[index]?.slug;
+        state.modelEdits.set(key, { owner, path, name, index, model, value: field.value, message: field.validationMessage });
+        context.sendDirty();
+        context.reload();
+      } else if (state.modelEdits.delete(key)) {
+        context.sendDirty();
+      }
+    }
+    const select = row.querySelector('[aria-label="Model"]');
+    row.addEventListener("change", (event) => {
+      if (event.target === field || (event.target === select && select.value && select.value !== "*")) {
+        validate(event.target);
+      }
+    });
+  });
+}
+
 function inspectorHandlers(state, context) {
   return {
     schema: (id) => context.api(`/api/stages/${id}/schema`),
     setSetting: (path, value) => context.setSetting(path, value),
     setSkipPaths: (lines) => context.setSkipPaths(lines),
     refreshCatalog: catalogReader(state, context),
-    rejectCredential(path, value) {
+    rejectCredential(path, value, name, index, model) {
       // Retain the rejected text only in this session. Publish the same boolean
       // used by Review and keep the last accepted reference in the pipeline.
       state.modelEdits.set(path, {
-        owner: "my-ci", path, value,
+        owner: "my-ci", path, value, name, index, model,
         message: "Invalid credential name. Use API_KEY or an uppercase name ending in _API_KEY.",
       });
-      const dirty = draftStatus(state).dirty;
-      if (state.lastDirty !== dirty) {
-        state.lastDirty = dirty;
-        context.host.request("dirty", { dirty }).catch(() => {});
-      }
+      context.sendDirty();
       context.reload();
     },
     setKey: (name) => context.setKey(name),
@@ -655,7 +703,7 @@ function graphWorkspace(state, context, view) {
       next[dependent] = { ...next[dependent], after: copy.name };
     }
     next.splice(index + 1, 0, copy);
-    context.applyTemplate(next);
+    context.applyTemplate(next, true);
   };
   const menu = (id, trigger, reset) => {
     presentation.click = null;
@@ -912,6 +960,7 @@ export async function render(state, context) {
   }
   section.appendChild(element("h2", null, "Issues"));
   const issues = [...(view.issues || [])];
+  if (state.store) issues.push(...draftStatus(state).issues);
   // Older hosts may omit per-slot blockers. Use the same key state as the card.
   for (const agent of view.agents || []) {
     if (agent.origin !== "my-ci") continue;
@@ -933,6 +982,7 @@ export async function render(state, context) {
       message: "No usable model for " + agent.name + ". " + fix,
     });
   }
+  connectModelFields(section, state, context);
   section.appendChild(issueList(issues));
   return section;
 }
