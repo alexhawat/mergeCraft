@@ -396,6 +396,16 @@ happened, and the page asks you to reload.
 
 ## Credentials
 
+In a hosted model slot, **Search providers** filters the provider list.
+Choose **All providers** to clear that restriction. **Find provider or model**
+filters model IDs separately. Filtering leaves the selected slot and its
+credential name intact, even when the current model is missing from the
+catalog. A catalog free-tier flag gives no guarantee of price or capacity.
+
+Choose **Other provider** or **Other model** to open the **Registration guide**.
+Review the provider label, harness and case-sensitive model ID before making
+a change. Opening the guide does not change the chain.
+
 Every model the roster names carries a credential state on the graph card and in
 the inspector:
 
