@@ -263,6 +263,23 @@ const THRESHOLD_HELP = {
   trivial: "Any finding fails the review.",
 };
 
+const OPTION_LABELS = {
+  frequency: { everyPush: "Every push", oncePerPr: "Once per pull request", onRequest: "Only on request" },
+  rosterRequired: { all: "All reviewers", marked: "Only required reviewers" },
+  selfReview: { off: "Off", analyzers: "Analyzers only", full: "Full review" },
+  agentSandbox: {
+    never: "Never", "merged-only": "Default branch only",
+    dispatch: "Manual dispatch only", "same-repo": "Same repository only",
+  },
+};
+
+export function settingOptionLabel(model, value) {
+  const labels = model.path.startsWith("gates.")
+    ? { shadow: "Report only", enforce: "Enforce" }
+    : OPTION_LABELS[model.path.split(".").at(-1)];
+  return labels && Object.hasOwn(labels, value) ? labels[value] : value;
+}
+
 const OPTION_HELP = {
   selfReview: {
     off: "Keep the normal untrusted review restrictions.",

@@ -5,7 +5,7 @@
  * from the schema the server sends.
  */
 
-import { explain, settingDescription } from "./widgets.js";
+import { explain, settingDescription, settingOptionLabel } from "./widgets.js";
 import { getPath } from "./doc.js";
 
 const MAX_GROUP_DEPTH = 3;
@@ -380,23 +380,10 @@ function controlNode(model, handlers, wrapper) {
   return input;
 }
 
-const OPTION_LABELS = {
-  frequency: { everyPush: "Every push", oncePerPr: "Once per pull request", onRequest: "Only on request" },
-  rosterRequired: { all: "All reviewers", marked: "Only required reviewers" },
-  selfReview: { off: "Off", analyzers: "Analyzers only", full: "Full review" },
-  agentSandbox: {
-    never: "Never", "merged-only": "Default branch only",
-    dispatch: "Manual dispatch only", "same-repo": "Same repository only",
-  },
-};
-
 function optionText(model, value, handlers) {
   const custom = handlers.optionLabel?.(model.path, value);
   if (custom && custom !== value) return custom;
-  const labels = model.path.startsWith("gates.")
-    ? { shadow: "Report only", enforce: "Enforce" }
-    : OPTION_LABELS[model.path.split(".").at(-1)];
-  return labels && Object.hasOwn(labels, value) ? labels[value] : value;
+  return settingOptionLabel(model, value);
 }
 
 function fieldHelp(wrapper, control, model, handlers) {
