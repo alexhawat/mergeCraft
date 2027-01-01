@@ -4,45 +4,67 @@
  * draws what these functions return and the host answers `preview` and `plan`.
  */
 
-function rowText(row, view) {
-  const parts = [row.agent, row.firstModel || "no model", row.credential, row.runs];
+import { slotLabel } from "./widgets.js";
+
+function matchingChain(row, view) {
   const agent = view?.agents?.find((item) => item.name === row.agent && item.origin === row.origin);
   const chain = agent?.modelChain || [];
-  if (chain.length > 1 && row.firstModel && chain[0].slug === row.firstModel) {
-    parts.push("Fallbacks: " + chain.slice(1).map((slot) => slot.slug).join(" → "));
-  }
+  return row.firstModel && chain[0]?.slug === row.firstModel ? chain : [];
+}
+
+function missingSlot(row, view) {
+  if (row.credential === "missing") return 0;
+  return matchingChain(row, view).findIndex((slot) => slot.credential === "missing");
+}
+
+function rowText(row, view, stopped) {
+  const chain = matchingChain(row, view);
+  const parts = [row.agent, row.firstModel ? "Primary " + row.firstModel : "Primary model unknown"];
+  const missing = missingSlot(row, view);
+  if (missing === 0) parts.push("key missing");
+  else if (row.credential === "stored") parts.push("key stored");
+  else if (row.credential === "not-applicable") parts.push("no my-ci key check");
+  else parts.push("key status unknown");
+  chain.slice(1).forEach((slot, index) => {
+    parts.push(slotLabel(index + 1) + " " + slot.slug + (slot.credential === "missing" ? " · key missing" : ""));
+  });
+  if (row.runs === "decided-at-run-time") parts.push("Conditional on matching changes");
+  else if (row.runs !== "yes" || !row.firstModel) parts.push("Unknown");
+  else if (!stopped) parts.push("Planned");
   return parts.join(" · ");
 }
 
-/**
- * Return the flattened plan rows, the verifier's line and my-ci's skip sentence.
- *
- * The verifier is not a row of a level: it reads what every level found.
- *
- * `skip` is the `preview` reply's own words, shown above the rows; a plan never
- * carries one, because my-ci decides the skip and this page does not.
- */
-export function previewRows(plan, skip, view) {
-  const levels = (plan && plan.levels) || [];
+/** A plan describes order. The host and effective slot states decide blockers. */
+export function previewRows(plan, skip, view, missing = [], blockers = []) {
+  const levels = plan?.levels || [];
+  const agents = levels.flat();
+  if (plan?.verifier) agents.push(plan.verifier);
+  const affected = agents.find((row) => missingSlot(row, view) >= 0);
+  const pending = skip?.code === "skip-paths-undetermined";
+  let blocker = null;
+  if (skip?.code === "no-review-credential") {
+    blocker = skip.message || "A review credential is required.";
+  } else if (missing.length) {
+    blocker = "Key missing: " + missing.join(", ") + ". Set the key in my-ci before retrying.";
+  } else if (affected) {
+    blocker = "Key missing for " + affected.agent + " · " + slotLabel(missingSlot(affected, view)) + ".";
+  } else if (blockers.length) {
+    blocker = blockers[0].message || "Resolve the host's review blocker.";
+  }
+  let sentence = null;
+  if (pending) sentence = "Path decision pending. " + skip.message;
+  else if (skip && skip.code !== "no-review-credential") sentence = "Skipped · " + skip.message;
+
+  const stopped = Boolean(blocker || (skip && !pending));
   const rows = [];
   levels.forEach((level, index) => {
-    for (const row of level || []) {
+    for (const row of level) {
       if (row.agent === plan.verifier?.agent) continue;
-      rows.push({
-        agent: row.agent,
-        level: index,
-        text: rowText(row, view),
-      });
+      rows.push({ agent: row.agent, level: index, text: rowText(row, view, stopped) });
     }
   });
-  let sentence = null;
-  if (skip?.message) {
-    sentence = skip.code === "skip-paths-undetermined"
-      ? "Path decision pending. " + skip.message
-      : `my-ci would not start this review: ${skip.code || "skip"}: ${skip.message}`;
-  }
-  const verifier = plan && plan.verifier ? rowText(plan.verifier, view) : null;
-  return { skip: sentence, rows, verifier };
+  const verifier = plan?.verifier ? rowText(plan.verifier, view, stopped) : null;
+  return { skip: sentence, rows, verifier, ...(blocker ? { blocker } : {}) };
 }
 
 /**

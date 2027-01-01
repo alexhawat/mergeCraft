@@ -1097,8 +1097,8 @@ test("only the latest preview selection can supply a plan or expose a retry", as
     assert.equal(computeMessages(page, "plan").length, 1);
     const text = textOf(dom.app);
     assert.ok(!text.includes("old choice"), text);
-    assert.equal(text.split("verifier · anthropic").length, 2);
-    assert.match(text, /decided-at-run-time/);
+    assert.equal(text.split("verifier · Primary anthropic").length, 2);
+    assert.match(text, /Conditional/);
     assert.match(text, /estimates unavailable/i);
     assert.equal(page.sent("try").length, 0);
     pull().value = "";
@@ -1207,7 +1207,7 @@ test("the preview draws the verifier after the reviewers", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("Verifier, after the reviewers"), text);
-    assert.ok(text.indexOf("verifier · anthropic") > text.indexOf("reviewer · openai"), text);
+    assert.ok(text.indexOf("verifier · Primary anthropic") > text.indexOf("reviewer · Primary openai"), text);
   } finally {
     running.done();
   }

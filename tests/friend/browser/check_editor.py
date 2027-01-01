@@ -528,7 +528,7 @@ def test_picker_and_preview(hosted: Any) -> None:
     select = frame.get_by_label("Pull request", exact=True)
     select.select_option("7")
     results = frame.locator(".preview-results")
-    results.get_by_text("reviewer · openai/gpt-mini", exact=False).wait_for()
+    results.get_by_text("reviewer · Primary openai/gpt-mini", exact=False).wait_for()
     assert "openai/gpt-5" not in results.inner_text()
     select.select_option("8")
     results.get_by_text("Preview unavailable. Pull request closed").wait_for()

@@ -203,6 +203,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The pipeline editor labels primary and backup models, identifies where
+  draft changes go and shows review blockers before the configured order.
+  Preview explains pending path checks and unavailable estimates.
 - The review round cap (`review.maxReviewRounds`) now posts its "reconsider the approach"
   finding as `Minor` instead of `Major`. Past the cap, every later push used to fail
   `mergecraft-approval` whatever the code looked like. The finding is still posted once per

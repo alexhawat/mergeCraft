@@ -23,7 +23,7 @@ const FREE_TIER_WARNING =
 const NO_REVIEWER =
   "Neither the base config nor my-ci's pipeline names a reviewer, so there is no order or " +
   "model to show. The pipeline page marks mergeCraft's built-in agents as implicit.";
-const PATHS_NOTE = "changed paths are not known here";
+const PATHS_NOTE = "Changed paths are unknown here. File-specific decisions wait for the diff.";
 const TRY_LABEL = "Run the saved pipeline on this pull request";
 const TRY_DIRTY = "save first: my-ci runs the saved pipeline";
 
@@ -220,7 +220,7 @@ function pullSelect(state, context, results) {
 }
 
 /** Draw the preview panel: the pulls, my-ci's skip, the plan and the try button. */
-function previewPanel(state, context, status) {
+function previewPanel(state, context, status, missing) {
   if (state.absent.preview) {
     return null;
   }
@@ -229,7 +229,7 @@ function previewPanel(state, context, status) {
     element(
       "p",
       "muted",
-      "This shows what my-ci would run. It calls no model and starts nothing.",
+      "Inspect the draft review order. Preview calls no model and starts nothing.",
     ),
   );
   const card = element("div", "preview-results");
@@ -238,14 +238,22 @@ function previewPanel(state, context, status) {
   if (state.pullError) {
     card.appendChild(notice(state.pullError));
   }
-  const preview = previewRows(state.plan, state.previewSkip, state.view);
-  if (preview.skip) card.appendChild(notice(preview.skip));
+  const preview = previewRows(state.plan, state.previewSkip, state.view, missing, state.effective.blockers);
+  if (preview.blocker && state.previewPull != null) {
+    const warning = element("p", "preview-blocker", "Blocked · " + preview.blocker);
+    warning.setAttribute("role", "alert");
+    card.appendChild(warning);
+  }
+  if (preview.skip) card.appendChild(element("p", "preview-decision", preview.skip));
   if (!state.plan) return panel;
-  const stopped = state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined";
-  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. No usage data was supplied."));
+  const stopped = preview.blocker || (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined");
+  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. Preview lacks token counts and model pricing."));
   card.appendChild(element("p", "muted", PATHS_NOTE));
   if (!preview.rows.length && !stopped && !preview.verifier) {
     card.appendChild(notice(NO_REVIEWER));
+  }
+  if (stopped && (preview.rows.length || preview.verifier)) {
+    card.appendChild(element("h3", null, "Configured order for reference"));
   }
   const list = element("ol", "plan-levels");
   const addLevel = (label) => {
@@ -491,7 +499,7 @@ export async function render(state, context) {
   if (!status.dirty && !blockedReason) {
     section.appendChild(notice("Nothing has changed yet."));
   }
-  const preview = previewPanel(state, context, status);
+  const preview = previewPanel(state, context, status, missing);
   if (preview) {
     section.appendChild(preview);
   }

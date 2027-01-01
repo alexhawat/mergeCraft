@@ -84,20 +84,20 @@ test("previewRows flattens the levels in order and keeps the level", async () =>
   );
   assert.ok(rows[0].text.includes("openai/gpt-5"), rows[0].text);
   assert.ok(rows[0].text.includes("stored"), rows[0].text);
-  assert.ok(rows[2].text.includes("decided-at-run-time"), rows[2].text);
+  assert.ok(rows[2].text.includes("Conditional"), rows[2].text);
 });
 
 test("previewRows answers the verifier's line beside the levels", async () => {
   const { previewRows } = await import(PREVIEW);
   const { verifier } = previewRows(PLAN, null);
-  assert.equal(verifier, "verifier · anthropic/claude-sonnet · not-applicable · yes");
+  assert.equal(verifier, "verifier · Primary anthropic/claude-sonnet · no my-ci key check");
 });
 
 test("previewRows shows my-ci's skip sentence above the rows as text", async () => {
   const { previewRows } = await import(PREVIEW);
   const skip = { code: "skip-paths", message: "only paths in review.skipWhenOnly changed" };
   const answer = previewRows(PLAN, skip);
-  assert.ok(answer.skip.includes("skip-paths"), answer.skip);
+  assert.ok(answer.skip.includes("Skipped"), answer.skip);
   assert.ok(answer.skip.includes("only paths in review.skipWhenOnly changed"), answer.skip);
   assert.equal(answer.rows.length, 3);
 });
@@ -162,7 +162,7 @@ test("fallbacks come only from the matching effective chain and verifier is uniq
     ],
   };
   const result = previewRows(plan, null, view);
-  assert.match(result.rows[0].text, /Fallbacks: example\/backup/);
+  assert.match(result.rows[0].text, /Backup 1 example\/backup/);
   assert.doesNotMatch(result.rows[1].text, /stale/);
   assert.ok(result.rows.every((row) => row.agent !== "verifier"));
   assert.match(result.verifier, /^verifier ·/);
@@ -172,8 +172,10 @@ test("plan statuses reflect missing keys, conditional triggers, skips and unknow
   const { previewRows } = await import(PREVIEW);
   const plan = structuredClone(PLAN);
   plan.levels[0][0].runs = "future-state";
-  const {rows} = previewRows(plan, null);
-  assert.match(rows[1].text, /Blocked.*key missing/i);
+  const { rows, blocker } = previewRows(plan, null);
+  assert.match(blocker, /key missing for reviewer-2/i);
+  assert.match(rows[1].text, /key missing/i);
+  assert.doesNotMatch(rows[1].text, /Planned/);
   assert.match(rows[0].text, /Unknown/);
   assert.match(rows[2].text, /Conditional/);
   const skipped = previewRows(PLAN, { code: "skip-paths", message: "Only docs changed" });

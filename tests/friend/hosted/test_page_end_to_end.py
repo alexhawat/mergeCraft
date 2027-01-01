@@ -36,6 +36,8 @@ PULL_NUMBER = 41
 PULL = {"author": "octocat", "labels": ["review"], "bot": False}
 PLAN_PULL = {**PULL, "paths": []}
 EXPECTED_RUN = "run-7"
+# The simulated successful retry needs both reviewer keys in load and effective.
+STORED_NAMES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
 
 
 def _effective(base: Mapping[str, Any]) -> dict[str, Any]:
@@ -59,7 +61,7 @@ def _effective(base: Mapping[str, Any]) -> dict[str, Any]:
         },
         "fixed": [{"key": "push", "value": "disabled", "reason": "my-ci reviews never push"}],
         "blockers": [],
-        "secretNames": ["OPENAI_API_KEY"],
+        "secretNames": STORED_NAMES,
         # ``Effective.base`` has exactly branch, commit and present; the load
         # reply's ``base`` carries a fourth key, ``error``.
         "base": {key: base[key] for key in ("branch", "commit", "present")},
@@ -160,7 +162,7 @@ def _play(client: Any, auth: Mapping[str, str]) -> tuple[Session, dict[str, Any]
             "revision": repo["revision"],
             "baseText": base_text,
             "base": repo["base"],
-            "secretNames": repo["secretNames"],
+            "secretNames": STORED_NAMES,
         },
     )
     check = post("check", "/api/hosted/check", {"configText": base_text})
