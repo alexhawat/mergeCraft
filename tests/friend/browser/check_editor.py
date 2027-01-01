@@ -946,6 +946,7 @@ def test_registration_refresh(hosted: Any) -> None:
         "mergecraft provider add --label studio --harness opencode --url https://models.example/v1"
         in row.inner_text()
     )
+    assert "Model registration is experimental." in row.inner_text()
     assert "mergecraft model add Mixed-2 --provider studio" in row.inner_text()
     row.get_by_role("button", name="Refresh catalog").click()
     model = row.get_by_label("Model", exact=True)

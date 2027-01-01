@@ -412,7 +412,7 @@ For example, from the repository root run
 
 ```sh
 mergecraft provider add --label studio --harness opencode --url https://models.example/v1
-mergecraft model add Mixed-2 --provider studio
+mergecraft model add Mixed-2 --provider studio  # Experimental
 ```
 
 Skip the first command for an existing provider. Review the changes to

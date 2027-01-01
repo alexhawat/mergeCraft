@@ -69,6 +69,7 @@ function registrationSteps(container, entry, name, harness, modelId, url) {
   if (!entry) {
     command("mergecraft provider add --label " + name + " --harness " + harness + (custom ? " --url " + url : ""));
   }
+  note("Model registration is experimental.");
   command("mergecraft model add " + modelId + " --provider " + name);
   note("After merge, refresh the catalog and select the registered ID. If the base changed, preserve your edits and reopen the repository first.");
 }
