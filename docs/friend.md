@@ -165,8 +165,16 @@ What the page shows:
   A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
   the target must come earlier in the roster. **Duplicate after** inserts a
   dependent reviewer with the same model and credential names. **Insert
-  reviewer** uses new settings. Either insertion takes one Undo. The inspector
-  appears below the graph on small screens;
+  reviewer** uses new settings. Either insertion takes one Undo.
+  **Fit** measures the space below the toolbar. On smaller screens the cards
+  show compact titles and warning counts. Select **100%** for all model and
+  credential details, then scroll the canvas or use **Reveal selection**.
+  **Expand graph** asks my-ci for more space. **Escape** restores the previous
+  view and returns focus to the expand button.
+  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories. If the
+  browser intercepts the shortcut or an older host declines the request, use
+  the repository search outside the editor. Expansion still works inside the
+  frame. These actions leave the draft and run order unchanged;
 - a preview of a chosen open pull request: my-ci's own skip reason above the
   reviewers it would run, level by level, with the first model of each and the
   state of its key. A separate verifier appears once after the reviewers.

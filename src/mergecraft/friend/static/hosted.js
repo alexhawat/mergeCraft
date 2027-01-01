@@ -102,11 +102,33 @@ function setTheme(value) {
   }
 }
 
+// Optional host chrome. A refusal leaves the local canvas and draft intact.
+let legacyWorkspace = false;
+const shortcutHint = element("span", "muted");
+shortcutHint.setAttribute("role", "status");
+
+async function workspace(action) {
+  if (legacyWorkspace) return;
+  try {
+    await bridge.request("workspace", { action });
+    shortcutHint.textContent = "";
+  } catch (error) {
+    if (error.code === "unknown-type") legacyWorkspace = true;
+    shortcutHint.textContent = "Use Search repositories outside the editor.";
+  }
+}
+
 /** Draw the shell: the repository, the base revision and a content slot. */
 function drawShell() {
   const shell = element("section", "hosted-shell");
   const header = element("header", "card page-head");
   header.appendChild(drawText("h1", "repo-name", state.repo));
+  const search = element("button", "small", "Search repositories");
+  search.type = "button";
+  search.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+  search.addEventListener("click", () => workspace("search"));
+  header.appendChild(search);
+  header.appendChild(shortcutHint);
   shell.appendChild(header);
   if (state.readOnly) {
     shell.appendChild(notice(READ_ONLY));
@@ -540,6 +562,7 @@ const context = {
   mode: "hosted",
   openReview,
   backToEditor,
+  workspace,
   host: bridge,
   api: bridge.call,
   readOnly: false,
@@ -750,7 +773,8 @@ let drawSequence = 0;
 function rememberEditor() {
   const page = main.querySelector(".hosted-pipeline");
   if (!page) return;
-  const panes = [".graph-pane", ".inspector-pane"].map((selector) => {
+  const graph = page.querySelector(".graph-viewport") ? ".graph-viewport" : ".graph-pane";
+  const panes = [graph, ".inspector-pane"].map((selector) => {
     const pane = page.querySelector(selector);
     return { selector, x: pane.scrollLeft, y: pane.scrollTop };
   });
@@ -813,6 +837,9 @@ async function draw() {
   const sequence = ++drawSequence;
   const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
   const reviewing = matched?.route === ROUTES[1];
+  // Leaving a field can schedule a draft refresh after the inspector has
+  // already returned focus to its card. Preserve that focus across redraw.
+  const focusedCard = document.activeElement?.matches?.(".graph-node.selected");
   if (reviewing) rememberEditor();
   const shell = drawShell();
   drawBaseLine(shell.header);
@@ -847,6 +874,7 @@ async function draw() {
     if (!reviewing) {
       connectModelFields(page);
       restoreEditor(page);
+      if (focusedCard) page.querySelector(".graph-node.selected")?.focus();
     }
   } catch (error) {
     shell.content.appendChild(notice(error.message));
@@ -936,7 +964,15 @@ async function start() {
   state.readOnly = ready.readOnly;
   context.readOnly = ready.readOnly;
   setTheme(ready.theme);
+  const shortcut = (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+        event.key.toLowerCase() !== "k" || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!event.repeat) workspace("search");
+  };
+  window.addEventListener("keydown", shortcut);
   bridge.onHostEvent((event) => {
+    if (event.type === "closing") window.removeEventListener("keydown", shortcut);
     if (event.type === "theme") {
       setTheme(event.payload.theme);
     } else if (event.type === "reload") {

@@ -568,7 +568,7 @@ function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
     markEnter(button, "graph-node-enter");
   }
 
-  ensureFitTools(mount, pane);
+  if (!handlers.presentation) ensureFitTools(mount, pane);
 }
 
 function createGraphMount(pane, layout, view, selectedId, handlers) {
@@ -600,7 +600,16 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   for (const model of nodeModels(view, selectedId)) {
     createNodeButton(model, canvas, svg, handlers);
   }
-  mount.appendChild(canvas);
+  if (handlers.presentation) {
+    const viewport = element("div", "graph-viewport");
+    viewport.tabIndex = 0;
+    viewport.setAttribute("role", "region");
+    viewport.setAttribute("aria-label", "Pipeline graph");
+    viewport.appendChild(canvas);
+    mount.appendChild(viewport);
+  } else {
+    mount.appendChild(canvas);
+  }
 
   const tools = element("div", "graph-tools");
   const fit = element("button", "graph-tool graph-tool-fit", "Fit");
@@ -612,7 +621,7 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   mount.appendChild(tools);
 
   mount._layout = layout;
-  ensureFitTools(mount, pane);
+  if (!handlers.presentation) ensureFitTools(mount, pane);
 
   if (motionAllowed()) {
     for (const path of graphEdgePaths(svg)) {
@@ -699,12 +708,23 @@ export function reflowCards(view, heights, offsets) {
     }
     return { ...path, points };
   });
-  const height = Math.max(layout.height, ...Object.values(nodes).map((b) => b.y + b.h + 48));
-  return { ...layout, nodes, paths, height, topGrowth };
+  // Publish can sit left of x=0 on a one-column run. Translate the entire
+  // drawing, including its ports, so that native scrolling reaches it.
+  const boxes = Object.values(nodes);
+  const points = paths.flatMap((path) => path.points);
+  const shift = Math.max(0, ...boxes.map((b) => 24 - b.x), ...points.map(([x]) => 12 - x));
+  for (const box of boxes) box.x += shift;
+  for (const point of points) point[0] += shift;
+  const width = Math.max(layout.width + shift, ...boxes.map((b) => b.x + b.w + 24),
+    ...points.map(([x]) => x + 12));
+  const height = Math.max(layout.height, ...boxes.map((b) => b.y + b.h + 48),
+    ...points.map(([, y]) => y + 12));
+  return { ...layout, nodes, paths, width, height, topGrowth };
 }
 
 function hostedTools(pane, mount, view, selected, handlers) {
   const presentation = handlers.presentation;
+  const viewport = mount.querySelector(".graph-viewport");
   const canvas = mount.querySelector(".graph-canvas");
   const tools = mount.querySelector(".graph-tools");
   const svg = canvas.querySelector("svg");
@@ -712,10 +732,30 @@ function hostedTools(pane, mount, view, selected, handlers) {
   const handles = new Map([...canvas.querySelectorAll(".node-handle")]
     .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
   const paths = graphEdgePaths(svg);
+  const zoom = (scale) => {
+    presentation.scale = scale;
+    canvas.style.zoom = String(scale);
+  };
   const position = () => {
-    const heights = new Map(buttons.map((button) => [button.getAttribute("data-node"), button.offsetHeight]));
-    const layout = reflowCards(view, heights, presentation.offsets);
+    // At small scales keep titles and warning counts legible. The full
+    // accessible name, Find and the 100% view always use the complete card.
+    const measure = (compact) => {
+      canvas.classList.toggle("graph-compact", compact);
+      const heights = new Map(buttons.map((button) => [
+        button.getAttribute("data-node"), button.offsetHeight,
+      ]));
+      return reflowCards(view, heights, presentation.offsets);
+    };
+    const compact = presentation.fit
+      ? fitScale(viewport, view.layout.width, view.layout.height) < 0.8
+      : presentation.scale < 0.8;
+    let layout = measure(compact);
+    if (presentation.fit && !compact && fitScale(viewport, layout.width, layout.height) < 0.8) {
+      layout = measure(true);
+    }
     mount._layout = layout;
+    canvas.style.width = layout.width + "px";
+    svg.setAttribute("width", String(layout.width));
     canvas.style.height = layout.height + "px";
     svg.setAttribute("height", String(layout.height));
     svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
@@ -730,17 +770,22 @@ function hostedTools(pane, mount, view, selected, handlers) {
     for (const button of buttons) {
       const id = button.getAttribute("data-node");
       const box = layout.nodes[id];
+      button.style.left = box.x + "px";
       button.style.top = box.y + "px";
       const handle = handles.get(id);
-      if (handle) handle.style.top = box.y - 10 + "px";
+      if (handle) {
+        handle.style.left = box.x + box.w - 18 + "px";
+        handle.style.top = box.y - 10 + "px";
+      }
     }
-    if (presentation.fit) fit();
+    if (presentation.fit) {
+      zoom(Math.max(0.5, fitScale(viewport, layout.width, layout.height)));
+    }
   };
-  const zoom = (scale) => {
-    presentation.scale = scale;
-    canvas.style.transform = "scale(" + scale + ")";
+  const reveal = (card) => {
+    card.focus();
+    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
-  const fit = () => zoom(fitScale(pane, mount._layout.width, mount._layout.height));
   const tool = (id, label, action) => {
     const button = element("button", "graph-tool graph-tool-" + id, label);
     button.type = "button";
@@ -754,7 +799,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
   const find = () => {
     const query = search.value.trim().toLowerCase();
     const card = buttons.find((node) => node.getAttribute("aria-label").toLowerCase().includes(query));
-    if (card) card.focus();
+    if (card) reveal(card);
     else {
       search.setCustomValidity("No matching cards");
       search.reportValidity();
@@ -766,20 +811,24 @@ function hostedTools(pane, mount, view, selected, handlers) {
   });
   tools.appendChild(search);
   tool("search", "Find", find);
+  const current = buttons.find((node) => node.getAttribute("data-node") === selected);
+  if (current) tool("reveal", "Reveal selection", () => reveal(current));
   for (const [id, label, step] of [["in", "Zoom in", 0.25], ["out", "Zoom out", -0.25]]) {
     tool(id, label, () => {
       presentation.fit = false;
-      zoom(Math.min(3, Math.max(0.25, (presentation.scale || 1) + step)));
+      zoom(Math.min(3, Math.max(0.5, (presentation.scale || 1) + step)));
+      position();
     });
   }
   mount.querySelector(".graph-tool-fit").addEventListener("click", () => {
     presentation.fit = true;
-    fit();
-    pane.scrollTo?.(0, 0);
+    position();
+    viewport.scrollTo?.(0, 0);
   });
   mount.querySelector(".graph-tool-reset").addEventListener("click", () => {
     presentation.fit = false;
     zoom(1);
+    position();
   });
   tool("layout", "Auto-layout", () => {
     presentation.offsets.clear();
@@ -789,7 +838,17 @@ function hostedTools(pane, mount, view, selected, handlers) {
   expand.type = "button";
   expand.setAttribute("aria-pressed", "false");
   const full = (on) => {
+    if (on === pane.classList.contains("graph-full")) return;
+    if (on && pane.showPopover) {
+      pane.popover = "manual";
+      pane.showPopover();
+    } else if (!on && pane.hidePopover) {
+      pane.hidePopover();
+      pane.removeAttribute("popover");
+    }
     pane.classList.toggle("graph-full", on);
+    handlers.workspace?.(on ? "expand" : "restore");
+    expand.focus();
     expand.setAttribute("aria-pressed", String(on));
     expand.textContent = on ? "Exit expanded graph" : "Expand graph";
   };
@@ -800,6 +859,12 @@ function hostedTools(pane, mount, view, selected, handlers) {
   tools.appendChild(expand);
   for (const node of buttons) {
     const id = node.getAttribute("data-node");
+    const warnings = [...node.querySelectorAll(".node-line")].filter((line) =>
+      line.textContent.startsWith("key missing") || line.textContent === "not usable with an API key");
+    if (warnings.length) {
+      const badge = element("span", "node-warning", warnings.length === 1 ? "1 warning" : warnings.length + " warnings");
+      node.appendChild(badge);
+    }
     node.style.minHeight = node.style.height;
     node.style.height = "auto";
     node.setAttribute("aria-pressed", String(id === selected));
@@ -852,14 +917,24 @@ function hostedTools(pane, mount, view, selected, handlers) {
   }
   zoom(presentation.scale || 1);
   if (typeof ResizeObserver !== "undefined") {
+    requestAnimationFrame(() => {
+      if (!mount.isConnected) return;
+      position();
+      if (current && current === document.activeElement) reveal(current);
+    });
+    document.fonts?.ready.then(() => {
+      if (mount.isConnected) position();
+    });
     const observer = new ResizeObserver(() => {
       if (!mount.isConnected) {
         observer.disconnect();
+        if (pane.classList.contains("graph-full")) handlers.workspace?.("restore");
         return;
       }
       position();
     });
     for (const button of buttons) observer.observe(button);
-    observer.observe(pane);
+    observer.observe(viewport);
+    observer.observe(tools);
   }
 }

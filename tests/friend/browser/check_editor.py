@@ -692,6 +692,7 @@ def test_graph_bounds(hosted: Any) -> None:
     frame.locator(".inspector-pane:modal").wait_for()
     assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
     field.press("Escape")
+    frame.get_by_text("p0 openai/draft", exact=True).wait_for()
     assert frame.locator('[data-node="reviewer-2"]').evaluate("el=>el===document.activeElement")
 
 

@@ -483,6 +483,7 @@ function graphWorkspace(state, context, view) {
   };
   renderGraph(graph, view, selected, {
     presentation,
+    workspace: context.workspace,
     select: (id) => show(id, id === selected),
     expand: (id) => show(id, true),
     connect,
@@ -521,8 +522,9 @@ function graphWorkspace(state, context, view) {
         if (narrow && !inspector.matches(":modal")) {
           inspector.open = false;
           if (presentation.dismissed !== selected || state.focusInvalidSetting || active) {
+            if (active) active.autofocus = true;
             inspector.showModal();
-            active?.focus?.();
+            if (active) active.autofocus = false;
           }
         } else if (!narrow) {
           if (inspector.matches(":modal")) inspector.close();

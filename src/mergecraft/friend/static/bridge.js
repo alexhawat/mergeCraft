@@ -7,6 +7,8 @@
  * names; anything else is dropped silently.
  */
 
+import { checkReply } from "./hosted-model.js";
+
 //: The message kind every message carries (contract 1).
 const FRIEND = 1;
 //: How long a compute request waits for its answer, in milliseconds.
@@ -76,11 +78,24 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
   const pending = new Map();
   const hostListeners = [];
   let nextId = 0;
+  let workspaceReady = false;
+  let closed = false;
 
   function settle(id, data) {
     const entry = pending.get(id);
     if (!entry) {
       return;
+    }
+    if (entry.type === "workspace" && data.ok !== false &&
+        (data.ok !== true || !exactKeys(data.payload, ["handled"]) || data.payload.handled !== true)) {
+      return;
+    }
+    if (entry.type === "ready" && data.ok === true && !closed) {
+      try {
+        workspaceReady = checkReply("ready", data.payload).contract === entry.contract;
+      } catch {
+        workspaceReady = false;
+      }
     }
     pending.delete(id);
     if (entry.timer !== undefined) {
@@ -103,6 +118,15 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
       return;
     }
     if (isHostEvent(data)) {
+      if (data.type === "closing") {
+        closed = true;
+        workspaceReady = false;
+        for (const [id, entry] of pending) {
+          if (entry.type === "workspace") {
+            settle(id, { ok: false, error: { code: "closing", message: "Session closed" } });
+          }
+        }
+      }
       for (const listener of hostListeners) {
         listener(data);
       }
@@ -110,11 +134,19 @@ export function createBridge(windowLike, hostOrigin, timers = {}) {
   });
 
   function request(type, payload) {
+    if (type === "ready") workspaceReady = false;
+    if (type === "workspace") {
+      if (!workspaceReady || !exactKeys(payload, ["action"]) ||
+          !["search", "expand", "restore"].includes(payload.action)) {
+        return Promise.reject(refusal("bad-request", "Invalid workspace request"));
+      }
+      payload = { action: payload.action };
+    }
     nextId += 1;
     const id = nextId;
     const message = { friend: FRIEND, id, type, payload };
     const promise = new Promise((resolve, reject) => {
-      const entry = { resolve, reject, timer: undefined };
+      const entry = { type, contract: payload?.contract, resolve, reject, timer: undefined };
       pending.set(id, entry);
       if (!NO_TIMEOUT.has(type)) {
         entry.timer = clock.setTimeout(() => {

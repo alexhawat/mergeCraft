@@ -1081,9 +1081,20 @@ dialog.motion-dialog[open]::backdrop {
 .hosted-shell :is(.slot-row, .add-slot) :is(input:not([type=checkbox]), select) {
   width: 100%;
 }
+.hosted-shell .page-head {
+  row-gap: .25rem;
+}
+.hosted-shell .page-head > * {
+  margin-block: 0;
+}
+.hosted-shell .page-head [role=status]:empty {
+  display: none;
+}
+main:has(.hosted-shell) {
+  padding: clamp(0.5rem, 2vw, 1.5rem);
+}
 main:has(.hosted-pipeline) {
   max-width: none;
-  padding: clamp(0.5rem, 2vw, 1.5rem);
 }
 .hosted-pipeline {
   container-type: inline-size;
@@ -1095,7 +1106,21 @@ main:has(.hosted-pipeline) {
   gap: 1rem;
   margin-block: 1rem;
 }
-.graph-workspace .graph-pane,
+.graph-workspace .graph-pane {
+  overflow: visible;
+  align-self: start;
+}
+.graph-workspace .graph-mount {
+  display: flex;
+  flex-direction: column;
+  min-height: 72vh;
+}
+.graph-viewport {
+  flex: 1 0 14rem;
+  height: 14rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .graph-workspace .inspector-pane {
   min-width: 0;
   max-height: 72vh;
@@ -1129,17 +1154,45 @@ main:has(.hosted-pipeline) {
   stroke-width: 3;
 }
 .graph-workspace .graph-tools {
+  order: -1;
+  position: static;
   background: var(--surface);
-  left: 0;
   flex-wrap: wrap;
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  gap: .35rem;
+}
+.graph-workspace .graph-tool {
+  font-size: .875rem;
+  padding: .3rem .5rem;
+}
+.graph-workspace .graph-node {
+  overflow: visible;
+}
+.graph-compact .graph-node {
+  font-size: 1.5rem;
+}
+.graph-compact .node-line,
+.graph-workspace .node-warning {
+  display: none;
+}
+.graph-compact .node-warning {
+  display: block;
+  color: var(--warning);
 }
 .graph-workspace .graph-tool-find {
   width: 9rem;
   max-width: 100%;
 }
+.graph-workspace .graph-full .graph-mount {
+  min-height: 100%;
+}
 .graph-workspace .graph-full {
   position: fixed;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: auto;
   inset: 0;
   max-height: none;
   z-index: 20;
