@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Keeps mergeCraft's own review history index between runner jobs.
 #
-# This is the only workflow that saves the `mergecraft-history-` caches. The review
-# job in mergecraft.yml restores the newest one and cannot save.
+# This is the only workflow that saves the `mergecraft-history-` caches. Both this
+# workflow and mergecraft.yml read the newest one through history-restore.yml, whose
+# job holds no secret and cannot save.
 #
 # Triggers: a cache on the default branch can be saved by `schedule` and
 # `workflow_dispatch`, but not by `pull_request_target`, which GitHub gives
@@ -11,8 +12,9 @@
 # up everything that changed since the last. Do not add a pull request trigger, and
 # do not override the default with a write-capable `cache-mode`.
 #
-# Safety: it checks out the default branch, runs no pull request code, and restores
-# no cache except its own. The sync only reads the GitHub API.
+# Safety: it checks out the default branch and runs no pull request code. The job with
+# the App's key unpacks no cache; it takes the index as one plain file whose digest it
+# verifies. The sync only reads the GitHub API.
 #
 # The schedule does nothing until an operator sets the HISTORY_INDEX_ENABLED
 # repository variable to `true`. A manual run works without it. See
@@ -39,10 +41,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Skipped for `full`, which starts without the old index.
+  restore:
+    name: Restore the saved index
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.HISTORY_INDEX_ENABLED == 'true') &&
+      !inputs.full
+    permissions:
+      contents: read
+    uses: ./.github/workflows/history-restore.yml
+
   index:
     name: Update the review history index
+    needs: restore
+    # `!cancelled()`: a skipped or failed restore means starting from nothing.
     # A run on another branch would save into that branch's caches, not main's.
     if: >-
+      !cancelled() &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.HISTORY_INDEX_ENABLED == 'true')
     runs-on: ubuntu-latest
@@ -60,15 +76,32 @@ jobs:
           python-version: "3.14"
           enable-cache: false
 
-      - name: Restore the review history index
-        if: ${{ !inputs.full }}
+      - name: Download the checked review history index
+        id: history_download
+        if: needs.restore.outputs.status == 'valid'
         continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
-          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            mergecraft-history-v1-
+          name: mergecraft-history-index.sqlite3
+          path: ${{ runner.temp }}/history-handoff
+          skip-decompress: true
+      - name: Download the checked review history index (retry)
+        if: steps.history_download.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-history-index.sqlite3
+          path: ${{ runner.temp }}/history-handoff
+          skip-decompress: true
+      - name: Accept the review history index
+        env:
+          HISTORY_STATUS: ${{ needs.restore.outputs.status }}
+          HISTORY_SHA256: ${{ needs.restore.outputs.sha256 }}
+        run: python3 -I scripts/history_index_handoff.py accept --writable
+      # Again, because the sync opens the index and the job that checked it first had
+      # unpacked an archive another run saved.
       - name: Check the restored review history index
         run: |
           set -uo pipefail

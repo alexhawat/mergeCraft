@@ -273,11 +273,11 @@ issues-showcase-readiness follow-up. -->
   ``GITHUB_TOKEN`` / provider keys / askpass) remains the binding control.
   Trusted-tier shell does not force ``--net`` so provider CLIs can still
   reach their APIs.
-- **The review job restores a cache only when told to, and never saves one.** In
-  this repository `mergecraft.yml` sets `cache-mode: read`. With the
-  `HISTORY_INDEX_ENABLED` variable set, the review job restores the review history
-  index that `history-index.yml` saves, never for a fork pull request, and deletes a
-  file that fails `mergecraft history check` (experimental). What that trusts is in
+- **The review job restores no cache, and no job here saves one.** In this repository
+  `mergecraft.yml` sets `cache-mode: read`. With the `HISTORY_INDEX_ENABLED` variable
+  set, a separate `history` job without secrets restores and checks the review history
+  index that `history-index.yml` saves, never for a fork pull request. The review job
+  takes it as one plain file whose SHA-256 must match. What that trusts is in
   [Review history](review-history.md#who-may-write-it).
 
 Report vulnerabilities via [SECURITY.md](../SECURITY.md). What a review does and
@@ -538,8 +538,10 @@ The `env:` indirection is mandatory — interpolating the packet directly into a
 packet is also written to `$GITHUB_OUTPUT` by the Action and consumed in-process
 for fallback routing; the artifact is what survives after the runner is recycled.
 
-The review history index is not an artifact. It lives in the Actions cache, which
-`history-index.yml` updates once a day, with read permissions only
+The review history index lives in the Actions cache, which `history-index.yml` updates
+once a day, with read permissions only. When it is enabled, each run that uses it also
+has a copy as the artifact `mergecraft-history-index.sqlite3`, kept for one day, to
+carry it from the job that restores it to the job that needs it
 ([Review history](review-history.md#keeping-the-index-in-github-actions)).
 
 With `review.precedent.mode: shadow` on the base, the `review` job also uploads

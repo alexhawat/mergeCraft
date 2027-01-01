@@ -8,3 +8,6 @@ paths:
   ".github/workflows/mergecraft.yml":
     ignore:
       - '^unexpected key "cache-mode" for "workflow" section\.'
+  ".github/workflows/history-restore.yml":
+    ignore:
+      - '^unexpected key "cache-mode" for "workflow" section\.'
