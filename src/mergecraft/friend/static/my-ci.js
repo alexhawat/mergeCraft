@@ -7,7 +7,7 @@
 
 import { addModelField, modelPicker } from "./model-picker.js";
 import { fieldModels, renderForm } from "./forms.js";
-import { applySettingsOperation, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
+import { applySettingsOperation, isCredentialName, isSlot, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
 import { element, explain } from "./widgets.js";
 
 const SKIP_SENTENCE =
@@ -52,17 +52,44 @@ export function skipPathsOf(state) {
   return Array.isArray(own) ? own : [];
 }
 
-function textInput(label, value, onInput) {
+let nextCredential = 0;
+
+// The host owns key values. Only a syntactically valid reference can leave the form.
+export function credentialHelp(input, container) {
+  const hint = element("p", "muted");
+  hint.id = "credential-rule-" + ++nextCredential;
+  input.setAttribute("aria-describedby", hint.id);
+  const rule = "Use API_KEY or an uppercase name ending in _API_KEY, e.g. UI_AUDIT_API_KEY. Start with a letter and use only A–Z, digits and underscores (101 characters maximum). A name does not store a key.";
+  const check = () => {
+    const valid = isCredentialName(input.value.trim());
+    hint.textContent = valid ? rule : "Invalid credential name. " + rule;
+    hint.className = valid ? "muted" : "error";
+    input.setAttribute("aria-invalid", String(!valid));
+    input.setCustomValidity?.(valid ? "" : rule);
+    return valid;
+  };
+  hint.textContent = rule;
+  if (input.value) check();
+  input.addEventListener("input", check);
+  container.appendChild(hint);
+  return check;
+}
+
+function textInput(label, value, onInput, onInvalid) {
   const wrapper = element("div", "field");
   const fieldLabel = element("label", "field-label", label);
   const input = element("input");
   input.type = "text";
   input.value = value === undefined || value === null ? "" : String(value);
   input.setAttribute("aria-label", label);
-  input.addEventListener("change", () => onInput(input.value));
+  input.addEventListener("change", () => {
+    if (!check || check()) onInput(check ? input.value.trim() : input.value);
+    else onInvalid?.(input.value);
+  });
   explain(input, label === "Label" ? "slot.label" : "credential", label);
   fieldLabel.appendChild(input);
   wrapper.appendChild(fieldLabel);
+  const check = label === "Credential" ? credentialHelp(input, wrapper) : null;
   return wrapper;
 }
 
@@ -149,11 +176,17 @@ function slotRow(slot, index, agent, state, handlers) {
     handlers.setSlot(agent.name, index, { ...slot, label: value }),
   ));
   row.appendChild(modelPicker(state.catalog, slot.model, (model) =>
-    handlers.setSlot(agent.name, index, { ...slot, model }),
+    handlers.setSlot(agent.name, index, { ...slot, model }), { refreshCatalog: handlers.refreshCatalog },
   ));
-  row.appendChild(textInput("Credential", slot.credential, (value) =>
-    handlers.setSlot(agent.name, index, { ...slot, credential: value }),
-  ));
+  const path = `agents.${agent.name}.modelChain.${index}.credential`;
+  const pending = state.modelEdits?.get(path);
+  row.appendChild(textInput("Credential", pending?.value ?? slot.credential, (value) => {
+    state.modelEdits?.delete(path);
+    handlers.setSlot(agent.name, index, { ...slot, credential: value });
+  }, (value) => handlers.rejectCredential?.(path, value)));
+  if (pending) {
+    row.appendChild(element("p", "error", "Correct this name first. The draft still uses " + slot.credential + "."));
+  }
 
   const chainEntry = ((agent.modelChain || [])[index]) || {};
   if (chainEntry.credential === "stored") {
@@ -162,7 +195,7 @@ function slotRow(slot, index, agent, state, handlers) {
     row.appendChild(
       element("p", "warning-line", `key missing: ${chainEntry.credentialName || slot.credential}`),
     );
-    if (!state.readOnly) {
+    if (!state.readOnly && !pending) {
       const setKey = element("button", "small", "Set key", "credential.set");
       setKey.type = "button";
       setKey.addEventListener("click", () => handlers.setKey(slot.credential));
@@ -180,6 +213,12 @@ function slotRow(slot, index, agent, state, handlers) {
   const remove = element("button", "small", "Remove model", "slot.remove");
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeSlot(agent.name, index));
+  if ([...state.modelEdits?.keys() || []].some((key) => key.startsWith("agents." + agent.name + ".modelChain."))) {
+    for (const action of [moveUp, moveDown, remove]) {
+      action.disabled = true;
+      action.setAttribute("title", "Correct the pending slot before changing the chain order.");
+    }
+  }
   row.appendChild(remove);
   return row;
 }
@@ -189,7 +228,7 @@ function backupForm(name, index, handlers, catalog) {
   const fields = {};
   for (const label of ["Label", "Model", "Credential"]) {
     if (label === "Model") {
-      fields.Model = addModelField(form, catalog);
+      fields.Model = addModelField(form, catalog, handlers.refreshCatalog);
       continue;
     }
     const wrapper = element("label", "field-label", label);
@@ -201,6 +240,7 @@ function backupForm(name, index, handlers, catalog) {
     form.appendChild(wrapper);
     fields[label] = input;
   }
+  const check = credentialHelp(fields.Credential, form);
   const confirm = element("button", "small", "Add backup model", "slot.add");
   confirm.type = "button";
   confirm.addEventListener("click", () => {
@@ -210,7 +250,7 @@ function backupForm(name, index, handlers, catalog) {
       credential: fields.Credential.value.trim(),
     };
     if (fields.Model.reportValidity?.() === false) return;
-    if (!slot.label || !slot.model || !slot.credential) {
+    if (!check() || !isSlot(slot)) {
       return;
     }
     handlers.addBackupSlot(name, index, slot);
@@ -415,13 +455,15 @@ export function renderConvertForm(agent, handlers) {
   explain(credential, "credential", "Credential");
   label.appendChild(credential);
   section.appendChild(label);
+  const check = credentialHelp(credential, section);
   const confirm = element("button", "small", "Convert to my-ci", "reviewer.convert");
   confirm.type = "button";
   confirm.disabled = true;
   credential.addEventListener("change", () => {
-    confirm.disabled = credential.value.trim() === "";
+    confirm.disabled = !check();
   });
   confirm.addEventListener("click", () => {
+    if (!check()) return;
     const name = credential.value.trim();
     handlers.convert(
       agent.name,

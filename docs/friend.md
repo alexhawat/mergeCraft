@@ -406,6 +406,30 @@ Choose **Other provider** or **Other model** to open the **Registration guide**.
 Review the provider label, harness and case-sensitive model ID before making
 a change. Opening the guide does not change the chain.
 
+For a new OpenAI-compatible provider, enter its public base URL without
+tokens or credentials. Copy the commands into a trusted local checkout.
+For example, from the repository root run
+
+```sh
+mergecraft provider add --label studio --harness opencode --url https://models.example/v1
+mergecraft model add Mixed-2 --provider studio
+```
+
+Skip the first command for an existing provider. Review the changes to
+`.mergecraft/config.yaml` in a pull request. Keep `.env` local. The editor
+never runs these commands. After merge, choose **Refresh catalog** and
+select the registered ID. If the repository revision has changed, preserve
+your edits and reopen the repository to load the new base. Refresh leaves
+the current slot untouched.
+
+For a supported my-ci provider, you can also enter a full ID such as
+`openai/Custom-V1` for validation with the draft. Enter a credential **name**
+only. Use `API_KEY` or a name such as `UI_AUDIT_API_KEY` ending in `_API_KEY`.
+Start with an uppercase letter and use only uppercase letters, digits and
+underscores, up to 101 characters. Correct an invalid name beside the
+field. A valid name can still show **key missing**. Only **Set key** opens
+the host's credential dialog. Cancelling leaves the slot unchanged.
+
 Every model the roster names carries a credential state on the graph card and in
 the inspector:
 

@@ -315,6 +315,8 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                 reply = workspace["success"]["payload"]
             elif kind == "load":
                 reply = loaded
+                if mode == "moved" and catalogs:
+                    reply = {**loaded, "revision": "new-version"}
             elif kind == "effective":
                 reply = view["effective"]
                 agents = {}
@@ -355,7 +357,7 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                             "example": "Beispiel",
                         },
                     ]
-                if mode == "registration" and path == "catalog":
+                if mode in {"registration", "moved"} and path == "catalog":
                     catalogs.append(path)
                     if len(catalogs) > 1:
                         reply["providers"].append(
@@ -993,3 +995,42 @@ def test_credential_refusal_and_cancel(hosted: Any) -> None:
     assert slot.get_by_label("Model", exact=True).input_value() == "openai/Custom-V1"
     assert "key missing" in slot.inner_text()
     assert not page.evaluate("messages.some(m=>m.type.startsWith('save-'))")
+
+
+@pytest.mark.parametrize("hosted", ["moved"], indirect=True)
+def test_registration_changed_revision(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    frame.locator('[data-node="reviewer"]').click()
+    row = frame.locator(".slot-row").first
+    row.get_by_label("Provider", exact=True).select_option("*")
+    row.get_by_label("Provider label", exact=True).fill("studio")
+    row.get_by_label("Model ID", exact=True).fill("Mixed-2")
+    url = row.get_by_label("Provider URL", exact=True)
+    url.fill("https://models.example/v1?token=forbidden")
+    assert row.locator("code").count() == 0
+    url.fill("https://models.example/v1")
+    row.get_by_role("button", name="Refresh catalog").click()
+    row.get_by_text("The repository changed.", exact=False).wait_for()
+    assert url.input_value() == "https://models.example/v1"
+    assert not page.evaluate("messages.some(m=>JSON.stringify(m).includes('models.example'))")
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
+
+
+def test_credential_edit_stays_local_until_valid(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    frame.locator('[data-node="reviewer"]').click()
+    slot = frame.locator(".slot-row").first
+    field = slot.get_by_label("Credential", exact=True)
+    field.fill("UI_AUDIT_MISSING")
+    field.press("Tab")
+    assert field.get_attribute("aria-invalid") == "true"
+    frame.get_by_role("link", name="Review and save").click()
+    frame.get_by_role("button", name="Back to editor").click()
+    assert field.input_value() == "UI_AUDIT_MISSING"
+    assert not page.evaluate("messages.some(m=>JSON.stringify(m).includes('UI_AUDIT_MISSING'))")
+    field.fill("UI_AUDIT_API_KEY")
+    field.press("Tab")
+    slot.get_by_text("key missing: UI_AUDIT_API_KEY", exact=True).wait_for()
+    assert slot.get_by_label("Model", exact=True).input_value() == "openai/gpt-5"

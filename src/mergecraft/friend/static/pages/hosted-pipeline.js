@@ -6,6 +6,9 @@
  */
 
 import {
+  checkReply,
+  draftStatus,
+  isCredentialName,
   lockFields,
   isSlot,
   PIPELINE_LIMITS,
@@ -18,6 +21,7 @@ import { renderInspector } from "../inspector.js";
 import { element, explain, issueList, notice } from "../widgets.js";
 import { stagePanelEntries } from "../stages.js";
 import {
+  credentialHelp,
   renderConvertForm,
   renderLockedSummary,
   renderMyCiPanel,
@@ -145,7 +149,8 @@ function templateCard(state, context) {
       );
       label.appendChild(input);
       card.appendChild(label);
-      if (slot.credential && !(state.secretNames || []).includes(slot.credential)) {
+      credentialHelp(input, card);
+      if (isCredentialName(slot.credential) && !(state.secretNames || []).includes(slot.credential)) {
         const setKey = element("button", "small", "Set key", "credential.set");
         setKey.type = "button";
         setKey.addEventListener("click", () => context.setKey(slot.credential));
@@ -260,12 +265,12 @@ function toolbar(state, context) {
   return bar;
 }
 
-function addForm({ confirmLabel, onConfirm, catalog }) {
+function addForm({ confirmLabel, onConfirm, catalog, refreshCatalog }) {
   const form = element("div", "card add-slot");
   const fields = {};
   for (const name of ["Label", "Model", "Credential"]) {
     if (name === "Model") {
-      fields.Model = addModelField(form, catalog);
+      fields.Model = addModelField(form, catalog, refreshCatalog);
       continue;
     }
     const label = element("label", "field-label", name);
@@ -277,6 +282,7 @@ function addForm({ confirmLabel, onConfirm, catalog }) {
     form.appendChild(label);
     fields[name] = input;
   }
+  const check = credentialHelp(fields.Credential, form);
   const error = element("p", "key-missing");
   error.setAttribute("role", "alert");
   form.appendChild(error);
@@ -289,6 +295,7 @@ function addForm({ confirmLabel, onConfirm, catalog }) {
       credential: fields.Credential.value.trim(),
     };
     if (fields.Model.reportValidity?.() === false) return;
+    if (!check()) return;
     if (!isSlot(slot)) {
       error.textContent = "Enter a label (1–80 characters), a model ID (1–180) and a credential name such as TEAM_API_KEY (up to 101).";
       return;
@@ -313,11 +320,47 @@ function stageContext(state, context) {
   };
 }
 
+// Re-read through the existing host, never substitute a newer base under edits.
+function catalogReader(state, context) {
+  if (!context.host?.request) return undefined;
+  return async () => {
+    const draft = state.draft;
+    const before = state.catalog;
+    const loaded = checkReply("load", await context.host.request("load", {}));
+    if (loaded.baseText !== state.loadBaseText || loaded.revision !== state.revision) {
+      throw new Error("The repository changed. Preserve your edits and reopen it to use the new configuration.");
+    }
+    const next = checkReply("catalog", await context.host.request("compute", {
+      name: "catalog", body: { configText: draft.baseText },
+    }));
+    if (state.draft !== draft || state.catalog !== before) {
+      throw new Error("The draft or catalog changed. Refresh again.");
+    }
+    state.catalog = next;
+    return next;
+  };
+}
+
 function inspectorHandlers(state, context) {
   return {
     schema: (id) => context.api(`/api/stages/${id}/schema`),
     setSetting: (path, value) => context.setSetting(path, value),
     setSkipPaths: (lines) => context.setSkipPaths(lines),
+    refreshCatalog: catalogReader(state, context),
+    rejectCredential(path, value) {
+      // Retain the rejected text only in this session. Publish the same boolean
+      // used by Review and keep the last accepted reference in the pipeline.
+      state.modelEdits.set(path, {
+        owner: "my-ci", path, value,
+        message: "Invalid credential name. Use API_KEY or an uppercase name ending in _API_KEY.",
+      });
+      const dirty = draftStatus(state).dirty;
+      if (state.lastDirty !== dirty) {
+        state.lastDirty = dirty;
+        context.host.request("dirty", { dirty }).catch(() => {});
+      }
+      context.reload();
+    },
     setKey: (name) => context.setKey(name),
     setSlot: (name, index, slot) => context.setSlot(name, index, slot),
     setReviewer: (index, key, value) => context.setReviewer(index, key, value),
@@ -387,6 +430,7 @@ function drawInspector(container, state, context) {
   }
   renderInspector(container, { kind: "agent", id: agent.name }, view, state.catalog, {
     hosted: true,
+    refreshCatalog: catalogReader(state, context),
     edit: (operation) => context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
@@ -575,6 +619,7 @@ function graphWorkspace(state, context, view) {
     } else {
       details.appendChild(addForm({
         catalog: state.catalog,
+        refreshCatalog: catalogReader(state, context),
         confirmLabel: "Insert reviewer",
         onConfirm: (slot) => insert({
           label: slot.label, chain: [slot], lens: null, required: true, timeoutSeconds: null,
@@ -627,6 +672,7 @@ export async function render(state, context) {
     section.appendChild(
       addForm({
         catalog: state.catalog,
+        refreshCatalog: catalogReader(state, context),
         confirmLabel: "Add reviewer",
         onConfirm: (slot) => context.addChain(slot),
       }),
