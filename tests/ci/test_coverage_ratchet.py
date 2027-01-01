@@ -152,7 +152,7 @@ def test_ratchet_passes_when_github_base_ref_empty_on_push(
     monkeypatch.setenv("CI", "true")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_BASE_REF", "")
-    monkeypatch.setenv("GITHUB_REF", "refs/heads/pre-0.0.1")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
 
     module = _load_ratchet()
     check = getattr(module, "check_coverage_ratchet", None) or getattr(module, "main", None)
@@ -169,7 +169,7 @@ def test_default_base_branch_without_a_git_remote(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("GITHUB_REF", raising=False)
 
     module = _load_ratchet()
-    assert module._default_base_branch() == "pre-0.0.1"
+    assert module._default_base_branch() == "main"
 
 
 def test_default_base_branch_prefers_github_base_ref_when_set(
@@ -194,12 +194,28 @@ def test_default_base_branch_falls_back_to_github_ref_branch(
     assert module._default_base_branch() == "wave/dq6-ratchet"
 
 
-def test_default_base_branch_falls_back_to_pre_0_0_1_when_detached(
+@pytest.mark.parametrize("ref", ["refs/tags/v1.0", "9276d6dbf15afabb9faff955955fa0a9aa7adc32"])
+def test_default_base_branch_falls_back_to_main_when_detached(
     monkeypatch: pytest.MonkeyPatch,
+    ref: str,
 ) -> None:
-    """Detached refs fall back to ``pre-0.0.1``."""
+    """Detached refs fall back to ``main``."""
     monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
-    monkeypatch.setenv("GITHUB_REF", "9276d6dbf15afabb9faff955955fa0a9aa7adc32")
+    monkeypatch.setenv("GITHUB_REF", ref)
 
     module = _load_ratchet()
-    assert module._default_base_branch() == "pre-0.0.1"
+    assert module._default_base_branch() == "main"
+
+
+def test_missing_pr_base_fails_closed_in_ci(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITHUB_BASE_REF", "missing-ratchet-base")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    report = _coverage_json(tmp_path, _fail_under() + 1.0)
+    assert _load_ratchet().check_coverage_ratchet(report) != 0
+    assert (
+        "merge-base lookup failed for HEAD vs origin/missing-ratchet-base"
+        in capsys.readouterr().err
+    )

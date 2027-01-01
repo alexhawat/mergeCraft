@@ -91,7 +91,7 @@ def test_merge_base_error_is_a_distinct_failure_from_a_lowered_floor(
     floor = _fail_under_from_pyproject()
     lowered = max(floor - 2.0, 1.0)
     report = _coverage_json(tmp_path, floor + 1.0)
-    merge_detail = "merge-base lookup failed for HEAD vs origin/pre-0.0.1"
+    merge_detail = "merge-base lookup failed for HEAD vs origin/main"
 
     module = _load_ratchet_module()
     monkeypatch.setattr(module, "_fail_under_from_pyproject", lambda repo_root=None: lowered)

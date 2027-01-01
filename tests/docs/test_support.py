@@ -58,7 +58,7 @@ def test_support_module_is_importable() -> None:
 
 def test_support_exports_git_ref_exists() -> None:
     assert callable(support.git_ref_exists)
-    assert support.git_ref_exists("pre-0.0.1") is True
+    assert support.git_ref_exists("main") is True
     assert support.git_ref_exists("mergecraft-issue-405-nonexistent-ref") is False
 
 

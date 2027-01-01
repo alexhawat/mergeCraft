@@ -105,7 +105,7 @@ def _default_base_branch() -> str:
 
     1. ``GITHUB_BASE_REF`` when non-blank (pull requests).
     2. Branch name from ``GITHUB_REF`` when it is ``refs/heads/…``.
-    3. ``pre-0.0.1`` (detached HEAD, tags, or unset refs).
+    3. ``main`` (detached HEAD, tags, or unset refs).
 
     On ``push`` / ``workflow_dispatch``, ``GITHUB_BASE_REF`` is empty and the
     gate compares HEAD to ``origin/<branch-being-built>``. That merge-base is
@@ -121,7 +121,7 @@ def _default_base_branch() -> str:
         branch = ref.removeprefix("refs/heads/").strip()
         if branch:
             return branch
-    return "pre-0.0.1"
+    return "main"
 
 
 def _merge_base_ref(repo_root: Path, *, base_ref: str | None = None) -> str | None:
