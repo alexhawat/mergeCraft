@@ -222,3 +222,28 @@ test("hosted bounds include edge corridors and an off-left publish stage", async
   assert.ok(layout.width > layout.paths[0].points[1][0]);
   assert.equal(view.layout.nodes.publish.x, -140);
 });
+
+test("agent cards label repeated models by position without changing slot IDs", async () => {
+  const { nodeModels } = await graph();
+  const view = structuredClone(VIEW);
+  const slug = "provider/" + "LongModel".repeat(12);
+  for (const [index, agent] of view.agents.entries()) {
+    agent.origin = index ? "my-ci" : "base";
+    agent.timeoutS = 90;
+    agent.required = index === 0;
+    agent.modelChain = ["p0", "p1", "p2"].map((slot) => ({ slot, slug }));
+  }
+  const before = JSON.stringify(view);
+  const cards = nodeModels(view).filter((model) => model.kind === "agent");
+  assert.ok(cards.length >= 2);
+  for (const card of cards) {
+    for (const label of ["Primary", "Backup 1", "Backup 2"]) {
+      assert.ok(card.lines.includes(label + " " + slug), card.lines);
+    }
+    assert.doesNotMatch(card.lines.join(" "), /\bp\d+\b/);
+    assert.match(card.label, /90s/);
+    assert.match(card.label, /2 backups/i);
+    assert.match(card.label, card.id === "reviewer" ? /required/i : /optional/i);
+  }
+  assert.equal(JSON.stringify(view), before);
+});

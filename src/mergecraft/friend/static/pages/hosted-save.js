@@ -9,7 +9,7 @@ import { humanise } from "../forms.js";
 import { draftStatus, missingKeys, ownerOf, pipelinesEqual, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
-import { element, explain, notice, renderDiff } from "../widgets.js";
+import { element, explain, issueLocation, notice, renderDiff, slotLabel } from "../widgets.js";
 
 const MY_CI_EFFECT =
   "takes effect at the next run or retry; queued runs keep their settings";
@@ -23,7 +23,7 @@ const FREE_TIER_WARNING =
 const NO_REVIEWER =
   "Neither the base config nor my-ci's pipeline names a reviewer, so there is no order or " +
   "model to show. The pipeline page marks mergeCraft's built-in agents as implicit.";
-const PATHS_NOTE = "changed paths are not known here";
+const PATHS_NOTE = "Changed paths are unknown here. File-specific decisions wait for the diff.";
 const TRY_LABEL = "Run the saved pipeline on this pull request";
 const TRY_DIRTY = "save first: my-ci runs the saved pipeline";
 
@@ -73,7 +73,7 @@ function capped(lines) {
 }
 
 /** Describe the my-ci-side changes of the draft in words, never a key value. */
-export function describeMyCiChanges(state) {
+export function describeMyCiChanges(state, display = false) {
   const draft = state.draft || { settings: {}, pipeline: [] };
   const settings = state.loadSettings || {};
   const lines = [];
@@ -87,13 +87,13 @@ export function describeMyCiChanges(state) {
   const before = state.loadPipeline || [];
   const after = draft.pipeline || [];
   if (!pipelinesEqual(before, after)) {
-    lines.push(...describePipelineChanges(before, after));
+    lines.push(...describePipelineChanges(before, after, display));
   }
   return capped(lines);
 }
 
 /** Describe the pipeline rows that differ, in words and never a key value. */
-export function describePipelineChanges(before, after) {
+export function describePipelineChanges(before, after, display = false) {
   const lines = [];
   const chains = Math.max(before.length, after.length);
   for (let index = 0; index < chains; index += 1) {
@@ -113,23 +113,25 @@ export function describePipelineChanges(before, after) {
     for (let slot = 0; slot < slots; slot += 1) {
       const old = oldChain[slot];
       const current = newChain[slot];
+      const position = display ? slotLabel(slot) : `model ${slot + 1}`;
+      const label = display ? position : current?.label || old?.label || position;
       if (!old) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} added: ${current.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} added: ${current.model}`);
       } else if (!current) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} removed: ${old.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} removed: ${old.model}`);
       } else if (old.model !== current.model) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label || old.label || `model ${slot + 1}`}: ${old.model} changes to ${current.model}`,
+          `Reviewer ${index + 1}, ${label}: ${old.model} changes to ${current.model}`,
         );
       }
       if (old && current && old.label !== current.label) {
         lines.push(
-          `Reviewer ${index + 1}, model ${slot + 1}: label ${old.label} changes to ${current.label}`,
+          `Reviewer ${index + 1}, ${position}: label ${old.label} changes to ${current.label}`,
         );
       }
       if (old && current && old.credential !== current.credential) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label}: key ${old.credential} changes to ${current.credential}`,
+          `Reviewer ${index + 1}, ${display ? position : current.label}: key ${old.credential} changes to ${current.credential}`,
         );
       }
     }
@@ -139,12 +141,24 @@ export function describePipelineChanges(before, after) {
 }
 
 /** Describe the base-side operations of the log in words. */
-export function describeBaseChanges(operations) {
+export function describeBaseChanges(operations, display = false) {
   return capped(
     (operations || []).map((operation) => {
       const kind = operation.kind || "change";
       if (kind === "skipPaths.set") {
         return `Skip paths: ${(operation.value || []).join(", ")}`;
+      }
+      if (display && kind === "stage.set") {
+        return issueLocation(operation.path) + (operation.unset ? " · Reset to inherited" : " · Update setting");
+      }
+      if (display && operation.name) {
+        const action = {
+          "agent.set": "Update " + humanise(operation.field || "settings"),
+          "agent.create": "Add agent", "agent.delete": "Remove agent",
+          "agent.rename": "Rename agent", "chain.move": "Reorder models",
+          "chain.remove": "Remove model", "chain.assign": "Assign model",
+        }[kind] || "Edit agent";
+        return operation.name + " · " + action;
       }
       if (operation.path && operation.value !== undefined) {
         return `${kind} ${operation.path} = ${show(operation.value)}`;
@@ -206,7 +220,7 @@ function pullSelect(state, context, results) {
 }
 
 /** Draw the preview panel: the pulls, my-ci's skip, the plan and the try button. */
-function previewPanel(state, context, status) {
+function previewPanel(state, context, status, missing) {
   if (state.absent.preview) {
     return null;
   }
@@ -215,7 +229,7 @@ function previewPanel(state, context, status) {
     element(
       "p",
       "muted",
-      "This shows what my-ci would run. It calls no model and starts nothing.",
+      "Inspect the draft review order. Preview calls no model and starts nothing.",
     ),
   );
   const card = element("div", "preview-results");
@@ -224,14 +238,22 @@ function previewPanel(state, context, status) {
   if (state.pullError) {
     card.appendChild(notice(state.pullError));
   }
-  const preview = previewRows(state.plan, state.previewSkip, state.view);
-  if (preview.skip) card.appendChild(notice(preview.skip));
+  const preview = previewRows(state.plan, state.previewSkip, state.view, missing, state.effective.blockers);
+  if (preview.blocker && state.previewPull != null) {
+    const warning = element("p", "preview-blocker", "Blocked · " + preview.blocker);
+    warning.setAttribute("role", "alert");
+    card.appendChild(warning);
+  }
+  if (preview.skip) card.appendChild(element("p", "preview-decision", preview.skip));
   if (!state.plan) return panel;
-  const stopped = state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined";
-  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. No usage data was supplied."));
+  const stopped = preview.blocker || (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined");
+  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. Preview lacks token counts and model pricing."));
   card.appendChild(element("p", "muted", PATHS_NOTE));
   if (!preview.rows.length && !stopped && !preview.verifier) {
     card.appendChild(notice(NO_REVIEWER));
+  }
+  if (stopped && (preview.rows.length || preview.verifier)) {
+    card.appendChild(element("h3", null, "Configured order for reference"));
   }
   const list = element("ol", "plan-levels");
   const addLevel = (label) => {
@@ -414,9 +436,10 @@ export async function render(state, context) {
     : routeError);
 
   if (status.myCi) {
-    const myCi = group("Saved in my-ci");
+    const myCi = group("Changes to my-ci");
+    if (state.revision) myCi.appendChild(element("p", "muted", "my-ci settings revision: " + state.revision));
     const list = element("ul", "changes");
-    for (const line of summary) {
+    for (const line of describeMyCiChanges(state, true)) {
       list.appendChild(element("li", null, line));
     }
     myCi.appendChild(list);
@@ -437,7 +460,8 @@ export async function render(state, context) {
   }
 
   if (baseChanged) {
-    const base = group("Pull request to the host");
+    const base = group("Base configuration pull request");
+    if (state.base?.commit) base.appendChild(element("p", "muted", "Base commit: " + state.base.commit));
     let baseIssue = null;
     if (baseAnswer && !baseFailure) {
       const issues = Array.isArray(baseAnswer.issues) ? baseAnswer.issues : [];
@@ -449,7 +473,7 @@ export async function render(state, context) {
         base.appendChild(element("p", "warning-line", warning.message));
       }
     }
-    for (const line of describeBaseChanges(baseOps)) {
+    for (const line of describeBaseChanges(baseOps, true)) {
       base.appendChild(element("p", "muted", line));
     }
     base.appendChild(element("p", "muted", BASE_EFFECT));
@@ -475,7 +499,7 @@ export async function render(state, context) {
   if (!status.dirty && !blockedReason) {
     section.appendChild(notice("Nothing has changed yet."));
   }
-  const preview = previewPanel(state, context, status);
+  const preview = previewPanel(state, context, status, missing);
   if (preview) {
     section.appendChild(preview);
   }

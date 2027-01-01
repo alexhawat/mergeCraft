@@ -5,7 +5,7 @@
  * posts that operation to the server.
  */
 
-import { element, explain } from "./widgets.js";
+import { element, explain, slotDetails, slotLabel } from "./widgets.js";
 import { modelPicker } from "./model-picker.js";
 
 const PRIMARY_NAMES = ["reviewer", "verifier", "orchestrator"];
@@ -63,7 +63,8 @@ function chainRows(agent, catalog, handlers) {
   const list = element("ul", "chain-rows");
   chain.forEach((entry, index) => {
     const row = element("li", "chain-row");
-    row.appendChild(element("span", "mono", `${entry.slot} ${entry.slug}`));
+    row.appendChild(element("strong", null, slotLabel(index) + " " + entry.slug));
+    row.appendChild(slotDetails(entry.slot, entry.slug));
     if (catalog?.models || handlers.hosted) {
       row.appendChild(modelPicker(catalog, entry.slug, (slug) =>
         handlers.edit?.({ kind: "chain.assign", name: agent.name, slot: `p${index}`, slug }),

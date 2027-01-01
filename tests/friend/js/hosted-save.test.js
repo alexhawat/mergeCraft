@@ -310,6 +310,9 @@ test("only the groups with changes are drawn and both effect sentences are prese
     await makeEdits(running);
     await goToSave(running);
     const text = textOf(running.dom.app);
+    assert.match(text, /Changes to my-ci/);
+    assert.match(text, /Base configuration pull request/);
+    assert.doesNotMatch(text, /Saved in my-ci/);
     assert.ok(text.includes(MY_CI_EFFECT), text);
     assert.ok(text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"));
@@ -508,7 +511,7 @@ test("a my-ci edit that is changed back clears dirty and draws no my-ci group", 
     assert.deepEqual(dirtyFlags(running.page), [true, false]);
     await goToSave(running);
     const text = textOf(running.dom.app);
-    assert.ok(!text.includes("Saved in my-ci"), text);
+    assert.ok(!text.includes("Changes to my-ci"), text);
     assert.ok(!text.includes(MY_CI_EFFECT), text);
     assert.equal(buttonByText(running.dom.app, "Save in my-ci"), undefined);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
@@ -634,7 +637,7 @@ test("after a base pull request the save page no longer offers the base group", 
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"), text);
   } finally {
@@ -779,7 +782,7 @@ test("a later my-ci save does not bring the base edits back", async () => {
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(!text.includes("DIFF-SENTINEL"), text);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined, text);
@@ -1094,8 +1097,8 @@ test("only the latest preview selection can supply a plan or expose a retry", as
     assert.equal(computeMessages(page, "plan").length, 1);
     const text = textOf(dom.app);
     assert.ok(!text.includes("old choice"), text);
-    assert.equal(text.split("verifier · anthropic").length, 2);
-    assert.match(text, /decided-at-run-time/);
+    assert.equal(text.split("verifier · Primary anthropic").length, 2);
+    assert.match(text, /Conditional/);
     assert.match(text, /estimates unavailable/i);
     assert.equal(page.sent("try").length, 0);
     pull().value = "";
@@ -1204,7 +1207,7 @@ test("the preview draws the verifier after the reviewers", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("Verifier, after the reviewers"), text);
-    assert.ok(text.indexOf("verifier · anthropic") > text.indexOf("reviewer · openai"), text);
+    assert.ok(text.indexOf("verifier · Primary anthropic") > text.indexOf("reviewer · Primary openai"), text);
   } finally {
     running.done();
   }
@@ -1586,6 +1589,25 @@ test("failed replay after a partial save cannot replace newer YAML with the base
     assert.equal(page.sent("effective").at(-1).payload.baseText, EDITED_TEXT);
     assert.equal(dirtyFlags(page).at(-1), true);
     assert.equal(page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a missing primary key leads the plan even when the host says yes", async () => {
+  const row = { ...VERIFIER_ROW, agent: "reviewer", origin: "my-ci", credential: "missing" };
+  const running = await previewWith({ levels: [[row]], verifier: VERIFIER_ROW });
+  try {
+    const results = running.dom.app.querySelector(".preview-results");
+    const text = textOf(results);
+    assert.match(text, /Blocked.*key missing/i);
+    assert.ok(text.indexOf("Blocked") < text.indexOf("Level 1"), text);
+    assert.doesNotMatch(text, /\byes\b|not-applicable|\$\d/i);
+    assert.match(text, /token counts/i);
+    assert.match(text, /pricing/i);
+    assert.match(text, /saved configuration/);
+    assert.ok(results.querySelector(".save-button").disabled);
+    assert.equal(running.page.sent("try").length, 0);
   } finally {
     running.done();
   }

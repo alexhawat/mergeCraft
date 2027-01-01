@@ -182,12 +182,15 @@ What the page shows:
   browser intercepts the shortcut or an older host declines the request, use
   the repository search outside the editor. Expansion still works inside the
   frame. These actions leave the draft and run order unchanged;
-- a preview of a chosen open pull request: my-ci's own skip reason above the
-  reviewers it would run, level by level, with the first model of each and the
-  state of its key. A separate verifier appears once after the reviewers.
-  Fallbacks come from the matching effective model chain. Changing a draft or
-  pull request clears the old preview. No preview calls a model or queues a
-  review. The editor cannot estimate cost or usage from a model name. my-ci
+- a preview of a chosen open pull request. **Blocked** explains what to fix
+  first, including missing keys. **Skipped** gives my-ci's reason. In either
+  case the configured order is for reference only. **Planned** describes
+  the draft order, **Conditional** depends on matching changes and **Unknown**
+  means the preview lacks information. A separate verifier appears once
+  after the reviewers. Backups follow the matching effective model chain.
+  Changing a draft or pull request clears the old preview. No preview calls
+  a model or queues a review. Cost and usage estimates are unavailable
+  because the preview lacks token counts and model pricing. my-ci
   stores no list of changed paths, so path decisions stay pending until the
   run sees the diff. **Run the
   saved pipeline on this pull request** asks the host to start the review and
@@ -249,14 +252,21 @@ The page draws the whole run as a graph:
   editable stage opens its settings (see [Editing stage settings](#editing-stage-settings));
 - a dashed "Agent roster" region holding one card per agent, in columns by
   dispatch level, with the verifier after the last level; each card shows the
-  agent's name, role or lens, and its model chain as `p0 <provider/model>`
-  lines (a reviewer or verifier the configuration leaves implicit is shown and
-  marked implicit);
+  agent's name, role, lens if present, and its models in order. **Primary**
+  runs first, followed by **Backup 1**, **Backup 2** and so on if needed.
+  Open **Model identifiers** in the inspector to copy the slot and model ID.
+  Reviewers and verifiers supplied implicitly are marked **implicit**;
 - verdict and publish on a bottom row;
-- the issues the server found, with severity, document path and the underlying
-  message, filtered to the selected card;
+- the issues the server found, with severity, affected setting and message.
+  Open **Diagnostic details** to copy the original code and document path;
 - whether the configuration file has comments, and a button that reloads the
   page.
+
+On **Review and save**, **Changes to my-ci** identifies the settings revision.
+**Base configuration pull request** shows the base commit and YAML diff.
+These headings describe proposed changes. Check the acknowledgement for each
+destination after confirming a save. If a save fails, review the error and
+retry only the remaining changes.
 
 Selecting a card with the pointer or with Tab and Enter opens its inspector on
 the right: the stages' summary, or an agent's role, "Runs after", lens, timeout,

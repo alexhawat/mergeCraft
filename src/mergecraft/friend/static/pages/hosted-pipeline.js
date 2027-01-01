@@ -912,6 +912,18 @@ export async function render(state, context) {
   }
   section.appendChild(element("h2", null, "Issues"));
   const issues = [...(view.issues || [])];
+  // Older hosts may omit per-slot blockers. Use the same key state as the card.
+  for (const agent of view.agents || []) {
+    if (agent.origin !== "my-ci") continue;
+    (agent.modelChain || []).forEach((entry, index) => {
+      if (entry.credential !== "missing") return;
+      const path = "agents." + agent.name + ".modelChain." + index;
+      if (issues.some((issue) => issue.code === "missing-credential" && issue.path === path)) return;
+      const name = entry.credentialName ? " for " + entry.credentialName : "";
+      issues.push({ severity: "error", code: "missing-credential", path,
+        message: "Key missing" + name + ". Use Set key in the reviewer editor." });
+    });
+  }
   for (const agent of roster.reviewers) {
     if (!agent.lens || agent.modelChain?.length) continue;
     const fix = agent.locked ? "Ask the host administrator to configure this lens."
