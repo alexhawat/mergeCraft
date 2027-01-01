@@ -260,6 +260,8 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
     mode = getattr(request, "param", "")
     workspace = json.loads((fixture.parents[1] / "workspace.json").read_text())
     loaded = answer("repo")["body"]
+    if mode in {"base", "fallback"}:
+        view["pipeline"] = view["pipeline"][:1] if mode == "fallback" else []
     if mode == "long":
         loaded["secretNames"] = view["effective"]["secretNames"] = []
         for chain in view["pipeline"]:
@@ -302,6 +304,10 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                         !Number.isSafeInteger(id) || id<1)) return;
                     messages.push({type,payload});
                     const result=await host(type,payload);
+                    if (window.holdView && type==="compute" && payload.name==="view") {
+                        window.holdView=false;
+                        await new Promise(resolve=>{window.resumeView=resolve;});
+                    }
                     event.source.postMessage({friend:1,id,...result},"*");
                 });
                 </script><button>Search repositories</button><br><iframe sandbox="allow-scripts" width="1160" height="780"
@@ -352,6 +358,9 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                     reply["origins"]["agents"]["verifier"] = "base"
                 reply["config"]["agents"] = agents
                 base = yaml.safe_load(payload["baseText"])
+                if mode in {"base", "fallback"} and not payload["pipeline"]:
+                    reply["config"] = base
+                    reply["origins"]["agents"] = dict.fromkeys(base["agents"], "base")
                 reply["config"].pop("analyzers", None)
                 if "analyzers" in base:
                     reply["config"]["analyzers"] = base["analyzers"]
@@ -1166,3 +1175,78 @@ def test_graph_dependencies(hosted: Any) -> None:
     assert first.bounding_box()["y"] > before["y"]
     assert page.evaluate(pipeline)[1]["after"] is None
     assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+
+
+@pytest.mark.parametrize("hosted", ["fallback"], indirect=True)
+def test_last_managed_reviewer_reveals_base(hosted: Any) -> None:
+    page, frame = hosted
+    frame.locator('[data-node="reviewer"]').click()
+    frame.locator("body").evaluate("""body => {
+        window.sawSetup = false;
+        new MutationObserver(() => {
+            if (body.innerText.includes("Set up your first reviewer")) window.sawSetup = true;
+        }).observe(body, {childList:true, subtree:true});
+    }""")
+    page.evaluate("window.holdView = true")
+    frame.get_by_text("Remove reviewer", exact=True).click()
+    page.wait_for_function("typeof window.resumeView === 'function'")
+    page.evaluate("window.resumeView()")
+    frame.locator('[data-node="reviewer2"]').wait_for()
+    assert not frame.locator("body").evaluate("()=>window.sawSetup")
+    assert frame.get_by_text("Set up your first reviewer", exact=True).count() == 0
+    before = page.evaluate("messages.filter(m=>m.type==='effective').length")
+    frame.get_by_text("Templates", exact=True).click()
+    frame.get_by_label("Starter template").select_option("two-reviewers")
+    frame.locator(".template-flow").wait_for()
+    frame.get_by_text("Cancel setup", exact=True).click()
+    assert page.evaluate("messages.filter(m=>m.type==='effective').length") == before
+    assert page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+    frame.get_by_text("Undo", exact=True).click()
+    frame.locator('[data-node="reviewer2"]').wait_for(state="detached")
+    assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+
+
+@pytest.mark.parametrize("hosted", ["base"], indirect=True)
+def test_parallel_template_preview(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Templates", exact=True).click()
+    frame.get_by_label("Starter template").select_option("two-reviewers")
+    frame.locator(".template-flow").wait_for()
+    card = frame.locator(".catalog-tools")
+    assert "reviewer2 (base)" in card.inner_text()
+    assert "verifier (base)" in card.inner_text()
+    assert "in parallel" in frame.locator(".template-flow").inner_text()
+    assert "base file stays unchanged" in card.inner_text()
+    assert card.locator("input[aria-label^='Credential for']").count() == 2
+    frame.get_by_text("Cancel setup", exact=True).click()
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
+
+
+@pytest.mark.parametrize("hosted", ["base"], indirect=True)
+def test_base_security_lens(hosted: Any) -> None:
+    page, frame = hosted
+    frame.get_by_text("Add lens", exact=True).click()
+    frame.get_by_label("New lens agent lens", exact=True).select_option("security")
+    after = frame.get_by_label("New lens agent runs after", exact=True)
+    assert after.locator("option").evaluate_all("opts=>opts.map(o=>o.value)") == [
+        "",
+        "reviewer",
+        "reviewer2",
+    ]
+    after.select_option("reviewer2")
+    frame.get_by_text("Add lens agent", exact=True).click()
+    lens = frame.locator('[data-node="security"]')
+    lens.wait_for()
+    latest = "messages.filter(m=>m.type==='effective').at(-1).payload"
+    draft = page.evaluate(latest)
+    assert draft["pipeline"] == []
+    entry = yaml.safe_load(draft["baseText"])["agents"]["security"]
+    assert entry["lens"] == "security"
+    assert entry["after"] == "reviewer2"
+    assert "modelChain" not in entry
+    lens.click()
+    assert "default model chain" in frame.locator(".inspector-pane").inner_text()
+    frame.get_by_text("Undo", exact=True).click()
+    lens.wait_for(state="detached")
+    assert page.evaluate(latest)["baseText"] == CONFIG_YAML
+    assert not page.evaluate("messages.some(m=>m.type.startsWith('save') || m.type==='set-key')")
