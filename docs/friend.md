@@ -479,6 +479,13 @@ pipeline** creates an empty entry.
 
 ## Editing stage settings
 
+Focus or hover over a control for a short hint. Open **About** with Enter,
+a click or a tap to compare options without changing the draft. For example,
+open **About lens** to read the examples before choosing a lens. Tab into a
+long list to scroll it. Escape closes the explanation and returns focus to
+its heading. The graph and toolbar group their explanations under **About
+graph** and **About actions**.
+
 A lens describes what a specialist reviewer looks for. For example, the
 security lens checks authorization, input validation and secret handling.
 **Runs after** sets the dependency separately. Choosing a lens does not

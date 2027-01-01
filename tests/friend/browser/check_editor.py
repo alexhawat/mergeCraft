@@ -460,7 +460,9 @@ def test_review_return_keeps_chain(hosted: Any, traverse: bool) -> None:
         return models.evaluate_all("fields => fields.map(field => field.value)")
 
     assert order() == original
-    frame.locator('.slot-row[data-slot="1"]').get_by_text("Move up").click()
+    frame.locator('.slot-row[data-slot="1"]').get_by_role(
+        "button", name="Move up", exact=True
+    ).click()
     frame.get_by_text("p0 anthropic/claude-haiku").first.wait_for()
     assert order() == original[::-1]
     pane = frame.locator(".inspector-pane")
@@ -589,7 +591,7 @@ def test_rejected_setting_in_issues(hosted: Any) -> None:
     )
     frame.get_by_role("link", name="Review and save").click()
     assert frame.get_by_role("button", name="Save in my-ci").is_disabled()
-    frame.get_by_text("Review unresolved my-ci settings").click()
+    frame.get_by_role("button", name="Review unresolved my-ci settings", exact=True).click()
     assert timeout.input_value() == "3060"
     timeout.fill("600")
     timeout.press("Tab")

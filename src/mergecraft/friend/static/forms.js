@@ -439,6 +439,12 @@ function fieldHelp(wrapper, control, model, handlers) {
   const short = element("p", "field-description", effect(model.value ?? model.default));
   short.id = controlId(model.path) + "-help";
   control.setAttribute("aria-describedby", short.id);
+  if (model.kind === "select") {
+    short.setAttribute("role", "status");
+    control.addEventListener("input", () => {
+      short.textContent = control.value ? effect(control.value) : "Inherit the default.";
+    });
+  }
   wrapper.appendChild(short);
   const details = element("details", "field-help");
   const summary = element("summary", null, `About ${model.label}`);
@@ -464,6 +470,8 @@ function fieldHelp(wrapper, control, model, handlers) {
   details.appendChild(element("p", "muted", facts.join(" · ")));
   details.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!details.open) return;
+    event.preventDefault?.();
     details.open = false;
     summary.focus?.();
     event.stopPropagation?.();

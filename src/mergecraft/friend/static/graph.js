@@ -354,7 +354,7 @@ function createNodeButton(model, canvas, svg, handlers) {
   };
   const purpose = model.role ? roles[model.role] || "Custom agent role." : "Inspect this stage.";
   explain(button, (model.role ? "role." + model.role : "stage." + model.id), model.title,
-    { text: purpose + " " + model.label });
+    { text: purpose });
   button.setAttribute("data-node", model.id);
   button.setAttribute("data-kind", model.kind);
   applyBoxStyle(button, model.box);

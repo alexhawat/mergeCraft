@@ -228,6 +228,10 @@ export function explain(node, id, label, { text = HELP[id], choice, catalog } = 
     if (!node.getAttribute("title") || node.tagName === "SELECT") node.setAttribute("title", short);
   };
   update();
+  // Builders finish attaching labels synchronously before this microtask.
+  if (node.closest && node.after) {
+    queueMicrotask(() => mountHelp(node, id, label, purpose, describe));
+  }
   if (node.tagName === "SELECT") {
     node.addEventListener("input", update);
     // Filtering the catalog replaces options without firing a selection event.
@@ -236,4 +240,118 @@ export function explain(node, id, label, { text = HELP[id], choice, catalog } = 
     }
   }
   return node;
+}
+
+// Mount beside a completed control, outside its label. An About disclosure
+// remains keyboard reachable even when its associated button is disabled.
+function mountHelp(node, id, label, purpose, describe) {
+  const anchor = node.closest("label") || node;
+  const parent = anchor.parentElement;
+  if (!parent) return;
+  const reason = () => {
+    if (!node.disabled) return "";
+    const title = node.getAttribute("title");
+    if (title && title !== purpose) return title;
+    return node.querySelector(".muted")?.textContent || "";
+  };
+  const brief = () => [purpose, reason()].filter(Boolean).join(" ");
+  const hint = element("span", "help-hint");
+  hint.setAttribute("aria-hidden", "true");
+  hint.hidden = true;
+  const hide = () => hint.remove();
+  const show = () => {
+    if (!node.isConnected || !hint.showPopover) return;
+    if (hint.isConnected) return;
+    document.querySelector(".help-hint")?.remove();
+    hint.textContent = brief();
+    hint.popover = "manual";
+    hint.hidden = false;
+    hint.style.pointerEvents = "none";
+    hint.style.position = "fixed";
+    hint.style.margin = "0";
+    hint.style.inset = "auto";
+    hint.style.maxWidth = "min(28rem, 95%)";
+    hint.style.maxHeight = "30%";
+    hint.style.overflowWrap = "anywhere";
+    parent.appendChild(hint);
+    hint.showPopover();
+    const box = node.getBoundingClientRect();
+    const bounds = hint.getBoundingClientRect();
+    const scale = bounds.width / hint.offsetWidth || 1;
+    const left = Math.max(0, Math.min(box.left, innerWidth - bounds.width));
+    const top = box.bottom + bounds.height + 5 <= innerHeight ? box.bottom + 5 : box.top - bounds.height - 5;
+    hint.style.left = left / scale + "px";
+    hint.style.top = Math.max(0, top) / scale + "px";
+  };
+  node.addEventListener("focus", show);
+  node.addEventListener("mouseenter", show);
+  for (const event of ["blur", "mouseleave", "pointerdown", "keydown"]) node.addEventListener(event, hide);
+
+  // Schema fields already have About and analyzer rows are disclosures.
+  if (id.startsWith("setting.") || node.tagName === "SUMMARY") return;
+  const canvas = node.closest(".graph-canvas");
+  if (canvas) return;
+  const tools = node.closest(".graph-tools");
+  const toolbar = node.closest(".toolbar");
+  const group = tools || toolbar;
+  if (group && group.querySelector(".control-help")) return;
+  const details = element("details", "control-help");
+  details.setAttribute("data-about", tools ? "graph" : toolbar ? "actions" : id);
+  const title = tools ? "graph" : toolbar ? "actions" : label;
+  const summary = element("summary", null, "About " + title);
+  details.appendChild(summary);
+  const body = element("div", "help-body");
+  body.tabIndex = 0;
+  details.appendChild(body);
+  const list = element("ul");
+  const entry = (key, name, explanation) => {
+    const item = element("li", null, name + " — " + explanation);
+    item.setAttribute("data-choice", key);
+    list.appendChild(item);
+  };
+  const render = () => {
+    body.replaceChildren();
+    list.replaceChildren();
+    if (group) {
+      const area = tools ? tools.closest(".graph-mount") : toolbar;
+      for (const control of area.querySelectorAll("[data-help-id]")) {
+        const name = control.getAttribute("aria-label") || control.textContent;
+        const description = control.getAttribute("aria-description");
+        const title = control.getAttribute("title");
+        const disabled = control.disabled && title !== description ? title : "";
+        entry(control.dataset.helpId, name, [description, disabled].filter(Boolean).join(" "));
+      }
+    } else {
+      body.appendChild(element("p", null, brief()));
+      for (const option of node.querySelectorAll("option")) {
+        entry(option.value, option.textContent, describe(option.value));
+      }
+    }
+    if (list.childElementCount) body.appendChild(list);
+  };
+  details.addEventListener("toggle", () => {
+    if (details.open) render();
+  });
+  details.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !details.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    details.open = false;
+    summary.focus();
+  });
+  if (group) group.appendChild(details);
+  else anchor.after(details);
+  if (node.tagName === "SELECT" && !group && id !== "template") {
+    const selected = element("p", "muted selected-help");
+    selected.setAttribute("data-selected-help", id);
+    selected.setAttribute("role", "status");
+    anchor.after(selected);
+    const refresh = () => {
+      selected.textContent = node.value ? describe(node.value) : "";
+      if (details.open) render();
+    };
+    node.addEventListener("input", refresh);
+    new MutationObserver(refresh).observe(node, { childList: true });
+    refresh();
+  }
 }
