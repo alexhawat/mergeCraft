@@ -103,6 +103,7 @@ export function nodeModels(view, selectedId = null) {
     }
     const descriptor = agent.lens ? `lens: ${agent.lens}` : `role: ${agent.role}`;
     const lines = [descriptor];
+    if (agent.reviewerLabel && agent.reviewerLabel !== agent.name) lines.unshift(agent.reviewerLabel);
     for (const entry of agent.modelChain || []) {
       lines.push(`${entry.slot} ${entry.slug}`);
     }
@@ -130,7 +131,7 @@ export function nodeModels(view, selectedId = null) {
     }
     const chain = (agent.modelChain || []).map((entry) => entry.slug).join(", ");
     const role = agent.lens ? `lens ${agent.lens}` : `role ${agent.role}`;
-    const details = [role, `chain ${chain || "empty"}`, ...extra].join(", ");
+    const details = [agent.reviewerLabel, role, `chain ${chain || "empty"}`, ...extra].filter(Boolean).join(", ");
     models.push({
       id: agent.name,
       kind: "agent",
@@ -200,9 +201,8 @@ function connectAnchor(canvas, sourceId) {
  * Start a pointer connection from one agent's handle; drop on an agent button.
  */
 function startConnect(event, sourceId, canvas, svg, handlers) {
-  if (event.preventDefault) {
-    event.preventDefault();
-  }
+  if (event.button !== undefined && event.button !== 0) return;
+  event.preventDefault?.();
   const start = connectAnchor(canvas, sourceId);
   if (!start) {
     return;
@@ -226,10 +226,12 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
     };
   };
   const move = (moveEvent) => {
+    if (moveEvent.pointerId !== event.pointerId) return;
     const current = point(moveEvent);
     preview.setAttribute("d", `M ${start.x} ${start.y} L ${current.x} ${current.y}`);
   };
   const finish = (upEvent) => {
+    if (upEvent.pointerId !== event.pointerId) return;
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", finish);
@@ -249,7 +251,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
     while (target && !(target.getAttribute && target.getAttribute("data-node"))) {
       target = target.parentElement;
     }
-    if (!target) {
+    if (!target || canvas.isConnected === false) {
       return;
     }
     const targetId = target.getAttribute("data-node");
@@ -257,7 +259,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       handlers.connect(sourceId, targetId);
     }
   };
-  const cancel = () => finish({ type: "pointercancel" });
+  const cancel = finish;
   if (typeof document.addEventListener === "function") {
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", finish);
@@ -364,7 +366,7 @@ function createNodeButton(model, canvas, svg, handlers) {
   }
   button.addEventListener("click", (event) => {
     if (button._dragged && event.detail) return;
-    handlers.select?.(model.id);
+    handlers.select?.(model.id, event);
   });
   button.addEventListener("focus", () => handlers.focus?.(model.id));
   canvas.appendChild(button);
@@ -738,6 +740,55 @@ export function reflowCards(view, heights, offsets) {
   return { ...layout, nodes, paths, width, height, topGrowth };
 }
 
+// The SVG paths remain the source of geometry. Wide transparent strokes
+// follow the visible lines through zoom, reflow and manual repositioning.
+function edgeControls(svg, paths, buttons, edges, handlers) {
+  const highlight = (id) => {
+    for (const [direction, source, target] of [
+      ["upstream", "to", "from"], ["downstream", "from", "to"],
+    ]) {
+      const reached = new Set(id ? [id] : []);
+      for (const current of reached) {
+        for (const edge of edges) {
+          if (edge[source] === current && edge[target]) reached.add(edge[target]);
+        }
+      }
+      edges.forEach((edge, index) => {
+        paths[index].classList.toggle("path-" + direction, reached.has(edge[source]));
+      });
+    }
+  };
+  for (const button of buttons) {
+    const show = () => highlight(button.getAttribute("data-node"));
+    button.addEventListener("mouseenter", show);
+    button.addEventListener("focus", show);
+    button.addEventListener("mouseleave", () => highlight(document.activeElement?.getAttribute("data-node")));
+    button.addEventListener("blur", () => highlight(null));
+  }
+  return edges.map((edge, index) => {
+    const hit = svgElement("path", "edge-hit edge-hit-" + edge.kind);
+    const title = svgElement("title");
+    title.textContent = edgeLabel(edge);
+    hit.appendChild(title);
+    hit.setAttribute("d", paths[index].getAttribute("d"));
+    hit.addEventListener("mouseenter", () => paths[index].classList.add("edge-hover"));
+    hit.addEventListener("mouseleave", () => paths[index].classList.remove("edge-hover"));
+    const inspect = (event) => {
+      event.preventDefault();
+      handlers.edgeMenu(edge, buttons.find((node) => node.getAttribute("data-node") === edge.to));
+    };
+    hit.addEventListener("click", inspect);
+    hit.addEventListener("contextmenu", inspect);
+    svg.appendChild(hit);
+    return hit;
+  });
+}
+
+export function edgeLabel(edge) {
+  return edge.kind === "after" ? edge.to + " runs after " + edge.from
+    : edge.from + " → " + edge.to + " (fixed flow)";
+}
+
 function hostedTools(pane, mount, view, selected, handlers) {
   const presentation = handlers.presentation;
   const viewport = mount.querySelector(".graph-viewport");
@@ -747,7 +798,10 @@ function hostedTools(pane, mount, view, selected, handlers) {
   const buttons = [...canvas.querySelectorAll(".graph-node")];
   const handles = new Map([...canvas.querySelectorAll(".node-handle")]
     .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
+  const menus = new Map();
   const paths = graphEdgePaths(svg);
+  const edges = view.layout.paths || [];
+  const hits = handlers.edgeMenu ? edgeControls(svg, paths, buttons, edges, handlers) : [];
   const zoom = (scale) => {
     presentation.scale = scale;
     canvas.style.zoom = String(scale);
@@ -780,6 +834,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
     edgeModels(adjusted).forEach((edge, index) => {
       const path = paths[index];
       path.setAttribute("d", edge.d);
+      hits[index]?.setAttribute("d", edge.d);
       const { from, to } = layout.paths[index];
       path.classList.toggle("edge-selected", Boolean(selected && [from, to].includes(selected)));
     });
@@ -788,10 +843,13 @@ function hostedTools(pane, mount, view, selected, handlers) {
       const box = layout.nodes[id];
       button.style.left = box.x + "px";
       button.style.top = box.y + "px";
+      const actions = menus.get(id);
+      actions.style.left = box.x + 2 + "px";
+      actions.style.top = box.y + 2 + "px";
       const handle = handles.get(id);
       if (handle) {
-        handle.style.left = box.x + box.w - 18 + "px";
-        handle.style.top = box.y - 10 + "px";
+        handle.style.left = box.x + box.w - 34 + "px";
+        handle.style.top = box.y + 2 + "px";
       }
     }
     if (presentation.fit) {
@@ -802,11 +860,11 @@ function hostedTools(pane, mount, view, selected, handlers) {
     card.focus();
     card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
-  const tool = (id, label, action) => {
+  const tool = (id, label, action, text) => {
     const button = element("button", "graph-tool graph-tool-" + id, label);
     button.type = "button";
     button.addEventListener("click", action);
-    explain(button, "graph." + id, label);
+    explain(button, "graph." + id, label, { text });
     tools.appendChild(button);
   };
   const search = element("input", "graph-tool-find");
@@ -848,6 +906,10 @@ function hostedTools(pane, mount, view, selected, handlers) {
     zoom(1);
     position();
   });
+  if (handlers.dependencies) {
+    tool("dependencies", "Dependencies", (event) => handlers.dependencies(edges, event.currentTarget),
+      "Inspect arrows or edit dependencies. A → B means B runs after A.");
+  }
   tool("layout", "Auto-layout", () => {
     presentation.offsets.clear();
     position();
@@ -893,12 +955,34 @@ function hostedTools(pane, mount, view, selected, handlers) {
       event.preventDefault?.();
       handlers.expand(id);
     };
-    node.addEventListener("contextmenu", edit);
+    const menu = (event) => {
+      event.preventDefault?.();
+      handlers.menu?.(id, node, () => {
+        presentation.offsets.delete(id);
+        position();
+      });
+    };
+    const actions = element("button", "node-actions", "⋯");
+    actions.type = "button";
+    actions.setAttribute("data-actions-for", id);
+    actions.setAttribute("aria-label", "Actions for " + id);
+    actions.setAttribute("aria-haspopup", "menu");
+    explain(actions, "graph.actions", "Card actions", { text: "Open card actions (Shift+F10)." });
+    actions.addEventListener("click", menu);
+    canvas.appendChild(actions);
+    menus.set(id, actions);
+    node.addEventListener("contextmenu", menu);
     node.addEventListener("dblclick", edit);
-    node.addEventListener("keydown", (event) => {
-      if (event.key === "F2" || (event.shiftKey && event.key === "F10")) edit(event);
-    });
     const handle = handles.get(id);
+    node.setAttribute("aria-keyshortcuts", handle
+      ? "F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "F2 Shift+F10");
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "F2") return edit(event);
+      if (event.shiftKey && event.key === "F10") return menu(event);
+      if (!handle || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
+    });
     if (!handle) continue;
     handle.addEventListener("click", (event) => {
       if (event.detail === 0) edit(event);
@@ -907,12 +991,6 @@ function hostedTools(pane, mount, view, selected, handlers) {
       presentation.offsets.set(id, Math.max(0, Math.min(800, offset)));
       position();
     };
-    node.setAttribute("aria-keyshortcuts", "F2 Alt+ArrowUp Alt+ArrowDown");
-    node.addEventListener("keydown", (event) => {
-      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
-    });
     node.addEventListener("pointerdown", (event) => {
       node._dragged = false;
       if (event.button !== 0 || event.pointerType === "touch") return;

@@ -16,8 +16,8 @@ import {
   templateCanApply,
 } from "../hosted-model.js";
 import { addModelField, modelChoices } from "../model-picker.js";
-import { renderGraph } from "../graph.js";
-import { renderInspector } from "../inspector.js";
+import { edgeLabel, renderGraph } from "../graph.js";
+import { agentRestrictions, renderInspector } from "../inspector.js";
 import { element, explain, issueList, notice } from "../widgets.js";
 import { stagePanelEntries } from "../stages.js";
 import {
@@ -374,7 +374,7 @@ function inspectorHandlers(state, context) {
   };
 }
 
-function drawInspector(container, state, context) {
+function drawInspector(container, state, context, connect, connectionError) {
   const selection = state.selection;
   const view = state.view || { stages: [], agents: [], issues: [] };
   if (!selection) {
@@ -410,12 +410,6 @@ function drawInspector(container, state, context) {
     );
     return;
   }
-  if (agent.origin === "my-ci") {
-    container.appendChild(
-      renderReviewerForm(agent, state, inspectorHandlers(state, context)),
-    );
-    return;
-  }
   if (agent.origin === "fixed" || agent.locked) {
     const entry = ((state.effective && state.effective.fixed) || []).find(
       (item) => item.key === `agents.${agent.name}`,
@@ -428,10 +422,22 @@ function drawInspector(container, state, context) {
     );
     return;
   }
+  if (agent.origin === "my-ci") {
+    container.appendChild(
+      renderReviewerForm(agent, state, {
+        ...inspectorHandlers(state, context),
+        setReviewer: (index, key, value) => key === "after"
+          ? connect(agent.name, value) : context.setReviewer(index, key, value),
+      }),
+    );
+    return;
+  }
   renderInspector(container, { kind: "agent", id: agent.name }, view, state.catalog, {
     hosted: true,
     refreshCatalog: catalogReader(state, context),
-    edit: (operation) => context.editBase([operation]),
+    connectionError,
+    edit: (operation) => operation.field === "after"
+      ? connect(agent.name, operation.value) : context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
     const manage = element("button", "small", "Manage in my-ci", "reviewer.manage");
@@ -460,6 +466,7 @@ export function withCredentialNames(view, pipeline) {
         : (reviewer && reviewer.chain) || [];
       return {
         ...agent,
+        ...(agent.origin === "my-ci" && reviewer?.label ? { reviewerLabel: reviewer.label } : {}),
         modelChain: agent.modelChain.map((entry, position) => {
           const slot = chain[position];
           if (
@@ -481,6 +488,67 @@ export function withCredentialNames(view, pipeline) {
 // follow another repository, including on the laptop's hosted preview screen.
 const presentations = new WeakMap();
 
+// A native dialog contains focus even when the graph itself is expanded.
+// Each item has a visible explanation, including unavailable actions.
+function actionMenu(parent, trigger, title, items, note) {
+  const dialog = element("dialog", "graph-menu");
+  dialog.setAttribute("aria-label", title);
+  const menu = element("div");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", title);
+  menu.appendChild(element("h3", null, title));
+  if (note) menu.appendChild(element("p", "muted", note));
+  const close = () => {
+    dialog.close?.();
+    dialog.remove();
+    trigger?.focus();
+  };
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") event.stopPropagation();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  const enabled = [];
+  for (const [id, label, help, run, reason] of [
+    ...items, ["close", "Close", "Return without changing the draft.", () => {}],
+  ]) {
+    const item = element("button", null, label);
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.setAttribute("data-help-id", "graph." + id);
+    item.setAttribute("aria-description", reason || help);
+    item.title = reason || help;
+    item.disabled = Boolean(reason);
+    if (!reason) {
+      enabled.push(item);
+      item.addEventListener("click", () => {
+        close();
+        run();
+      });
+    }
+    menu.appendChild(item);
+    menu.appendChild(element("small", "muted", reason || help));
+  }
+  menu.addEventListener("keydown", (event) => {
+    const index = enabled.indexOf(event.target);
+    const targets = {
+      ArrowDown: (index + 1) % enabled.length,
+      ArrowUp: (index + enabled.length - 1) % enabled.length,
+      Home: 0, End: enabled.length - 1,
+    };
+    if (Object.hasOwn(targets, event.key)) {
+      event.preventDefault();
+      enabled[targets[event.key]].focus();
+    }
+  });
+  dialog.appendChild(menu);
+  parent.appendChild(dialog);
+  dialog.showModal?.();
+  enabled[0].focus();
+}
+
 function graphWorkspace(state, context, view) {
   const workspace = element("div", "graph-workspace");
   const graph = element("div", "graph-pane");
@@ -496,9 +564,10 @@ function graphWorkspace(state, context, view) {
   const selected = state.selection?.id;
   const agents = new Map((view.agents || []).map((agent) => [agent.name, agent]));
   const pipeline = state.draft.pipeline || [];
-  const show = (id, expanded) => {
+  const show = (id, focus) => {
     presentation.dismissed = null;
-    presentation.focus = expanded ? "inspector" : "node";
+    presentation.focus = focus;
+    presentation.expanded = focus === "expanded" ? id : null;
     context.select(id);
   };
   const connectionError = (name, after) => {
@@ -517,6 +586,9 @@ function graphWorkspace(state, context, view) {
         return "Choose an earlier my-ci reviewer. A reviewer cannot depend on itself or a later reviewer.";
       }
     } else {
+      if (target && (target.origin === "my-ci" || target.origin === "fixed" || target.locked)) {
+        return "Choose an agent in the base configuration.";
+      }
       const seen = new Set([name]);
       for (let item = target; item; item = agents.get(item.after)) {
         if (seen.has(item.name)) return "That dependency would create a cycle.";
@@ -534,11 +606,95 @@ function graphWorkspace(state, context, view) {
       context.editBase([{ kind: "agent.set", name, field: "after", value: after }]);
     }
   };
+  // Duplicate and insert use the existing page-only replacement operation.
+  // The host sees the resulting roster, never a new command.
+  const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
+  const insertAfter = (index, item, dependent) => {
+    const copy = structuredClone(item);
+    let suffix = index + 2;
+    do {
+      copy.name = "reviewer-" + suffix++;
+    } while (agents.has(copy.name) || pipeline.some((entry) => entry.name === copy.name));
+    copy.after = pipeline[index].name;
+    const next = pipeline.slice();
+    if (dependent !== undefined) {
+      next[dependent] = { ...next[dependent], after: copy.name };
+    }
+    next.splice(index + 1, 0, copy);
+    context.applyTemplate(next);
+  };
+  const menu = (id, trigger, reset) => {
+    presentation.click = null;
+    const agent = agents.get(id);
+    const index = reviewerIndex(pipeline, id);
+    const managed = agent?.origin === "my-ci";
+    const blocked = !agent ? "Fixed stage. Configure its available settings in the inspector."
+      : agent.locked || agent.origin === "fixed" ? "Locked by my-ci."
+      : managed && !pipeline[index]?.name ? "This host uses a fixed sequence." : null;
+    const roster = blocked || (!managed ? "Edit the base configuration to add agents."
+      : !context.applyTemplate ? "Roster insertion is unavailable here." : limit);
+    const reasons = agent && !managed ? agentRestrictions(agent) : {};
+    const last = managed && pipeline.length === 1;
+    actionMenu(graph, trigger, "Actions for " + id, [
+      ["configure", "Configure", "Show the inspector and available settings.", () => show(id, "inspector")],
+      ["expandEditor", "Expand editor", "Open a larger inspector.", () => show(id, "expanded")],
+      ["rename", "Rename", managed ? "Change the reviewer label. Its ID stays fixed." : "Edit the base agent name.",
+        () => show(id, "rename"), blocked || reasons.rename],
+      ["duplicate", "Duplicate after", "Copy this reviewer and run the copy after it.",
+        () => insertAfter(index, pipeline[index]), roster],
+      ["insert", "Insert after", "Choose a new reviewer to run after this one.",
+        () => show(id, "insert"), roster],
+      ["remove", "Remove", last ? "Removing the last my-ci reviewer restores the base roster."
+        : "Remove this agent and reconnect its dependents.",
+        () => managed ? context.removeReviewer(index) : context.editBase([{ kind: "agent.delete", name: id }]),
+        blocked || reasons.remove],
+      ["resetPosition", "Reset position", "Clear only this card’s vertical offset.", reset,
+        presentation.offsets.get(id) ? null : "Already at its automatic position."],
+    ]);
+  };
+  const edgeMenu = (edge, trigger) => {
+    const { from, to } = edge;
+    const fixed = edge.kind !== "after" ? "Stage order is fixed." : connectionError(to, null);
+    const index = reviewerIndex(pipeline, from);
+    const dependent = reviewerIndex(pipeline, to);
+    const insertReason = fixed || connectionError(to, from) ||
+      (!context.applyTemplate || !pipeline[index]?.name || !pipeline[dependent]?.name ||
+      agents.get(from)?.locked ? "Insert between two editable my-ci reviewers only." : limit);
+    const alternate = [...agents.keys()].some((name) => name !== from && !connectionError(to, name));
+    actionMenu(graph, trigger, edgeLabel(edge), [
+      ["inspect", "Inspect", "Open the destination card.", () => show(to, "inspector")],
+      ["redirect", "Redirect", "Choose another predecessor in Runs after.",
+        () => show(to, "dependency"), fixed || (!alternate && "No other eligible predecessor.")],
+      ["between", "Insert between", "Duplicate " + from + " and make " + to + " wait for the copy.",
+        () => insertAfter(index, pipeline[index], dependent), insertReason],
+      ["disconnect", "Disconnect", "Clear the Runs after dependency.", () => connect(to, null), fixed],
+    ]);
+  };
+  const dependencies = (edges, trigger) => {
+    const items = edges.map((edge) => [
+      "edge", edgeLabel(edge), "Inspect this connection and its available actions.",
+      () => edgeMenu(edge, trigger),
+    ]);
+    actionMenu(graph, trigger, "Dependencies", items,
+      "A → B means B runs after A. Stage flow is fixed.");
+  };
   renderGraph(graph, view, selected, {
     presentation,
     workspace: context.workspace,
-    select: (id) => show(id, id === selected),
-    expand: (id) => show(id, true),
+    menu,
+    dependencies,
+    edgeMenu,
+    select: (id, event) => {
+      // Selection redraws the graph between the two native clicks.
+      const last = presentation.click;
+      const twice = event.detail === 2 || (event.detail && last?.id === id && event.timeStamp - last.time < 400);
+      if (!twice && id === selected && !presentation.dismissed && workspace.clientWidth > 760 && !state.convertTo) {
+        return;
+      }
+      presentation.click = event.detail && !twice ? { id, time: event.timeStamp } : null;
+      show(id, twice ? "expanded" : "node");
+    },
+    expand: (id) => show(id, "expanded"),
     connect,
     connectionError,
   });
@@ -547,10 +703,15 @@ function graphWorkspace(state, context, view) {
   const focus = presentation.focus;
   presentation.focus = null;
   if (card) {
+    inspector.classList.toggle("expanded-editor", presentation.expanded === selected);
     const back = () => {
+      presentation.expanded = null;
+      presentation.click = null;
+      inspector.classList.remove("expanded-editor");
       if (inspector.matches(":modal")) {
         presentation.dismissed = selected;
         inspector.close();
+        if (workspace.clientWidth > 760) inspector.open = true;
       }
       card.focus();
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -570,7 +731,7 @@ function graphWorkspace(state, context, view) {
           observer.disconnect();
           return;
         }
-        const narrow = workspace.clientWidth <= 760;
+        const narrow = workspace.clientWidth <= 760 || presentation.expanded === selected;
         const active = inspector.contains(document.activeElement) && document.activeElement;
         if (narrow && !inspector.matches(":modal")) {
           inspector.open = false;
@@ -583,36 +744,48 @@ function graphWorkspace(state, context, view) {
           if (inspector.matches(":modal")) inspector.close();
           inspector.open = true;
           if (active) active.focus();
-          else if (initial && focus) (focus === "inspector" ? inspector : card).focus();
+        }
+        if (initial && focus && !active) {
+          const field = {
+            dependency: 'select[data-help-id="dependency"]',
+            rename: '.rename-row input',
+            insert: '.insert-reviewer input',
+          }[focus];
+          if (field) inspector.querySelector(field)?.focus();
+          else if (focus === "node" && !narrow) card.focus();
+          else inspector.focus();
         }
         initial = false;
       });
       observer.observe(workspace);
     }
   }
-  drawInspector(inspector, state, context);
+  drawInspector(inspector, state, context, connect, connectionError);
   const agent = agents.get(selected);
   const index = reviewerIndex(pipeline, selected);
   const reviewer = pipeline[index];
+  if (agent?.origin === "my-ci" && !agent.locked && reviewer?.name && context.setReviewer) {
+    const rename = element("div", "rename-row");
+    const label = element("input");
+    label.value = reviewer.label;
+    label.maxLength = 80;
+    label.setAttribute("aria-label", "Reviewer label");
+    explain(label, "reviewer.label", "Reviewer label", {
+      text: "Choose a display label of 1–80 characters. Dependencies use the unchanged ID.",
+    });
+    rename.appendChild(label);
+    const apply = button(null, "Rename", () => context.setReviewer(index, "label", label.value));
+    explain(apply, "reviewer.rename", "Rename", { text: "Apply this reviewer label without changing its ID." });
+    rename.appendChild(apply);
+    inspector.appendChild(rename);
+  }
   if (agent?.origin === "my-ci" && !agent.locked && reviewer?.name && context.applyTemplate) {
     const actions = element("div", "toolbar");
     if (reviewer.after) actions.appendChild(button("dependency.remove", "Disconnect", () => connect(selected, null)));
-    const insert = (item) => {
-      // Reuse the local roster replacement operation for a single Undo entry.
-      // Only a reference to a credential is present in the draft.
-      const copy = structuredClone(item);
-      let suffix = index + 2;
-      do {
-        copy.name = "reviewer-" + suffix++;
-      } while (agents.has(copy.name) || pipeline.some((item) => item.name === copy.name));
-      copy.after = reviewer.name;
-      const next = pipeline.slice();
-      next.splice(index + 1, 0, copy);
-      context.applyTemplate(next);
-    };
-    const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
+    const insert = (item) => insertAfter(index, item);
     actions.appendChild(button("reviewer.duplicate", "Duplicate after", () => insert(reviewer), limit));
     const details = element("details", "insert-reviewer");
+    details.open = focus === "insert";
     details.appendChild(element("summary", null, "Insert reviewer after " + reviewer.name, "reviewer.insert"));
     if (limit) {
       details.appendChild(element("p", "muted", limit));

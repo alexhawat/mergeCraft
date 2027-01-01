@@ -417,3 +417,47 @@ test("a legacy lens without guidance has an honest fallback for its option", asy
     running.done();
   }
 });
+
+test("card menu explains role and ownership restrictions without editing", async () => {
+  const running = await start();
+  try {
+    const { app } = running.dom;
+    for (const [id, reason] of [
+      ["publish", /fixed stage/i], ["security", /base configuration/i],
+      ["verifier", /primary agent/i], ["reviewer", /last my-ci reviewer/i],
+    ]) {
+      app.querySelector('[data-node="' + id + '"]').fire("contextmenu");
+      const menu = app.querySelector(".graph-menu");
+      assert.ok(menu, id);
+      assert.match(textOf(menu), reason);
+      assert.equal(buttonByText(menu, "Duplicate after").disabled === true, id !== "reviewer");
+      buttonByText(menu, "Close").fire("click");
+    }
+    assert.equal(running.page.sent("dirty").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("locked agents cannot be changed from the graph menu", async () => {
+  const answers = baseAnswers();
+  const view = structuredClone(VIEW);
+  view.agents[0].locked = true;
+  const running = await start({ answers: {
+    ...answers, compute: (name, body) => name === "view" ? view : answers.compute(name, body),
+  } });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="reviewer"]').fire("contextmenu");
+    const menu = app.querySelector(".graph-menu");
+    assert.match(textOf(menu), /Locked by my-ci/);
+    for (const action of ["Rename", "Remove", "Insert after", "Duplicate after"]) {
+      assert.equal(buttonByText(menu, action).disabled, true, action);
+    }
+    buttonByText(menu, "Configure").fire("click");
+    await flush();
+    assert.equal(app.querySelector(".reviewer-form"), null);
+  } finally {
+    running.done();
+  }
+});

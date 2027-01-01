@@ -1238,3 +1238,78 @@ main:has(.hosted-pipeline) {
     padding-inline: .4rem;
   }
 }
+
+.graph-workspace .node-actions,
+.graph-workspace .node-handle {
+  position: absolute;
+  z-index: 2;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  line-height: 1;
+  font-size: 1rem;
+}
+
+.graph-workspace .node-title {
+  padding-inline: 1.75rem;
+  max-width: 100%;
+}
+
+.graph-menu,
+.graph-workspace dialog.inspector-pane.expanded-editor:modal {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  margin: auto;
+  inset: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 92dvh;
+}
+
+.graph-menu {
+  width: min(24rem, 94vw);
+}
+
+.graph-menu [role="menu"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .25rem;
+}
+
+.graph-menu small {
+  margin-bottom: .5rem;
+}
+
+.graph-workspace dialog.inspector-pane.expanded-editor:modal {
+  width: min(64rem, 96vw);
+  height: 92dvh;
+}
+
+.graph-workspace .edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 24;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.graph-workspace .edge.path-upstream,
+.graph-workspace .edge.path-downstream,
+.graph-workspace .edge.edge-hover {
+  stroke: var(--accent);
+  stroke-width: 5;
+}
+
+.graph-workspace .edge.path-upstream {
+  stroke-dasharray: 8 4;
+}
+
+.graph-menu button:disabled {
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  cursor: not-allowed;
+}

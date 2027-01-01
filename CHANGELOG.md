@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hosted graph offers card actions, a larger editor and a keyboard
+  dependency list. Select a line to inspect, redirect, insert or disconnect.
 - The hosted pipeline editor separates provider and model searches, guides
   trusted registration and explains credential name errors beside the field.
 - The pipeline editor explains controls on focus and hover. Open **About** to
