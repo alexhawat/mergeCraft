@@ -8,7 +8,7 @@
 import { addModelField, modelPicker } from "./model-picker.js";
 import { fieldModels, renderForm } from "./forms.js";
 import { applySettingsOperation, isCredentialName, isSlot, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
-import { element, explain } from "./widgets.js";
+import { element, explain, slotDetails, slotLabel } from "./widgets.js";
 
 const SKIP_SENTENCE =
   "A pull request that only touches these paths is not reviewed. A skip by this rule counts as a pass for 'CI waits for a passing review'.";
@@ -172,6 +172,8 @@ function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
 function slotRow(slot, index, agent, state, handlers) {
   const row = element("li", "slot-row");
   row.setAttribute("data-slot", String(index));
+  row.appendChild(element("strong", null, slotLabel(index)));
+  row.appendChild(slotDetails(agent.modelChain?.[index]?.slot ?? "p" + index, slot.model));
   row.appendChild(textInput("Label", slot.label, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, label: value }),
   ));

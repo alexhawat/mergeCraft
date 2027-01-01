@@ -249,14 +249,21 @@ The page draws the whole run as a graph:
   editable stage opens its settings (see [Editing stage settings](#editing-stage-settings));
 - a dashed "Agent roster" region holding one card per agent, in columns by
   dispatch level, with the verifier after the last level; each card shows the
-  agent's name, role or lens, and its model chain as `p0 <provider/model>`
-  lines (a reviewer or verifier the configuration leaves implicit is shown and
-  marked implicit);
+  agent's name, role, lens if present, and its models in order. **Primary**
+  runs first, followed by **Backup 1**, **Backup 2** and so on if needed.
+  Open **Model identifiers** in the inspector to copy the slot and model ID.
+  Reviewers and verifiers supplied implicitly are marked **implicit**;
 - verdict and publish on a bottom row;
-- the issues the server found, with severity, document path and the underlying
-  message, filtered to the selected card;
+- the issues the server found, with severity, affected setting and message.
+  Open **Diagnostic details** to copy the original code and document path;
 - whether the configuration file has comments, and a button that reloads the
   page.
+
+On **Review and save**, **Changes to my-ci** identifies the settings revision.
+**Base configuration pull request** shows the base commit and YAML diff.
+These headings describe proposed changes. Check the acknowledgement for each
+destination after confirming a save. If a save fails, review the error and
+retry only the remaining changes.
 
 Selecting a card with the pointer or with Tab and Enter opens its inspector on
 the right: the stages' summary, or an agent's role, "Runs after", lens, timeout,

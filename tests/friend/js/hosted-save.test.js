@@ -511,7 +511,7 @@ test("a my-ci edit that is changed back clears dirty and draws no my-ci group", 
     assert.deepEqual(dirtyFlags(running.page), [true, false]);
     await goToSave(running);
     const text = textOf(running.dom.app);
-    assert.ok(!text.includes("Saved in my-ci"), text);
+    assert.ok(!text.includes("Changes to my-ci"), text);
     assert.ok(!text.includes(MY_CI_EFFECT), text);
     assert.equal(buttonByText(running.dom.app, "Save in my-ci"), undefined);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
@@ -637,7 +637,7 @@ test("after a base pull request the save page no longer offers the base group", 
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"), text);
   } finally {
@@ -782,7 +782,7 @@ test("a later my-ci save does not bring the base edits back", async () => {
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(!text.includes("DIFF-SENTINEL"), text);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined, text);

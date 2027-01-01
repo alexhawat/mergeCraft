@@ -40,6 +40,41 @@ export function notice(text) {
   return element("p", "notice", text);
 }
 
+export function slotLabel(index) {
+  return index === 0 ? "Primary" : "Backup " + index;
+}
+
+function identifiers(kind, title, raw) {
+  const details = element("details", kind + "-details");
+  const summary = element("summary", null, title);
+  explain(summary, "details." + kind, title, { text: "Show the original identifiers for copying." });
+  details.appendChild(summary);
+  details.appendChild(element("code", null, raw));
+  return details;
+}
+
+export function slotDetails(slot, model) {
+  return identifiers("slot", "Model identifiers", slot + " · " + model);
+}
+
+export function issueLocation(path) {
+  const parts = path.split(".");
+  const words = [];
+  if (parts[0] === "agents" && parts.length > 1) {
+    parts.shift();
+    words.push(parts.shift());
+  }
+  if (parts[0] === "modelChain" && /^p?\d+$/.test(parts[1])) {
+    parts.shift();
+    words.push(slotLabel(Number(parts.shift().replace(/^p/, ""))));
+  }
+  for (const part of parts) {
+    const text = part.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ");
+    words.push(text.charAt(0).toUpperCase() + text.slice(1));
+  }
+  return words.join(" › ");
+}
+
 /** Return the list of issues, or "No issues." when there are none. */
 export function issueList(issues) {
   if (!issues.length) {
@@ -49,11 +84,11 @@ export function issueList(issues) {
   for (const issue of issues) {
     const item = element("li", "issue");
     item.setAttribute("data-severity", issue.severity);
-    item.appendChild(element("div", null, `${issue.severity}: ${issue.code}`));
-    if (issue.path) {
-      item.appendChild(element("div", "mono muted", issue.path));
-    }
+    const severity = {error: "Error", warning: "Warning", info: "Information"}[issue.severity] || "Issue";
+    item.appendChild(element("strong", null, issue.path ? severity + " · " + issueLocation(issue.path) : severity));
     item.appendChild(element("div", null, issue.message));
+    const raw = [issue.code, issue.path].filter(Boolean).join(" · ");
+    if (raw) item.appendChild(identifiers("issue", "Diagnostic details", raw));
     list.appendChild(item);
   }
   return list;

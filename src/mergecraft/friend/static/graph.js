@@ -5,7 +5,7 @@
  * `textContent`.
  */
 
-import { explain, workspaceShortcutAllowed } from "./widgets.js";
+import { explain, slotLabel, workspaceShortcutAllowed } from "./widgets.js";
 import { animateMotion, markEnter, motionAllowed, motionMs } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -101,37 +101,25 @@ export function nodeModels(view, selectedId = null) {
     if (!box) {
       continue;
     }
-    const descriptor = agent.lens ? `lens: ${agent.lens}` : `role: ${agent.role}`;
-    const lines = [descriptor];
+    const chain = agent.modelChain || [];
+    const count = Math.max(0, chain.length - 1);
+    const timeout = agent.timeoutS == null ? "default" : agent.timeoutS + "s";
+    const summary = count + (count === 1 ? " backup" : " backups") + " · timeout " + timeout;
+    const role = agent.role + (agent.lens ? " · lens " + agent.lens : "");
+    const lines = [role + (agent.required ? " · required" : " · optional")];
     if (agent.reviewerLabel && agent.reviewerLabel !== agent.name) lines.unshift(agent.reviewerLabel);
-    for (const entry of agent.modelChain || []) {
-      lines.push(`${entry.slot} ${entry.slug}`);
-    }
-    if (agent.required) {
-      lines.push("required");
-    }
-    if (!agent.explicit) {
-      lines.push("implicit");
-    }
-    const extra = originLines(agent);
-    if (extra.length) {
-      if (agent.origin === "my-ci") {
-        const timeout = agent.timeoutS ? agent.timeoutS + "s" : "default";
-        const count = Math.max(0, (agent.modelChain || []).length - 1);
-        extra.unshift(`${count} fallback${count === 1 ? "" : "s"} · timeout ${timeout}`);
-        if (!agent.required) extra.push("optional");
-      }
+    chain.forEach((entry, index) => lines.push(slotLabel(index) + " " + entry.slug));
+    if (!agent.explicit) lines.push("implicit");
+    if (agent.origin) {
+      lines.push(summary, ...originLines(agent));
       const blocked = blockedSlots(agent, view);
-      for (const entry of agent.modelChain || []) {
+      for (const entry of chain) {
         if (blocked.has(String(entry.slot).replace(/^p/, "")) || blocked.has(entry.slot)) {
-          extra.push("not usable with an API key");
+          lines.push("not usable with an API key");
         }
       }
-      lines.push(...extra);
     }
-    const chain = (agent.modelChain || []).map((entry) => entry.slug).join(", ");
-    const role = agent.lens ? `lens ${agent.lens}` : `role ${agent.role}`;
-    const details = [agent.reviewerLabel, role, `chain ${chain || "empty"}`, ...extra].filter(Boolean).join(", ");
+    const details = (agent.origin ? lines : [...lines, summary]).join(", ");
     models.push({
       id: agent.name,
       kind: "agent",

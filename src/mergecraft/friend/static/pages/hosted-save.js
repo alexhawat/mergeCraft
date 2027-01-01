@@ -9,7 +9,7 @@ import { humanise } from "../forms.js";
 import { draftStatus, missingKeys, ownerOf, pipelinesEqual, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
-import { element, explain, notice, renderDiff } from "../widgets.js";
+import { element, explain, issueLocation, notice, renderDiff, slotLabel } from "../widgets.js";
 
 const MY_CI_EFFECT =
   "takes effect at the next run or retry; queued runs keep their settings";
@@ -73,7 +73,7 @@ function capped(lines) {
 }
 
 /** Describe the my-ci-side changes of the draft in words, never a key value. */
-export function describeMyCiChanges(state) {
+export function describeMyCiChanges(state, display = false) {
   const draft = state.draft || { settings: {}, pipeline: [] };
   const settings = state.loadSettings || {};
   const lines = [];
@@ -87,13 +87,13 @@ export function describeMyCiChanges(state) {
   const before = state.loadPipeline || [];
   const after = draft.pipeline || [];
   if (!pipelinesEqual(before, after)) {
-    lines.push(...describePipelineChanges(before, after));
+    lines.push(...describePipelineChanges(before, after, display));
   }
   return capped(lines);
 }
 
 /** Describe the pipeline rows that differ, in words and never a key value. */
-export function describePipelineChanges(before, after) {
+export function describePipelineChanges(before, after, display = false) {
   const lines = [];
   const chains = Math.max(before.length, after.length);
   for (let index = 0; index < chains; index += 1) {
@@ -113,23 +113,25 @@ export function describePipelineChanges(before, after) {
     for (let slot = 0; slot < slots; slot += 1) {
       const old = oldChain[slot];
       const current = newChain[slot];
+      const position = display ? slotLabel(slot) : `model ${slot + 1}`;
+      const label = display ? position : current?.label || old?.label || position;
       if (!old) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} added: ${current.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} added: ${current.model}`);
       } else if (!current) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} removed: ${old.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} removed: ${old.model}`);
       } else if (old.model !== current.model) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label || old.label || `model ${slot + 1}`}: ${old.model} changes to ${current.model}`,
+          `Reviewer ${index + 1}, ${label}: ${old.model} changes to ${current.model}`,
         );
       }
       if (old && current && old.label !== current.label) {
         lines.push(
-          `Reviewer ${index + 1}, model ${slot + 1}: label ${old.label} changes to ${current.label}`,
+          `Reviewer ${index + 1}, ${position}: label ${old.label} changes to ${current.label}`,
         );
       }
       if (old && current && old.credential !== current.credential) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label}: key ${old.credential} changes to ${current.credential}`,
+          `Reviewer ${index + 1}, ${display ? position : current.label}: key ${old.credential} changes to ${current.credential}`,
         );
       }
     }
@@ -139,12 +141,24 @@ export function describePipelineChanges(before, after) {
 }
 
 /** Describe the base-side operations of the log in words. */
-export function describeBaseChanges(operations) {
+export function describeBaseChanges(operations, display = false) {
   return capped(
     (operations || []).map((operation) => {
       const kind = operation.kind || "change";
       if (kind === "skipPaths.set") {
         return `Skip paths: ${(operation.value || []).join(", ")}`;
+      }
+      if (display && kind === "stage.set") {
+        return issueLocation(operation.path) + (operation.unset ? " · Reset to inherited" : " · Update setting");
+      }
+      if (display && operation.name) {
+        const action = {
+          "agent.set": "Update " + humanise(operation.field || "settings"),
+          "agent.create": "Add agent", "agent.delete": "Remove agent",
+          "agent.rename": "Rename agent", "chain.move": "Reorder models",
+          "chain.remove": "Remove model", "chain.assign": "Assign model",
+        }[kind] || "Edit agent";
+        return operation.name + " · " + action;
       }
       if (operation.path && operation.value !== undefined) {
         return `${kind} ${operation.path} = ${show(operation.value)}`;
@@ -414,9 +428,10 @@ export async function render(state, context) {
     : routeError);
 
   if (status.myCi) {
-    const myCi = group("Saved in my-ci");
+    const myCi = group("Changes to my-ci");
+    if (state.revision) myCi.appendChild(element("p", "muted", "my-ci settings revision: " + state.revision));
     const list = element("ul", "changes");
-    for (const line of summary) {
+    for (const line of describeMyCiChanges(state, true)) {
       list.appendChild(element("li", null, line));
     }
     myCi.appendChild(list);
@@ -437,7 +452,8 @@ export async function render(state, context) {
   }
 
   if (baseChanged) {
-    const base = group("Pull request to the host");
+    const base = group("Base configuration pull request");
+    if (state.base?.commit) base.appendChild(element("p", "muted", "Base commit: " + state.base.commit));
     let baseIssue = null;
     if (baseAnswer && !baseFailure) {
       const issues = Array.isArray(baseAnswer.issues) ? baseAnswer.issues : [];
@@ -449,7 +465,7 @@ export async function render(state, context) {
         base.appendChild(element("p", "warning-line", warning.message));
       }
     }
-    for (const line of describeBaseChanges(baseOps)) {
+    for (const line of describeBaseChanges(baseOps, true)) {
       base.appendChild(element("p", "muted", line));
     }
     base.appendChild(element("p", "muted", BASE_EFFECT));

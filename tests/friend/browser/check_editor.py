@@ -523,7 +523,7 @@ def test_picker_and_preview(hosted: Any) -> None:
     frame.locator(".model-picker").first.get_by_label("Model", exact=True).select_option(
         "openai/gpt-mini"
     )
-    frame.get_by_text("p0 openai/gpt-mini").first.wait_for()
+    frame.get_by_text("Primary openai/gpt-mini").first.wait_for()
     frame.get_by_text("Review and save", exact=True).click()
     select = frame.get_by_label("Pull request", exact=True)
     select.select_option("7")
@@ -561,7 +561,7 @@ def test_review_return_keeps_chain(hosted: Any, traverse: bool) -> None:
     frame.locator('.slot-row[data-slot="1"]').get_by_role(
         "button", name="Move up", exact=True
     ).click()
-    frame.get_by_text("p0 anthropic/claude-haiku").first.wait_for()
+    frame.get_by_text("Primary anthropic/claude-haiku").first.wait_for()
     assert order() == original[::-1]
     pane = frame.locator(".inspector-pane")
     scroll = pane.evaluate("el => el.scrollTop = 100")
@@ -602,7 +602,7 @@ def test_review_return_keeps_chain(hosted: Any, traverse: bool) -> None:
     )
     assert "session ended" not in frame.locator("body").inner_text().lower()
     frame.get_by_text("Undo", exact=True).click()
-    frame.get_by_text("p0 anthropic/claude-sonnet").first.wait_for()
+    frame.get_by_text("Primary anthropic/claude-sonnet").first.wait_for()
     assert order() == original
     assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
     types = page.evaluate("messages.map(m=>m.type)")
@@ -802,7 +802,7 @@ def test_graph_bounds(hosted: Any) -> None:
     frame.locator(".inspector-pane:modal").wait_for()
     assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
     field.press("Escape")
-    frame.get_by_text("p0 openai/draft", exact=True).wait_for()
+    frame.get_by_text("Primary openai/draft", exact=True).wait_for()
     assert frame.locator('[data-node="reviewer-2"]').evaluate("el=>el===document.activeElement")
 
 
@@ -1039,11 +1039,11 @@ def test_registration_refresh(hosted: Any) -> None:
     model.locator('option[value="studio/Mixed-2"]').wait_for(state="attached")
     assert model.input_value() == "anthropic/claude-haiku"
     model.select_option("studio/Mixed-2")
-    frame.get_by_text("p1 studio/Mixed-2", exact=False).first.wait_for()
+    frame.get_by_text("Backup 1 studio/Mixed-2", exact=False).first.wait_for()
     row.get_by_role("button", name="Move up", exact=True).click()
-    frame.get_by_text("p0 studio/Mixed-2", exact=False).first.wait_for()
+    frame.get_by_text("Primary studio/Mixed-2", exact=False).first.wait_for()
     frame.get_by_text("Undo", exact=True).click()
-    frame.get_by_text("p1 studio/Mixed-2", exact=False).first.wait_for()
+    frame.get_by_text("Backup 1 studio/Mixed-2", exact=False).first.wait_for()
     assert model.input_value() == "studio/Mixed-2"
     assert not page.evaluate("messages.some(m=>JSON.stringify(m).includes('models.example'))")
 
@@ -1095,7 +1095,8 @@ def test_registration_changed_revision(hosted: Any) -> None:
     row.get_by_label("Model ID", exact=True).fill("Mixed-2")
     url = row.get_by_label("Provider URL", exact=True)
     url.fill("https://models.example/v1?token=forbidden")
-    assert row.locator("code").count() == 0
+    assert row.locator(".registration code").count() == 0
+    assert "models.example" not in " ".join(row.locator("code").all_text_contents())
     url.fill("https://models.example/v1")
     row.get_by_role("button", name="Refresh catalog").click()
     row.get_by_text("The repository changed.", exact=False).wait_for()
@@ -1512,3 +1513,13 @@ def test_blocked_preview_latest_pull(hosted: Any) -> None:
     assert text.index("Backup 1 anthropic/claude-haiku") < text.index("Verifier, after")
     assert results.locator(".save-button").is_disabled()
     assert not page.evaluate("messages.some(m=>m.type==='try')")
+
+
+def test_missing_backup_issue_without_host_blocker(hosted: Any) -> None:
+    _, frame = hosted
+    issues = frame.locator(".hosted-pipeline > .issues .issue").filter(has_text="TEAM_B_API_KEY")
+    assert issues.count() == 1
+    assert "Backup 1" in issues.inner_text()
+    assert "key missing" in issues.inner_text().lower()
+    issues.locator(".issue-details summary").press("Enter")
+    assert "agents.reviewer-2.modelChain.1" in issues.inner_text()

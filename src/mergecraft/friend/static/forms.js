@@ -39,7 +39,7 @@ function labelFor(path, schema) {
   // The schema's generated title is the key with its capitals flattened
   // ("Somesettingkey"), which reads worse than the key itself. Keep a title
   // only when someone wrote one.
-  if (typeof schema.title === "string" && schema.title) {
+  if (typeof schema.title === "string" && schema.title && !/^[A-Z]\w*Settings$/.test(schema.title)) {
     const flattened = schema.title.replace(/[\s_-]+/g, "").toLowerCase();
     if (flattened !== key.replace(/[_-]+/g, "").toLowerCase()) {
       return schema.title;
@@ -295,10 +295,7 @@ function controlNode(model, handlers, wrapper) {
       select.appendChild(unset);
     }
     for (const option of model.options) {
-      const label =
-        typeof handlers.optionLabel === "function"
-          ? handlers.optionLabel(model.path, option)
-          : option;
+      const label = optionText(model, option, handlers);
       const node = element("option", null, label);
       node.value = option;
       select.appendChild(node);
@@ -383,6 +380,25 @@ function controlNode(model, handlers, wrapper) {
   return input;
 }
 
+const OPTION_LABELS = {
+  frequency: { everyPush: "Every push", oncePerPr: "Once per pull request", onRequest: "Only on request" },
+  rosterRequired: { all: "All reviewers", marked: "Only required reviewers" },
+  selfReview: { off: "Off", analyzers: "Analyzers only", full: "Full review" },
+  agentSandbox: {
+    never: "Never", "merged-only": "Default branch only",
+    dispatch: "Manual dispatch only", "same-repo": "Same repository only",
+  },
+};
+
+function optionText(model, value, handlers) {
+  const custom = handlers.optionLabel?.(model.path, value);
+  if (custom && custom !== value) return custom;
+  const labels = model.path.startsWith("gates.")
+    ? { shadow: "Report only", enforce: "Enforce" }
+    : OPTION_LABELS[model.path.split(".").at(-1)];
+  return labels && Object.hasOwn(labels, value) ? labels[value] : value;
+}
+
 function fieldHelp(wrapper, control, model, handlers) {
   const key = model.path.split(".").at(-1);
   const threshold = key === "failureThreshold";
@@ -404,11 +420,15 @@ function fieldHelp(wrapper, control, model, handlers) {
     details.appendChild(element("p", null, "CI waits for review only when the separate CI requires review setting is enabled."));
   }
   for (const value of model.options) {
-    const label = handlers.optionLabel?.(model.path, value) ?? value;
+    const label = optionText(model, value, handlers);
     details.appendChild(element("p", null, `${label} — ${effect(value)}`));
   }
   const facts = [];
-  if (model.default !== undefined) facts.push(`Default: ${JSON.stringify(model.default)}`);
+  if (model.default !== undefined) {
+    const label = model.options.includes(model.default)
+      ? optionText(model, model.default, handlers) : JSON.stringify(model.default);
+    facts.push("Default: " + label);
+  }
   if (model.minimum !== undefined) facts.push(`Minimum: ${model.minimum}`);
   if (model.maximum !== undefined) facts.push(`Maximum: ${model.maximum}`);
   if (model.locked) facts.push(model.locked.reason);
