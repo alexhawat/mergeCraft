@@ -301,6 +301,8 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                 status=response.status_code, headers=dict(response.headers), body=response.content
             )
 
+        catalogs = []
+
         def host(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             reply: Any = {}
             if kind == "ready":
@@ -353,6 +355,14 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                             "example": "Beispiel",
                         },
                     ]
+                if mode == "registration" and path == "catalog":
+                    catalogs.append(path)
+                    if len(catalogs) > 1:
+                        reply["providers"].append(
+                            {"label": "studio", "harness": "opencode", "models": ["studio/Mixed-2"]}
+                        )
+            elif kind == "set-key":
+                reply = {"stored": False}
             elif kind == "preview":
                 if payload["pull"] == 8:
                     return {
@@ -892,3 +902,94 @@ def test_workspace_escape_guards(hosted: Any) -> None:
     frame.get_by_role("button", name="Search repositories", exact=True).click()
     page.wait_for_function("messages.some(m=>m.type==='workspace' && m.payload.action==='search')")
     assert page.evaluate(actions) == ["expand", "restore", "search"]
+
+
+def test_provider_discovery(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    frame.locator('[data-node="reviewer-2"]').click()
+    row = frame.locator('.slot-row[data-slot="1"]')
+    row.wait_for()
+    search = row.get_by_label("Search providers", exact=True)
+    assert search.count() == 1
+    search.fill("openai")
+    provider = row.get_by_label("Provider", exact=True)
+    provider.select_option("openai")
+    search.fill("")
+    provider.select_option("")
+    model = row.get_by_label("Model", exact=True)
+    assert model.input_value() == "anthropic/claude-haiku"
+    provider.select_option("*")
+    row.get_by_label("Provider label", exact=True).fill("studio")
+    row.get_by_label("Harness", exact=True).select_option("opencode")
+    row.get_by_label("Model ID", exact=True).fill("Mixed-2")
+    assert "studio/Mixed-2" in row.inner_text()
+    _check_guidance(frame)
+    assert not page.evaluate("messages.some(m=>m.type==='dirty' && m.payload.dirty)")
+
+
+@pytest.mark.parametrize("hosted", ["registration"], indirect=True)
+def test_registration_refresh(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    frame.locator('[data-node="reviewer-2"]').click()
+    row = frame.locator('.slot-row[data-slot="1"]')
+    row.get_by_label("Provider", exact=True).select_option("*")
+    label = row.get_by_label("Provider label", exact=True)
+    assert label.count() == 1
+    label.fill("studio")
+    row.get_by_label("Model ID", exact=True).fill("Mixed-2")
+    row.get_by_label("Provider URL", exact=True).fill("https://models.example/v1")
+    assert (
+        "mergecraft provider add --label studio --harness opencode --url https://models.example/v1"
+        in row.inner_text()
+    )
+    assert "mergecraft model add Mixed-2 --provider studio" in row.inner_text()
+    row.get_by_role("button", name="Refresh catalog").click()
+    model = row.get_by_label("Model", exact=True)
+    model.locator('option[value="studio/Mixed-2"]').wait_for(state="attached")
+    assert model.input_value() == "anthropic/claude-haiku"
+    model.select_option("studio/Mixed-2")
+    frame.get_by_text("p1 studio/Mixed-2", exact=False).first.wait_for()
+    row.get_by_role("button", name="Move up", exact=True).click()
+    frame.get_by_text("p0 studio/Mixed-2", exact=False).first.wait_for()
+    frame.get_by_text("Undo", exact=True).click()
+    frame.get_by_text("p1 studio/Mixed-2", exact=False).first.wait_for()
+    assert model.input_value() == "studio/Mixed-2"
+    assert not page.evaluate("messages.some(m=>JSON.stringify(m).includes('models.example'))")
+
+
+def test_credential_refusal_and_cancel(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    frame.get_by_text("+ Reviewer", exact=True).click()
+    form = frame.locator(".add-slot").first
+    label = form.get_by_label("Label", exact=True)
+    model = form.get_by_label("Model", exact=True)
+    credential = form.get_by_label("Credential", exact=True)
+    label.fill("Audit")
+    model.fill("openai/Custom-V1")
+    credential.fill("UI_AUDIT_MISSING")
+    add = form.get_by_text("Add reviewer", exact=True)
+    add.click()
+    assert credential.get_attribute("aria-invalid") == "true"
+    assert "_API_KEY" in credential.evaluate(
+        "el=>document.getElementById(el.getAttribute('aria-describedby')).textContent"
+    )
+    assert label.input_value() == "Audit"
+    assert model.input_value() == "openai/Custom-V1"
+    assert credential.input_value() == "UI_AUDIT_MISSING"
+    credential.fill("UI_AUDIT_API_KEY")
+    add.click()
+    frame.locator('[data-node="reviewer-3"]').click()
+    slot = frame.locator(".slot-row").first
+    slot.get_by_text("key missing: UI_AUDIT_API_KEY", exact=True).wait_for()
+    slot.get_by_role("button", name="Set key", exact=True).click()
+    page.wait_for_function("messages.some(m=>m.type==='set-key')")
+    assert page.evaluate("messages.filter(m=>m.type==='set-key').at(-1).payload") == {
+        "name": "UI_AUDIT_API_KEY"
+    }
+    assert slot.get_by_label("Credential", exact=True).input_value() == "UI_AUDIT_API_KEY"
+    assert slot.get_by_label("Model", exact=True).input_value() == "openai/Custom-V1"
+    assert "key missing" in slot.inner_text()
+    assert not page.evaluate("messages.some(m=>m.type.startsWith('save-'))")
