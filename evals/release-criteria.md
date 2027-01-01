@@ -46,8 +46,8 @@ receipt records `label_status: unanimous`. The gate accepts all three. Joint
 settlement is weaker evidence than an independent third person, and the
 published report states the method (or that there were no disagreements) and
 the agreement before discussion (raw agreement and Cohen's κ). The operator may
-keep the private campaign files while also labelling only if the campaign
-configuration sets `operator_custody` before the draw and the report says so. Judge
+keep the private campaign files or run the labelling server while also labelling only
+if the campaign configuration sets `operator_custody` before the draw and the report says so. Judge
 calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
 [#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
 claims only; a campaign scored by the deterministic location scorer on
