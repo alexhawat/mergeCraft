@@ -367,7 +367,7 @@ Use the opaque identifier in `$ROOT/.run` for HITL custody. Save
 |---|---|
 | `models` | Two immutable `provider/model` versions on distinct providers |
 | `unversioned_models` | Optional. Those of `models` whose provider publishes no versioned identifier. G1 approves them and the report discloses them |
-| `operator_custody` | Optional. `true` when the operator keeps `$ROOT` and is also a reviewer. G1 approves it and the report discloses it. Follow the [conditions](../evals/README.md#private-six-language-campaign-preflight) |
+| `operator_custody` | Optional. `true` when the operator is also a reviewer and keeps `$ROOT` or runs the HITL host. G1 approves it and the report discloses it. Follow the conditions for the [directory](../evals/README.md#private-six-language-campaign-preflight) and the [host](../evals/README.md#when-the-operator-runs-the-hitl-host) |
 | `reviewers` | Object mapping two distinct publication aliases to verified numeric GitHub IDs |
 | `mode` | Defaults to `hitl`. Use `file` only with separate approval |
 | `endpoint`, `workflow_digest` | Approved HITL origin and pinned workflow SHA-256 from `evals/campaign_hitl.py`. Omit for file mode |

@@ -225,8 +225,9 @@ the frozen baseline is refused.
 Before a draw, approve either the file handoff above or a dedicated HITL run.
 Use a private campaign root outside the checkout. Verify two distinct GitHub
 subjects and publication aliases. If the operator is a reviewer, someone else
-must control the coordinator token and private storage. Rehearse on a disposable
-HITL instance with synthetic data before using real cases.
+must control the coordinator token and private storage, including the HITL host. If
+nobody independent is available, follow [the conditions below](#when-the-operator-runs-the-hitl-host).
+Rehearse on a disposable HITL instance with synthetic data before using real cases.
 
 HITL has no workflow built in. On the HITL side, for every instance:
 
@@ -288,6 +289,33 @@ exact SHA-256 before continuing. The adapter applies the existing limits to
 staged copies and preserves the original draw. Freeze the resulting
 `inputs/labels/reviewer-a.json`, `inputs/labels/reviewer-b.json` and
 `inputs/resolution.json` with the standard receipt validator.
+
+#### When the operator runs the HITL host
+
+Whoever runs the host can read both reviewers' answers in its database and backups, and
+can create tokens. HITL cannot prevent that. An operator who is also a reviewer may run
+the host only under these conditions:
+
+- Set `operator_custody` to `true` in `$ROOT/campaign.json` before G1, even if someone
+  else keeps the private directory. The report then discloses it.
+- Before G1, record the host, its HITL version, who administers it and that nobody
+  independent was available.
+- Someone else, or an agent, runs the coordinator. The operator creates one blind token
+  for the run and stores it where the coordinator reads it, outside `$ROOT`, without
+  displaying or keeping it. Replace it only if it is lost, and record the replacement.
+- From distribution until both reviewers confirm the settlement, the operator sees the
+  batch only through their own review screens. They do not use the blind token, or open
+  the database, its backups or copies of either. An agent does not do so for them and
+  shows only states, counts and digests.
+- Backups made in that time stay unopened. If one must be restored, record it.
+- Revoke the token once the settlement is imported. Record the output of
+  `hitl token list` before distribution and after the revocation, so that the other
+  reviewer can compare them.
+- If the operator sees anything else before the settlement is confirmed, record it and
+  stop. The affected cases cannot count as labelled blind.
+
+The other reviewer is told about this before they agree to take part. These conditions
+rest on the operator's word: they make the arrangement visible, not independent.
 
 ## Scoring
 

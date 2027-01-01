@@ -424,8 +424,9 @@ def write_manifest(
         token_limit (int): Advisory token target of one review.
         unversioned_models (list[str] | None): Those of ``models`` whose provider
             publishes no versioned identifier; the report discloses them.
-        operator_custody (bool): Whether the operator keeps the private files and
-            is also one of the raters; the report discloses it.
+        operator_custody (bool): Whether the operator is also one of the raters and
+            keeps the private files or runs the labelling server; the report
+            discloses it.
 
     Returns:
         dict[str, int]: Settled cases per class.
