@@ -5,6 +5,7 @@
  * from the schema the server sends.
  */
 
+import { explain, settingDescription } from "./widgets.js";
 import { getPath } from "./doc.js";
 
 const MAX_GROUP_DEPTH = 3;
@@ -267,6 +268,9 @@ function addNullableToggle(wrapper, model, handlers) {
       handlers.onChange(model.path, model.default ?? "");
     }
   });
+  explain(toggle, "unset." + model.path, "Not set", {
+    text: "Remove this setting to inherit its default. Entering the default explicitly keeps the setting.",
+  });
   label.appendChild(toggle);
   label.appendChild(document.createTextNode(" not set"));
   wrapper.appendChild(label);
@@ -379,34 +383,19 @@ function controlNode(model, handlers, wrapper) {
   return input;
 }
 
-const SETTING_HELP = {
-  review: "Turn mergeCraft review on or off for this repository.",
-  ciRequiresReview: "Wait for the review result before completing CI.",
-  timeoutSeconds: "Maximum review time in seconds. For example, 600 allows ten minutes.",
-  tokenCeiling: "Limit the number of tokens a review may consume.",
-  publishWorkflowReview: "Publish a review from the workflow on the pull request.",
-  runBotPrs: "Include pull requests opened by bots.",
-  skipPaths: "Skip review when every changed path matches these patterns.",
-};
-
-const THRESHOLD_HELP = {
-  minor: "Minor, major and critical findings fail the review.",
-  major: "Major and critical findings fail the review.",
-  critical: "Only critical findings fail the review.",
-  trivial: "Any finding fails the review.",
-};
-
 function fieldHelp(wrapper, control, model, handlers) {
   const key = model.path.split(".").at(-1);
   const threshold = key === "failureThreshold";
-  const effect = (value) => {
-    if (threshold && Object.hasOwn(THRESHOLD_HELP, value)) return THRESHOLD_HELP[value];
-    if (Object.hasOwn(SETTING_HELP, key)) return SETTING_HELP[key];
-    return model.description || `Custom setting for ${model.label}. Check the configuration reference for supported values.`;
-  };
+  const effect = (value) => settingDescription(model, value);
   const short = element("p", "field-description", effect(model.value ?? model.default));
   short.id = controlId(model.path) + "-help";
   control.setAttribute("aria-describedby", short.id);
+  if (model.kind === "select") {
+    short.setAttribute("role", "status");
+    control.addEventListener("input", () => {
+      short.textContent = control.value ? effect(control.value) : "Inherit the default.";
+    });
+  }
   wrapper.appendChild(short);
   const details = element("details", "field-help");
   const summary = element("summary", null, `About ${model.label}`);
@@ -424,9 +413,16 @@ function fieldHelp(wrapper, control, model, handlers) {
   if (model.maximum !== undefined) facts.push(`Maximum: ${model.maximum}`);
   if (model.locked) facts.push(model.locked.reason);
   else facts.push(`Destination: ${handlers.destination || "configuration file"}`);
+  explain(control, "setting." + model.path, model.label, {
+    text: [threshold ? "Choose which findings fail review. CI waiting is independent." :
+      model.description || effect(model.value), ...facts].join(" "),
+    choice: (value) => value ? effect(value) : "Inherit the default.",
+  });
   details.appendChild(element("p", "muted", facts.join(" · ")));
   details.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!details.open) return;
+    event.preventDefault?.();
     details.open = false;
     summary.focus?.();
     event.stopPropagation?.();

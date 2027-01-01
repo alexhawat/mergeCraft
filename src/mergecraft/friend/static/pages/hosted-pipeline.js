@@ -15,7 +15,7 @@ import {
 import { addModelField, modelChoices } from "../model-picker.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
-import { element, issueList, notice } from "../widgets.js";
+import { element, explain, issueList, notice } from "../widgets.js";
 import { stagePanelEntries } from "../stages.js";
 import {
   renderConvertForm,
@@ -29,8 +29,8 @@ export function saveTarget(context) {
   return (context && context.saveHref) || "#/save";
 }
 
-function button(label, onClick, disabledReason) {
-  const node = element("button", "toolbar-item", label);
+function button(id, label, onClick, disabledReason) {
+  const node = element("button", "toolbar-item", label, id);
   node.type = "button";
   if (disabledReason) {
     node.disabled = true;
@@ -41,7 +41,7 @@ function button(label, onClick, disabledReason) {
   return node;
 }
 
-function selectField(labelText, ariaLabel, options, value, onChange) {
+function selectField(labelText, ariaLabel, options, value, onChange, id, catalog) {
   const label = element("label", "field-label", labelText);
   const select = element("select");
   select.setAttribute("aria-label", ariaLabel);
@@ -55,6 +55,12 @@ function selectField(labelText, ariaLabel, options, value, onChange) {
   }
   select.value = value;
   select.addEventListener("change", () => onChange(select.value));
+  explain(select, id, labelText, {
+    catalog,
+    choice: id === "template" ? (key) => key
+      ? catalog.templates.find((entry) => entry.id === key)?.summary || "No description available."
+      : "Choose a template to preview its roster." : undefined,
+  });
   label.appendChild(select);
   return label;
 }
@@ -100,7 +106,7 @@ function templateCard(state, context) {
       "Starter template",
       [["", "choose a template"], ...templates.map((template) => [template.id, template.title])],
       state.templateId || "",
-      (value) => context.chooseTemplate(value),
+      (value) => context.chooseTemplate(value), "template", state.catalog,
     ),
   );
   const chosen = chosenTemplate(state);
@@ -131,6 +137,7 @@ function templateCard(state, context) {
       const label = element("label", "field-label", `Credential for ${slot.label}`);
       const input = element("input");
       input.type = "text";
+      explain(input, "credential", "Credential");
       input.setAttribute("aria-label", `Credential for ${slot.label}`);
       input.value = slot.credential;
       input.addEventListener("change", () =>
@@ -139,14 +146,14 @@ function templateCard(state, context) {
       label.appendChild(input);
       card.appendChild(label);
       if (slot.credential && !(state.secretNames || []).includes(slot.credential)) {
-        const setKey = element("button", "small", "Set key");
+        const setKey = element("button", "small", "Set key", "credential.set");
         setKey.type = "button";
         setKey.addEventListener("click", () => context.setKey(slot.credential));
         card.appendChild(setKey);
       }
     });
   });
-  const apply = element("button", "small", "Apply template");
+  const apply = element("button", "small", "Apply template", "template.apply");
   apply.type = "button";
   if (missing.length || !templateCanApply(filled)) {
     apply.disabled = true;
@@ -177,10 +184,11 @@ function lensCard(state, context) {
   search.type = "search";
   search.placeholder = "Search lenses";
   search.setAttribute("aria-label", "Search lenses");
+  explain(search, "lens.search", "Search lenses");
   card.appendChild(search);
   const choices = element("div");
   card.appendChild(choices);
-  const add = element("button", "small", "Add lens agent");
+  const add = element("button", "small", "Add lens agent", "lens.add");
   function filterLenses() {
     const query = (search.value || "").trim().toLowerCase();
     const matches = lenses.filter((entry) =>
@@ -193,7 +201,7 @@ function lensCard(state, context) {
       "", (value) => {
         lens = value;
         add.disabled = !value;
-      },
+      }, "lens", state.catalog,
     ));
   }
   search.addEventListener("input", filterLenses);
@@ -207,7 +215,7 @@ function lensCard(state, context) {
       "",
       (value) => {
         after = value;
-      },
+      }, "dependency", state.catalog,
     ),
   );
   add.type = "button";
@@ -232,19 +240,19 @@ function toolbar(state, context) {
     reviewers >= PIPELINE_LIMITS.reviewers
       ? `A pipeline carries at most ${PIPELINE_LIMITS.reviewers} reviewers in contract 1`
       : null;
-  bar.appendChild(button("+ Reviewer", () => context.beginAddReviewer(), addReason));
+  bar.appendChild(button("reviewer.open", "+ Reviewer", () => context.beginAddReviewer(), addReason));
   if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
     if (state.catalog.templates?.length) {
-      bar.appendChild(button("Templates", () => context.showSetup("templates")));
+      bar.appendChild(button("template.open", "Templates", () => context.showSetup("templates")));
     }
     if (state.catalog.lenses?.length) {
-      bar.appendChild(button("Add lens", () => context.showSetup("lenses")));
+      bar.appendChild(button("lens.open", "Add lens", () => context.showSetup("lenses")));
     }
   }
-  bar.appendChild(button("Undo", () => context.undo(), null));
-  bar.appendChild(button("Redo", () => context.redo(), null));
+  bar.appendChild(button("undo", "Undo", () => context.undo(), null));
+  bar.appendChild(button("redo", "Redo", () => context.redo(), null));
   if (!state.readOnly) {
-    const save = element("a", "toolbar-item", "Review and save");
+    const save = element("a", "toolbar-item", "Review and save", "review.open");
     save.setAttribute("href", saveTarget(context));
     if (context.openReview) save.addEventListener("click", context.openReview);
     bar.appendChild(save);
@@ -264,6 +272,7 @@ function addForm({ confirmLabel, onConfirm, catalog }) {
     const input = element("input");
     input.type = "text";
     input.setAttribute("aria-label", name);
+    explain(input, name === "Label" ? "slot.label" : "credential", name);
     label.appendChild(input);
     form.appendChild(label);
     fields[name] = input;
@@ -271,7 +280,7 @@ function addForm({ confirmLabel, onConfirm, catalog }) {
   const error = element("p", "key-missing");
   error.setAttribute("role", "alert");
   form.appendChild(error);
-  const confirm = element("button", "small", confirmLabel);
+  const confirm = element("button", "small", confirmLabel, confirmLabel === "Insert reviewer" ? "reviewer.insert" : "reviewer.add");
   confirm.type = "button";
   confirm.addEventListener("click", () => {
     const slot = {
@@ -381,7 +390,7 @@ function drawInspector(container, state, context) {
     edit: (operation) => context.editBase([operation]),
   });
   if (agent.role === "reviewer" && !agent.lens) {
-    const manage = element("button", "small", "Manage in my-ci");
+    const manage = element("button", "small", "Manage in my-ci", "reviewer.manage");
     manage.type = "button";
     manage.addEventListener("click", () => context.setConvert(agent.name));
     container.appendChild(manage);
@@ -502,7 +511,7 @@ function graphWorkspace(state, context, view) {
       card.focus();
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
-    inspector.appendChild(button("Back to graph", back));
+    inspector.appendChild(button("graph.back", "Back to graph", back));
     inspector.addEventListener("cancel", (event) => {
       event.preventDefault();
       back();
@@ -543,7 +552,7 @@ function graphWorkspace(state, context, view) {
   const reviewer = pipeline[index];
   if (agent?.origin === "my-ci" && !agent.locked && reviewer?.name && context.applyTemplate) {
     const actions = element("div", "toolbar");
-    if (reviewer.after) actions.appendChild(button("Disconnect", () => connect(selected, null)));
+    if (reviewer.after) actions.appendChild(button("dependency.remove", "Disconnect", () => connect(selected, null)));
     const insert = (item) => {
       // Reuse the local roster replacement operation for a single Undo entry.
       // Only a reference to a credential is present in the draft.
@@ -558,9 +567,9 @@ function graphWorkspace(state, context, view) {
       context.applyTemplate(next);
     };
     const limit = pipeline.length >= PIPELINE_LIMITS.reviewers ? "Reviewer limit reached" : null;
-    actions.appendChild(button("Duplicate after", () => insert(reviewer), limit));
+    actions.appendChild(button("reviewer.duplicate", "Duplicate after", () => insert(reviewer), limit));
     const details = element("details", "insert-reviewer");
-    details.appendChild(element("summary", null, "Insert reviewer after " + reviewer.name));
+    details.appendChild(element("summary", null, "Insert reviewer after " + reviewer.name, "reviewer.insert"));
     if (limit) {
       details.appendChild(element("p", "muted", limit));
     } else {
@@ -602,14 +611,14 @@ export async function render(state, context) {
     if (state.setupPanel) {
       section.appendChild(state.setupPanel === "templates"
         ? templateCard(state, context) : lensCard(state, context));
-      section.appendChild(button("Cancel setup", () => context.showSetup("")));
+      section.appendChild(button("setup.cancel", "Cancel setup", () => context.showSetup("")));
     } else if (!state.draft.pipeline.length && !state.addingReviewer) {
       const start = element("div", "card");
       start.appendChild(element("h2", null, "Set up your first reviewer"));
       if (state.catalog.templates?.length) {
-        start.appendChild(button("Choose a template", () => context.showSetup("templates")));
+        start.appendChild(button("template.open", "Choose a template", () => context.showSetup("templates")));
       }
-      start.appendChild(button("Custom reviewer", () => context.beginAddReviewer()));
+      start.appendChild(button("reviewer.open", "Custom reviewer", () => context.beginAddReviewer()));
       section.appendChild(start);
     }
   }

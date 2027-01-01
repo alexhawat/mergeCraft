@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The pipeline editor explains controls on focus and hover. Open **About** to
+  compare options, including examples for all 20 review lenses, before choosing.
 - `mergecraft history sync` (experimental) gathers past reviews, their findings and what
   became of each one into a local SQLite file. It only reads GitHub and redacts secrets
   before it stores anything. No review reads the file to decide anything.

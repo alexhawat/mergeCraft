@@ -8,7 +8,7 @@
 import { addModelField, modelPicker } from "./model-picker.js";
 import { fieldModels, renderForm } from "./forms.js";
 import { applySettingsOperation, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
-import { element } from "./widgets.js";
+import { element, explain } from "./widgets.js";
 
 const SKIP_SENTENCE =
   "A pull request that only touches these paths is not reviewed. A skip by this rule counts as a pass for 'CI waits for a passing review'.";
@@ -60,15 +60,16 @@ function textInput(label, value, onInput) {
   input.value = value === undefined || value === null ? "" : String(value);
   input.setAttribute("aria-label", label);
   input.addEventListener("change", () => onInput(input.value));
+  explain(input, label === "Label" ? "slot.label" : "credential", label);
   fieldLabel.appendChild(input);
   wrapper.appendChild(fieldLabel);
   return wrapper;
 }
 
-function reviewSelect(labelText, ariaLabel, options, value, onChange) {
+function reviewSelect(id, labelText, options, value, onChange, catalog) {
   const wrapper = element("label", "field-label", labelText);
   const select = element("select");
-  select.setAttribute("aria-label", ariaLabel);
+  select.setAttribute("aria-label", labelText);
   for (const [optionValue, optionLabel] of options) {
     const option = element("option", null, optionLabel);
     option.value = optionValue;
@@ -79,6 +80,7 @@ function reviewSelect(labelText, ariaLabel, options, value, onChange) {
   }
   select.value = value;
   select.addEventListener("change", () => onChange(select.value));
+  explain(select, id, labelText, { catalog });
   wrapper.appendChild(select);
   return wrapper;
 }
@@ -92,7 +94,7 @@ function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
     }
   });
   block.appendChild(
-    reviewSelect("Runs after", "Runs after", earlier, reviewer.after || "", (value) =>
+    reviewSelect("dependency", "Runs after", earlier, reviewer.after || "", (value) =>
       handlers.setReviewer(index, "after", value === "" ? null : value),
     ),
   );
@@ -101,8 +103,8 @@ function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
     lenses.push([lens.id, lens.title || lens.id]);
   }
   block.appendChild(
-    reviewSelect("Lens", "Lens", lenses, reviewer.lens || "", (value) =>
-      handlers.setReviewer(index, "lens", value === "" ? null : value),
+    reviewSelect("lens", "Lens", lenses, reviewer.lens || "", (value) =>
+      handlers.setReviewer(index, "lens", value === "" ? null : value), state.catalog,
     ),
   );
   const requiredLabel = element("label", "field-label", "Required");
@@ -113,6 +115,7 @@ function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
   required.addEventListener("change", () =>
     handlers.setReviewer(index, "required", required.checked),
   );
+  explain(required, "agent.required", "Required");
   requiredLabel.appendChild(required);
   block.appendChild(requiredLabel);
 
@@ -133,6 +136,7 @@ function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
       timeout.value === "" ? null : Number(timeout.value),
     ),
   );
+  explain(timeout, "reviewer.timeout", "Timeout");
   timeoutLabel.appendChild(timeout);
   block.appendChild(timeoutLabel);
   return block;
@@ -159,21 +163,21 @@ function slotRow(slot, index, agent, state, handlers) {
       element("p", "warning-line", `key missing: ${chainEntry.credentialName || slot.credential}`),
     );
     if (!state.readOnly) {
-      const setKey = element("button", "small", "Set key");
+      const setKey = element("button", "small", "Set key", "credential.set");
       setKey.type = "button";
       setKey.addEventListener("click", () => handlers.setKey(slot.credential));
       row.appendChild(setKey);
     }
   }
-  const moveUp = element("button", "small", "Move up");
+  const moveUp = element("button", "small", "Move up", "slot.up");
   moveUp.type = "button";
   moveUp.addEventListener("click", () => handlers.moveSlot(agent.name, index, index - 1));
   row.appendChild(moveUp);
-  const moveDown = element("button", "small", "Move down");
+  const moveDown = element("button", "small", "Move down", "slot.down");
   moveDown.type = "button";
   moveDown.addEventListener("click", () => handlers.moveSlot(agent.name, index, index + 1));
   row.appendChild(moveDown);
-  const remove = element("button", "small", "Remove model");
+  const remove = element("button", "small", "Remove model", "slot.remove");
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeSlot(agent.name, index));
   row.appendChild(remove);
@@ -192,11 +196,12 @@ function backupForm(name, index, handlers, catalog) {
     const input = element("input");
     input.type = "text";
     input.setAttribute("aria-label", label);
+    explain(input, label === "Label" ? "slot.label" : "credential", label);
     wrapper.appendChild(input);
     form.appendChild(wrapper);
     fields[label] = input;
   }
-  const confirm = element("button", "small", "Add backup model");
+  const confirm = element("button", "small", "Add backup model", "slot.add");
   confirm.type = "button";
   confirm.addEventListener("click", () => {
     const slot = {
@@ -243,7 +248,7 @@ function backupForm(name, index, handlers, catalog) {
   });
   section.appendChild(list);
 
-  const addBackup = element("button", "small", "Add backup");
+  const addBackup = element("button", "small", "Add backup", "slot.open");
   addBackup.type = "button";
   if (chain.length >= PIPELINE_LIMITS.slots) {
     addBackup.disabled = true;
@@ -260,15 +265,15 @@ function backupForm(name, index, handlers, catalog) {
     section.appendChild(backupForm(agent.name, chain.length, handlers, state.catalog));
   }
 
-  const earlier = element("button", "small", "Move earlier");
+  const earlier = element("button", "small", "Move earlier", "reviewer.earlier");
   earlier.type = "button";
   earlier.addEventListener("click", () => handlers.moveReviewer(index, index - 1));
   section.appendChild(earlier);
-  const later = element("button", "small", "Move later");
+  const later = element("button", "small", "Move later", "reviewer.later");
   later.type = "button";
   later.addEventListener("click", () => handlers.moveReviewer(index, index + 1));
   section.appendChild(later);
-  const remove = element("button", "small", "Remove reviewer");
+  const remove = element("button", "small", "Remove reviewer", "reviewer.remove");
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeReviewer(index));
   section.appendChild(remove);
@@ -407,9 +412,10 @@ export function renderConvertForm(agent, handlers) {
   const credential = element("input");
   credential.type = "text";
   credential.setAttribute("aria-label", "Credential");
+  explain(credential, "credential", "Credential");
   label.appendChild(credential);
   section.appendChild(label);
-  const confirm = element("button", "small", "Convert to my-ci");
+  const confirm = element("button", "small", "Convert to my-ci", "reviewer.convert");
   confirm.type = "button";
   confirm.disabled = true;
   credential.addEventListener("change", () => {

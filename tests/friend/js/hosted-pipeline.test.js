@@ -401,3 +401,19 @@ test("template requirements include models registered in the base document", asy
   assert.equal(catalogAvailable({ catalog }), true);
   assert.deepEqual(missingTemplateModels(template, catalog), []);
 });
+
+test("a legacy lens without guidance has an honest fallback for its option", async () => {
+  const running = await start();
+  try {
+    buttonByText(running.dom.app, "Add lens").fire("click");
+    await flush();
+    const lens = running.dom.app.querySelector('[aria-label="New lens agent lens"]');
+    assert.ok(lens);
+    const security = lens.children.find((entry) => entry.value === "security");
+    assert.equal(security.getAttribute("data-help-id"), "lens.security");
+    assert.match(security.getAttribute("title"), /no description/i);
+    assert.equal(lens.value, "");
+  } finally {
+    running.done();
+  }
+});

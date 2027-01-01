@@ -5,6 +5,7 @@
  * `textContent`.
  */
 
+import { explain, workspaceShortcutAllowed } from "./widgets.js";
 import { animateMotion, markEnter, motionAllowed, motionMs } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -133,6 +134,7 @@ export function nodeModels(view, selectedId = null) {
     models.push({
       id: agent.name,
       kind: "agent",
+      role: agent.role,
       box,
       title: agent.name,
       lines,
@@ -342,6 +344,17 @@ function createNodeButton(model, canvas, svg, handlers) {
   button.type = "button";
   button.setAttribute("aria-label", model.label);
   button.setAttribute("title", model.label);
+  const roles = {
+    reviewer: "Checks changes and reports findings.",
+    verifier: "Checks the evidence for reported findings.",
+    orchestrator: "Coordinates review work.",
+    recall: "Retrieves relevant review history.",
+    judge: "Evaluates the review evidence.",
+    classifier: "Classifies changes to guide review.",
+  };
+  const purpose = model.role ? roles[model.role] || "Custom agent role." : "Inspect this stage.";
+  explain(button, (model.role ? "role." + model.role : "stage." + model.id), model.title,
+    { text: purpose });
   button.setAttribute("data-node", model.id);
   button.setAttribute("data-kind", model.kind);
   applyBoxStyle(button, model.box);
@@ -366,6 +379,7 @@ function createNodeButton(model, canvas, svg, handlers) {
     handle.addEventListener("pointerdown", (event) =>
       startConnect(event, model.id, canvas, svg, handlers),
     );
+    explain(handle, "graph.connect", "Connect " + model.id);
     canvas.appendChild(handle);
   }
   return button;
@@ -616,6 +630,8 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   fit.type = "button";
   const reset = element("button", "graph-tool graph-tool-reset", "100%");
   reset.type = "button";
+  explain(fit, "graph.fit", "Fit");
+  explain(reset, "graph.reset", "100%");
   tools.appendChild(fit);
   tools.appendChild(reset);
   mount.appendChild(tools);
@@ -790,6 +806,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
     const button = element("button", "graph-tool graph-tool-" + id, label);
     button.type = "button";
     button.addEventListener("click", action);
+    explain(button, "graph." + id, label);
     tools.appendChild(button);
   };
   const search = element("input", "graph-tool-find");
@@ -809,6 +826,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
   search.addEventListener("keydown", (event) => {
     if (event.key === "Enter") find();
   });
+  explain(search, "graph.find", "Find a card");
   tools.appendChild(search);
   tool("search", "Find", find);
   const current = buttons.find((node) => node.getAttribute("data-node") === selected);
@@ -854,8 +872,11 @@ function hostedTools(pane, mount, view, selected, handlers) {
   };
   expand.addEventListener("click", () => full(!pane.classList.contains("graph-full")));
   pane.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") full(false);
+    if (event.key !== "Escape" || event.ctrlKey || event.metaKey ||
+        !workspaceShortcutAllowed(event)) return;
+    full(false);
   });
+  explain(expand, "graph.expand", "Expand graph");
   tools.appendChild(expand);
   for (const node of buttons) {
     const id = node.getAttribute("data-node");

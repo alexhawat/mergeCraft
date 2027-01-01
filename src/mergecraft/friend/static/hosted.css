@@ -264,3 +264,45 @@
 .analyzer-results details { border-bottom: 1px solid var(--border); padding: .5rem 0; }
 .analyzer-results summary { cursor: pointer; }
 .analyzer-results button { margin-inline-end: .4rem; }
+
+/* About stays available on touch screens and for disabled controls. */
+.control-help, .field-help, .selected-help {
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.control-help summary, .field-help summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: .2rem;
+}
+.control-help[open] {
+  flex-basis: 100%;
+}
+.help-body {
+  padding: .5rem .75rem;
+  border-inline-start: .2rem solid var(--accent);
+  background: var(--ground);
+  max-height: 42vh;
+  overflow: auto;
+}
+.help-body p, .help-body ul, .selected-help {
+  margin-block: .25rem;
+}
+.help-body ul {
+  padding-inline-start: 1.2rem;
+}
+.help-body li + li {
+  margin-top: .5rem;
+}
+.selected-help:empty {
+  display: none;
+}
+.help-hint {
+  font-size: .875rem;
+  background: var(--ink);
+  color: var(--surface);
+  padding: .45rem .7rem;
+  border: 0;
+  border-radius: .35rem;
+}

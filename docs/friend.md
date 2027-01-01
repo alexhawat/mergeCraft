@@ -171,7 +171,10 @@ What the page shows:
   credential details, then scroll the canvas or use **Reveal selection**.
   **Expand graph** asks my-ci for more space. **Escape** restores the previous
   view and returns focus to the expand button.
-  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories. If the
+  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories.
+  While a field has focus or you are composing text, the editor leaves
+  these shortcuts and **Escape** to the field. You can still click
+  **Search repositories** or **Exit expanded graph**. If the
   browser intercepts the shortcut or an older host declines the request, use
   the repository search outside the editor. Expansion still works inside the
   frame. These actions leave the draft and run order unchanged;
@@ -478,6 +481,20 @@ name, and **Delete** asks for confirmation before removing the file. **New blank
 pipeline** creates an empty entry.
 
 ## Editing stage settings
+
+Focus or hover over a control for a short hint. Open **About** with Enter,
+a click or a tap to compare options without changing the draft. For example,
+open **About lens** to read the examples before choosing a lens. Tab into a
+long list to scroll it. Escape closes the explanation and returns focus to
+its heading. The graph and toolbar group their explanations under **About
+graph** and **About actions**.
+
+A lens describes what a specialist reviewer looks for. For example, the
+security lens checks authorization, input validation and secret handling.
+**Runs after** sets the dependency separately. Choosing a lens does not
+choose a predecessor. The catalog supplies an operator description and an
+example for each bundled lens. If a catalog lacks guidance, the editor says
+so. Reviewer instructions stay on the server.
 
 Selecting the trust, gates, analyzers, verdict or publish card opens that
 stage's settings in the inspector. The form is built from the JSON Schema of the

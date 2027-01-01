@@ -93,3 +93,20 @@ test("without optionLabel or a lock the form is the base form", async () => {
   );
   assert.equal(select.disabled, false);
 });
+
+test("every threshold explains its consequence separately from waiting, even when locked", async () => {
+  installDom();
+  const { fieldModels, renderForm } = await import(FORMS);
+  const [model] = fieldModels(THRESHOLD_SCHEMA, { failureThreshold: "major" }, "");
+  model.locked = { reason: "Managed by host policy" };
+  const root = document.createElement("div");
+  renderForm(root, [model], { issues: [] });
+  const control = root.querySelector("select");
+  assert.match(control.getAttribute("aria-description") || "", /Managed by host policy/);
+  const help = Object.fromEntries(control.children.map((opt) =>
+    [opt.getAttribute("data-help-id"), opt.getAttribute("title")]));
+  assert.match(help["setting.failureThreshold.major"], /Major and critical findings fail/);
+  assert.match(help["setting.failureThreshold.minor"], /Minor, major and critical findings fail/);
+  assert.match(help["setting.failureThreshold.trivial"], /Any finding fails/);
+  assert.match(textOf(root), /CI waits for review only when the separate/);
+});

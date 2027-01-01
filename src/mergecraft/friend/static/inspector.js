@@ -5,23 +5,13 @@
  * posts that operation to the server.
  */
 
+import { element, explain } from "./widgets.js";
 import { modelPicker } from "./model-picker.js";
 
 const PRIMARY_NAMES = ["reviewer", "verifier", "orchestrator"];
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function button(label, onClick, reason) {
-  const node = element("button", "small", label);
+function button(id, label, onClick, reason) {
+  const node = element("button", "small", label, id);
   node.type = "button";
   if (reason) {
     node.disabled = true;
@@ -32,7 +22,8 @@ function button(label, onClick, reason) {
   return node;
 }
 
-function field(labelText, control) {
+function field(labelText, control, id, catalog) {
+  explain(control, id, labelText, { catalog });
   const label = element("label", "field");
   label.appendChild(element("span", "field-label", labelText));
   label.appendChild(control);
@@ -66,7 +57,7 @@ function chainRows(agent, catalog, handlers) {
     }
     row.appendChild(
       button(
-        "Move up",
+        "slot.up", "Move up",
         () =>
           handlers.edit?.({
             kind: "chain.move",
@@ -79,7 +70,7 @@ function chainRows(agent, catalog, handlers) {
     );
     row.appendChild(
       button(
-        "Move down",
+        "slot.down", "Move down",
         () =>
           handlers.edit?.({
             kind: "chain.move",
@@ -92,7 +83,7 @@ function chainRows(agent, catalog, handlers) {
     );
     row.appendChild(
       button(
-        "Remove",
+        "slot.remove", "Remove",
         () => handlers.edit?.({ kind: "chain.remove", name: agent.name, slot: entry.slot }),
         chain.length === 1 ? "A model chain must keep one model" : null,
       ),
@@ -108,7 +99,7 @@ function chainRows(agent, catalog, handlers) {
 function addFallback(agent, catalog, handlers) {
   if (catalog?.models || handlers.hosted) {
     const row = element("div", "chain-add");
-    const add = button("+ Add fallback model", () =>
+    const add = button("slot.fallback", "+ Add fallback model", () =>
       handlers.edit?.({ kind: "chain.assign", name: agent.name,
         slot: `p${agent.modelChain?.length || 0}`, slug: add.value }),
     );
@@ -137,9 +128,9 @@ function addFallback(agent, catalog, handlers) {
     slugs[0],
     () => {},
   );
-  row.appendChild(field("Fallback model", control));
+  row.appendChild(field("Fallback model", control, "model", catalog));
   row.appendChild(
-    button("+ Add fallback model", () =>
+    button("slot.fallback", "+ Add fallback model", () =>
       handlers.edit?.({ kind: "chain.add", name: agent.name, slug: control.value }),
     ),
   );
@@ -169,7 +160,7 @@ function agentSection(agent, view, catalog, handlers) {
             field: "after",
             value: value || null,
           }),
-      ),
+      ), "dependency",
     ),
   );
 
@@ -190,7 +181,7 @@ function agentSection(agent, view, catalog, handlers) {
             field: "lens",
             value: value || null,
           }),
-      ),
+      ), "lens", catalog,
     ),
   );
 
@@ -207,7 +198,7 @@ function agentSection(agent, view, catalog, handlers) {
       value: timeout.value === "" ? null : Number(timeout.value),
     }),
   );
-  section.appendChild(field("Timeout (seconds)", timeout));
+  section.appendChild(field("Timeout (seconds)", timeout, "agent.timeout"));
 
   const required = element("input");
   required.type = "checkbox";
@@ -220,7 +211,7 @@ function agentSection(agent, view, catalog, handlers) {
       value: required.checked,
     }),
   );
-  section.appendChild(field("Required", required));
+  section.appendChild(field("Required", required, "agent.required"));
 
   section.appendChild(element("h3", null, "Model chain"));
   section.appendChild(chainRows(agent, catalog, handlers));
@@ -231,6 +222,7 @@ function agentSection(agent, view, catalog, handlers) {
   const renameInput = element("input");
   renameInput.type = "text";
   renameInput.value = agent.name;
+  explain(renameInput, "agent.name", "New agent name");
   renameInput.setAttribute("aria-label", "New agent name");
   renameRow.appendChild(renameInput);
   const renameReason = !agent.explicit
@@ -239,7 +231,7 @@ function agentSection(agent, view, catalog, handlers) {
       ? "A role-named primary agent cannot be renamed"
       : null;
   const renameButton = button(
-    "Rename",
+    "agent.rename", "Rename",
     () =>
       handlers.edit?.({
         kind: "agent.rename",
@@ -267,7 +259,7 @@ function agentSection(agent, view, catalog, handlers) {
   }
   deleteRow.appendChild(
     button(
-      "Delete agent",
+      "agent.delete", "Delete agent",
       () => handlers.edit?.({ kind: "agent.delete", name: agent.name }),
       deleteReason,
     ),

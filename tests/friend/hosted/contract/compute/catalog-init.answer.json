@@ -2,83 +2,123 @@
   "body": {
     "lenses": [
       {
+        "example": "A new required argument breaks callers that still use the old signature.",
         "id": "api-compatibility",
+        "purpose": "Checks whether existing clients can still use a changed public interface.",
         "title": "API compatibility"
       },
       {
+        "example": "A slow earlier response overwrites the result of a newer edit.",
         "id": "concurrency",
+        "purpose": "Looks for races, deadlocks and work that finishes out of order.",
         "title": "concurrency"
       },
       {
+        "example": "Help promises automatic restart even when the background service is disabled.",
         "id": "copy-vs-code",
+        "purpose": "Compares user-facing promises in messages, docs and the PR with actual behavior.",
         "title": "copy vs code"
       },
       {
+        "example": "An empty result is treated as success after a failed lookup.",
         "id": "correctness",
+        "purpose": "Checks edge cases, error handling and rules that must hold as state changes.",
         "title": "correctness & invariants"
       },
       {
+        "example": "A job reads the workflow repository instead of the checked-out target.",
         "id": "cross-repo",
+        "purpose": "Checks access, checkout paths and contracts shared across repositories.",
         "title": "cross-repo"
       },
       {
+        "example": "A receipt is marked paid before the payment service confirms the charge.",
         "id": "data-integrity",
+        "purpose": "Checks that writes finish together and retries preserve consistent data.",
         "title": "data integrity & atomicity"
       },
       {
+        "example": "A package update leaves the lockfile stale and breaks clean installs.",
         "id": "dependency-build",
+        "purpose": "Reviews dependency and build changes for reproducibility and supply-chain risks.",
         "title": "dependency/build"
       },
       {
+        "example": "Creating a workspace also creates a queue, but deleting it leaves the queue behind.",
         "id": "holistic",
+        "purpose": "Reviews the whole change for missing steps and inconsistent workflows.",
         "title": "holistic"
       },
       {
+        "example": "A renamed setting still appears under its old name in an example workflow.",
         "id": "impact",
+        "purpose": "Looks for stale references after a rename or removal across code, tests and docs.",
         "title": "impact"
       },
       {
+        "example": "A producer sends a new status before the consumer understands it.",
         "id": "integration",
+        "purpose": "Checks that components still exchange compatible data in the right order.",
         "title": "integration & cross-cutting"
       },
       {
+        "example": "A failed background job has no alert or recovery instructions.",
         "id": "operational-readiness",
+        "purpose": "Checks how operators will monitor, roll out and recover from the change.",
         "title": "operational readiness"
       },
       {
+        "example": "A list page makes another database query for every row.",
         "id": "performance",
+        "purpose": "Looks for unnecessary queries, allocations and latency on frequently used paths.",
         "title": "performance"
       },
       {
+        "example": "A read-only reporting job gains permission to write repository contents.",
         "id": "policy",
+        "purpose": "Checks changes to permissions, workflow restrictions and repository safeguards.",
         "title": "policy"
       },
       {
+        "example": "A service account cannot update a cache directory created by root.",
         "id": "privilege-drop-ordering",
+        "purpose": "Checks whether files created before a privilege change remain usable afterward.",
         "title": "privilege drop ordering"
       },
       {
+        "example": "Export supports the requested CSV format but omits the promised date filter.",
         "id": "requirements",
+        "purpose": "Compares the implementation with the issue and PR acceptance criteria.",
         "title": "requirements"
       },
       {
+        "example": "A retry relies on an SDK guarantee introduced after the pinned version.",
         "id": "research-validated-assumptions",
+        "purpose": "Verifies external API or framework behavior that the change depends on.",
         "title": "research-validated assumptions"
       },
       {
+        "example": "A migration requires a value before older rows have been backfilled.",
         "id": "schema-migration",
+        "purpose": "Checks rollout order, data backfills and rollback safety for schema changes.",
         "title": "migration/data"
       },
       {
+        "example": "A new endpoint returns records from another tenant without checking access.",
         "id": "security",
+        "purpose": "Checks authorization, input validation, secret exposure, injection, CSRF and replay risks.",
         "title": "security"
       },
       {
+        "example": "A test passes only when an earlier test has populated a shared cache.",
         "id": "test-integrity",
+        "purpose": "Checks whether tests detect the changed behavior reliably and independently.",
         "title": "test integrity"
       },
       {
+        "example": "A failed save clears the form and forces the user to start again.",
         "id": "user-journey",
+        "purpose": "Follows the user through the normal workflow and recovery from errors.",
         "title": "user-journey"
       }
     ],
