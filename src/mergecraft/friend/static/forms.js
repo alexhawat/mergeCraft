@@ -5,6 +5,7 @@
  * from the schema the server sends.
  */
 
+import { explain } from "./widgets.js";
 import { getPath } from "./doc.js";
 
 const MAX_GROUP_DEPTH = 3;
@@ -267,6 +268,9 @@ function addNullableToggle(wrapper, model, handlers) {
       handlers.onChange(model.path, model.default ?? "");
     }
   });
+  explain(toggle, "unset." + model.path, "Not set", {
+    text: "Remove this setting to inherit its default. Entering the default explicitly keeps the setting.",
+  });
   label.appendChild(toggle);
   label.appendChild(document.createTextNode(" not set"));
   wrapper.appendChild(label);
@@ -396,12 +400,40 @@ const THRESHOLD_HELP = {
   trivial: "Any finding fails the review.",
 };
 
+const OPTION_HELP = {
+  selfReview: {
+    off: "Keep the normal untrusted review restrictions.",
+    analyzers: "Allow trusted-tier analyzers only.",
+    full: "Also grant authority trust. Requires explicit confirmation.",
+  },
+  agentSandbox: {
+    never: "Keep Codex sandboxed on every run.",
+    "merged-only": "Allow an exception only for a head commit on the default branch.",
+    dispatch: "Allow the exception on manual dispatch for a non-fork head.",
+    "same-repo": "Allow the exception for any non-fork head. Fork heads always refuse.",
+  },
+  frequency: {
+    everyPush: "Review each push to the pull request.",
+    oncePerPr: "Start automatic review once per pull request.",
+    onRequest: "Wait for an explicit review request.",
+  },
+  rosterRequired: {
+    all: "Any reviewer failure or timeout makes the run inconclusive.",
+    marked: "Only required reviewers must succeed. Other failures are recorded as degradation.",
+  },
+};
+const GATE_HELP = { shadow: "Record the decision without enforcing it.", enforce: "Apply the decision to the run." };
+
 function fieldHelp(wrapper, control, model, handlers) {
   const key = model.path.split(".").at(-1);
   const threshold = key === "failureThreshold";
   const effect = (value) => {
     if (threshold && Object.hasOwn(THRESHOLD_HELP, value)) return THRESHOLD_HELP[value];
     if (Object.hasOwn(SETTING_HELP, key)) return SETTING_HELP[key];
+    if (key === "thermostat") return model.description;
+    const choices = model.path.startsWith("gates.") ? GATE_HELP : OPTION_HELP[key];
+    if (choices && Object.hasOwn(choices, value)) return choices[value];
+    if (model.kind === "select" && value) return "No description available for " + value + ". " + model.description;
     return model.description || `Custom setting for ${model.label}. Check the configuration reference for supported values.`;
   };
   const short = element("p", "field-description", effect(model.value ?? model.default));
@@ -424,6 +456,11 @@ function fieldHelp(wrapper, control, model, handlers) {
   if (model.maximum !== undefined) facts.push(`Maximum: ${model.maximum}`);
   if (model.locked) facts.push(model.locked.reason);
   else facts.push(`Destination: ${handlers.destination || "configuration file"}`);
+  explain(control, "setting." + model.path, model.label, {
+    text: [threshold ? "Choose which findings fail review. CI waiting is independent." :
+      model.description || effect(model.value), ...facts].join(" "),
+    choice: (value) => value ? effect(value) : "Inherit the default.",
+  });
   details.appendChild(element("p", "muted", facts.join(" · ")));
   details.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;

@@ -8,7 +8,7 @@ import { classifyDiffLines } from "./diff.js";
 import { motionAllowed } from "./motion.js";
 
 /** Return a new element of *tag* with an optional class and text. */
-export function element(tag, className, text) {
+export function element(tag, className, text, helpId) {
   const node = document.createElement(tag);
   if (className) {
     node.className = className;
@@ -16,7 +16,13 @@ export function element(tag, className, text) {
   if (text !== undefined) {
     node.textContent = text;
   }
-  return node;
+  if (tag === "button" && !helpId) {
+    // Shared shell buttons are built before either routed page.
+    if (text === "Search repositories") helpId = "repo.search";
+    if (text === "Reload") helpId = "reload";
+    if (text === "Back to editor") helpId = "review.back";
+  }
+  return helpId ? explain(node, helpId, text) : node;
 }
 
 /** Return a one-line notice paragraph. */
@@ -119,4 +125,115 @@ export function renderDiff(container, file, warning) {
     block.appendChild(row);
   });
   container.appendChild(block);
+}
+
+// IDs describe the operation, independent of the visible label and current value.
+const HELP = {
+  "repo.search": "Ask my-ci to search repositories. Use Ctrl+K or Cmd+K, or search outside the editor.",
+  reload: "Load the latest repository state. Review outstanding edits before reloading.",
+  "review.open": "Compare the draft with the loaded settings and preview a pull request before saving.",
+  "review.back": "Return to the same draft with its selection and undo history.",
+  "review.invalid": "Return to the rejected my-ci setting and correct it before saving.",
+  "review.pull": "Choose an open pull request to preview this draft. Preview does not start a run.",
+  "review.run": "Ask my-ci to confirm a new run using saved settings. Resolve any draft changes first.",
+  "review.result": "Open the run in my-ci to follow progress and read its result.",
+  "save.host": "Ask my-ci to confirm changes to repository settings and reviewer chains. Base edits stay separate.",
+  "save.base": "Propose the base configuration in a pull request. It takes effect after merge.",
+  "reset.host": "Discard only the draft my-ci settings and reviewer changes, including unresolved input.",
+  "reset.base": "Discard base configuration edits and keep the draft my-ci settings and reviewers.",
+  undo: "Reverse the latest draft edit. Saved changes stay in place.",
+  redo: "Reapply an undone draft edit before making a different edit.",
+  "setup.cancel": "Close setup without applying the proposed template or lens.",
+  "template.open": "Explore starter reviewer chains. Opening a template leaves the draft unchanged.",
+  template: "Compare reviewer arrangements before replacing the my-ci roster.",
+  "template.apply": "Replace the draft my-ci pipeline in one undoable step. Each slot needs an available model and a credential name.",
+  "lens.open": "Choose a specialist review to add to the base configuration.",
+  "lens.add": "Add the selected specialist to the base draft. Choose a lens first.",
+  "lens.search": "Filter the review lenses by name or ID, for example security. Clear the search to see all lenses.",
+  lens: "Choose what the reviewer checks. Runs after controls scheduling separately.",
+  dependency: "Choose which reviewer must finish first. With no dependency, reviewers can run in parallel.",
+  "dependency.remove": "Remove this ordering constraint so the reviewer can run independently.",
+  "agent.name": "Choose a distinct agent ID such as backend-review. Use the base configuration naming rules.",
+  "agent.rename": "Update this base agent’s name and references. Enter a different name first.",
+  "agent.delete": "Remove the base binding and reconnect its dependents. Required roles must keep a binding.",
+  "agent.required": "Require this agent’s result for review to succeed. Clear to allow an optional result.",
+  "agent.timeout": "Limit this base agent to 1–900 seconds. Clear the value to inherit the timeout.",
+  "reviewer.timeout": "Allow 60–900 seconds for this my-ci reviewer. Leave blank for the default.",
+  "reviewer.open": "Draft a custom my-ci reviewer. Start with its primary model and credential name.",
+  "reviewer.add": "Add this reviewer to the my-ci draft. A managed pipeline replaces plain base reviewers at runtime.",
+  "reviewer.insert": "Create a reviewer that waits for the selected reviewer. Undo reverses this insertion.",
+  "reviewer.duplicate": "Copy this reviewer’s models and credential references into a new dependent reviewer.",
+  "reviewer.earlier": "Move the reviewer one place earlier in the my-ci roster. Dependencies still determine when it runs.",
+  "reviewer.later": "Move the reviewer one place later in the my-ci roster. Check its dependencies afterward.",
+  "reviewer.remove": "Remove this my-ci reviewer. Removing the last one returns selection to the base roster.",
+  "reviewer.manage": "Prepare a my-ci copy of this base reviewer. Supply a credential name before converting.",
+  "reviewer.convert": "Use this chain in my-ci instead of plain base reviewers. Enter a credential name first.",
+  "slot.label": "Name this slot for operators, for example Primary. Use 1–80 characters.",
+  credential: "Enter the name of a host credential such as TEAM_API_KEY, up to 101 characters. Keep key values in my-ci.",
+  "credential.set": "Open my-ci’s key dialog for this name. A credential name alone does not store a key.",
+  "slot.up": "Try this model earlier. Moving it to the first position makes it primary.",
+  "slot.down": "Try this model later as a backup if an earlier model fails.",
+  "slot.remove": "Remove this model from the chain and close the gap in the attempt order.",
+  "slot.open": "Prepare another backup for this my-ci chain. Each chain holds at most three models.",
+  "slot.add": "Append this backup to the my-ci chain. The primary model is tried first.",
+  "slot.fallback": "Append a registered model to the base fallback chain. Choose a model first.",
+  "model.search": "Narrow the catalog by provider or model ID. Filtering leaves the chosen model unchanged.",
+  provider: "Filter models by the service that runs them. Registration and key availability are checked separately.",
+  model: "Choose the model for this slot. The first slot runs first, followed by backups in order.",
+  "model.manual": "Enter a full provider/model ID such as openai/gpt-5, up to 180 characters. Base models must already be registered.",
+  "analyzer.query": "Find checks by ID, category or language. Searching does not enable them.",
+  "analyzer.category": "Filter by the kind of check. Clear to show every category.",
+  "analyzer.status": "Filter by effective state. Automatic checks depend on changed files.",
+  "analyzer.source": "See where each state comes from. Individual overrides take precedence over group settings.",
+  "analyzer.on": "Enable this check explicitly in the base configuration, even if its group is off.",
+  "analyzer.off": "Disable this check explicitly in the base configuration.",
+  "analyzer.reset": "Remove the override to inherit the group and catalog defaults.",
+  "graph.fit": "Fit the graph below the tools. Compact cards show warning counts. Scroll to reach distant cards.",
+  "graph.reset": "Return to 100% to read full model names and credential warnings.",
+  "graph.find": "Search card names and model IDs. Press Enter to focus the first match.",
+  "graph.search": "Move focus to the first matching card without editing it.",
+  "graph.reveal": "Scroll to the selected card and return keyboard focus to it.",
+  "graph.in": "Enlarge cards by 25 percentage points, up to 300%.",
+  "graph.out": "Reduce card size by 25 percentage points, down to 50%.",
+  "graph.layout": "Clear manual spacing. Dependencies and execution order stay the same.",
+  "graph.expand": "Toggle the expanded graph. Escape restores the previous size.",
+  "graph.back": "Return focus to the selected card and close the inspector sheet on small screens.",
+  "graph.connect": "Drag to a same-role agent to wait for it, or use Runs after in the inspector.",
+};
+
+export function lensDescription(catalog, id) {
+  if (!id) return "No specialist lens selected.";
+  const lens = catalog?.lenses?.find((item) => item.id === id);
+  if (!lens?.purpose) return "This catalog provides no description for " + id + ".";
+  return lens.purpose + (lens.example ? " Example: " + lens.example : "");
+}
+
+export function explain(node, id, label, { text = HELP[id], choice, catalog } = {}) {
+  const purpose = text || "No description is available for this control.";
+  node.setAttribute("data-help-id", id);
+  const describe = (value) => {
+    if (choice) return choice(value);
+    if (id === "lens") return lensDescription(catalog, value);
+    if (id === "dependency") return value ? "Wait for " + value + " to finish first." : "Run without waiting for another reviewer.";
+    return "No description is available for " + value + ".";
+  };
+  const update = () => {
+    for (const option of node.querySelectorAll("option")) {
+      option.setAttribute("data-help-id", id + "." + (option.value || "unset"));
+      option.setAttribute("title", describe(option.value));
+    }
+    const selected = node.tagName === "SELECT" ? describe(node.value) : "";
+    const short = [purpose, selected].filter(Boolean).join(" ");
+    node.setAttribute("aria-description", short);
+    if (!node.getAttribute("title") || node.tagName === "SELECT") node.setAttribute("title", short);
+  };
+  update();
+  if (node.tagName === "SELECT") {
+    node.addEventListener("input", update);
+    // Filtering the catalog replaces options without firing a selection event.
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver(update).observe(node, { childList: true });
+    }
+  }
+  return node;
 }

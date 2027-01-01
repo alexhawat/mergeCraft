@@ -1,5 +1,5 @@
 /** A filter changes only the visible catalog. Only choosing an ID edits the slot. */
-import { element } from "./widgets.js";
+import { element, explain } from "./widgets.js";
 
 // Built-in adapters from my-ci's review_pipeline.BUILTIN_KEYS. A repository
 // may also register providers in its trusted base document.
@@ -55,6 +55,14 @@ export function modelPicker(catalog, current, onPick, { base = false, label = "M
   for (const name of providers) provider.appendChild(option(name, name));
   provider.appendChild(option("*", "Other provider"));
   provider.value = "";
+  explain(filter, "model.search", "Find provider or model");
+  explain(manual, "model.manual", manualLabel);
+  explain(provider, "provider", "Provider", { choice: (name) => {
+    if (!name) return "Show models from every provider.";
+    if (name === "*") return "Enter a full model ID manually. This does not register a provider.";
+    const entry = registered.get(name);
+    return "Show " + name + " models. " + (entry?.harness ? "Harness: " + entry.harness : "Harness information unavailable.");
+  } });
   const populate = () => {
     const query = filter.value.trim().toLowerCase();
     const rows = Array.from(choices.values()).filter((row) =>
@@ -101,6 +109,14 @@ export function modelPicker(catalog, current, onPick, { base = false, label = "M
   model.addEventListener("change", () => choose(model.value));
   manual.addEventListener("change", () => choose(manual.value.trim()));
   populate();
+  explain(model, "model", label, { choice: (slug) => {
+    if (!slug) return "Choose a model or enter the full ID manually.";
+    if (slug === "*") return "Move to the manual ID field without changing the model.";
+    const entry = choices.get(slug);
+    const tier = entry?.freeTier === true ? "Catalog lists a free tier." : "No free tier confirmed.";
+    return (entry?.provider || "Unknown provider") + " · " + slug + ". " + tier +
+      (base ? " Requires a registered base model." : " Check the my-ci credential for this slot.");
+  } });
   return root;
 }
 

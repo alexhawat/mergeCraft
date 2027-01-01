@@ -9,7 +9,7 @@ import { humanise } from "../forms.js";
 import { draftStatus, missingKeys, ownerOf, pipelinesEqual, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
-import { element, notice, renderDiff } from "../widgets.js";
+import { element, explain, notice, renderDiff } from "../widgets.js";
 
 const MY_CI_EFFECT =
   "takes effect at the next run or retry; queued runs keep their settings";
@@ -157,11 +157,11 @@ export function describeBaseChanges(operations) {
   );
 }
 
-function button(label, onClick, reason, readOnly) {
+function button(id, label, onClick, reason, readOnly) {
   if (readOnly) {
     return null;
   }
-  const node = element("button", "save-button", label);
+  const node = element("button", "save-button", label, id);
   node.type = "button";
   if (reason) {
     node.disabled = true;
@@ -197,6 +197,9 @@ function pullSelect(state, context, results) {
     pending.setAttribute("role", "status");
     results.replaceChildren(pending);
     context.previewPull(number);
+  });
+  explain(select, "review.pull", "Pull request", {
+    choice: (number) => number ? "Preview the draft against PR #" + number + " without running it." : "No pull request selected.",
   });
   label.appendChild(select);
   return label;
@@ -264,7 +267,7 @@ function previewPanel(state, context, status) {
   card.appendChild(list);
   if (!state.readOnly && !state.absent.try) {
     card.appendChild(element("p", "muted", "Retry uses the saved configuration and asks my-ci for confirmation."));
-    const run = element("button", "save-button", TRY_LABEL);
+    const run = element("button", "save-button", TRY_LABEL, "review.run");
     run.type = "button";
     if (state.retryPending || stopped) {
       run.disabled = true;
@@ -286,7 +289,7 @@ function previewPanel(state, context, status) {
     card.appendChild(run);
   }
   if (state.runId !== null && state.runId !== undefined) {
-    const link = element("button", "small run-link", `Open run ${state.runId}`);
+    const link = element("button", "small run-link", `Open run ${state.runId}`, "review.result");
     link.type = "button";
     link.addEventListener("click", () => context.openRun(state.runId));
     card.appendChild(link);
@@ -337,7 +340,7 @@ export async function render(state, context) {
       const row = element("div", "missing-key");
       row.appendChild(element("p", "mono", name));
       if (!state.readOnly) {
-        const setKey = element("button", "small", "Set key");
+        const setKey = element("button", "small", "Set key", "credential.set");
         setKey.type = "button";
         setKey.addEventListener("click", () => context.setKey(name));
         row.appendChild(setKey);
@@ -392,11 +395,11 @@ export async function render(state, context) {
   if (!status.myCi && (invalid || models.some((edit) => edit.owner === "my-ci")) &&
       context.resetGroup && !state.readOnly) {
     section.appendChild(button(
-      "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+      "reset.host", "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
     ));
   }
   if (invalid) {
-    const back = element("button", "small", "Review unresolved my-ci settings");
+    const back = element("button", "small", "Review unresolved my-ci settings", "review.invalid");
     back.type = "button";
     back.addEventListener("click", () => {
       state.focusInvalidSetting = true;
@@ -419,7 +422,7 @@ export async function render(state, context) {
     myCi.appendChild(list);
     myCi.appendChild(element("p", "muted", MY_CI_EFFECT));
     const save = button(
-      "Save in my-ci",
+      "save.host", "Save in my-ci",
       () => context.saveMyCi(summary, draft),
       blockedReason,
       state.readOnly,
@@ -427,7 +430,7 @@ export async function render(state, context) {
     if (save) {
       myCi.appendChild(save);
       if (context.resetGroup) myCi.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+        "reset.host", "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
       ));
     }
     section.appendChild(myCi);
@@ -455,7 +458,7 @@ export async function render(state, context) {
       base.appendChild(notice(reason));
     }
     const save = button(
-      "Open a pull request",
+      "save.base", "Open a pull request",
       () => context.saveBase(describeBaseChanges(baseOps), draft),
       reason,
       state.readOnly,
@@ -463,7 +466,7 @@ export async function render(state, context) {
     if (save) {
       base.appendChild(save);
       if (context.resetGroup) base.appendChild(button(
-        "Reset base edits", () => context.resetGroup("base"), null, false,
+        "reset.base", "Reset base edits", () => context.resetGroup("base"), null, false,
       ));
     }
     section.appendChild(base);

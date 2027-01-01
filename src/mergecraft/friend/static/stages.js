@@ -5,6 +5,7 @@
  * registered through `extensions.js`.
  */
 
+import { explain } from "./widgets.js";
 import { setPath, unsetPath } from "./doc.js";
 import { fieldModels, renderForm } from "./forms.js";
 
@@ -115,6 +116,9 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
       item.open = filters.selected === row.id;
       const summary = element("summary", null, row.id + " · " + row.status + " · " + row.source);
       if (model.locked) summary.textContent += " · locked";
+      explain(summary, "analyzer." + row.id, row.id, {
+        text: "Inspect " + row.id + " defaults and overrides. " + (model.locked?.reason || "Overrides change the base configuration."),
+      });
       item.appendChild(summary);
       item.appendChild(element("p", "muted", [
         row.category, row.scope, "default " + row.default, "Matches " + row.files.join(", "),
@@ -128,6 +132,8 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
           button.type = "button";
           button.setAttribute("aria-label", row.id + " " + label);
           button.disabled = row.source === "override" ? value === config.overrides[row.id].enabled : value === undefined;
+          if (button.disabled) button.setAttribute("title", value === undefined ? "There is no override to reset." : "This override is already selected.");
+          explain(button, "analyzer." + label.toLowerCase(), row.id + " " + label);
           button.addEventListener("click", () => {
             filters.selected = row.id;
             applyValue(path, value, value === undefined);
@@ -174,6 +180,16 @@ function analyzerLibrary(body, registry, config, context, applyValue) {
       filters[key] = input.value;
       refresh();
     });
+    explain(input, "analyzer." + key, label, { choice: (value) => {
+      if (!value) return "Show all matching checks regardless of " + key + ".";
+      if (key === "category") return "Only show checks in the " + value + " category.";
+      const meanings = {
+        on: "Enabled checks.", off: "Disabled checks.", auto: "Checks activated by matching files.",
+        inherited: "Using group and catalog defaults.", override: "Explicitly set for this repository.",
+        disabled: "Disabled by the parent group.",
+      };
+      return meanings[value] || "Unknown analyzer filter.";
+    } });
     library.appendChild(input);
   }
   filter("query", "Search analyzers");

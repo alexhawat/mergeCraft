@@ -479,6 +479,13 @@ pipeline** creates an empty entry.
 
 ## Editing stage settings
 
+A lens describes what a specialist reviewer looks for. For example, the
+security lens checks authorization, input validation and secret handling.
+**Runs after** sets the dependency separately. Choosing a lens does not
+choose a predecessor. The catalog supplies an operator description and an
+example for each bundled lens. If a catalog lacks guidance, the editor says
+so. Reviewer instructions stay on the server.
+
 Selecting the trust, gates, analyzers, verdict or publish card opens that
 stage's settings in the inspector. The form is built from the JSON Schema of the
 settings the server sends for that stage: the field list, labels, defaults and
