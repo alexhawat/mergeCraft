@@ -489,6 +489,14 @@ in a local checkout).
 
 ## Library and templates
 
+In the hosted editor, **Set up your first reviewer** appears only after
+the current configuration loads with review enabled and no reviewer.
+Inherited and locked reviewers count. A missing key blocks an existing
+reviewer. A verifier checks findings and cannot take the reviewer’s place.
+Removing the last managed reviewer brings back the base roster. Wait for
+that check before deciding whether to add another reviewer. Adding one
+leaves the review switch unchanged.
+
 The **Library** page keeps pipelines you want to reuse. Each pipeline is one
 YAML file in the library directory (`--library-dir`, by default
 `~/.config/mergecraft/pipelines`); the directory is created `0700` on the first

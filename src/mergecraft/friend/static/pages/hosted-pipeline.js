@@ -13,6 +13,7 @@ import {
   isSlot,
   PIPELINE_LIMITS,
   reviewerIndex,
+  reviewerRoster,
   templateCanApply,
 } from "../hosted-model.js";
 import { addModelField, modelChoices } from "../model-picker.js";
@@ -825,12 +826,20 @@ export async function render(state, context) {
     }
   });
   section.appendChild(toolbar(state, context));
+  const roster = reviewerRoster(state);
+  const message = {
+    loading: "Checking reviewer roster…",
+    unavailable: "The reviewer roster is unavailable. Check the configuration and reload.",
+    off: "Review is off. Adding a reviewer leaves review off.",
+    "verifier-only": "A verifier checks review findings and cannot replace a reviewer.",
+  }[roster.status];
+  if (message) section.appendChild(notice(message));
   if (catalogAvailable(state) && !state.readOnly && context.showSetup) {
     if (state.setupPanel) {
       section.appendChild(state.setupPanel === "templates"
         ? templateCard(state, context) : lensCard(state, context));
       section.appendChild(button("setup.cancel", "Cancel setup", () => context.showSetup("")));
-    } else if (!state.draft.pipeline.length && !state.addingReviewer) {
+    } else if (["empty", "verifier-only"].includes(roster.status) && !state.addingReviewer) {
       const start = element("div", "card");
       start.appendChild(element("h2", null, "Set up your first reviewer"));
       if (state.catalog.templates?.length) {

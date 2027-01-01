@@ -679,6 +679,25 @@ export function validBaseOutput(answer, baseline, requireDiff = true) {
     Boolean(answer.diff.trim()) === (answer.configText !== baseline);
 }
 
+// Only the view computed for this draft knows which base, inherited and
+// managed reviewers survived the host's precedence rules.
+export function reviewerRoster(state) {
+  const agents = state.view?.agents;
+  if (state.base?.error || state.needsReload || state.refreshFailure?.draft === state.draft ||
+      state.baseIssues?.some((issue) => issue.severity === "error")) {
+    return { status: "unavailable", reviewers: [], verifiers: [] };
+  }
+  if (!Array.isArray(agents) || ("effectiveDraft" in state && state.effectiveDraft !== state.draft) ||
+      [...(state.baseEdits?.values() || [])].some((edit) => !edit.message)) {
+    return { status: "loading", reviewers: [], verifiers: [] };
+  }
+  const reviewers = agents.filter((agent) => agent.role === "reviewer");
+  const verifiers = agents.filter((agent) => agent.role === "verifier");
+  const status = state.draft.settings.review === false ? "off"
+    : reviewers.length ? "configured" : verifiers.length ? "verifier-only" : "empty";
+  return { status, reviewers, verifiers };
+}
+
 /** One snapshot for the host guard, Issues, preview, and both save actions. */
 export function draftStatus(state) {
   const changes = draftChanges(state.draft, state.store.original);

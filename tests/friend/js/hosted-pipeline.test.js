@@ -509,7 +509,8 @@ for (const [scenario, agents, options, expected, message] of [
       const content = textOf(running.dom.app);
       assert.equal(content.includes(prompt), expected);
       if (message) assert.match(content, message);
-      assert.equal(running.page.sent("dirty").some((m) => m.payload.dirty), false);
+      // M2 keeps the guard active when the host cannot verify the draft.
+      assert.equal(running.page.sent("dirty").some((m) => m.payload.dirty), Boolean(options.failure));
     } finally {
       running.done();
     }
