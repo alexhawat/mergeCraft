@@ -5,7 +5,7 @@
  * from the schema the server sends.
  */
 
-import { explain } from "./widgets.js";
+import { explain, settingDescription } from "./widgets.js";
 import { getPath } from "./doc.js";
 
 const MAX_GROUP_DEPTH = 3;
@@ -383,59 +383,10 @@ function controlNode(model, handlers, wrapper) {
   return input;
 }
 
-const SETTING_HELP = {
-  review: "Turn mergeCraft review on or off for this repository.",
-  ciRequiresReview: "Wait for the review result before completing CI.",
-  timeoutSeconds: "Maximum review time in seconds. For example, 600 allows ten minutes.",
-  tokenCeiling: "Limit the number of tokens a review may consume.",
-  publishWorkflowReview: "Publish a review from the workflow on the pull request.",
-  runBotPrs: "Include pull requests opened by bots.",
-  skipPaths: "Skip review when every changed path matches these patterns.",
-};
-
-const THRESHOLD_HELP = {
-  minor: "Minor, major and critical findings fail the review.",
-  major: "Major and critical findings fail the review.",
-  critical: "Only critical findings fail the review.",
-  trivial: "Any finding fails the review.",
-};
-
-const OPTION_HELP = {
-  selfReview: {
-    off: "Keep the normal untrusted review restrictions.",
-    analyzers: "Allow trusted-tier analyzers only.",
-    full: "Also grant authority trust. Requires explicit confirmation.",
-  },
-  agentSandbox: {
-    never: "Keep Codex sandboxed on every run.",
-    "merged-only": "Allow an exception only for a head commit on the default branch.",
-    dispatch: "Allow the exception on manual dispatch for a non-fork head.",
-    "same-repo": "Allow the exception for any non-fork head. Fork heads always refuse.",
-  },
-  frequency: {
-    everyPush: "Review each push to the pull request.",
-    oncePerPr: "Start automatic review once per pull request.",
-    onRequest: "Wait for an explicit review request.",
-  },
-  rosterRequired: {
-    all: "Any reviewer failure or timeout makes the run inconclusive.",
-    marked: "Only required reviewers must succeed. Other failures are recorded as degradation.",
-  },
-};
-const GATE_HELP = { shadow: "Record the decision without enforcing it.", enforce: "Apply the decision to the run." };
-
 function fieldHelp(wrapper, control, model, handlers) {
   const key = model.path.split(".").at(-1);
   const threshold = key === "failureThreshold";
-  const effect = (value) => {
-    if (threshold && Object.hasOwn(THRESHOLD_HELP, value)) return THRESHOLD_HELP[value];
-    if (Object.hasOwn(SETTING_HELP, key)) return SETTING_HELP[key];
-    if (key === "thermostat") return model.description;
-    const choices = model.path.startsWith("gates.") ? GATE_HELP : OPTION_HELP[key];
-    if (choices && Object.hasOwn(choices, value)) return choices[value];
-    if (model.kind === "select" && value) return "No description available for " + value + ". " + model.description;
-    return model.description || `Custom setting for ${model.label}. Check the configuration reference for supported values.`;
-  };
+  const effect = (value) => settingDescription(model, value);
   const short = element("p", "field-description", effect(model.value ?? model.default));
   short.id = controlId(model.path) + "-help";
   control.setAttribute("aria-describedby", short.id);
