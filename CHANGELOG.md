@@ -308,6 +308,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep inline comments when GitHub rejects a range and drop replacements tied to the old range.
 - Accept stored findings without a suggested replacement in verification and verdict calls.
 - Include Pipfile.lock and go.sum in lockfile review policy. Preserve suggestion ranges
   during verification and keep the finding marker intact on GitHub comment recovery.

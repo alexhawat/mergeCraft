@@ -300,7 +300,12 @@ def adjust_inline_comment_anchor(
         start_side=start_side,
     )
     if anchor_points and all(point in index.anchors for point in anchor_points):
-        return InlineAnchorAdjustment(comment=dict(comment), demoted_body=None, action="kept")
+        # A collapsed range changes the replacement target even if the end line stayed put.
+        return InlineAnchorAdjustment(
+            comment=dict(comment),
+            demoted_body=None,
+            action="reanchored" if start_line_raw is not None and start_line is None else "kept",
+        )
 
     nearest = _nearest_line_in_hunks(path, side=side, requested_line=line, index=index)
     if nearest is not None and (path, nearest, side) in index.anchors:

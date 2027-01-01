@@ -234,9 +234,9 @@ def test_a_range_outside_one_hunk_becomes_a_single_line(
 ) -> None:
     comment = {"path": "a.py", "line": end, "side": "RIGHT", "body": "b"}
     comment |= {"start_line": start, "start_side": "RIGHT"}
-    adjusted = adjust_inline_comment_anchor(
-        comment, index=build_inline_anchor_index(_TWO_HUNKS)
-    ).comment
+    result = adjust_inline_comment_anchor(comment, index=build_inline_anchor_index(_TWO_HUNKS))
+    assert result.action == ("kept" if expected[0] is not None else "reanchored")
+    adjusted = result.comment
     assert adjusted is not None
     assert (adjusted.get("start_line"), adjusted["line"]) == expected
     assert ("start_side" in adjusted) is (expected[0] is not None)
