@@ -592,6 +592,16 @@ def _payload_signature(
     )
 
 
+def _without_suggestion(comment: dict[str, Any]) -> dict[str, Any]:
+    """Discard a replacement before GitHub 422 recovery changes its target."""
+    body = str(comment.get("body") or "")
+    prose, marker = _split_inline_marker(body)
+    before, separator, replacement = prose.rpartition("\n```suggestion\n")
+    if separator and replacement.endswith("\n```"):
+        return {**comment, "body": before + marker}
+    return comment
+
+
 def _demote_inline_comment_from_payload(
     payload: dict[str, Any],
     index: int,
@@ -601,7 +611,7 @@ def _demote_inline_comment_from_payload(
     if index < 0 or index >= len(comments):
         return None
     comment = comments.pop(index)
-    demoted = format_demoted_inline_comment(comment)
+    demoted = format_demoted_inline_comment(_without_suggestion(comment))
     updated = dict(payload)
     updated["body"] = append_demoted_inline_comments(str(payload.get("body") or ""), [demoted])
     if comments:
@@ -639,6 +649,12 @@ _INLINE_FINDING_MARKER_RE = re.compile(r"\n\n<!-- mergecraft-finding:v1:[^>]*-->
 INLINE_COMMENT_MAX_CHARS = 65_000
 
 
+def _split_inline_marker(body: str) -> tuple[str, str]:
+    """Keep the durable fingerprint at the end when editing an inline comment."""
+    match = _INLINE_FINDING_MARKER_RE.search(body)
+    return (body[: match.start()], match.group(0)) if match else (body, "")
+
+
 def truncate_inline_comment_body(body: str) -> str:
     """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker.
 
@@ -649,9 +665,7 @@ def truncate_inline_comment_body(body: str) -> str:
     """
     if len(body) <= INLINE_COMMENT_MAX_CHARS:
         return body
-    match = _INLINE_FINDING_MARKER_RE.search(body)
-    tail = match.group(0) if match else ""
-    head = body[: match.start()] if match else body
+    head, tail = _split_inline_marker(body)
     # Binary search the longest prefix whose prefix plus marker still fits; the
     # marker's digit count depends on how much is dropped, so recompute it per
     # candidate rather than assuming a fixed suffix length.
@@ -944,6 +958,8 @@ async def _reanchor_inline_comments_against_pull_files(
     kept: list[dict[str, Any]] = []
     demoted: list[str] = []
     for comment in list(current.get("comments") or []):
+        original = comment
+        comment = _without_suggestion(comment)
         index = indexes.get(str(comment.get("path") or ""))
         if index is None:
             demoted.append(format_demoted_inline_comment(comment))
@@ -953,7 +969,7 @@ async def _reanchor_inline_comments_against_pull_files(
             if adjustment.demoted_body:
                 demoted.append(adjustment.demoted_body)
             continue
-        kept.append(adjustment.comment)
+        kept.append(original if adjustment.action == "kept" else adjustment.comment)
 
     updated = dict(current)
     if demoted:
@@ -1723,13 +1739,6 @@ async def publish_github_review(
             "body": prepared_body,
             "fingerprint": raw_fingerprint,
         }
-        if c.get("suggestion"):
-            suggestion = str(c["suggestion"])
-            item["body"] = (
-                f"{item['body']}\n```suggestion\n{suggestion}\n```"
-                if item["body"]
-                else f"```suggestion\n{suggestion}\n```"
-            )
         item["body"] = stamp_finding_fingerprint(
             path=item["path"],
             body=item["body"],
@@ -1758,9 +1767,18 @@ async def publish_github_review(
                 if adjustment.demoted_body:
                     demoted_bodies.append(adjustment.demoted_body)
                 continue
-            inline.append(adjustment.comment)
-        else:
-            inline.append(item)
+            item = adjustment.comment
+        # A replacement applies only to the exact lines the reviewer saw.
+        if (
+            c.get("suggestion")
+            and item.get("line") == line
+            and item.get("start_line") == c.get("start_line")
+        ):
+            prose, marker = _split_inline_marker(item["body"])
+            suggested = f"{prose}\n```suggestion\n{c['suggestion']}\n```{marker}"
+            if len(suggested) <= INLINE_COMMENT_MAX_CHARS:
+                item["body"] = suggested
+        inline.append(item)
     if review_settings.recall_pass:
         inline = strip_recall_inline_comments(ctx, inline, publish_sets=publish_sets)
     if demoted_bodies:
@@ -2005,6 +2023,8 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         if not path or not body.strip():
             continue
         comment: dict[str, Any] = {"path": path, "body": body}
+        if row.get("suggestion"):
+            comment["suggestion"] = row["suggestion"]
         fingerprint = _finding_identity(item)
         if fingerprint:
             comment["fingerprint"] = fingerprint

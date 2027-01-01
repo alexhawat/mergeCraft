@@ -17,7 +17,11 @@ from mergecraft.ci.sarif_ingest import (
 from mergecraft.classify.triage import TriageDecision
 from mergecraft.fast_path import load_triage_inputs, triage_pull_request
 from mergecraft.review_policy.ignore_paths import INPUT_ENV as IGNORE_PATHS_INPUT_ENV
-from mergecraft.review_policy.ignore_paths import list_pull_request_paths, resolve_review_ignore
+from mergecraft.review_policy.ignore_paths import (
+    all_ignored_reason,
+    list_pull_request_paths,
+    resolve_review_ignore,
+)
 from mergecraft.utils import gha_log
 
 if TYPE_CHECKING:
@@ -643,8 +647,8 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     and ``review.ignorePaths`` read from the operator's side of the pull request only,
     and is recorded on the tool state so ``checkout_pr`` trims the reviewer's diff.
     Only a ``pull_request`` / ``pull_request_target`` run whose complete file listing is
-    ignored skips the agent; it then records a ``skip`` triage tier, so the run passes
-    with "nothing to review" and approval is left to a human. Any doubt reviews: the
+    ignored skips the agent; it then records a ``skip`` triage tier, with a blocking
+    finding if a dependency lockfile was left unreviewed. Any doubt reviews: the
     listing is read for the event's head and base commits, and a listing that cannot
     be pinned to both, or is truncated, is not proof that every path is ignored.
 
@@ -707,7 +711,8 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
         return None
     if not _policy_on_listed_paths(ctx, paths, base_sha=base_sha, gate="ignore_paths"):
         return None
-    reason = f"nothing to review: all {len(ignored)} changed file(s) are ignored by config"
+
+    reason = all_ignored_reason(ignored)
     ctx.tool_state.ignored_review_paths = ignored
     ctx.tool_state.triage = TriageDecision(tier="skip", recognizer="ignorePaths", reason=reason)
     logger.warning("» {} — {}", ctx.tool_state.triage.record_line(), reason)

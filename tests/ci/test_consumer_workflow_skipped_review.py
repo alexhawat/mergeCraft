@@ -157,7 +157,9 @@ def test_ungated_templates_always_run_the_action(source: str) -> None:
     assert "HAS_AUTH" not in text
     assert list(doc["jobs"]) == ["mergecraft"]
     job = doc["jobs"]["mergecraft"]
-    review, queue = [step for step in job["steps"] if "alexhawat/mergeCraft@" in step["uses"]]
+    review, queue = [
+        step for step in job["steps"] if "alexhawat/mergeCraft@" in step.get("uses", "")
+    ]
     assert (
         review["if"]
         == "github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'"

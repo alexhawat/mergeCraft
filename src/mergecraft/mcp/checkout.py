@@ -42,7 +42,12 @@ from mergecraft.mcp.shared import (
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
 from mergecraft.mcp.tool_state import StoredPushDest, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE, degraded_checkout_reason
-from mergecraft.review_policy.ignore_paths import ReviewIgnore, filter_diff, rename_sources
+from mergecraft.review_policy.ignore_paths import (
+    ReviewIgnore,
+    all_ignored_reason,
+    filter_diff,
+    rename_sources,
+)
 from mergecraft.scm.pull_files import list_pull_files
 from mergecraft.utils.blocking import run_blocking, run_blocking_cleanup
 from mergecraft.utils.gha_log import warning
@@ -1400,8 +1405,8 @@ def _apply_review_ignore(
 
     A filter that would leave nothing in scope never yields an empty review that can
     approve. When the diff is complete, every changed file is provably ignored: the
-    run records the ``skip (ignorePaths)`` triage tier, which keeps
-    ``mergecraft-approval`` neutral whatever the agent submits. When the files-API
+    run records the ``skip (ignorePaths)`` triage tier, which prevents
+    approval and flags unreviewed dependency lockfiles for human review. When the files-API
     listing was truncated, the change set is unknown, so nothing is filtered.
     """
     ignore = ctx.tool_state.review_ignore
@@ -1440,13 +1445,14 @@ def _apply_review_ignore(
 
 
 def _record_all_ignored_skip(ctx: ToolContext, ignored: list[str]) -> None:
-    """Record the ``skip (ignorePaths)`` tier: nothing in scope, so approval stays neutral."""
+    """Record the ``skip (ignorePaths)`` tier: unreviewed locks still block approval."""
     from mergecraft.classify.triage import TriageDecision
 
     current = ctx.tool_state.triage
     if getattr(current, "tier", None) == "skip":
         return
-    reason = f"nothing to review: all {len(ignored)} changed file(s) are ignored by config"
+
+    reason = all_ignored_reason(ignored)
     ctx.tool_state.triage = TriageDecision(tier="skip", recognizer="ignorePaths", reason=reason)
     logger.warning("» Tier: skip (ignorePaths) — {}", reason)
 

@@ -102,7 +102,7 @@ async def test_every_file_ignored_skips_with_nothing_to_review(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("INPUT_IGNORE_PATHS", "host/evals/**/*.jsonl\nCHANGELOG.md")
-    ctx = _ctx(["CHANGELOG.md", "host/evals/a/b.jsonl", "uv.lock"])
+    ctx = _ctx(["CHANGELOG.md", "host/evals/a/b.jsonl", "app.min.js"])
 
     out = await _ignore_paths_gate(ctx)
 
@@ -113,7 +113,7 @@ async def test_every_file_ignored_skips_with_nothing_to_review(
     assert ctx.tool_state.ignored_review_paths == [
         "CHANGELOG.md",
         "host/evals/a/b.jsonl",
-        "uv.lock",
+        "app.min.js",
     ]
 
 
@@ -350,3 +350,37 @@ async def test_renaming_an_instruction_file_is_not_all_ignored(
     assert await _ignore_paths_gate(ctx) is None
 
     assert ctx.tool_state.triage is None
+
+
+@pytest.mark.asyncio
+async def test_unreviewed_lockfile_blocks_even_with_other_ignored_files() -> None:
+    ctx = _ctx(["CHANGELOG.md", "pkg/uv.lock"])
+    out = await _ignore_paths_gate(ctx)
+    assert isinstance(out, SkipAgentReview)
+    assert "human review" in out.reason
+    from mergecraft.policy.review import ensure_policy_evaluated
+
+    (finding,) = ensure_policy_evaluated(ctx.tool_context)
+    assert (finding.scope, finding.severity, finding.path) == ("change", "Major", "pkg/uv.lock")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("files", [["notes.lock"], ["src/app.py", "uv.lock"]])
+async def test_non_dependency_or_mixed_changes_review(files: list[str]) -> None:
+    ctx = _ctx(files)
+    assert await _ignore_paths_gate(ctx) is None
+    assert ctx.tool_state.review_ignore.is_ignored("uv.lock")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["pkg/Pipfile.lock", "pkg/go.sum"])
+async def test_operator_ignored_lockfile_still_blocks(filename: str) -> None:
+    from mergecraft.policy.review import ensure_policy_evaluated
+
+    settings = RepoSettings.model_validate(
+        {"review": {"ignorePathDefaults": False, "ignorePaths": ["**/*.lock", "**/go.sum"]}}
+    )
+    ctx = _ctx([filename], settings=settings)
+    assert isinstance(await _ignore_paths_gate(ctx), SkipAgentReview)
+    (finding,) = ensure_policy_evaluated(ctx.tool_context)
+    assert (finding.path, finding.severity) == (filename, "Major")

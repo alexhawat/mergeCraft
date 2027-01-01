@@ -18,7 +18,7 @@ The full input list:
 | `codex_sandbox` | _(unset)_ | Request Codex platform-sandbox policy for this run. Set to danger-full-access to ask mergeCraft to skip Codex's nested bubblewrap/Landlock sandbox when the runner is already isolated (for example inside a Docker container action). This input is a request only: trust.agentSandbox in the consuming repo's .mergecraft/config.yaml decides whether it is granted. Fork heads always refuse regardless of tier. mergeCraft's own shell/push controls are unaffected. See docs/trust-policy.md. |
 | `cwd` | _(unset)_ | Working directory for the agent (defaults to GITHUB_WORKSPACE) |
 | `discuss` | `disabled` | Enable replies to trusted human mentions in existing inline review threads on native pull_request_review_comment events. Use a separate Discuss workflow and a reviewer App or PAT. Defaults to disabled. |
-| `ignore_paths` | _(empty)_ | Globs (newline- or comma-separated, `**` crosses directories) whose changed files are left out of the diff the reviewer sees. The review lists them as "not reviewed (ignored by config)", and a pull request whose every changed file is ignored finishes with a passing "nothing to review" result, approval left to a human. Matched against the whole repo-relative path, like a workflow `paths` filter. Added to the built-in defaults (`**/CHANGELOG.md`, `**/*.lock`, `**/package-lock.json`, minified `*.min.js` / `*.min.css` files) and to `review.ignorePaths` from the base branch's `.mergecraft/config.yaml`; set `review.ignorePathDefaults: false` there to review the defaults. A `generated/` directory is reviewed unless a glob such as `**/generated/**` names it. Example: `host/evals/**/*.jsonl`. Default: empty (defaults only). |
+| `ignore_paths` | _(empty)_ | Globs (newline- or comma-separated, `**` crosses directories) whose changed files are left out of the diff the reviewer sees. The review lists them as "not reviewed (ignored by config)". When every file is ignored, a changed dependency lockfile blocks approval for human review. Otherwise approval stays neutral unless a policy rule blocks it. Globs match the whole repository-relative path. Added to the built-in defaults (CHANGELOG.md, uv.lock, poetry.lock, Cargo.lock, yarn.lock, Gemfile.lock, composer.lock, pnpm-lock.yaml, package-lock.json, Pipfile.lock, go.sum and minified `*.min.js` / `*.min.css` files at any depth) and to `review.ignorePaths` from the base branch's `.mergecraft/config.yaml`; set `review.ignorePathDefaults: false` there to review the defaults. A `generated/` directory is reviewed unless a glob such as `**/generated/**` names it. Example: `host/evals/**/*.jsonl`. Default: empty (defaults only). |
 | `logfire-token` | _(empty)_ | Direct logfire token. Wire from a `LOGFIRE_TOKEN` GitHub Actions secret (interpolated in your workflow YAML, not written literally here) so the secret never appears in the workflow file. Held at runtime only; never inlined into config dumps. |
 | `model` | _(unset)_ | Model to use — a curated slug (e.g. anthropic/claude-opus, tokenhub/hy3, opencode-go/deepseek-v4.1-flash) or a raw models.dev specifier. Overrides repo settings. OpenAI-compatible gateways: set TOKENHUB_API_KEY (or MERGECRAFT_CUSTOM_PROVIDER_*), or register the provider under `providers:` and set LLM_PROVIDER_<N>_API_KEY. Default behaviour: the supplied `model:` becomes the **head** of the configured chain — the repo's `models:` list (and any `modelFallbacks:`) is retained as the tail and walked on credential miss or retryable failure. To restore the legacy "use exactly this model, suppress the chain" semantics, set `model_pin: enabled`. |
 | `model_pin` | _(unset)_ | Choose the chain semantics for the `model:` input. Leave unset to follow the repository's `.mergecraft/config.yaml` `modelPin` setting. Set to `enabled` to collapse the chain to `[model]` (suppress the configured `models:` / `modelFallbacks:` fallbacks); set to `disabled` to force the chain-preserving behaviour for this run, overriding a repository `modelPin: true`. An explicit value here wins over the repository setting. |
@@ -54,17 +54,20 @@ respectively.
 ### When every changed file is ignored
 
 A pull request whose every changed file matches `ignore_paths`, `review.ignorePaths`
-or the built-in defaults runs no review. `mergecraft-approval` is `neutral` ("nothing
-to review", approval left to a human), and the `evidence_packet` output records
-`triage.tier: skip` with `triage.recognizer: ignorePaths`. The ignore decision uses
+or the built-in defaults skips the agent. The `evidence_packet` output records
+`triage.tier: skip` with `triage.recognizer: ignorePaths`. A changed dependency
+lockfile requires human review and fails `mergecraft-approval`, even if a custom
+glob ignored it. Otherwise approval stays neutral unless policy blocks it.
+The ignore decision uses
 the base branch's configuration, so a pull request cannot add a glob that makes its
 own files ignored. Instruction and skill files, a review skill's `references/` files,
 agent configuration and `.mergecraft/` are never ignored, so a pull request that
 changes one of them is reviewed whatever the globs say.
 
+The starter job requires approval success on same-repository pull requests.
 The hardened workflow's review job (`examples/workflows/mergecraft-hardened.yml`)
-passes that pull request unreviewed. It reads the reason from this run's
-`evidence_packet` output, and passes only after the `neutral` approval check is
+allows the neutral ignore-paths exception only when the skip is recorded in
+this run's `evidence_packet` and the neutral approval check is
 attributed to this run and head. The job log shows a notice such as
 `nothing to review: all 2 changed files are ignored by review.ignorePaths; passing
 without a review`, and the job summary says the pull request was not reviewed. Every

@@ -1411,7 +1411,16 @@ def _dispatch_row_as_agent_finding(row: dict[str, Any]) -> Any | None:
             fingerprint=typed.fingerprint,
             **provenance,
         )
-    allowed = {"path", "body", "severity", "line", "start_line", "end_line", "fingerprint"}
+    allowed = {
+        "path",
+        "body",
+        "severity",
+        "line",
+        "start_line",
+        "end_line",
+        "fingerprint",
+        "suggestion",
+    }
     try:
         return AgentFinding.model_validate(
             {k: v for k, v in row.items() if k in allowed} | provenance
@@ -1727,6 +1736,10 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                                 "enum": list(FINDING_SEVERITIES),
                             },
                             "body": {"type": "string"},
+                            "suggestion": {
+                                "type": ["string", "null"],
+                                "description": "Replacement text for the exact cited lines.",
+                            },
                             "fingerprint": {"type": "string"},
                         },
                         "required": ["path", "body", "severity"],

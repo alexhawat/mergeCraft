@@ -55,7 +55,9 @@ def test_both_readers_agree_on_every_status(status: CheckStatus) -> None:
     from mergecraft.agents.gates import has_failed_required_static_check
 
     outcome = AnalyzerOutcome(name="lint", command="make lint", status=status, output="")
-    gate_blocks = has_failed_required_static_check([{"name": "lint", "status": status}])
+    gate_blocks = has_failed_required_static_check(
+        [{"name": "lint", "status": status, "provenance": "declared"}]
+    )
     assert outcome.passed is not gate_blocks, (
         f"{status!r}: analyzer says passed={outcome.passed}, gate blocks={gate_blocks}"
     )
@@ -70,7 +72,9 @@ def test_ci_substituted_gate_does_not_reject_the_terminal_approve() -> None:
     """
     from mergecraft.mcp.verdict import build_validation_state, validate_submission
 
-    state = build_validation_state(static_checks=[{"name": "lint", "status": "satisfied-by-ci"}])
+    state = build_validation_state(
+        static_checks=[{"name": "lint", "status": "satisfied-by-ci", "provenance": "declared"}]
+    )
     result = validate_submission(
         {"verdict": "approve", "summary": "no findings", "findings": []},
         state=state,

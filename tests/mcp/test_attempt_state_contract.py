@@ -326,7 +326,7 @@ def test_a_rerun_clears_the_retained_failure(tmp_path: Path) -> None:
     state.static_checks = [{"name": "lint", "status": "failed"}]
     reset_attempt_review_state(state)
     # ``_persist_static_checks`` replaces a same-name row with the rerun's outcome.
-    state.static_checks = [{"name": "lint", "status": "passed"}]
+    state.static_checks = [{"name": "lint", "status": "passed", "provenance": "declared"}]
 
     result = validate_submission(
         {"verdict": "approve", "summary": "no findings", "findings": []},

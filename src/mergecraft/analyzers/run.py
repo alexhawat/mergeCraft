@@ -70,7 +70,7 @@ CheckStatus = Literal[
 ]
 
 # Statuses that mean "this environment produced no verdict about the diff".
-_NO_VERDICT: frozenset[str] = frozenset({"unavailable", "declared-but-cannot-run"})
+NO_VERDICT_STATUSES: frozenset[str] = frozenset({"unavailable", "declared-but-cannot-run"})
 
 PASSING_CHECK_STATUSES: frozenset[str] = frozenset({"passed", "satisfied-by-ci"})
 """The single answer to "does this gate row count as passing?".
@@ -119,7 +119,7 @@ class AnalyzerOutcome:
 
     @property
     def ran(self) -> bool:
-        return self.status not in _NO_VERDICT
+        return self.status not in NO_VERDICT_STATUSES
 
 
 def _run_tmpdir(plan: AnalyzerPlan, *, output_dir: Path | None = None) -> Path:
