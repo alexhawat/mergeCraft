@@ -366,11 +366,19 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                     reply["config"]["analyzers"] = base["analyzers"]
             elif kind == "compute":
                 path = payload["name"].replace("stage-", "stages/")
+                if mode == "reject-preset" and path == "edit":
+                    payload["body"]["operations"][-1]["path"] = "unknown.stage"
                 response = client.post("/api/hosted/" + path, json=payload["body"])
+                if mode == "reject-preset" and path == "edit" and response.is_error:
+                    return {"ok": False, "error": response.json()["error"]}
                 if path == "stages/parse" and response.status_code == 422:
                     return {"ok": False, "error": response.json()["error"]}
                 response.raise_for_status()
                 reply = response.json()
+                if mode == "old-guidance" and path == "stages/schema":
+                    rows = reply["schema"]["properties"]["analyzers"]["x-analyzers"]
+                    rows[0].pop("purpose", None)
+                    rows[0]["example"] = "error → Major"
                 if mode == "translated" and path == "catalog":
                     reply["lenses"] = [
                         {"id": "future", "title": "陌生" * 100},
@@ -1253,3 +1261,112 @@ def test_base_security_lens(hosted: Any) -> None:
     lens.wait_for(state="detached")
     assert page.evaluate(latest)["baseText"] == CONFIG_YAML
     assert not page.evaluate("messages.some(m=>m.type.startsWith('save') || m.type==='set-key')")
+
+
+def _filtered_library(frame: Any) -> Any:
+    frame.locator('[data-node="analyzers"]').click()
+    library = frame.locator(".analyzer-library")
+    library.get_by_placeholder("Search analyzers").fill("actionlint")
+    library.get_by_label("All categories", exact=True).select_option("ci")
+    library.get_by_label("All sources", exact=True).select_option("inherited")
+    library.get_by_label("All states", exact=True).select_option("auto")
+    library.get_by_text("1 shown · 3 of 70 on.", exact=False).wait_for()
+    return library
+
+
+def _check_filters(library: Any) -> None:
+    assert library.get_by_placeholder("Search analyzers").input_value() == "actionlint"
+    assert library.get_by_label("All categories", exact=True).input_value() == "ci"
+    assert library.get_by_label("All sources", exact=True).input_value() == "inherited"
+    assert library.get_by_label("All states", exact=True).input_value() == "auto"
+
+
+def test_analyzer_guidance_and_filters(hosted: Any) -> None:
+    _, frame = hosted
+    library = _filtered_library(frame)
+    library.get_by_text("actionlint · auto · inherited").click()
+    text = library.locator(".analyzer-results").inner_text()
+    assert "Example:" in text
+    assert "workflow" in text
+    assert "Remedy:" in text
+    assert "Severity: error → Major" in text
+    library.get_by_role("button", name="actionlint On", exact=True).click()
+    library.get_by_text("0 shown · 4 of 70 on.", exact=False).wait_for()
+    _check_filters(library)
+    library.get_by_label("All sources", exact=True).select_option("override")
+    library.get_by_label("All states", exact=True).select_option("on")
+    library.get_by_text("actionlint · on · override").click()
+    library.get_by_role("button", name="actionlint Reset").click()
+    library.get_by_text("0 shown · 3 of 70 on.", exact=False).wait_for()
+    assert library.get_by_label("All sources", exact=True).input_value() == "override"
+    assert library.get_by_label("All states", exact=True).input_value() == "on"
+
+
+@pytest.mark.parametrize("hosted", ["old-guidance"], indirect=True)
+def test_missing_analyzer_guidance(hosted: Any) -> None:
+    _, frame = hosted
+    library = _filtered_library(frame)
+    library.get_by_text("actionlint · auto · inherited").click()
+    assert "Guidance unavailable" in library.locator(".analyzer-results").inner_text()
+
+
+def test_analyzer_preset_transaction(hosted: Any) -> None:
+    page, frame = hosted
+    library = _filtered_library(frame)
+    latest = "messages.filter(m=>m.type==='effective').at(-1).payload.baseText"
+    dirty = "messages.filter(m=>m.type==='dirty').at(-1).payload.dirty"
+    initial = page.evaluate(latest)
+    workflow = library.get_by_role("button", name="Preview workflow checks")
+    workflow.click()
+    preview = library.locator(".preset-preview")
+    assert "2 changes" in preview.inner_text()
+    assert "zizmor" in preview.inner_text()
+    assert "actionlint" in preview.inner_text()
+    _check_guidance(frame)
+    preview.get_by_text("Cancel", exact=True).click()
+    assert page.evaluate(latest) == initial
+    assert not page.evaluate(dirty)
+    workflow.click()
+    preview.get_by_text("Apply preset", exact=True).click()
+    library.get_by_text("0 shown · 5 of 70 on.", exact=False).wait_for()
+    _check_filters(library)
+    applied = page.evaluate(latest)
+    assert yaml.safe_load(applied)["analyzers"]["overrides"] == {
+        "actionlint": {"enabled": True},
+        "zizmor": {"enabled": True},
+    }
+    assert page.evaluate(dirty)
+    frame.get_by_text("Undo", exact=True).click()
+    library.get_by_text("1 shown · 3 of 70 on.", exact=False).wait_for()
+    assert page.evaluate(latest) == initial
+    assert not page.evaluate(dirty)
+    frame.get_by_text("Redo", exact=True).click()
+    library.get_by_text("0 shown · 5 of 70 on.", exact=False).wait_for()
+    library.get_by_role("button", name="Preview catalog defaults").click()
+    assert preview.get_by_text("Apply preset", exact=True).is_disabled()
+    preview.get_by_label("Replace explicit overrides").check()
+    assert "2 changes" in preview.inner_text()
+    preview.get_by_text("Apply preset", exact=True).click()
+    library.get_by_text("1 shown · 3 of 70 on.", exact=False).wait_for()
+    assert page.evaluate(latest) == initial
+    assert not page.evaluate(dirty)
+    frame.get_by_text("Undo", exact=True).click()
+    library.get_by_text("0 shown · 5 of 70 on.", exact=False).wait_for()
+    assert page.evaluate(latest) == applied
+    assert page.evaluate(dirty)
+
+
+@pytest.mark.parametrize("hosted", ["reject-preset"], indirect=True)
+def test_refused_analyzer_preset(hosted: Any) -> None:
+    page, frame = hosted
+    library = _filtered_library(frame)
+    library.get_by_role("button", name="Preview workflow checks").click()
+    library.get_by_text("Apply preset", exact=True).click()
+    library.get_by_text("Preset not applied", exact=False).wait_for()
+    _check_filters(library)
+    assert "1 shown · 3 of 70 on." in library.inner_text()
+    assert (
+        page.evaluate("messages.filter(m=>m.type==='effective').at(-1).payload.baseText")
+        == CONFIG_YAML
+    )
+    assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
