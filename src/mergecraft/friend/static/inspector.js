@@ -10,6 +10,20 @@ import { modelPicker } from "./model-picker.js";
 
 const PRIMARY_NAMES = ["reviewer", "verifier", "orchestrator"];
 
+export function agentRestrictions(agent) {
+  const renameReason = !agent.explicit
+    ? "An implicit binding cannot be renamed"
+    : PRIMARY_NAMES.includes(agent.name)
+      ? "A role-named primary agent cannot be renamed"
+      : null;
+  const deleteReason = !agent.explicit
+    ? "An implicit binding cannot be deleted"
+    : !agent.deletable
+      ? `The pipeline needs at least one ${agent.role}`
+      : null;
+  return { rename: renameReason, remove: deleteReason };
+}
+
 function button(id, label, onClick, reason) {
   const node = element("button", "small", label, id);
   node.type = "button";
@@ -225,11 +239,7 @@ function agentSection(agent, view, catalog, handlers) {
   explain(renameInput, "agent.name", "New agent name");
   renameInput.setAttribute("aria-label", "New agent name");
   renameRow.appendChild(renameInput);
-  const renameReason = !agent.explicit
-    ? "An implicit binding cannot be renamed"
-    : PRIMARY_NAMES.includes(agent.name)
-      ? "A role-named primary agent cannot be renamed"
-      : null;
+  const { rename: renameReason, remove: deleteReason } = agentRestrictions(agent);
   const renameButton = button(
     "agent.rename", "Rename",
     () =>
@@ -248,11 +258,6 @@ function agentSection(agent, view, catalog, handlers) {
   renameRow.appendChild(renameButton);
   section.appendChild(renameRow);
 
-  const deleteReason = !agent.explicit
-    ? "An implicit binding cannot be deleted"
-    : !agent.deletable
-      ? `The pipeline needs at least one ${agent.role}`
-      : null;
   const deleteRow = element("div", "delete-row");
   if (deleteReason) {
     deleteRow.appendChild(element("p", "muted", deleteReason));

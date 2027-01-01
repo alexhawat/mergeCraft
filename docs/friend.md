@@ -157,9 +157,10 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
-- a graph with wrapping cards. Select a card with Enter or a click. F2,
-  right-click or a second click opens its editing controls. **Back to graph**
-  returns focus. Use **Find** for a card or model. Drag an agent vertically or
+- a graph with wrapping cards. Select a card with Enter or a click. Double-click
+  or press F2 for a larger editor. Right-click, press Shift+F10 or tap **⋯**
+  for card actions. **Escape** closes the menu or expanded editor and
+  returns focus to the card. Use **Find** for a card or model. Drag an agent vertically or
   use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
   spacing. Moving a card never changes execution order. To make B run after
   A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
@@ -261,6 +262,12 @@ computes, so the same document always produces the same drawing; the Fit and
 100% buttons scale the view.
 
 ## Editing the roster
+
+In the hosted graph, open **⋯** to configure, rename, duplicate, insert or
+remove a reviewer. Unavailable actions explain the restriction. Renaming a
+my-ci reviewer changes its label and keeps its dependency ID. Removing the
+last my-ci reviewer restores the base roster. **Reset position** clears only
+the selected card’s manual spacing.
 
 The editor applies the same roster rules as the command line, and every edit is
 posted to the server as one operation that it checks before answering. A

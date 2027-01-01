@@ -364,7 +364,7 @@ function createNodeButton(model, canvas, svg, handlers) {
   }
   button.addEventListener("click", (event) => {
     if (button._dragged && event.detail) return;
-    handlers.select?.(model.id);
+    handlers.select?.(model.id, event);
   });
   button.addEventListener("focus", () => handlers.focus?.(model.id));
   canvas.appendChild(button);
@@ -747,6 +747,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
   const buttons = [...canvas.querySelectorAll(".graph-node")];
   const handles = new Map([...canvas.querySelectorAll(".node-handle")]
     .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
+  const menus = new Map();
   const paths = graphEdgePaths(svg);
   const zoom = (scale) => {
     presentation.scale = scale;
@@ -788,10 +789,13 @@ function hostedTools(pane, mount, view, selected, handlers) {
       const box = layout.nodes[id];
       button.style.left = box.x + "px";
       button.style.top = box.y + "px";
+      const actions = menus.get(id);
+      actions.style.left = box.x + 2 + "px";
+      actions.style.top = box.y + 2 + "px";
       const handle = handles.get(id);
       if (handle) {
-        handle.style.left = box.x + box.w - 18 + "px";
-        handle.style.top = box.y - 10 + "px";
+        handle.style.left = box.x + box.w - 34 + "px";
+        handle.style.top = box.y + 2 + "px";
       }
     }
     if (presentation.fit) {
@@ -893,12 +897,34 @@ function hostedTools(pane, mount, view, selected, handlers) {
       event.preventDefault?.();
       handlers.expand(id);
     };
-    node.addEventListener("contextmenu", edit);
+    const menu = (event) => {
+      event.preventDefault?.();
+      handlers.menu?.(id, node, () => {
+        presentation.offsets.delete(id);
+        position();
+      });
+    };
+    const actions = element("button", "node-actions", "⋯");
+    actions.type = "button";
+    actions.setAttribute("data-actions-for", id);
+    actions.setAttribute("aria-label", "Actions for " + id);
+    actions.setAttribute("aria-haspopup", "menu");
+    explain(actions, "graph.actions", "Card actions", { text: "Open card actions (Shift+F10)." });
+    actions.addEventListener("click", menu);
+    canvas.appendChild(actions);
+    menus.set(id, actions);
+    node.addEventListener("contextmenu", menu);
     node.addEventListener("dblclick", edit);
-    node.addEventListener("keydown", (event) => {
-      if (event.key === "F2" || (event.shiftKey && event.key === "F10")) edit(event);
-    });
     const handle = handles.get(id);
+    node.setAttribute("aria-keyshortcuts", handle
+      ? "F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "F2 Shift+F10");
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "F2") return edit(event);
+      if (event.shiftKey && event.key === "F10") return menu(event);
+      if (!handle || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
+    });
     if (!handle) continue;
     handle.addEventListener("click", (event) => {
       if (event.detail === 0) edit(event);
@@ -907,12 +933,6 @@ function hostedTools(pane, mount, view, selected, handlers) {
       presentation.offsets.set(id, Math.max(0, Math.min(800, offset)));
       position();
     };
-    node.setAttribute("aria-keyshortcuts", "F2 Alt+ArrowUp Alt+ArrowDown");
-    node.addEventListener("keydown", (event) => {
-      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
-    });
     node.addEventListener("pointerdown", (event) => {
       node._dragged = false;
       if (event.button !== 0 || event.pointerType === "touch") return;
