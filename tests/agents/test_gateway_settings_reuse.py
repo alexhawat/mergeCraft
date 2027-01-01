@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import inspect
 from pathlib import Path
 from unittest.mock import patch
 
@@ -145,18 +145,14 @@ def test_no_caller_signature_changed() -> None:
     lane E (plan 18) rewires Codex for the credential broker; broker behavior is
     pinned in ``test_codex_credential_broker.py``. Whole-file freeze of
     ``opencode.py`` is too blunt: prompt-body stamping on the HTTP return path
-    is allowed; only ``build_custom_provider``
-    signature stays pinned to ``origin/pre-0.0.1``.
+    is allowed. Only the arguments of ``build_custom_provider`` are pinned.
     """
-    rel = "src/mergecraft/agents/opencode.py"
-    proc = subprocess.run(
-        ["git", "show", f"origin/pre-0.0.1:{rel}"],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    trunk = proc.stdout
-    current = (_REPO_ROOT / "src/mergecraft/agents/opencode_config.py").read_text(encoding="utf-8")
+    from mergecraft.agents import opencode, opencode_config
+
+    # PR #868, src/mergecraft/agents/opencode.py at
+    # 9c807097f1d9aaaf4dd695f75087c68611f49764
+    trunk = "def build_custom_provider(model: str | None) -> dict[str, object] | None: ..."
+    assert opencode.build_custom_provider is opencode_config.build_custom_provider
+    current = inspect.getsource(opencode_config)
     assert _gateway_caller_signatures(current) == _gateway_caller_signatures(trunk)
     assert set(_gateway_caller_signatures(current)) >= _GATEWAY_CALLERS
