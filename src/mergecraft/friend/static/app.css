@@ -1306,3 +1306,10 @@ main:has(.hosted-pipeline) {
 .graph-workspace .edge.path-upstream {
   stroke-dasharray: 8 4;
 }
+
+.graph-menu button:disabled {
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  cursor: not-allowed;
+}

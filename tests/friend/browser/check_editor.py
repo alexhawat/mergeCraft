@@ -344,7 +344,7 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                         "role": "reviewer",
                         "modelChain": [slot["model"] for slot in chain],
                     }
-                    if mode == "graph" and item["after"]:
+                    if mode == "graph" and isinstance(item, dict) and item.get("after"):
                         agents[name]["after"] = item["after"]
                 reply["origins"]["agents"] = {name: "my-ci" for name in agents}
                 if mode == "long":
