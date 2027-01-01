@@ -983,7 +983,7 @@ async function start() {
       }
     }
   });
-  drawShell();
+  drawShell().content.appendChild(notice("Checking reviewer roster…"));
 
   let load;
   try {

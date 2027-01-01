@@ -38,7 +38,10 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
-Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
+Use **+ Reviewer** to add a reviewer or **Templates** to preview a replacement.
+**Cancel setup** leaves the draft unchanged. **Add lens** searches the catalog
+and lets you choose a base reviewer to wait for. See
+[Library and templates](#library-and-templates) for scheduling and model selection.
 
 Cancelling a key prompt leaves your draft and undo history intact. Storing a
 key refreshes the names available to the editor. Saving settings acknowledges
@@ -488,6 +491,28 @@ button: `mergecraft provider auth <provider> --scope github` (or `--scope both`
 in a local checkout).
 
 ## Library and templates
+
+In the hosted editor, **Set up your first reviewer** appears only after
+the current configuration loads with review enabled and no reviewer.
+Inherited and locked reviewers count. A missing key blocks an existing
+reviewer. A verifier checks findings and cannot take the reviewer’s place.
+Removing the last managed reviewer brings back the base roster. Wait for
+that check before deciding whether to add another reviewer. Adding one
+leaves the review switch unchanged.
+
+**Templates** compares the current reviewers and verifiers with the proposed
+my-ci roster. Check which reviewers start in parallel, which wait, and the
+credential name for each model. **Apply template** replaces the managed
+roster in one undoable step. Managed reviewers take precedence over base
+reviewers. The base file and verifier stay unchanged.
+
+**Add lens** edits the base draft. Choose an editable base reviewer under
+**Runs after**, or leave it at **nothing** to run in parallel. Selecting an
+inherited reviewer records its binding in the draft. A managed or locked
+reviewer cannot serve as a base dependency. Scheduling does not copy a
+model. Check the lens inspector for its assigned or inherited chain. If the
+chain is empty, choose a registered **Primary model** and add it before
+saving. Use **Undo** to remove a newly added lens.
 
 The **Library** page keeps pipelines you want to reuse. Each pipeline is one
 YAML file in the library directory (`--library-dir`, by default

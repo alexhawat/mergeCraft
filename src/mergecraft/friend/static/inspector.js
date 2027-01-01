@@ -113,16 +113,21 @@ function chainRows(agent, catalog, handlers) {
 function addFallback(agent, catalog, handlers) {
   if (catalog?.models || handlers.hosted) {
     const row = element("div", "chain-add");
-    const add = button("slot.fallback", "+ Add fallback model", () =>
+    const first = handlers.hosted && agent.lens && !agent.modelChain?.length;
+    const label = first ? "Primary model" : "Fallback model";
+    const add = button(first ? null : "slot.fallback", first ? "+ Add primary model" : "+ Add fallback model", () =>
       handlers.edit?.({ kind: "chain.assign", name: agent.name,
         slot: `p${agent.modelChain?.length || 0}`, slug: add.value }),
     );
+    if (first) explain(add, "lens.primary", "Add primary model", {
+      text: "Choose a registered model to start the lens chain in the base configuration.",
+    });
     add.disabled = true;
     row.appendChild(modelPicker(catalog, "", (slug) => {
       add.value = slug;
       add.disabled = false;
       add.textContent = `+ Add ${slug}`;
-    }, { base: true, refreshCatalog: handlers.refreshCatalog, label: "Fallback model" }));
+    }, { base: true, refreshCatalog: handlers.refreshCatalog, label }));
     row.appendChild(add);
     return row;
   }
@@ -157,6 +162,21 @@ function agentSection(agent, view, catalog, handlers) {
   section.appendChild(
     element("p", "muted", agent.lens ? `lens: ${agent.lens}` : `role: ${agent.role}`),
   );
+
+  if (handlers.hosted && agent.lens) {
+    const binding = handlers.binding;
+    if (!agent.modelChain?.length) {
+      const warning = element("p", "key-missing",
+        "No usable model for this lens. Assign a registered model or check the default model chain before saving.");
+      warning.setAttribute("role", "alert");
+      section.appendChild(warning);
+    } else if (binding) {
+      const source = binding.modelChain?.length || binding.model
+        ? "This lens uses a model configured on its base binding."
+        : "This lens inherits the default model chain from the base configuration.";
+      section.appendChild(element("p", "muted", source));
+    }
+  }
 
   const others = (view.agents || [])
     .filter((other) => other.name !== agent.name && other.role === agent.role &&
