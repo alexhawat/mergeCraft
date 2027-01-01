@@ -207,3 +207,15 @@ test("hosted graph exposes edit from keyboard and context menu", async () => {
   assert.ok(pane.querySelector(".graph-tool-layout"));
   assert.ok(pane.querySelector(".graph-tool-find"));
 });
+
+test("hosted bounds include edge corridors and an off-left publish stage", async () => {
+  const { reflowCards } = await graph();
+  const view = structuredClone(VIEW);
+  view.layout.nodes.publish = { x: -140, y: 600, w: 176, h: 64 };
+  view.stages.push({ id: "publish" });
+  view.layout.paths[0].points[1][0] = 1600;
+  const layout = reflowCards(view, new Map(), new Map());
+  assert.ok(layout.nodes.publish.x >= 0);
+  assert.ok(layout.width > layout.paths[0].points[1][0]);
+  assert.equal(view.layout.nodes.publish.x, -140);
+});

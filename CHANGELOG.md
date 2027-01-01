@@ -308,6 +308,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The hosted pipeline editor wraps forms and opens the inspector as a sheet
+  in narrow frames. Graph controls have their own space above the canvas.
+  **Fit** keeps labels readable and **100%** shows full credential warnings.
+  Compatible hosts can expand the frame and open repository search with
+  Ctrl+K or Cmd+K.
+
 - The hosted editor clears its unsaved warning when resetting an analyzer
   restores the loaded configuration. Undo and Redo still work. Rejected
   timeouts and model IDs stay visible in the editor and in Issues, and a
