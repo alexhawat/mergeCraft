@@ -37,6 +37,11 @@ commit SHA, or a release tag ([`docs/distribution.md`](distribution.md)).
    `CLAUDE_CODE_OAUTH_TOKEN`.
 3. Open a pull request, or run the workflow with `workflow_dispatch`.
 
+Require the starter workflow's `mergecraft` job in branch protection. On same-repository
+pull requests it checks `mergecraft-approval` on the head commit and fails unless
+it succeeds, including when the result is neutral, missing or unreadable after retries.
+Fork pull requests skip enforcement because reviewer secrets are unavailable.
+
 For a pinned runtime without managing Python versions, the container image ships
 a compatible interpreter; no local Python install is needed.
 

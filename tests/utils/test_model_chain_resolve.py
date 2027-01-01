@@ -165,3 +165,46 @@ async def test_model_chain_caps_attempts_at_max_depth(
         )
     assert len(attempts) == 3, "the cap, not the chain length, must stop it"
     assert len(attempts) < _MAX_FALLBACK_DEPTH, "cap must bind below the default depth"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "infra"),
+    [
+        ("HTTP 429", True),
+        ("HTTP 503", True),
+        ("connection reset", True),
+        ("quota exceeded", True),
+        ("review failed", False),
+        ("agent crashed", False),
+        ("agent timed out", False),
+    ],
+)
+async def test_exhausted_chain_outcome(monkeypatch: MonkeyPatch, error: str, infra: bool) -> None:
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+    from mergecraft.agents.shared import INFRA_REASON_KEY
+    from mergecraft.main_outcome import _classify_outcome
+
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("CODEX_AUTH_JSON", '{"access_token":"test-token"}')
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.agent_binary_available", lambda _slug: True
+    )
+
+    async def fail(_slug: str) -> AgentResult:
+        return AgentResult(
+            success=False,
+            error=error,
+            metadata={"retryable": False, "failover_eligible": True}
+            if error == "quota exceeded"
+            else {},
+        )
+
+    _, result = await run_with_model_chain(
+        settings=_chain_settings(["openai/gpt-5.3-codex"]), run_once=fail
+    )
+    outcome, _ = _classify_outcome(
+        result=result, setup_reason="", setup_policy="warn", prep_reason=None
+    )
+    assert outcome.value == ("infra_error" if infra else "failed")
+    assert result.metadata.get(INFRA_REASON_KEY) == ("provider_chain_exhausted" if infra else None)

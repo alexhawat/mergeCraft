@@ -349,9 +349,28 @@ jobs:
           esac
           exit 0
 
+  # Off until the HISTORY_INDEX_ENABLED repository variable is `true`. A fork pull
+  # request restores nothing, and neither does a manual run, which would search its
+  # own branch's caches first. `history-index.yml` is the one workflow that saves the
+  # index. The called job holds no secret and cannot fail this run.
+  history:
+    name: mergecraft review history
+    needs: changes
+    if: >-
+      vars.HISTORY_INDEX_ENABLED == 'true' &&
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.outputs.image_only != 'true' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/history-restore.yml
+
   review:
     name: mergecraft review attempts
-    needs: [changes, wait-for-ci]
+    # `history` is optional: `always()` below runs this job however it ended.
+    needs: [changes, wait-for-ci, history]
     # The cascade runs as three jobs: this one (prep + OpenCode Go + the Codex
     # routing decision), `review-codex` (the Codex rung, alone in the
     # codex-subscription-auth concurrency group) and `review-backstop` (the
@@ -659,29 +678,36 @@ jobs:
             echo "::notice title=mergecraft automatic split::automatic split not selected (${REASON_CODE:-not_selected}): ${REASON:-ordinary review applies}."
           fi
 
-      # Restore only: `history-index.yml` is the one workflow that saves this index.
-      # Off until the HISTORY_INDEX_ENABLED repository variable is `true`. A fork pull
-      # request restores nothing, and neither does a manual run, which would search
-      # its own branch's caches first. Extracting a cache can write outside the
-      # named path, so this runs before any step that handles pull request content
-      # and trusts the workflows that may save on the default branch: see
-      # docs/review-history.md. No outcome here changes the review. A later reader
-      # must require `steps.history.outputs.status == 'valid'`.
-      - name: Restore the review history index
-        id: history_restore
+      # The `history` job restored and checked the index, on a runner without secrets.
+      # This job takes one plain file from it, only when the digest matches, and does
+      # not open it. It runs before any step that handles pull request content. The
+      # review Action checks the index itself, after the review is published, and
+      # opens it read-only. No outcome here changes the review. A later reader must
+      # require `steps.history.outputs.status == 'valid'`.
+      - name: Download the checked review history index
+        id: history_download
         if: >-
           github.event_name == 'pull_request_target' &&
           env.IS_SAME_REPO == 'true' &&
-          vars.HISTORY_INDEX_ENABLED == 'true'
+          vars.HISTORY_INDEX_ENABLED == 'true' &&
+          needs.history.outputs.status == 'valid'
         continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
-          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            mergecraft-history-v1-
-      - name: Check the restored review history index
+          name: mergecraft-history-index.sqlite3
+          path: ${{ runner.temp }}/history-handoff
+          skip-decompress: true
+      - name: Download the checked review history index (retry)
+        if: steps.history_download.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-history-index.sqlite3
+          path: ${{ runner.temp }}/history-handoff
+          skip-decompress: true
+      - name: Accept the review history index
         id: history
         if: >-
           github.event_name == 'pull_request_target' &&
@@ -689,29 +715,10 @@ jobs:
           vars.HISTORY_INDEX_ENABLED == 'true'
         continue-on-error: true
         timeout-minutes: 3
-        run: |
-          set -uo pipefail
-          status=""
-          reason=""
-          # Every command is part of the condition: this shell stops at a failure
-          # elsewhere, and would then leave an unchecked file in place.
-          if ! {
-            result="$(uv run --frozen --no-dev mergecraft history check --json)" &&
-              status="$(jq -r '.status // ""' <<< "${result}")" &&
-              reason="$(jq -r '.reason // ""' <<< "${result}")"
-          }; then
-            status=""
-          fi
-          case "${status}" in
-            valid | absent | rejected) ;;
-            *)
-              rm -f "${RUNNER_TEMP}/mergecraft/history/index.sqlite3"
-              status="rejected"
-              reason="could not be checked"
-              ;;
-          esac
-          echo "status=${status}" >> "${GITHUB_OUTPUT}"
-          echo "- Review history index: ${status}${reason:+ (${reason})}" >> "${GITHUB_STEP_SUMMARY}"
+        env:
+          HISTORY_STATUS: ${{ needs.history.outputs.status }}
+          HISTORY_SHA256: ${{ needs.history.outputs.sha256 }}
+        run: python3 -I scripts/history_index_handoff.py accept
 
       - name: Skip when provider auth is not configured
         if: env.HAS_AUTH != 'true'
@@ -777,7 +784,7 @@ jobs:
             # bare tool (checkout_pr) makes Codex request a GitHub *plugin* that is
             # never installed in the Action image, then abort with
             # mergecraft-approval=neutral (alexhawat/mergeCraft#40).
-            text="Review pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names. If prior mergeCraft threads are resolved and the latest commits address them, submit approved:true with a short summary. Focus on correctness, security, regressions, missing tests, and maintainability. Leave concise, actionable comments only for issues that should be addressed before merge."
+            text="Review pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names. If prior mergeCraft threads are resolved and the latest commits address them, submit verdict: approve with a short summary. Focus on correctness, security, regressions, missing tests, and maintainability. Leave concise, actionable comments only for issues that should be addressed before merge."
             # The Action runs with `shell: disabled`, so the reviewer cannot run
             # lint/typecheck/tests itself. Hand it the CI outcome instead — and the
             # check_suite id, because no MCP tool can discover one. wait-for-ci
@@ -891,7 +898,7 @@ jobs:
           # records a neutral run in the sticky progress comment instead of
           # posting a formal review the next rung cannot supersede.
           MERGECRAFT_STICKY_ONLY_NEUTRAL: ${{ env.HAS_CODEX }}
-          # Empty unless this job restored the review history index. The index is
+          # Empty unless this job looked for the review history index. The index is
           # opened only when this says `valid`, only after the review is published,
           # and only when base `review.precedent.mode` is `shadow`.
           MERGECRAFT_HISTORY_STATUS: ${{ steps.history.outputs.status }}

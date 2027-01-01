@@ -884,6 +884,7 @@ def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> Non
         "changes",
         "image-review",
         "wait-for-ci",
+        "history",
         "review",
         "review-codex",
         "review-backstop",
@@ -1244,6 +1245,7 @@ def test_permissions_match_the_base_workflow_exactly() -> None:
             "pull-requests": "write",
         },
         "wait-for-ci": {"contents": "read", "checks": "read"},
+        "history": {"contents": "read"},
         "review": {
             "contents": "read",
             "actions": "read",

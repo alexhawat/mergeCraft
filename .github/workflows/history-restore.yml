@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+# Restores the review history index in a job that holds no secret.
+#
+# The index comes from a cache another run saved, and its text comes from anybody who
+# could comment. Unpacking a cache archive can also write outside the named path. So
+# this job does both, unpacking and the first read, and hands on one plain file with
+# its SHA-256. `mergecraft.yml` and `history-index.yml` call it; neither restores the
+# cache itself.
+#
+# Do not pass `secrets:` to this workflow, add a write permission, or run anything
+# here that a later job trusts. After the restore step the runner counts as hostile:
+# the callers verify the digest, and each reader checks the index again. See
+# docs/review-history.md, "Who may write it".
+#
+# Nothing here fails its caller. Without a `valid` status there is no history.
+name: Restore review history
+
+on:
+  workflow_call:
+    outputs:
+      status:
+        description: "`valid`, `absent` or `rejected`; empty when the job broke."
+        value: ${{ jobs.restore.outputs.status }}
+      sha256:
+        description: SHA-256 of the uploaded index; empty unless it is valid.
+        value: ${{ jobs.restore.outputs.sha256 }}
+
+permissions:
+  contents: read
+
+# A read-only cache token, also when a scheduled or manual run calls this.
+cache-mode: read
+
+jobs:
+  restore:
+    name: Restore the review history index
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      status: ${{ steps.seal.outputs.status }}
+      sha256: ${{ steps.seal.outputs.sha256 }}
+    steps:
+      # The caller's own commit: the default branch for `pull_request_target`,
+      # `schedule` and a manual run on it. Never a pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Not the bootstrap action: it restores a tool cache that other jobs save.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.29"
+          python-version: "3.14"
+          enable-cache: false
+      - name: Restore the review history index
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mergecraft/history/index.sqlite3
+          key: mergecraft-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergecraft-history-v1-
+      - name: Check the index and copy it for upload
+        id: seal
+        timeout-minutes: 3
+        run: uv run --frozen --no-dev python scripts/history_index_handoff.py seal
+      # One plain file, not a zip, so the job with the credentials unpacks nothing.
+      # `name` is what `overwrite` deletes on a re-run; the file name must equal it.
+      - name: Upload the checked index
+        if: steps.seal.outputs.status == 'valid'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-history-index.sqlite3
+          path: ${{ runner.temp }}/history-handoff/mergecraft-history-index.sqlite3
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1

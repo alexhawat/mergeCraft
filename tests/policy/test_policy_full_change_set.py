@@ -214,11 +214,11 @@ async def test_rename_source_is_evaluated(tmp_path: Path) -> None:
         base_files={
             "README.md": "base\n",
             "src/app.py": "VALUE = 1\n",
-            "infra/old.lock": "# lock v1\n",
+            "infra/uv.lock": "# lock v1\n",
         },
         head_files={"src/app.py": "VALUE = 2\n"},
-        rules=[rule("lockfile-owner", scope={"path": "infra/old.lock"})],
-        rename=("infra/old.lock", "infra/new.lock"),
+        rules=[rule("lockfile-owner", scope={"path": "infra/uv.lock"})],
+        rename=("infra/uv.lock", "infra/poetry.lock"),
     )
     ctx = _ctx_with_default_ignore(repo, tmp_path)
 
@@ -226,9 +226,9 @@ async def test_rename_source_is_evaluated(tmp_path: Path) -> None:
     assert is_error is False
     assert isinstance(payload, dict)
     delivered = _diff_text(payload["diffPath"])
-    assert "infra/old.lock" not in delivered
-    assert "infra/new.lock" not in delivered
-    assert payload["ignoredPaths"] == ["infra/new.lock"]
+    assert "infra/uv.lock" not in delivered
+    assert "infra/poetry.lock" not in delivered
+    assert payload["ignoredPaths"] == ["infra/poetry.lock"]
 
     rows = ensure_policy_evaluated(ctx)
 

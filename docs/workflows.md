@@ -2,6 +2,11 @@
 
 Advanced workflow patterns, local review, and `pull_request_target` gotchas moved off the landing README.
 
+Require the starter workflow's `mergecraft` job in branch protection. On same-repository
+pull requests it checks `mergecraft-approval` on the head commit and fails unless
+it succeeds, including when the result is neutral, missing or unreadable after retries.
+Fork pull requests skip enforcement because reviewer secrets are unavailable.
+
 <details>
 <summary><b>Trust tiers & comment authorization</b> (click to expand)</summary>
 
@@ -273,11 +278,11 @@ issues-showcase-readiness follow-up. -->
   ``GITHUB_TOKEN`` / provider keys / askpass) remains the binding control.
   Trusted-tier shell does not force ``--net`` so provider CLIs can still
   reach their APIs.
-- **The review job restores a cache only when told to, and never saves one.** In
-  this repository `mergecraft.yml` sets `cache-mode: read`. With the
-  `HISTORY_INDEX_ENABLED` variable set, the review job restores the review history
-  index that `history-index.yml` saves, never for a fork pull request, and deletes a
-  file that fails `mergecraft history check` (experimental). What that trusts is in
+- **The review job restores no cache, and no job here saves one.** In this repository
+  `mergecraft.yml` sets `cache-mode: read`. With the `HISTORY_INDEX_ENABLED` variable
+  set, a separate `history` job without secrets restores and checks the review history
+  index that `history-index.yml` saves, never for a fork pull request. The review job
+  takes it as one plain file whose SHA-256 must match. What that trusts is in
   [Review history](review-history.md#who-may-write-it).
 
 Report vulnerabilities via [SECURITY.md](../SECURITY.md). What a review does and
@@ -538,8 +543,10 @@ The `env:` indirection is mandatory — interpolating the packet directly into a
 packet is also written to `$GITHUB_OUTPUT` by the Action and consumed in-process
 for fallback routing; the artifact is what survives after the runner is recycled.
 
-The review history index is not an artifact. It lives in the Actions cache, which
-`history-index.yml` updates once a day, with read permissions only
+The review history index lives in the Actions cache, which `history-index.yml` updates
+once a day, with read permissions only. When it is enabled, each run that uses it also
+has a copy as the artifact `mergecraft-history-index.sqlite3`, kept for one day, to
+carry it from the job that restores it to the job that needs it
 ([Review history](review-history.md#keeping-the-index-in-github-actions)).
 
 With `review.precedent.mode: shadow` on the base, the `review` job also uploads
@@ -616,11 +623,17 @@ on:
             CHANGELOG.md
 ```
 
-Ignored files are listed in the review under "Not reviewed (ignored by config)",
-and a pull request whose every changed file is ignored passes quickly with
-"nothing to review", leaving approval to a human. Changelogs (`**/CHANGELOG.md`),
-lockfiles (`**/*.lock`, `**/package-lock.json`) and minified files are ignored by
-default (a `generated/` directory is reviewed unless `**/generated/**` is added); `review.ignorePaths` in `.mergecraft/config.yaml` adds
+Ignored files appear under "Not reviewed (ignored by config)". With other files in
+scope, review proceeds without the ignored files. When every file is ignored,
+a change to a dependency lockfile raises a Major finding and fails
+`mergecraft-approval` for human review. Other entirely ignored changes, including
+changelog-only and minified-only changes, still skip review with neutral approval.
+
+Defaults cover `CHANGELOG.md`, minified files and these dependency lockfiles at
+any depth: `uv.lock`, `poetry.lock`, `Cargo.lock`, `yarn.lock`, `Gemfile.lock`,
+`composer.lock`, `pnpm-lock.yaml`, `package-lock.json`, `Pipfile.lock` and `go.sum`.
+Other names such as
+`notes.lock` stay in scope. `review.ignorePaths` in `.mergecraft/config.yaml` adds
 globs, and `review.ignorePathDefaults: false` reviews the defaults again. A
 renamed file is ignored only when both its old and new names match. The
 config is read from the base branch only, so a pull request cannot opt its own

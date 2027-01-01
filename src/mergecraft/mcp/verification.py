@@ -390,6 +390,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                 line=int(row["line"]) if row.get("line") is not None else None,
                 start_line=row.get("start_line"),
                 end_line=row.get("end_line"),
+                suggestion=row.get("suggestion"),
                 fingerprint=str(row.get("fingerprint", "") or ""),
             )
             for row in (params.get("findings") or [])
@@ -533,6 +534,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                         "properties": {
                             "path": {"type": "string"},
                             **FINDING_LINE_PROPERTIES,
+                            "suggestion": {"type": ["string", "null"]},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

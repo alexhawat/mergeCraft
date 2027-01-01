@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same as `search_history`, `get_pr_history` and `similar_findings`, nine tools in all.
 - `mergecraft history check` (experimental) says whether an index restored from a cache
   can be used, and deletes it if not. In this repository a daily workflow can keep the
-  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set.
+  index between runs. It is off until `HISTORY_INDEX_ENABLED` is set. The index is
+  restored and checked in a job without secrets, and the review job takes it only when its
+  SHA-256 matches. The check also rejects computed columns in the search tables and files
+  that use write-ahead logging.
 - `review.precedent.mode: shadow` records earlier findings like the ones a review
   published, and how they ended, in `precedent-shadow.json`. It is for the operator only:
   no reviewer or author sees it, and no finding, verdict or check changes. Off by default.
@@ -29,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A detection campaign can name a model that has no fixed version in
   `unversioned_models`. The report says so and gives the run dates, and the release gate
   refuses a summary that leaves either out or states other dates.
-- An operator who is also a rater can keep a detection campaign's private files by
-  setting `operator_custody` before the draw. The report discloses it, and the release
+- An operator who is also a rater can keep a detection campaign's private files or run
+  its labelling server by setting `operator_custody` before the draw. The report discloses it, and the release
   gate refuses a summary that leaves it out.
 - GPT-6.1 Terra is in the model catalog as `openai/gpt-6.1-terra`, so it can be set as
   the judge model. mergeCraft previously ignored that setting as an unknown model.
@@ -308,6 +311,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep inline comments when GitHub rejects a range and drop replacements tied to the old range.
+- Accept stored findings without a suggested replacement in verification and verdict calls.
+- Include Pipfile.lock and go.sum in lockfile review policy. Preserve suggestion ranges
+  during verification and keep the finding marker intact on GitHub comment recovery.
+- Require human review when every changed file is ignored and a dependency lockfile changed.
+- Fail the starter job when same-repository pull requests lack verified approval.
+- Allow discovered checks without a verdict and identify exhausted provider outages.
+- Align review instructions with verdicts and publish suggestions only on unchanged anchors.
+- Deliver mode selection and fenced review context to every reviewer harness.
 - `submit_review_verdict` accepts the `start_line` and `end_line` it advertises. The tool
   listed both in its schema and then refused them as unknown fields, so a finding that
   followed the schema failed the whole submission. A finding over a range is now published

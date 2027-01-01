@@ -468,7 +468,7 @@ async def test_extra_reviewer_local_review_status_never_runs_filter(
             return None
 
         async def run(self, ctx: AgentRunContext) -> AgentResult:
-            captured.append(getattr(ctx.instructions, "full", "") or str(ctx.instructions))
+            captured.append(ctx.instructions.runtime)
             record_reviewer_dispatch_run(
                 ctx.tool_state,
                 agent_id="reviewer2",

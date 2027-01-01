@@ -121,7 +121,12 @@ async def test_offline_model_fallback_policy(
     )
     result = await run(dispatch, tmp_path)
     assert result.success is (retryable and allow and not pin)
-    expected_outcome = RunOutcome.failed if allow else RunOutcome.configuration_error
+    if not allow:
+        expected_outcome = RunOutcome.configuration_error
+    elif retryable and pin:
+        expected_outcome = RunOutcome.infra_error
+    else:
+        expected_outcome = RunOutcome.failed
     assert result.outcome == (RunOutcome.passed if result.success else expected_outcome)
     backup = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
     expected = [primary, primary] if pin else [primary]

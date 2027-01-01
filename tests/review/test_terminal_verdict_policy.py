@@ -313,7 +313,10 @@ def test_valid_approve_and_clear_gates_succeeds(tmp_path: Path) -> None:
     assert derived.confirmed_findings == ()
     assert derived.unverified_findings == ()
     assert derived.ungradable_fingerprints == ()
-    state = _validation_state(ctx.tool_state, static_checks=[{"name": "lint", "status": "passed"}])
+    state = _validation_state(
+        ctx.tool_state,
+        static_checks=[{"name": "lint", "status": "passed", "provenance": "declared"}],
+    )
     validation = _validate(_approve_payload(), state=state)
     assert isinstance(validation, _validation_type())
     assert validation.accepted is True
@@ -733,7 +736,12 @@ def test_approve_with_failing_required_deterministic_check_fails(tmp_path: Path)
     ctx = _ctx(tmp_path)
     failed_rows = [{"name": "lint", "status": "failed"}]
     assert has_failed_required_static_check(failed_rows) is True
-    assert has_failed_required_static_check([{"name": "lint", "status": "passed"}]) is False
+    assert (
+        has_failed_required_static_check(
+            [{"name": "lint", "status": "passed", "provenance": "declared"}]
+        )
+        is False
+    )
     assert has_failed_required_static_check([]) is False
     state = _validation_state(
         ctx.tool_state,

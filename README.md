@@ -96,7 +96,9 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `.github/workflows/mergecraft.yml`, the notes file under `.mergecraft/` and the
    `.gitignore` lines `init` added, then open a pull request (or run the workflow with
    `workflow_dispatch`). That pull request is the first review target; watch the
-   `mergecraft-approval` check. The default scaffold does not listen for
+   `mergecraft-approval` check. On same-repository pull requests the starter job
+   fails unless that check succeeds on the head commit. Forks skip enforcement.
+   The default scaffold does not listen for
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the

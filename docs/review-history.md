@@ -188,8 +188,9 @@ mergecraft history check --repo owner/name
 It accepts a file only when all of these hold:
 
 - it is at most 200 MB, and is an ordinary file rather than a link;
-- it is an SQLite file with exactly the tables mergeCraft creates, and no recovery
-  file lies beside it;
+- it is an SQLite file with exactly the tables mergeCraft creates: no trigger, view or
+  extra column, and nothing computed in the tables that full-text search adds;
+- it does not use write-ahead logging, and no recovery file lies beside it;
 - it describes this repository and has the schema version this mergeCraft writes;
 - SQLite's integrity check finds no damage.
 
@@ -200,7 +201,9 @@ read which one it was (`valid`, `absent` or `rejected`) and why. Any other exit 
 means the file was not checked, or could not be deleted, and must not be read.
 
 A usable index is a well-formed one, not a true one. Its text is still something
-other people wrote.
+other people wrote. The check also has to open the file with SQLite, so it cannot rule
+out a file made to exploit a flaw in SQLite itself. Full-text search pages are checked
+for damage only with SQLite 3.44 or later.
 
 ### When there is no index
 
@@ -240,17 +243,19 @@ operator turns it on. The restored index is read only to
 
 | Part | What it does |
 | --- | --- |
-| `history-index.yml` | Once a day, or when started by hand: restores the newest index, checks it, updates it from GitHub, checks it again and saves it as a new cache |
-| `review` job in `mergecraft.yml` | Restores the newest index and checks it, for a pull request from this repository. It cannot save |
+| `history-restore.yml` | Called by the other two. One job without secrets restores the newest index, checks it, and uploads it as one plain file with its SHA-256. It cannot save |
+| `history-index.yml` | Once a day, or when started by hand: takes that file, updates it from GitHub, checks it again and saves it as a new cache |
+| `review` job in `mergecraft.yml` | Takes that file, for a pull request from this repository, when its SHA-256 matches. It restores no cache |
 
-**Turn it on.** Both workflows must be on the default branch.
+**Turn it on.** All three workflows must be on the default branch.
 
 1. Start *Review history index* by hand on `main`. It reads 200 pull requests per run,
    so start it again until its summary says 0 remaining. Leave *full* off. It starts
    from nothing, and the newest saved index is then a partial one until later runs
    catch up.
 2. Set the repository variable `HISTORY_INDEX_ENABLED` to `true`. This starts the
-   daily run and the restore in the review job.
+   daily run and the restore before each review.
+3. Look at the [first runs](#what-the-first-runs-must-show).
 
 **Turn it off.** Delete the variable, then delete the caches whose key starts with
 `mergecraft-history-`. Reviews are not affected.
@@ -271,13 +276,17 @@ never found.
 least recently used ones when the repository is over its cache limit. The next run then
 starts from nothing: about three requests per pull request, 200 pull requests per run.
 
+**When the restore fails.** A review never waits for history to be repaired. If the
+restore is skipped, fails, or finds a file that cannot be used, the review runs without
+history and its job summary says so.
+
 ### Who may write it
 
 Only `history-index.yml` saves these caches, and a test fails if another workflow does.
 It has read permissions only, checks out the default branch and runs no pull request
-code. A pull request from a fork neither saves nor restores the index: the review job
-skips both steps for it. A review started by hand restores nothing either, because it
-would look among its own branch's caches first.
+code. A pull request from a fork neither saves nor restores the index: the restoring job is
+skipped for it. A review started by hand restores nothing either, because it would look
+among its own branch's caches first.
 
 A test is not a lock, though. These risks remain:
 
@@ -287,18 +296,41 @@ A test is not a lock, though. These risks remain:
   `test` counts, even before it reaches `main`. So does everyone who may start a
   workflow on `main`. Code in an open pull request does not count.
 - **Restoring a cache trusts more than the index.** The cache action unpacks an
-  archive that can place files outside the named path. `mergecraft history check`
-  (experimental) looks at the index only and runs after that. A planted archive could
-  therefore reach the review job, which holds the reviewer credentials. Before this,
-  the review job for a pull request restored no cache. Weigh this before setting the
-  variable; restoring in a separate job without secrets would remove it.
+  archive that can place files outside the named path. So only the job in
+  `history-restore.yml` does it, and that job has no secret, a token that can only read
+  the repository, and read-only cache access. Count its runner as hostile afterwards:
+  the SHA-256 shows that the file was not changed on the way, not that the job was
+  honest. The review job therefore unpacks nothing, and nothing in it opens the file
+  with SQLite before the review is published. mergeCraft then checks the index itself.
+  The job that updates the index has to open it, so it checks it again first.
+- **The restoring job can still upload artifacts to its own run.** GitHub gives every
+  job that ability, and no permission removes it. Later jobs of `mergecraft.yml` read
+  evidence packets from artifacts by name, and the recorded verdict comes from one. A
+  planted archive that took over the restoring job could upload a false one. That is
+  less than the reviewer credentials it could reach when the review job restored the
+  cache, but it is not nothing. Weigh it before setting the variable.
 - **A well-formed index can still hold false text.** That is why nothing may use the
   index to decide a verdict, a severity, a finding's state or an approval.
 - **Anyone who can open a pull request can read the cache.** The index holds comment
   text that is already readable in the repository. Do not add anything that is not.
 
-`mergecraft.yml` also sets `cache-mode: read`, so a review started by hand on `main`
-cannot save a cache.
+`mergecraft.yml` and `history-restore.yml` also set
+[`cache-mode: read`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#cache-mode).
+GitHub then gives their jobs a cache token that can restore and not save. Without it, a
+review started by hand on `main`, and the restore inside the daily run, could save.
+
+### What the first runs must show
+
+These workflows run only on GitHub, so check these after you turn it on:
+
+- The log of each `Restore the review history index` job says `Cache mode: read` under
+  *Set up job*. In a run of *Review history index*, the job that updates the index says
+  `write`. The restore step says `Cache restored`. GitHub documents that a restore works
+  in this mode; it has not been seen here yet.
+- The summary of that job says `Review history index: valid`, and so does the summary of
+  the review job. The review job has no step that restores a cache.
+- The artifact `mergecraft-history-index.sqlite3` is there and is not a zip file.
+- *Review history index* counts its pull requests up from the last run, not from zero.
 
 **No category or severity here.** The scheduled run has no evidence packets, so those
 two fields and the rule stay empty, and a search by them finds nothing. The packets are
@@ -394,9 +426,9 @@ same finding elsewhere counts as being on the same path, not as the same.
 **Which runs get one.** A `pull_request_target` run is untrusted unless
 [`trust.selfReview`](trust-policy.md#three-levels-trustselfreview) is `analyzers` or
 `full`. mergeCraft also needs `MERGECRAFT_HISTORY_STATUS` to be `valid`. The workflow
-sets it from the check that follows the restore, so a skipped restore means
-`index_unavailable`. mergeCraft then checks the index again before it reads it, and
-deletes it if it is no longer usable.
+sets it once the restored file has arrived with the right SHA-256, so a skipped or failed
+restore means `index_unavailable`. mergeCraft then checks the index itself before it reads
+it, and deletes it if it is not usable.
 
 In mergeCraft's own repository, the `review` job uploads the record as
 `mergecraft-precedent-shadow-<head sha>` and keeps it for 14 days. Only the first review

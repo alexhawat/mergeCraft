@@ -199,7 +199,9 @@ async def test_a_truncated_listing_reviews(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_no_matching_rule_keeps_nothing_to_review(tmp_path: Path) -> None:
     """A rule that names no changed path leaves today's neutral "nothing to review"."""
-    run, github = _run(tmp_path, rules=[rule("src.owner", scope={"path": "src/**"})])
+    run, github = _run(
+        tmp_path, rules=[rule("src.owner", scope={"path": "src/**"})], files=["CHANGELOG.md"]
+    )
 
     out = await _ignore_paths_gate(run)
 
@@ -291,3 +293,20 @@ async def test_an_operator_owned_policy_skips_without_the_base_commit(tmp_path: 
     packet = resolve_prepared_run_packet(run.tool_context, run_succeeded=True)
     assert packet is not None
     assert LOCK_RULE in _rule_ids(packet), packet.findings
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["poetry.lock", "pkg/Pipfile.lock", "go.sum"])
+async def test_lockfile_alone_fails_approval_without_repo_rules(
+    tmp_path: Path, filename: str
+) -> None:
+    run, github = _run(tmp_path, rules=[], files=[filename])
+    out = await _ignore_paths_gate(run)
+    assert isinstance(out, SkipAgentReview)
+    _skip_without_review_diff(run, out)
+    assert run.tool_context is not None
+    packet = resolve_prepared_run_packet(run.tool_context, run_succeeded=True)
+    assert packet is not None
+    assert "unreviewed-dependency-lockfile" in _rule_ids(packet)
+    await report_status_checks(run.tool_context, run_succeeded=True, packet=packet)
+    assert [body.get("conclusion") for body in github.approval_checks()] == ["failure"]

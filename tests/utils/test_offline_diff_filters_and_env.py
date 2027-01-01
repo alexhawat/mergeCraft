@@ -536,7 +536,7 @@ def test_unreadable_worktree_config_still_refuses(tmp_path: Path, monkeypatch: M
 
 
 def _stub_offline_cli_agent(monkeypatch: MonkeyPatch, capture_path: Path) -> None:
-    """Replace the offline CLI's runtime agent with a deterministic prompt recorder."""
+    """Replace the offline CLI's runtime agent with a runtime metadata recorder."""
     from mergecraft.agents.shared import AgentResult, agent
 
     monkeypatch.setenv("MERGECRAFT_MODEL", "anthropic/claude-sonnet")
@@ -548,8 +548,8 @@ def _stub_offline_cli_agent(monkeypatch: MonkeyPatch, capture_path: Path) -> Non
     async def _run(ctx: Any) -> AgentResult:
         import asyncio
 
-        prompt = getattr(ctx.instructions, "full", "") or str(ctx.instructions)
-        await asyncio.to_thread(capture_path.write_text, prompt, encoding="utf-8")
+        runtime = ctx.instructions.runtime
+        await asyncio.to_thread(capture_path.write_text, runtime, encoding="utf-8")
         from mergecraft.analyzers.finding import FindingsPayload
 
         ctx.tool_state.output = FindingsPayload(findings=[]).model_dump_json()
@@ -877,14 +877,15 @@ def test_process_filter_driver_is_inert(tmp_path: Path, monkeypatch: MonkeyPatch
     _prepare(repo, "default")
     marker = tmp_path / "process-filter-ran"
     script = tmp_path / "process-filter.sh"
-    script.write_text(f"#!/bin/sh\necho ran >> {marker}\nexit 0\n", encoding="utf-8")
+    script.write_text(f'#!/bin/sh\necho "$0" >> "{marker}"\nexit 0\n', encoding="utf-8")
     script.chmod(0o700)
     _git(repo, "config", "filter.f.process", str(script))
 
     # Without the filter.<name>.process override, git spawns the recording driver.
-    raw = subprocess.run(git_argv(["diff"]), cwd=repo, capture_output=True, text=True, check=False)
+    subprocess.run(git_argv(["diff"]), cwd=repo, capture_output=True, text=True, check=False)
     assert marker.exists(), "control run did not execute the configured process filter"
-    assert "process-filter.sh" in raw.stderr
+    # Git can report only a protocol hangup. Read the actual driver path it ran.
+    assert str(script) in marker.read_text(encoding="utf-8").splitlines()
 
     marker.unlink()
     result = run_offline_git(["diff"], cwd=repo)

@@ -24,6 +24,8 @@ from mergecraft.mcp.verdict import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from mergecraft.mcp.context import ToolContext
 
 
@@ -48,7 +50,13 @@ _BASE = {"path": "src/app.py", "body": "`user` may be None here.", "severity": "
 def test_every_advertised_finding_field_is_accepted() -> None:
     schema = _item_schema()
     assert schema["additionalProperties"] is False
-    sample: dict[str, Any] = {"line": 12, "start_line": 10, "end_line": 12, "fingerprint": "f" * 8}
+    sample: dict[str, Any] = {
+        "line": 12,
+        "start_line": 10,
+        "end_line": 12,
+        "fingerprint": "f" * 8,
+        "suggestion": "return None",
+    }
     advertised = set(schema["properties"])
     assert advertised - set(_BASE) <= set(sample), "add a sample value for the new field"
     for name in sorted(advertised - set(_BASE)):
@@ -96,7 +104,7 @@ def test_a_contradictory_range_is_refused(lines: dict[str, int]) -> None:
 
 def test_a_field_outside_the_schema_is_still_refused() -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        _submit({**_BASE, "suggestion": "return None"})
+        _submit({**_BASE, "unexpected": "return None"})
 
 
 def test_a_range_is_published_as_a_multi_line_comment() -> None:
@@ -162,3 +170,52 @@ def test_a_range_survives_the_normalized_finding_and_back(lines: dict[str, int])
 def test_a_null_line_is_still_refused() -> None:
     with pytest.raises(ValidationError, match="line must be an integer"):
         _submit({**_BASE, "line": None, "start_line": 3})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "first", "last", "keep"),
+    [
+        ("src/in_diff.py", 8, 9, True),
+        ("src/in_diff.py", 1, 9, False),
+        ("src/in_diff.py", 8, 40, False),
+        ("src/absent.py", 8, 9, False),
+    ],
+)
+async def test_suggestion_requires_original_anchor(
+    tmp_path: Path, path: str, first: int, last: int, keep: bool
+) -> None:
+    from tests.publication_attribution.support import (
+        RecordingGitHub,
+        bind_terminal_submission,
+        publication_ctx,
+    )
+
+    from mergecraft.mcp.review import _publish_github_review
+    from mergecraft.mcp.verdict import ReviewPhase, register_review_scope
+
+    github = RecordingGitHub()
+    ctx = publication_ctx(tmp_path, github=github)
+    finding = _submit(
+        {**_BASE, "path": path, "start_line": first, "line": last, "suggestion": "return None"}
+    )
+    bind_terminal_submission(ctx, summary="Summary")
+    register_review_scope(
+        ctx.tool_state, diff_path=str(tmp_path / "diff.patch"), provenance="checkout"
+    )
+    ctx.tool_state.review_phase = ReviewPhase.SUBMIT.value
+    comments = _comments_from_submission_findings(SimpleNamespace(findings=[finding]))
+    await _publish_github_review(
+        ctx, {"pull_number": 7, "body": "Summary", "request_changes": True, "comments": comments}
+    )
+    # The fake rejects inline comments with 422, exercising recovery too.
+    payload = github.review_payloads[0]
+    assert "mergecraft-finding:v1:" in str(github.review_payloads[-1])
+    assert "suggestion" not in str(github.review_payloads[-1])
+    assert "may be None" in str(github.review_payloads[-1])
+    assert "may be None" in str(payload)
+    assert (
+        "```suggestion\nreturn None\n```"
+        in "\n".join(c["body"] for c in payload.get("comments", []))
+    ) is keep
+    assert ("suggestion" in str(payload)) is keep

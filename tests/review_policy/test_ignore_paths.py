@@ -93,7 +93,19 @@ def test_defaults_apply_when_nothing_is_configured() -> None:
     ignore = build_review_ignore(input_value=None, review=ReviewSettings(), source="test")
     assert ignore.patterns == DEFAULT_IGNORE_PATHS
     assert ignore.is_ignored("CHANGELOG.md")
-    assert ignore.is_ignored("uv.lock")
+    assert not ignore.is_ignored("notes.lock")
+    for name in (
+        "uv.lock",
+        "poetry.lock",
+        "Cargo.lock",
+        "yarn.lock",
+        "Gemfile.lock",
+        "composer.lock",
+        "pnpm-lock.yaml",
+        "package-lock.json",
+    ):
+        assert ignore.is_ignored(name)
+        assert ignore.is_ignored(f"pkg/{name}")
     assert ignore.is_ignored("web/package-lock.json")
     assert ignore.is_ignored("static/app.min.js")
     assert not ignore.is_ignored("api/generated/client.py"), "a directory name is no proof"
@@ -426,6 +438,7 @@ async def test_listing_returns_every_changed_path() -> None:
 async def test_listing_includes_rename_sources() -> None:
     scm = _FilesScm({1: [{"filename": "CHANGELOG.md", "previous_filename": "src/auth.py"}]})
     paths = await list_pull_request_paths(_as_scm(scm), "o", "r", 1)
+    assert paths is not None
     assert paths == ["CHANGELOG.md", "src/auth.py"]
     ignore = build_review_ignore(input_value=None, review=ReviewSettings(), source="t")
     assert ignore.partition(paths) == (["src/auth.py"], ["CHANGELOG.md"])
@@ -443,3 +456,13 @@ async def test_truncated_or_failed_listing_is_doubt(monkeypatch: pytest.MonkeyPa
     assert (
         await list_pull_request_paths(_as_scm(_Scm(error=RuntimeError("x"))), "o", "r", 1) is None
     )
+
+
+def test_lockfile_is_excluded_from_mixed_diff() -> None:
+    ignore = build_review_ignore(
+        input_value=None, review=ReviewSettings.model_validate({}), source="t"
+    )
+    result = filter_diff(_DIFF.replace("CHANGELOG.md", "pnpm-lock.yaml"), ignore)
+    assert "pnpm-lock.yaml" in result.ignored_paths
+    assert "secret sauce" not in result.text
+    assert "src/app.py" in result.kept_paths

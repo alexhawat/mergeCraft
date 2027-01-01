@@ -263,7 +263,10 @@ async def test_non_anchor_422_without_comments_is_unchanged(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_reanchoring_that_only_moves_an_anchor_is_progress(tmp_path: Path) -> None:
+@pytest.mark.parametrize("suffix", ["", "\n```suggestion\nreplacement\n```"])
+async def test_reanchoring_that_only_moves_an_anchor_is_progress(
+    tmp_path: Path, suffix: str
+) -> None:
     """A re-anchor that only adjusts anchor fields is progress, not a no-op."""
     calls = {"n": 0}
 
@@ -279,7 +282,9 @@ async def test_reanchoring_that_only_moves_an_anchor_is_progress(tmp_path: Path)
         "body": "Body",
         # start_line 99 is outside the PR's patch; re-anchoring drops it and
         # leaves line 12, changing anchor fields only.
-        "comments": [{"path": "src/app.py", "line": 12, "start_line": 99, "body": "Inline."}],
+        "comments": [
+            {"path": "src/app.py", "line": 12, "start_line": 99, "body": "Inline." + suffix}
+        ],
     }
 
     result, _approve_fallback = await create_github_review_with_anchor_recovery(
@@ -289,5 +294,7 @@ async def test_reanchoring_that_only_moves_an_anchor_is_progress(tmp_path: Path)
     assert result["id"] == 2
     assert _posts(github) == [("REQUEST_CHANGES", [12]), ("REQUEST_CHANGES", [12])]
     final = github.review_payloads[-1]
-    assert "comments" in final, "the re-anchored comment must survive, not be stripped"
+    (recovered,) = final["comments"]
+    assert "start_line" not in recovered
+    assert recovered["body"] == "Inline."
     assert "demoted inline finding" not in str(final.get("body") or "")

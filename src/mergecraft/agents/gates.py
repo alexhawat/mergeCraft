@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final, Literal, Union, overload
 
 from loguru import logger
 
-from mergecraft.analyzers.run import REQUIRED_CHECK_SATISFIED_STATUSES
+from mergecraft.analyzers.run import NO_VERDICT_STATUSES, REQUIRED_CHECK_SATISFIED_STATUSES
 from mergecraft.classify.blast_radius import GATE_ORDER, SIGNAL_MISSING_CATEGORY
 from mergecraft.evidence.coverage import fresh_approval_gap
 from mergecraft.evidence.gate_policy import (
@@ -250,11 +250,20 @@ def has_failed_required_static_check(static_checks: list[dict[str, str]]) -> boo
     """True when any required static check row is not explicitly satisfied.
 
     The terminal-verdict validator consults this for ``approve`` submissions.
-    AG0-G4 (a): only a status in ``REQUIRED_CHECK_SATISFIED_STATUSES`` satisfies a required
-    check. Every other status — ``failed``, ``timed_out``, ``unavailable``,
-    ``declared-but-cannot-run``, or unknown — blocks approval.
+    Only discovered Makefile gates may lack a verdict. Declared gates require
+    explicit satisfaction. Failures, timeouts, unknown statuses and missing
+    or unknown provenance always block.
     """
-    return any(not _required_static_check_row_satisfied(row.get("status")) for row in static_checks)
+    for row in static_checks:
+        provenance = row.get("provenance")
+        if provenance not in ("declared", "discovered"):
+            return True
+        status = row.get("status")
+        if provenance == "discovered" and status in NO_VERDICT_STATUSES:
+            continue
+        if not _required_static_check_row_satisfied(status):
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)

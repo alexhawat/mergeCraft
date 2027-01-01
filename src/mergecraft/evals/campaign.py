@@ -264,9 +264,10 @@ class CampaignCase(BaseModel):
 
 
 OPERATOR_CUSTODY_DISCLOSURE = (
-    "The operator kept the private campaign files and was also one of the two raters. The "
-    "rules forbid the operator to read those files until the labels were settled. Nobody "
-    "independent checked this."
+    "The operator controlled the private campaign files, the labelling server or both, and "
+    "was also one of the two raters. Until the labels were settled, the rules forbid the "
+    "operator to read those files, or the other rater's answers outside the review screens. "
+    "Nobody independent checked this."
 )
 
 
@@ -293,8 +294,8 @@ class BenchmarkCampaignManifest(BaseModel):
     # Models whose provider publishes no versioned identifier. Their pin names
     # what was requested, not a fixed build, and every report has to say so.
     unversioned_models: list[str] = Field(default_factory=list)
-    # True when the operator kept the private campaign files and was also one of
-    # the two raters. Every report has to say so.
+    # True when the operator was also one of the two raters and kept the private
+    # campaign files or ran the labelling server. Every report has to say so.
     operator_custody: bool = False
     per_review_timeout_seconds: int = Field(gt=0)
     per_review_token_limit: int = Field(gt=0)
