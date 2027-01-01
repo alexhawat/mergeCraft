@@ -18,6 +18,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    resolve_repo_relative_path,
     taxonomy_category,
 )
 
@@ -48,8 +49,6 @@ def path_from_metadata(metadata: dict[str, Any], *, repo_root: Path | None) -> s
         if isinstance(filesystem, dict) and filesystem.get("file"):
             raw_path = str(filesystem["file"])
             if repo_root is not None:
-                from mergecraft.analyzers.parsers._common import resolve_repo_relative_path
-
                 return resolve_repo_relative_path(raw_path, repo_root=repo_root)
             return raw_path
     return "unknown"
