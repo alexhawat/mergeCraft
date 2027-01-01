@@ -1,26 +1,26 @@
 {
-  "ref": "v0.1.0a9",
+  "ref": "v0.1.0a10",
   "blobs": {
     "README.md": {
-      "git_blob_oid": "e050843246d25750fb08a55f596351d4f0a50e23"
+      "git_blob_oid": "6488823f6023be0b59e925f3396fbce1b152b6ab"
     },
     "AGENTS-mergecraft.md": {
-      "git_blob_oid": "b03ef87d837aef66b7f451b886817328bac36448"
+      "git_blob_oid": "b042e7636bd0ae16814e23ac6a1f6217a2e16647"
     },
     "docs/REVIEW-CHECKS.md": {
-      "git_blob_oid": "edf422d368e8ca871480381622b3ca00e2f431f6"
+      "git_blob_oid": "3215ece2284c31c4c1f8bff3832608bfb8340b70"
     },
     "docs/README.md": {
-      "git_blob_oid": "54740db599f2ba227c53ac4aaa633151627e25c6"
+      "git_blob_oid": "142fac515b6d864166f3a4e7eb22aca21339f90d"
     },
     "docs/install.md": {
-      "git_blob_oid": "627f30ab990c47fe1ce8e239a0281ae73212d0cb"
+      "git_blob_oid": "6ec9ed07ade27ee30c76d5cc4652a7fc978ef646"
     },
     "docs/mcp.md": {
-      "git_blob_oid": "7807f72dfe570144c74f9a9f2f1ccca9e4c3ac1d"
+      "git_blob_oid": "9d7b93a40d140a489eb75a9414023255de19bec8"
     },
     "docs/authentication.md": {
-      "git_blob_oid": "99bf97babd26c433d1c03c00717752c3b4cfb162"
+      "git_blob_oid": "28caf8d5c22b829ce4f825e4a7a24ab9f4f25521"
     }
   }
 }

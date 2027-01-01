@@ -5,7 +5,103 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+
 ## 0.1.0a10
+### Removed
+
+- Removed the `traces` command; read local JSONL trace files directly under `MERGECRAFT_TRACE_DIR`.
+- Removed the `cache` command; the run cache still obeys `MERGECRAFT_CACHE_DIR` and its byte ceiling.
+- Removed the `plan` command; use `mergecraft review --dry-run` to preview the prompt, analyzers, and token estimate.
+- Removed the `describe` command; use `mergecraft review` for the review output.
+- Removed the `explain` command; read the finding's evidence packet or use the public MCP `explain_finding` tool.
+- Removed the `analyzers` command; analyzers run inside `mergecraft review` and the catalog is in `docs/ANALYZERS.md`.
+- Removed the `support-bundle` command; the enterprise audit log it exported is no longer written.
+- Removed the enterprise audit log writer, its module and the `MERGECRAFT_AUDIT_ROOT` setting. mergeCraft no longer writes `.mergecraft/audit.jsonl`, and the documentation no longer promises one. `mergecraft init` still ignores the legacy path so existing files are never touched.
+- Removed the `trust` command; edit `trust.agentSandbox` and `trust.selfReview` in `.mergecraft/config.yaml`.
+- Removed the `policy` command; review enforces `.mergecraft/policy/rules.yaml` and its rules are edited directly.
+- Removed the `lens` command; the bundled lens registry serves `mergecraft review` and is documented with the review lenses.
+- Removed the `jev` command; configure `jev.enabled`, `jev.packs`, and `jev.thresholds` in `.mergecraft/config.yaml`.
+- Removed the `profile` command; named profile bundles remain available on the `mcp` command.
+- Removed the `learnings` command; edit `.mergecraft/learnings.md` directly.
+- Removed the `memory` command; edit `.mergecraft/learnings.md` directly (or through the `friend` editor).
+- Removed the `run` command; inspect stored review artifacts and JSONL traces directly.
+- Removed the `replay` command; use `mergecraft eval replay` for eval cases and read stored review artifacts directly.
+- Removed the `evidence` command; inspect the evidence packet written to the review artifacts.
+- Removed the `report` command; read the evidence packet JSON files directly.
+- Removed the `context` command; review still retrieves repository context and records it in the evidence packet.
+- Removed the `requirements` command; requirements are ingested during `mergecraft review`.
+- Removed the `xrepo` command; linked-repo review runs inside `mergecraft review` from `.mergecraft/linked-repos.yaml`.
+- Removed the `audit` command; the enterprise audit log is no longer written.
+- Removed the `ask` command; use the read tools during `mergecraft review`.
+- Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
+- Removed the `health` command; use `mergecraft doctor` for diagnostics.
+- Removed the `watch` command; no replacement is provided.
+- Removed the `verify-behavior` command and its `--verification-report` offline review option; no replacement is provided. A `verifyBehavior` setting left in `.mergecraft/config.yaml` is ignored with a warning.
+- Removed the `diff-review` alias; use `mergecraft review`.
+- Removed the `mergecraft.yes` package with the `watch` command.
+- Removed the `mergecraft.browser` package with the `verify-behavior` command.
+- Removed the `mergecraft.verify` package with the `verify-behavior` command and the offline review verification-report integration.
+- Removed the `mergecraft.harbor` package with the `harbor` extra and the `make bench-review` target.
+- The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
+
+### Security
+
+- The MCP `git` tool forwards `-C`, `--git-dir` and `--work-tree` as resolved paths of a
+  registered checkout, refuses one given without a value, and checks before each spawn that the
+  subcommand git runs is the requested one.
+- MCP git spawns override diff and merge driver programs named in a repository's own config (and
+  filter drivers in local review), and refuse remote subcommands when the repository names its
+  own transfer program. The hosted Action keeps its existing filter behavior.
+- `git ls-remote` through the MCP tool always names its repository: `origin` when none is given,
+  and an absolute path when used with `-C`, `--git-dir` or `--work-tree`.
+- The shared credential-path denylist covers the config files of every git directory, including
+  submodule and worktree git directories, and credential store files. `upload_file` resolves a
+  relative path against the checkout and reads the file it checked. The shell credential-path
+  check expands braces, known variables and unspaced redirections, reads continued lines,
+  comments and escaped spaces as the shell does, and refuses content-reading
+  commands given a git directory.
+- Finding ledger rows are read only from a review's ledger block, and only when `recorded_at` is
+  in the `YYYY-MM-DDTHH:MM:SSZ` form the writer emits; rows are ordered by that instant. A body
+  is cleared of ledger rows, row prefixes and the omission note in one bounded pass before the
+  block is appended, as are the run record and the progress text merged into the progress
+  comment. A row is written only for a lowercase-hex fingerprint and a known state, and the block
+  is rebuilt after an inline comment is demoted into the review body.
+- The Gemini run `settings.json` references the MCP bearer by environment variable name and is
+  created owner-only. One shared list names the private run directories (each harness's config,
+  login and session directory, and the git credential helper directory); the OpenCode, Claude and
+  Codex review rules deny all of them, including a relocated Codex home. The refreshed Codex login
+  export, `config.toml` and instructions file are created as fresh owner-only files.
+- On the untrusted tier, analyzer selection and settings (`analyzers.*`, including the pattern
+  backend and the ast-grep opt-in) come from pinned settings, the base revision or built-in
+  defaults, and a change to `.mergecraft/config.yaml` or `.mergecraft/config.local.yaml` is
+  reported as `scanner-config-changed`. osv-scanner and trivy compare each manifest with its copy
+  in the pull-request base the event names; companion base files count only where git names no
+  base revision, and never on the untrusted tier. Impact extraction pins ast-grep's root config, and an untrusted run with no pinned learnings copy reads the
+  withdrawn-findings list from the base revision.
+- Tool span payload bodies are kept only when the run's review context reports the trusted tier;
+  spans closed without a review context are reduced to size and hash, and the MCP server thread
+  runs in a copy of the context that started it. A remote sink built without a bound review
+  context ignores `endpoint`, `tokenRef` and otel `region` from repository config;
+  operator-supplied endpoints are kept.
+- On non-trusted runs, enterprise telemetry, the residency allow-list and retention are resolved
+  from the pull-request base of the bound event or, for Action events without one, from the
+  commit the workflow ran from. When no operator-side config can be established, remote telemetry
+  is off; this includes a local review of an untrusted clone.
+- Instruction discovery decides its scope by rule: hidden directories other than `.github`,
+  `.cursor` and `.windsurf`, dependency, vendored, environment and build-output directories
+  (matched without regard to case or separators), fixture, example, sample and template trees,
+  nested repositories and environments, and anything below a test tree's own directory are not
+  read. An instruction file reached through a symbolic link is read only when the link ends at a
+  file mergeCraft would read as an instruction file under its own path, and a review skill's
+  linked reference must end inside that skill's `references/` directory. **Fix:** move an
+  instruction file that lived in a skipped directory to a path the walk reads, point a link at an
+  instruction file in scope, or use `review.pathInstructions`.
+- Instruction and skill files, a review skill's `references/` files, agent configuration and
+  `.mergecraft/` are never given a `skip` or `lite` review by `review.fastPath`, are never carried
+  over by re-approval, and are never removed from the reviewer's diff by ignore globs.
+  Re-approval honours `review.instructionExtraFilenames`.
 
 ### Breaking Changes
 
@@ -57,267 +153,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Integrate visual editor and protect hosted and laptop drafts by @alexhawat in [#1937](https://github.com/alexhawat/mergeCraft/pull/1937)
 - Add the repository hygiene gate to ci-static by @alexhawat in [#1883](https://github.com/alexhawat/mergeCraft/pull/1883)
-
-### Fixed
-
-#### CI
-
-- Use a Codex backup model ChatGPT logins support by @alexhawat with @claude in [#2090](https://github.com/alexhawat/mergeCraft/pull/2090)
-- Classify both paths of a rename before skipping checks by @alexhawat in [#2084](https://github.com/alexhawat/mergeCraft/pull/2084)
-- Clear the checks that block the next promotion by @alexhawat with @claude in [#1963](https://github.com/alexhawat/mergeCraft/pull/1963)
-- Publish images from automatic main runs by @alexhawat with @claude in [#1905](https://github.com/alexhawat/mergeCraft/pull/1905)
-- Address the latest promotion review findings by @alexhawat with @claude in [#1814](https://github.com/alexhawat/mergeCraft/pull/1814)
-- Name the pull request in split review parts by @alexhawat with @claude in [#1807](https://github.com/alexhawat/mergeCraft/pull/1807)
-- Enforce the verdict on manual review runs by @alexhawat with @claude in [#1804](https://github.com/alexhawat/mergeCraft/pull/1804)
-- Skip automatic mergeCraft review on empty PRs by @alexhawat in [#1791](https://github.com/alexhawat/mergeCraft/pull/1791)
-
-#### CLI
-
-- Report config errors on every command, refuse empty dry-run output by @alexhawat with @claude in [#2005](https://github.com/alexhawat/mergeCraft/pull/2005)
-- Refuse ignored flags and report config errors by @alexhawat in [#1921](https://github.com/alexhawat/mergeCraft/pull/1921)
-
-#### Config
-
-- Validate known fields and keep their values out of errors by @alexhawat in [#2062](https://github.com/alexhawat/mergeCraft/pull/2062)
-- Bound YAML loading everywhere and revoke the token before cleanup by @alexhawat with @claude in [#2004](https://github.com/alexhawat/mergeCraft/pull/2004)
-
-#### Enterprise
-
-- Fail closed when the CA bundle has no safe directory by @alexhawat with @claude in [#1961](https://github.com/alexhawat/mergeCraft/pull/1961)
-- Create the CA bundle directory with its mode by @alexhawat with @claude in [#1955](https://github.com/alexhawat/mergeCraft/pull/1955)
-
-#### Evals
-
-- Adopt version 2 of the HITL blind review by @alexhawat with @claude in [#2157](https://github.com/alexhawat/mergeCraft/pull/2157)
-- Record Codex cost and disclose unversioned models by @alexhawat with @claude in [#2155](https://github.com/alexhawat/mergeCraft/pull/2155)
-- Validate campaign settlements before sealing them by @alexhawat with @claude in [#2104](https://github.com/alexhawat/mergeCraft/pull/2104)
-- Require a named person as campaign resolver by @alexhawat in [#2058](https://github.com/alexhawat/mergeCraft/pull/2058)
-- Recognize equivalent split review diagnoses by @alexhawat in [#2024](https://github.com/alexhawat/mergeCraft/pull/2024)
-- Preserve valid imports in split review fixtures by @alexhawat in [#2023](https://github.com/alexhawat/mergeCraft/pull/2023)
-- Compare rater names exactly and document split review by @alexhawat with @claude in [#2008](https://github.com/alexhawat/mergeCraft/pull/2008)
-- Score boundary diagnoses on either side of the cut by @alexhawat in [#1986](https://github.com/alexhawat/mergeCraft/pull/1986)
-- Document live detection is unavailable in this build by @alexhawat in [#1919](https://github.com/alexhawat/mergeCraft/pull/1919)
-- Support two-rater campaigns and report missing data by @alexhawat in [#1912](https://github.com/alexhawat/mergeCraft/pull/1912)
-
-#### Friend
-
-- Skip pending graph previews after navigation by @alexhawat in [#2078](https://github.com/alexhawat/mergeCraft/pull/2078)
-- Answer bad input with 4xx on every route by @alexhawat in [#2063](https://github.com/alexhawat/mergeCraft/pull/2063)
-- Preserve newer edits across hosted save replies by @alexhawat in [#1929](https://github.com/alexhawat/mergeCraft/pull/1929)
-- Limit YAML expansion and stop echoing input by @alexhawat in [#1915](https://github.com/alexhawat/mergeCraft/pull/1915)
-
-#### Opencode
-
-- Restart a review that stops before it starts by @alexhawat with @claude in [#2100](https://github.com/alexhawat/mergeCraft/pull/2100)
-- Resume split reviews that stop before checkout by @alexhawat in [#1997](https://github.com/alexhawat/mergeCraft/pull/1997)
-
-#### Review
-
-- Deliver mode guidance and enforce approval gates by @alexhawat in [#2159](https://github.com/alexhawat/mergeCraft/pull/2159)
-- Keep finding line ranges; check campaign run dates by @alexhawat with @claude in [#2162](https://github.com/alexhawat/mergeCraft/pull/2162)
-- Advisory round cap; accept advertised line ranges by @alexhawat with @claude in [#2143](https://github.com/alexhawat/mergeCraft/pull/2143)
-- Verify BSD and GNU nl padding for empty lines by @alexhawat in [#2086](https://github.com/alexhawat/mergeCraft/pull/2086)
-- Credit only lines that were returned, by one rule by @alexhawat in [#2068](https://github.com/alexhawat/mergeCraft/pull/2068)
-- Align CLI and Action review input, match credential files by pattern by @alexhawat in [#2071](https://github.com/alexhawat/mergeCraft/pull/2071)
-- Split diff text on newlines only by @alexhawat in [#2061](https://github.com/alexhawat/mergeCraft/pull/2061)
-- Credit reads by one parser and at the reviewed commit by @alexhawat in [#2060](https://github.com/alexhawat/mergeCraft/pull/2060)
-- Scope split preflight to assigned diff ranges by @alexhawat in [#2046](https://github.com/alexhawat/mergeCraft/pull/2046)
-- Point local reviews to the diff, not to HEAD by @alexhawat with @claude in [#2014](https://github.com/alexhawat/mergeCraft/pull/2014)
-- Credit no commit read when the reviewed one is unknown by @alexhawat with @claude in [#2013](https://github.com/alexhawat/mergeCraft/pull/2013)
-- Credit head reads only and report every textless file by @alexhawat with @claude in [#2003](https://github.com/alexhawat/mergeCraft/pull/2003)
-- Let reviewers without a file tool read every changed line by @alexhawat with @claude in [#2009](https://github.com/alexhawat/mergeCraft/pull/2009)
-- Report scans and files that were not checked by @alexhawat in [#1923](https://github.com/alexhawat/mergeCraft/pull/1923)
-- Keep a split part's objection when it could be retried by @alexhawat with @claude in [#1907](https://github.com/alexhawat/mergeCraft/pull/1907)
-- Close four gaps in review completeness by @alexhawat with @claude in [#1892](https://github.com/alexhawat/mergeCraft/pull/1892)
-- Require a read of the change itself for hunkless diffs by @alexhawat with @claude in [#1850](https://github.com/alexhawat/mergeCraft/pull/1850)
-- Insist on unread removed files before a verdict by @alexhawat with @claude in [#1847](https://github.com/alexhawat/mergeCraft/pull/1847)
-- Require complete evidence for fresh approvals across modes by @alexhawat with @claude in [#1833](https://github.com/alexhawat/mergeCraft/pull/1833)
-- Count completed Claude and Gemini native reads by @alexhawat with @claude in [#1832](https://github.com/alexhawat/mergeCraft/pull/1832)
-
-#### Scripts
-
-- Keep the isolation check's verdict on clean-up errors by @alexhawat with @claude in [#1983](https://github.com/alexhawat/mergeCraft/pull/1983)
-- Record Codex with a ChatGPT sign-in by @alexhawat with @claude in [#1975](https://github.com/alexhawat/mergeCraft/pull/1975)
-- Hand OpenCode its key and isolation in captures by @alexhawat with @claude in [#1972](https://github.com/alexhawat/mergeCraft/pull/1972)
-
-#### Security
-
-- Name opaque files, tighten Cursor dispatch, widen redaction by @alexhawat in [#2069](https://github.com/alexhawat/mergeCraft/pull/2069)
-- Refuse Cursor on pull request mentions, widen redaction by @alexhawat with @claude in [#2006](https://github.com/alexhawat/mergeCraft/pull/2006)
-- Refuse Cursor on pull requests, widen redaction by @alexhawat in [#1918](https://github.com/alexhawat/mergeCraft/pull/1918)
-
-#### Split Review
-
-- Align retries and rollout evidence with the Action pin by @alexhawat in [#1903](https://github.com/alexhawat/mergeCraft/pull/1903)
-- Plan parts from the diff reviewers see by @alexhawat with @claude in [#1898](https://github.com/alexhawat/mergeCraft/pull/1898)
-
-#### Other
-
-- Scan new manifests and name unfinished scans everywhere by @alexhawat with @claude in [#2007](https://github.com/alexhawat/mergeCraft/pull/2007)
-- Update npm's bundled node-tar to 8.1.12 by @alexhawat with @claude in [#2103](https://github.com/alexhawat/mergeCraft/pull/2103)
-- Fail on provider errors at any exit code; wait for GitHub resets by @alexhawat in [#1767](https://github.com/alexhawat/mergeCraft/pull/1767)
-- Use one verdict entry point for advisory PR reviews by @alexhawat in [#1985](https://github.com/alexhawat/mergeCraft/pull/1985)
-- Accept GPT-6.1 Terra as a judge model by @alexhawat with @claude in [#2098](https://github.com/alexhawat/mergeCraft/pull/2098)
-- Expose Refuse type alias at runtime (D79) by @alexhawat in [#1824](https://github.com/alexhawat/mergeCraft/pull/1824)
-- Validate release-only packages and correct install paths by @alexhawat with @claude in [#1882](https://github.com/alexhawat/mergeCraft/pull/1882)
-- Harden review boundaries across git tool, ledger and analyzers by @alexhawat with @claude in [#2057](https://github.com/alexhawat/mergeCraft/pull/2057)
-- Address the findings of the third promotion review by @alexhawat with @claude in [#1810](https://github.com/alexhawat/mergeCraft/pull/1810)
-- Address the findings of the second promotion review by @alexhawat with @claude in [#1809](https://github.com/alexhawat/mergeCraft/pull/1809)
-- Address the findings of the promotion review by @alexhawat with @claude in [#1808](https://github.com/alexhawat/mergeCraft/pull/1808)
-- Cap operator inputs on the Action path; flush trace sinks by @alexhawat in [#1793](https://github.com/alexhawat/mergeCraft/pull/1793)
-
-### Changed
-
-- Bound shadow planning and index consumer references by @alexhawat in [#1909](https://github.com/alexhawat/mergeCraft/pull/1909)
-- Rename the manifest check by @alexhawat with @claude in [#1896](https://github.com/alexhawat/mergeCraft/pull/1896)
-
-### Docs
-
-#### Evals
-
-- Allow a disclosed operator-run labelling server by @alexhawat with @claude in [#2179](https://github.com/alexhawat/mergeCraft/pull/2179)
-- Note live detection refusal in live README by @alexhawat in [#1922](https://github.com/alexhawat/mergeCraft/pull/1922)
-
-#### Other
-
-- Check the workflow inventory against declared jobs by @alexhawat in [#2082](https://github.com/alexhawat/mergeCraft/pull/2082)
-- Generate exit codes, credential and redaction lists and run the Quickstart by @alexhawat in [#2081](https://github.com/alexhawat/mergeCraft/pull/2081)
-- Generate the config reference and correct two statements by @alexhawat in [#1920](https://github.com/alexhawat/mergeCraft/pull/1920)
-- Repair links in the moved changelog archive by @alexhawat with @claude in [#1864](https://github.com/alexhawat/mergeCraft/pull/1864)
-- Move process documents and update path references by @alexhawat in [#1861](https://github.com/alexhawat/mergeCraft/pull/1861)
-- Remove archived process records (batch 1) by @alexhawat in [#1845](https://github.com/alexhawat/mergeCraft/pull/1845)
-- Remove archived process records (batch 2) by @alexhawat in [#1846](https://github.com/alexhawat/mergeCraft/pull/1846)
-- Stop documenting commands outside the supported surface (cut, part 4a) by @alexhawat with @claude in [#1825](https://github.com/alexhawat/mergeCraft/pull/1825)
-
-### Internal
-
-#### Action
-
-- Pin self-review to verified manifest 4ac1d847 by @mergecraft-reviewer and @github-actions in [#2117](https://github.com/alexhawat/mergeCraft/pull/2117)
-- Prepare verified image manifest ef408b67 by @alexhawat with @mergecraft-reviewer and @github-actions in [#2116](https://github.com/alexhawat/mergeCraft/pull/2116)
-- Pin self-review to verified manifest e383142d by @mergecraft-reviewer and @github-actions in [#2112](https://github.com/alexhawat/mergeCraft/pull/2112)
-- Prepare verified image manifest b107b8ec by @alexhawat with @mergecraft-reviewer and @github-actions in [#2111](https://github.com/alexhawat/mergeCraft/pull/2111)
-- Pin self-review to verified manifest b5d4f0d8 by @mergecraft-reviewer and @github-actions in [#2055](https://github.com/alexhawat/mergeCraft/pull/2055)
-- Prepare verified image manifest f9c032ed by @alexhawat with @mergecraft-reviewer and @github-actions in [#2054](https://github.com/alexhawat/mergeCraft/pull/2054)
-- Pin self-review to verified manifest 185c95c3 by @mergecraft-reviewer and @github-actions in [#2021](https://github.com/alexhawat/mergeCraft/pull/2021)
-- Prepare verified image manifest b68a714f by @alexhawat with @mergecraft-reviewer and @github-actions in [#2020](https://github.com/alexhawat/mergeCraft/pull/2020)
-- Pin self-review to verified manifest a4fe3753 by @mergecraft-reviewer and @github-actions in [#2010](https://github.com/alexhawat/mergeCraft/pull/2010)
-- Prepare verified image manifest 7d491a15 by @alexhawat with @mergecraft-reviewer and @github-actions in [#2002](https://github.com/alexhawat/mergeCraft/pull/2002)
-- Pin self-review to verified manifest 19dfc9b0 by @mergecraft-reviewer and @github-actions in [#1991](https://github.com/alexhawat/mergeCraft/pull/1991)
-- Prepare verified image manifest 48c4b002 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1990](https://github.com/alexhawat/mergeCraft/pull/1990)
-- Pin self-review to verified manifest ffe74747 by @mergecraft-reviewer and @github-actions in [#1901](https://github.com/alexhawat/mergeCraft/pull/1901)
-- Prepare verified image manifest b9cd0ece by @alexhawat with @mergecraft-reviewer and @github-actions in [#1900](https://github.com/alexhawat/mergeCraft/pull/1900)
-- Pin self-review to verified manifest 3f6f3030 by @mergecraft-reviewer and @github-actions in [#1873](https://github.com/alexhawat/mergeCraft/pull/1873)
-- Prepare verified image manifest 8701d9a5 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1872](https://github.com/alexhawat/mergeCraft/pull/1872)
-- Pin self-review to verified manifest a6c6abab by @mergecraft-reviewer and @github-actions in [#1857](https://github.com/alexhawat/mergeCraft/pull/1857)
-- Prepare verified image manifest 238279f9 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1856](https://github.com/alexhawat/mergeCraft/pull/1856)
-- Pin self-review to verified manifest cbdb6904 by @mergecraft-reviewer and @github-actions in [#1838](https://github.com/alexhawat/mergeCraft/pull/1838)
-- Prepare verified image manifest 3ccbb75a by @alexhawat with @mergecraft-reviewer and @github-actions in [#1837](https://github.com/alexhawat/mergeCraft/pull/1837)
-
-#### Deps
-
-- Bump types-jsonschema from 4.26.0.20261006 to 4.26.0.20261224 by @dependabot and @claude in [#2096](https://github.com/alexhawat/mergeCraft/pull/2096)
-- Bump the github-actions-patch-minor group across 1 directory with 2 updates by @dependabot and @claude in [#2097](https://github.com/alexhawat/mergeCraft/pull/2097)
-- Bump the python-patch-minor group with 8 updates by @dependabot and @claude in [#2095](https://github.com/alexhawat/mergeCraft/pull/2095)
-- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @dependabot and @claude in [#2094](https://github.com/alexhawat/mergeCraft/pull/2094)
-- Bump ruff from 0.17.7 to 0.17.8 in the python-ruff group by @alexhawat with @dependabot in [#1877](https://github.com/alexhawat/mergeCraft/pull/1877)
-- Bump the github-actions-patch-minor group across 2 directories with 3 updates by @alexhawat with @dependabot in [#1880](https://github.com/alexhawat/mergeCraft/pull/1880)
-- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @alexhawat with @dependabot in [#1878](https://github.com/alexhawat/mergeCraft/pull/1878)
-- Bump python from `b295aff` to `4d84f2a` in /docker by @alexhawat with @dependabot in [#1876](https://github.com/alexhawat/mergeCraft/pull/1876)
-- Bump golang from `d428728` to `d545147` in /docker by @alexhawat with @dependabot in [#1875](https://github.com/alexhawat/mergeCraft/pull/1875)
-- Bump logfire from 6.2.0 to 6.3.0 in the python-tracing group by @alexhawat with @dependabot in [#1874](https://github.com/alexhawat/mergeCraft/pull/1874)
-- Bump the python-patch-minor group with 13 updates by @alexhawat with @dependabot in [#1879](https://github.com/alexhawat/mergeCraft/pull/1879)
-- Update katex to 0.18.2 in the local analyzers by @alexhawat with @claude in [#1816](https://github.com/alexhawat/mergeCraft/pull/1816)
-
-#### History
-
-- Restore the review history index in a job without secrets by @alexhawat with @claude in [#2170](https://github.com/alexhawat/mergeCraft/pull/2170)
-- Remove orphaned LOOKUP_BUDGET_S docstring (D87) by @alexhawat in [#2114](https://github.com/alexhawat/mergeCraft/pull/2114)
-
-#### Review
-
-- Record Codex backup split sizing by @alexhawat with @claude in [#2156](https://github.com/alexhawat/mergeCraft/pull/2156)
-- Remove the advisory Claude Sonnet reviewer by @alexhawat with @claude in [#2088](https://github.com/alexhawat/mergeCraft/pull/2088)
-- Drop the Claude Sonnet backup from the self-review by @alexhawat with @claude in [#2053](https://github.com/alexhawat/mergeCraft/pull/2053)
-- Align promotion coverage and split range inventory by @alexhawat in [#2049](https://github.com/alexhawat/mergeCraft/pull/2049)
-- Calibrate split sizing with dense historical parts by @alexhawat in [#1971](https://github.com/alexhawat/mergeCraft/pull/1971)
-- Record measured primary split sizing by @alexhawat in [#1950](https://github.com/alexhawat/mergeCraft/pull/1950)
-- Enable shadow planning on test by @alexhawat in [#1908](https://github.com/alexhawat/mergeCraft/pull/1908)
-- Raise the review token budget to 24M by @alexhawat with @claude in [#1828](https://github.com/alexhawat/mergeCraft/pull/1828)
-- Review a large promotion in parts by @alexhawat with @claude in [#1806](https://github.com/alexhawat/mergeCraft/pull/1806)
-- Raise this repository's review token budget to 16M by @alexhawat with @claude in [#1789](https://github.com/alexhawat/mergeCraft/pull/1789)
-
-#### Other
-
-- Parse recorded Codex and OpenCode streams by @alexhawat in [#1984](https://github.com/alexhawat/mergeCraft/pull/1984)
-- Remove the temporary promotion check by @alexhawat with @claude in [#1818](https://github.com/alexhawat/mergeCraft/pull/1818)
-- Remove tests of commands outside the supported surface (cut, part 1/6) by @alexhawat with @claude in [#1805](https://github.com/alexhawat/mergeCraft/pull/1805)
-- Turn on promotion credit for test by @alexhawat with @claude in [#1841](https://github.com/alexhawat/mergeCraft/pull/1841)
-- Make trace_sink_region module-private (D84) by @alexhawat in [#2051](https://github.com/alexhawat/mergeCraft/pull/2051)
-- Remove dead private constants \_PACKET_DIR_ENV and _REVIEW_MODES (D83) by @alexhawat in [#2011](https://github.com/alexhawat/mergeCraft/pull/2011)
-- Add Codex and OpenCode recordings by @alexhawat with @claude in [#1980](https://github.com/alexhawat/mergeCraft/pull/1980)
-- Drive the editor in a browser and pin the draft rule by @alexhawat in [#2073](https://github.com/alexhawat/mergeCraft/pull/2073)
-- Cover approval mutation survivors from promotion by @alexhawat in [#1989](https://github.com/alexhawat/mergeCraft/pull/1989)
-- Drop unused e2e_proof glob helpers (D81) by @alexhawat in [#1884](https://github.com/alexhawat/mergeCraft/pull/1884)
-- Hoist trufflehog resolve_repo_relative_path import by @alexhawat in [#2174](https://github.com/alexhawat/mergeCraft/pull/2174)
-- Drop unused DEFAULT_PREP_TIMEOUT_S from types \__all__ (D85) by @alexhawat in [#2079](https://github.com/alexhawat/mergeCraft/pull/2079)
-- Merge 0.1.0a9 back by @alexhawat with @mergecraft-reviewer, @github-actions and @claude in [#1792](https://github.com/alexhawat/mergeCraft/pull/1792)
-- Untrack generated artefacts and share skill packages by @alexhawat in [#1865](https://github.com/alexhawat/mergeCraft/pull/1865)
-- Record durations for the tests added since the last run by @alexhawat with @claude in [#1820](https://github.com/alexhawat/mergeCraft/pull/1820)
-- Run the live collector checks again by @alexhawat with @claude in [#2115](https://github.com/alexhawat/mergeCraft/pull/2115)
-- Drop unused re-exports from utils/__init__ (D86) by @alexhawat in [#2099](https://github.com/alexhawat/mergeCraft/pull/2099)
-- Deduplicate YAML loading in auth_manifest (D82) by @alexhawat in [#1953](https://github.com/alexhawat/mergeCraft/pull/1953)
-- Wait for the editor to display the save conflict by @alexhawat in [#2087](https://github.com/alexhawat/mergeCraft/pull/2087)
-- Issue loopback certificates with explicit key identifiers by @alexhawat in [#2080](https://github.com/alexhawat/mergeCraft/pull/2080)
-- Run the pinned Chromium shell on supported Ubuntu 24.04 by @alexhawat in [#2077](https://github.com/alexhawat/mergeCraft/pull/2077)
-- Require explicit collection outcomes in reviews and integrations by @alexhawat in [#2076](https://github.com/alexhawat/mergeCraft/pull/2076)
-- Check analyzer, CI and CLI collections explicitly by @alexhawat in [#2075](https://github.com/alexhawat/mergeCraft/pull/2075)
-- Check 3.11 early and run the full integration suite nightly by @alexhawat in [#2070](https://github.com/alexhawat/mergeCraft/pull/2070)
-- Enforce permanent case replay and guard checks by @alexhawat in [#2072](https://github.com/alexhawat/mergeCraft/pull/2072)
-- Exercise malformed commit patches through the real writer by @alexhawat in [#2066](https://github.com/alexhawat/mergeCraft/pull/2066)
-- Exercise workflow, evaluation and SARIF contracts and lower test ratchets by @alexhawat in [#2074](https://github.com/alexhawat/mergeCraft/pull/2074)
-- Bind terminal review fixtures to real clean checkouts by @alexhawat in [#2067](https://github.com/alexhawat/mergeCraft/pull/2067)
-- Count Git preview rows by line feed in coverage checks by @alexhawat in [#2064](https://github.com/alexhawat/mergeCraft/pull/2064)
-- Flag near variants of vacuous asserts and pin rule names by @alexhawat in [#2065](https://github.com/alexhawat/mergeCraft/pull/2065)
-- Explain changed tests and fall back for unmapped inputs by @alexhawat in [#2059](https://github.com/alexhawat/mergeCraft/pull/2059)
-- Settle the asserts recorded in the honesty baseline by @alexhawat with @claude in [#2018](https://github.com/alexhawat/mergeCraft/pull/2018)
-- Flag the family of conditional asserts and settle the half-run ones by @alexhawat with @claude in [#2016](https://github.com/alexhawat/mergeCraft/pull/2016)
-- Run security checks on test, warn on unreadable bypass, bound downloads by @alexhawat with @claude in [#2015](https://github.com/alexhawat/mergeCraft/pull/2015)
-- Make conditional asserts always check something by @alexhawat in [#1925](https://github.com/alexhawat/mergeCraft/pull/1925)
-- Run docs checks on test and reuse promotion results by @alexhawat in [#1924](https://github.com/alexhawat/mergeCraft/pull/1924)
-- Expect merge commits only on test and main by @alexhawat with @claude in [#1911](https://github.com/alexhawat/mergeCraft/pull/1911)
-- Cut text-only tests and type-check modified test files by @alexhawat in [#1887](https://github.com/alexhawat/mergeCraft/pull/1887)
-- Clear the leftovers the promotion review found by @alexhawat with @claude in [#1835](https://github.com/alexhawat/mergeCraft/pull/1835)
-- Sync main into test and finish the cut cleanups by @alexhawat with @claude in [#1831](https://github.com/alexhawat/mergeCraft/pull/1831)
-- Remove tests of the packages outside the supported surface (cut, part 3/6) by @alexhawat with @claude in [#1822](https://github.com/alexhawat/mergeCraft/pull/1822)
-- Remove the other tests of commands outside the supported surface (cut, part 2/6) by @alexhawat with @claude in [#1819](https://github.com/alexhawat/mergeCraft/pull/1819)
-- Make conditional asserts unconditional in group C2 by @alexhawat in [#1803](https://github.com/alexhawat/mergeCraft/pull/1803)
-- Make conditional asserts unconditional in group C1 by @alexhawat in [#1801](https://github.com/alexhawat/mergeCraft/pull/1801)
-- Make conditional asserts unconditional in group B by @alexhawat in [#1798](https://github.com/alexhawat/mergeCraft/pull/1798)
-- Make conditional asserts unconditional in group A by @alexhawat in [#1796](https://github.com/alexhawat/mergeCraft/pull/1796)
-- Remove fixed sleeps and swallowed exceptions by @alexhawat in [#1795](https://github.com/alexhawat/mergeCraft/pull/1795)
-- Ratchet test honesty and refuse broad raises by @alexhawat in [#1794](https://github.com/alexhawat/mergeCraft/pull/1794)
-- Dirty stamp, wheel from the import closure, dependency ranges by @alexhawat in [#1779](https://github.com/alexhawat/mergeCraft/pull/1779)
-
-### Other
-
-- Flag always-true literal comparisons and skips before the first assertion by @alexhawat in [#2085](https://github.com/alexhawat/mergeCraft/pull/2085)
-- Reject punctuated placeholders in campaign resolver names by @alexhawat in [#2083](https://github.com/alexhawat/mergeCraft/pull/2083)
-- CI speedup: lighter test tier and sharded promotion coverage by @alexhawat in [#2019](https://github.com/alexhawat/mergeCraft/pull/2019)
-- Remove obsolete x/net image waivers for #1885 by @alexhawat in [#1888](https://github.com/alexhawat/mergeCraft/pull/1888)
-- Resolve #1885 conflicts in pyproject.toml and uv.lock by @alexhawat with @claude and @cursoragent in [#1886](https://github.com/alexhawat/mergeCraft/pull/1886)
-- split-review: select part counts from measured completion by @alexhawat in [#1870](https://github.com/alexhawat/mergeCraft/pull/1870)
-- opencode: deny web search during reviews by @alexhawat with @claude in [#1867](https://github.com/alexhawat/mergeCraft/pull/1867)
-- Enforce split review policy from the pinned target base by @alexhawat in [#1859](https://github.com/alexhawat/mergeCraft/pull/1859)
-- Restore manual split review opt-in on test by @alexhawat in [#1858](https://github.com/alexhawat/mergeCraft/pull/1858)
-- docker: replace npm bundled http-cache-semantics with 4.3.0 by @alexhawat with @claude in [#1853](https://github.com/alexhawat/mergeCraft/pull/1853)
-- Remove redundant \_resolved_within_root wrapper in instruction_discovery by @alexhawat in [#1851](https://github.com/alexhawat/mergeCraft/pull/1851)
-- P1a · Add default-off split review settings by @alexhawat in [#1842](https://github.com/alexhawat/mergeCraft/pull/1842)
-- action: keep main's image digest for the promotion by @alexhawat with @claude in [#1800](https://github.com/alexhawat/mergeCraft/pull/1800)
-
-## [Unreleased]
-
-### Added
 
 - `mergecraft history sync` (experimental) gathers past reviews, their findings and what
   became of each one into a local SQLite file. It only reads GitHub and redacts secrets
@@ -505,121 +340,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rehearses offline, resumes approved reviews, tracks spend and prepares paired
   evidence for human publication review.
 
-### Changed
-
-- The review round cap (`review.maxReviewRounds`) now posts its "reconsider the approach"
-  finding as `Minor` instead of `Major`. Past the cap, every later push used to fail
-  `mergecraft-approval` whatever the code looked like. The finding is still posted once per
-  run; the approval now depends only on the findings about the code.
-- Tests generated by `mergecraft eval promote` now require a successful replay
-  and the recorded expected verdict. A blocked replay fails the test.
-- CI reports changed-test selections and falls back to the full unit suite for unmapped inputs.
-- Test-branch pull requests also compile and collect on Python 3.11. A nightly workflow
-  checks the integration branch and reports its result separately from promotion gates.
-
-- A detection campaign's resolution names people exactly. Rater and resolver names are
-  compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON
-  list with one name per entry: both raters, or the third person who resolved. A sentence,
-  an unknown name or a repeated name is refused. A resolution addendum follows the same
-  rules with its own `resolved_by`.
-- `make -C evals campaign-dry-run` also runs `detection-draw` on each recorded population
-  and fails when the printed sample differs from the manifest.
-- The [workflow guide](docs/workflows.md#split-review-experimental) now says what split
-  review is, that it is experimental and off by default, and where it can be turned on.
-- `test` and `main` accept merge commits only: the committed ruleset expectation for
-  `protect-test` and `protect-main` now allows `merge` alone, which is what
-  `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
-  on the merge methods. `protect-dep-test` still allows squash merges.
-- `mergecraft review --dry-run` exits 2 when it is asked for an output that needs
-  findings: `--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or
-  `hunk`, `--output-format json` with `--output`, and `--agent` with `--output`.
-  No review runs in a dry run, so these files were empty or missing. The JSON
-  envelope and the agent stream on stdout stay; both say `"dry_run": true`.
-- Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
-
-- `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
-  run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
-  verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
-- Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
-- `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
-- `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
-- The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
-- Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
-  `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
-  guarded `for` loop as unconditional, refuses stale baseline entries, and no longer accepts
-  `--write-baseline`. `make lint` checks the test-honesty, text-only-test and
-  pyright-test-error baselines and the `# honesty: allow` count against the pull request's base;
-  `scripts/count_text_only_tests.py --summary` reports the deterministic text-only counts and
-  `--prune` only lowers its baseline; `make pyright-tests-ratchet` enforces the pyright test
-  baseline; and `MERGECRAFT_TEST_TYPE_SCOPE=touched` makes `make pyright-new-tests` cover
-  modified test modules as well as added ones.
-- `make pyright-new-tests` now checks modified test modules by default, with
-  `MERGECRAFT_TEST_TYPE_SCOPE=added` narrowing it back to newly added modules. The ratcheted
-  text-only test baseline was lowered from 378 to 295 by replacing source-reading checks with
-  runtime checks against the production code they cover and removing duplicated static
-  assertions whose behaviour another named test already proves.
-- A wheel built from a tree with a tracked change or an untracked, not-ignored file records
-  `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
-  reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
-  only the import closure of the installed entry points: `mergecraft.evals` modules no installed
-  command imports and the unused eval force-included data are left out, enforced by
-  `make wheel-contents-check`. Runtime dependencies are declared as bounded ranges `>=L,<U`;
-  `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
-  installs every runtime dependency at its declared lower bound on Python 3.11, runs
-  `pip-audit`, and executes the unit suite via `make test-lowest`.
-- Capture tooling supports a deterministic nonexistent-model provocation for every provider's
-  `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
-  every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
-  request identifiers plus organisation and project ids with placeholders and counts. The
-  operator runbook documents the capture commands and the corpus's remaining limits. The corpus
-  now holds Codex 0.179.0 and OpenCode 2.6.4 recordings of a normal run, a refused key and a cut
-  stream; neither CLI reports an unknown model at exit 0.
-- `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
-  the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
-  product's isolation, apart from the operator's config, plugins and stored sign-ins.
-  `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
-  For Codex it accepts the ChatGPT sign-in in `CODEX_AUTH_JSON` instead of an API key, and it
-  retries the removal of the temporary Codex home, which failed while a plugin download was
-  still writing into it.
-
-### Removed
-
-- Removed the `traces` command; read local JSONL trace files directly under `MERGECRAFT_TRACE_DIR`.
-- Removed the `cache` command; the run cache still obeys `MERGECRAFT_CACHE_DIR` and its byte ceiling.
-- Removed the `plan` command; use `mergecraft review --dry-run` to preview the prompt, analyzers, and token estimate.
-- Removed the `describe` command; use `mergecraft review` for the review output.
-- Removed the `explain` command; read the finding's evidence packet or use the public MCP `explain_finding` tool.
-- Removed the `analyzers` command; analyzers run inside `mergecraft review` and the catalog is in `docs/ANALYZERS.md`.
-- Removed the `support-bundle` command; the enterprise audit log it exported is no longer written.
-- Removed the enterprise audit log writer, its module and the `MERGECRAFT_AUDIT_ROOT` setting. mergeCraft no longer writes `.mergecraft/audit.jsonl`, and the documentation no longer promises one. `mergecraft init` still ignores the legacy path so existing files are never touched.
-- Removed the `trust` command; edit `trust.agentSandbox` and `trust.selfReview` in `.mergecraft/config.yaml`.
-- Removed the `policy` command; review enforces `.mergecraft/policy/rules.yaml` and its rules are edited directly.
-- Removed the `lens` command; the bundled lens registry serves `mergecraft review` and is documented with the review lenses.
-- Removed the `jev` command; configure `jev.enabled`, `jev.packs`, and `jev.thresholds` in `.mergecraft/config.yaml`.
-- Removed the `profile` command; named profile bundles remain available on the `mcp` command.
-- Removed the `learnings` command; edit `.mergecraft/learnings.md` directly.
-- Removed the `memory` command; edit `.mergecraft/learnings.md` directly (or through the `friend` editor).
-- Removed the `run` command; inspect stored review artifacts and JSONL traces directly.
-- Removed the `replay` command; use `mergecraft eval replay` for eval cases and read stored review artifacts directly.
-- Removed the `evidence` command; inspect the evidence packet written to the review artifacts.
-- Removed the `report` command; read the evidence packet JSON files directly.
-- Removed the `context` command; review still retrieves repository context and records it in the evidence packet.
-- Removed the `requirements` command; requirements are ingested during `mergecraft review`.
-- Removed the `xrepo` command; linked-repo review runs inside `mergecraft review` from `.mergecraft/linked-repos.yaml`.
-- Removed the `audit` command; the enterprise audit log is no longer written.
-- Removed the `ask` command; use the read tools during `mergecraft review`.
-- Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
-- Removed the `health` command; use `mergecraft doctor` for diagnostics.
-- Removed the `watch` command; no replacement is provided.
-- Removed the `verify-behavior` command and its `--verification-report` offline review option; no replacement is provided. A `verifyBehavior` setting left in `.mergecraft/config.yaml` is ignored with a warning.
-- Removed the `diff-review` alias; use `mergecraft review`.
-- Removed the `mergecraft.yes` package with the `watch` command.
-- Removed the `mergecraft.browser` package with the `verify-behavior` command.
-- Removed the `mergecraft.verify` package with the `verify-behavior` command and the offline review verification-report integration.
-- Removed the `mergecraft.harbor` package with the `harbor` extra and the `make bench-review` target.
-- The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
-
 ### Fixed
+
+#### CI
+
+- Use a Codex backup model ChatGPT logins support by @alexhawat with @claude in [#2090](https://github.com/alexhawat/mergeCraft/pull/2090)
+- Classify both paths of a rename before skipping checks by @alexhawat in [#2084](https://github.com/alexhawat/mergeCraft/pull/2084)
+- Clear the checks that block the next promotion by @alexhawat with @claude in [#1963](https://github.com/alexhawat/mergeCraft/pull/1963)
+- Publish images from automatic main runs by @alexhawat with @claude in [#1905](https://github.com/alexhawat/mergeCraft/pull/1905)
+- Address the latest promotion review findings by @alexhawat with @claude in [#1814](https://github.com/alexhawat/mergeCraft/pull/1814)
+- Name the pull request in split review parts by @alexhawat with @claude in [#1807](https://github.com/alexhawat/mergeCraft/pull/1807)
+- Enforce the verdict on manual review runs by @alexhawat with @claude in [#1804](https://github.com/alexhawat/mergeCraft/pull/1804)
+- Skip automatic mergeCraft review on empty PRs by @alexhawat in [#1791](https://github.com/alexhawat/mergeCraft/pull/1791)
+
+#### CLI
+
+- Report config errors on every command, refuse empty dry-run output by @alexhawat with @claude in [#2005](https://github.com/alexhawat/mergeCraft/pull/2005)
+- Refuse ignored flags and report config errors by @alexhawat in [#1921](https://github.com/alexhawat/mergeCraft/pull/1921)
+
+#### Config
+
+- Validate known fields and keep their values out of errors by @alexhawat in [#2062](https://github.com/alexhawat/mergeCraft/pull/2062)
+- Bound YAML loading everywhere and revoke the token before cleanup by @alexhawat with @claude in [#2004](https://github.com/alexhawat/mergeCraft/pull/2004)
+
+#### Enterprise
+
+- Fail closed when the CA bundle has no safe directory by @alexhawat with @claude in [#1961](https://github.com/alexhawat/mergeCraft/pull/1961)
+- Create the CA bundle directory with its mode by @alexhawat with @claude in [#1955](https://github.com/alexhawat/mergeCraft/pull/1955)
+
+#### Evals
+
+- Adopt version 2 of the HITL blind review by @alexhawat with @claude in [#2157](https://github.com/alexhawat/mergeCraft/pull/2157)
+- Record Codex cost and disclose unversioned models by @alexhawat with @claude in [#2155](https://github.com/alexhawat/mergeCraft/pull/2155)
+- Validate campaign settlements before sealing them by @alexhawat with @claude in [#2104](https://github.com/alexhawat/mergeCraft/pull/2104)
+- Require a named person as campaign resolver by @alexhawat in [#2058](https://github.com/alexhawat/mergeCraft/pull/2058)
+- Recognize equivalent split review diagnoses by @alexhawat in [#2024](https://github.com/alexhawat/mergeCraft/pull/2024)
+- Preserve valid imports in split review fixtures by @alexhawat in [#2023](https://github.com/alexhawat/mergeCraft/pull/2023)
+- Compare rater names exactly and document split review by @alexhawat with @claude in [#2008](https://github.com/alexhawat/mergeCraft/pull/2008)
+- Score boundary diagnoses on either side of the cut by @alexhawat in [#1986](https://github.com/alexhawat/mergeCraft/pull/1986)
+- Document live detection is unavailable in this build by @alexhawat in [#1919](https://github.com/alexhawat/mergeCraft/pull/1919)
+- Support two-rater campaigns and report missing data by @alexhawat in [#1912](https://github.com/alexhawat/mergeCraft/pull/1912)
+
+#### Friend
+
+- Skip pending graph previews after navigation by @alexhawat in [#2078](https://github.com/alexhawat/mergeCraft/pull/2078)
+- Answer bad input with 4xx on every route by @alexhawat in [#2063](https://github.com/alexhawat/mergeCraft/pull/2063)
+- Preserve newer edits across hosted save replies by @alexhawat in [#1929](https://github.com/alexhawat/mergeCraft/pull/1929)
+- Limit YAML expansion and stop echoing input by @alexhawat in [#1915](https://github.com/alexhawat/mergeCraft/pull/1915)
+
+#### Opencode
+
+- Restart a review that stops before it starts by @alexhawat with @claude in [#2100](https://github.com/alexhawat/mergeCraft/pull/2100)
+- Resume split reviews that stop before checkout by @alexhawat in [#1997](https://github.com/alexhawat/mergeCraft/pull/1997)
+
+#### Review
+
+- Deliver mode guidance and enforce approval gates by @alexhawat in [#2159](https://github.com/alexhawat/mergeCraft/pull/2159)
+- Keep finding line ranges; check campaign run dates by @alexhawat with @claude in [#2162](https://github.com/alexhawat/mergeCraft/pull/2162)
+- Advisory round cap; accept advertised line ranges by @alexhawat with @claude in [#2143](https://github.com/alexhawat/mergeCraft/pull/2143)
+- Verify BSD and GNU nl padding for empty lines by @alexhawat in [#2086](https://github.com/alexhawat/mergeCraft/pull/2086)
+- Credit only lines that were returned, by one rule by @alexhawat in [#2068](https://github.com/alexhawat/mergeCraft/pull/2068)
+- Align CLI and Action review input, match credential files by pattern by @alexhawat in [#2071](https://github.com/alexhawat/mergeCraft/pull/2071)
+- Split diff text on newlines only by @alexhawat in [#2061](https://github.com/alexhawat/mergeCraft/pull/2061)
+- Credit reads by one parser and at the reviewed commit by @alexhawat in [#2060](https://github.com/alexhawat/mergeCraft/pull/2060)
+- Scope split preflight to assigned diff ranges by @alexhawat in [#2046](https://github.com/alexhawat/mergeCraft/pull/2046)
+- Point local reviews to the diff, not to HEAD by @alexhawat with @claude in [#2014](https://github.com/alexhawat/mergeCraft/pull/2014)
+- Credit no commit read when the reviewed one is unknown by @alexhawat with @claude in [#2013](https://github.com/alexhawat/mergeCraft/pull/2013)
+- Credit head reads only and report every textless file by @alexhawat with @claude in [#2003](https://github.com/alexhawat/mergeCraft/pull/2003)
+- Let reviewers without a file tool read every changed line by @alexhawat with @claude in [#2009](https://github.com/alexhawat/mergeCraft/pull/2009)
+- Report scans and files that were not checked by @alexhawat in [#1923](https://github.com/alexhawat/mergeCraft/pull/1923)
+- Keep a split part's objection when it could be retried by @alexhawat with @claude in [#1907](https://github.com/alexhawat/mergeCraft/pull/1907)
+- Close four gaps in review completeness by @alexhawat with @claude in [#1892](https://github.com/alexhawat/mergeCraft/pull/1892)
+- Require a read of the change itself for hunkless diffs by @alexhawat with @claude in [#1850](https://github.com/alexhawat/mergeCraft/pull/1850)
+- Insist on unread removed files before a verdict by @alexhawat with @claude in [#1847](https://github.com/alexhawat/mergeCraft/pull/1847)
+- Require complete evidence for fresh approvals across modes by @alexhawat with @claude in [#1833](https://github.com/alexhawat/mergeCraft/pull/1833)
+- Count completed Claude and Gemini native reads by @alexhawat with @claude in [#1832](https://github.com/alexhawat/mergeCraft/pull/1832)
+
+#### Scripts
+
+- Keep the isolation check's verdict on clean-up errors by @alexhawat with @claude in [#1983](https://github.com/alexhawat/mergeCraft/pull/1983)
+- Record Codex with a ChatGPT sign-in by @alexhawat with @claude in [#1975](https://github.com/alexhawat/mergeCraft/pull/1975)
+- Hand OpenCode its key and isolation in captures by @alexhawat with @claude in [#1972](https://github.com/alexhawat/mergeCraft/pull/1972)
+
+#### Security
+
+- Name opaque files, tighten Cursor dispatch, widen redaction by @alexhawat in [#2069](https://github.com/alexhawat/mergeCraft/pull/2069)
+- Refuse Cursor on pull request mentions, widen redaction by @alexhawat with @claude in [#2006](https://github.com/alexhawat/mergeCraft/pull/2006)
+- Refuse Cursor on pull requests, widen redaction by @alexhawat in [#1918](https://github.com/alexhawat/mergeCraft/pull/1918)
+
+#### Split Review
+
+- Align retries and rollout evidence with the Action pin by @alexhawat in [#1903](https://github.com/alexhawat/mergeCraft/pull/1903)
+- Plan parts from the diff reviewers see by @alexhawat with @claude in [#1898](https://github.com/alexhawat/mergeCraft/pull/1898)
+
+#### Other
+
+- Scan new manifests and name unfinished scans everywhere by @alexhawat with @claude in [#2007](https://github.com/alexhawat/mergeCraft/pull/2007)
+- Update npm's bundled node-tar to 8.1.12 by @alexhawat with @claude in [#2103](https://github.com/alexhawat/mergeCraft/pull/2103)
+- Fail on provider errors at any exit code; wait for GitHub resets by @alexhawat in [#1767](https://github.com/alexhawat/mergeCraft/pull/1767)
+- Use one verdict entry point for advisory PR reviews by @alexhawat in [#1985](https://github.com/alexhawat/mergeCraft/pull/1985)
+- Accept GPT-6.1 Terra as a judge model by @alexhawat with @claude in [#2098](https://github.com/alexhawat/mergeCraft/pull/2098)
+- Expose Refuse type alias at runtime (D79) by @alexhawat in [#1824](https://github.com/alexhawat/mergeCraft/pull/1824)
+- Validate release-only packages and correct install paths by @alexhawat with @claude in [#1882](https://github.com/alexhawat/mergeCraft/pull/1882)
+- Harden review boundaries across git tool, ledger and analyzers by @alexhawat with @claude in [#2057](https://github.com/alexhawat/mergeCraft/pull/2057)
+- Address the findings of the third promotion review by @alexhawat with @claude in [#1810](https://github.com/alexhawat/mergeCraft/pull/1810)
+- Address the findings of the second promotion review by @alexhawat with @claude in [#1809](https://github.com/alexhawat/mergeCraft/pull/1809)
+- Address the findings of the promotion review by @alexhawat with @claude in [#1808](https://github.com/alexhawat/mergeCraft/pull/1808)
+- Cap operator inputs on the Action path; flush trace sinks by @alexhawat in [#1793](https://github.com/alexhawat/mergeCraft/pull/1793)
 
 - Keep inline comments when GitHub rejects a range and drop replacements tied to the old range.
 - Accept stored findings without a suggested replacement in verification and verdict calls.
@@ -870,64 +697,213 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trivy scan a base copy under the manifest's own path, so advisories already present at base are
   no longer reported as introduced.
 
-### Security
+### Changed
 
-- The MCP `git` tool forwards `-C`, `--git-dir` and `--work-tree` as resolved paths of a
-  registered checkout, refuses one given without a value, and checks before each spawn that the
-  subcommand git runs is the requested one.
-- MCP git spawns override diff and merge driver programs named in a repository's own config (and
-  filter drivers in local review), and refuse remote subcommands when the repository names its
-  own transfer program. The hosted Action keeps its existing filter behavior.
-- `git ls-remote` through the MCP tool always names its repository: `origin` when none is given,
-  and an absolute path when used with `-C`, `--git-dir` or `--work-tree`.
-- The shared credential-path denylist covers the config files of every git directory, including
-  submodule and worktree git directories, and credential store files. `upload_file` resolves a
-  relative path against the checkout and reads the file it checked. The shell credential-path
-  check expands braces, known variables and unspaced redirections, reads continued lines,
-  comments and escaped spaces as the shell does, and refuses content-reading
-  commands given a git directory.
-- Finding ledger rows are read only from a review's ledger block, and only when `recorded_at` is
-  in the `YYYY-MM-DDTHH:MM:SSZ` form the writer emits; rows are ordered by that instant. A body
-  is cleared of ledger rows, row prefixes and the omission note in one bounded pass before the
-  block is appended, as are the run record and the progress text merged into the progress
-  comment. A row is written only for a lowercase-hex fingerprint and a known state, and the block
-  is rebuilt after an inline comment is demoted into the review body.
-- The Gemini run `settings.json` references the MCP bearer by environment variable name and is
-  created owner-only. One shared list names the private run directories (each harness's config,
-  login and session directory, and the git credential helper directory); the OpenCode, Claude and
-  Codex review rules deny all of them, including a relocated Codex home. The refreshed Codex login
-  export, `config.toml` and instructions file are created as fresh owner-only files.
-- On the untrusted tier, analyzer selection and settings (`analyzers.*`, including the pattern
-  backend and the ast-grep opt-in) come from pinned settings, the base revision or built-in
-  defaults, and a change to `.mergecraft/config.yaml` or `.mergecraft/config.local.yaml` is
-  reported as `scanner-config-changed`. osv-scanner and trivy compare each manifest with its copy
-  in the pull-request base the event names; companion base files count only where git names no
-  base revision, and never on the untrusted tier. Impact extraction pins ast-grep's root config, and an untrusted run with no pinned learnings copy reads the
-  withdrawn-findings list from the base revision.
-- Tool span payload bodies are kept only when the run's review context reports the trusted tier;
-  spans closed without a review context are reduced to size and hash, and the MCP server thread
-  runs in a copy of the context that started it. A remote sink built without a bound review
-  context ignores `endpoint`, `tokenRef` and otel `region` from repository config;
-  operator-supplied endpoints are kept.
-- On non-trusted runs, enterprise telemetry, the residency allow-list and retention are resolved
-  from the pull-request base of the bound event or, for Action events without one, from the
-  commit the workflow ran from. When no operator-side config can be established, remote telemetry
-  is off; this includes a local review of an untrusted clone.
-- Instruction discovery decides its scope by rule: hidden directories other than `.github`,
-  `.cursor` and `.windsurf`, dependency, vendored, environment and build-output directories
-  (matched without regard to case or separators), fixture, example, sample and template trees,
-  nested repositories and environments, and anything below a test tree's own directory are not
-  read. An instruction file reached through a symbolic link is read only when the link ends at a
-  file mergeCraft would read as an instruction file under its own path, and a review skill's
-  linked reference must end inside that skill's `references/` directory. **Fix:** move an
-  instruction file that lived in a skipped directory to a path the walk reads, point a link at an
-  instruction file in scope, or use `review.pathInstructions`.
-- Instruction and skill files, a review skill's `references/` files, agent configuration and
-  `.mergecraft/` are never given a `skip` or `lite` review by `review.fastPath`, are never carried
-  over by re-approval, and are never removed from the reviewer's diff by ignore globs.
-  Re-approval honours `review.instructionExtraFilenames`.
+- Bound shadow planning and index consumer references by @alexhawat in [#1909](https://github.com/alexhawat/mergeCraft/pull/1909)
+- Rename the manifest check by @alexhawat with @claude in [#1896](https://github.com/alexhawat/mergeCraft/pull/1896)
+
+- The review round cap (`review.maxReviewRounds`) now posts its "reconsider the approach"
+  finding as `Minor` instead of `Major`. Past the cap, every later push used to fail
+  `mergecraft-approval` whatever the code looked like. The finding is still posted once per
+  run; the approval now depends only on the findings about the code.
+- Tests generated by `mergecraft eval promote` now require a successful replay
+  and the recorded expected verdict. A blocked replay fails the test.
+- CI reports changed-test selections and falls back to the full unit suite for unmapped inputs.
+- Test-branch pull requests also compile and collect on Python 3.11. A nightly workflow
+  checks the integration branch and reports its result separately from promotion gates.
+
+- A detection campaign's resolution names people exactly. Rater and resolver names are
+  compared without regard to letter case or surrounding spaces, and `agreed_by` is a JSON
+  list with one name per entry: both raters, or the third person who resolved. A sentence,
+  an unknown name or a repeated name is refused. A resolution addendum follows the same
+  rules with its own `resolved_by`.
+- `make -C evals campaign-dry-run` also runs `detection-draw` on each recorded population
+  and fails when the printed sample differs from the manifest.
+- The [workflow guide](docs/workflows.md#split-review-experimental) now says what split
+  review is, that it is experimental and off by default, and where it can be turned on.
+- `test` and `main` accept merge commits only: the committed ruleset expectation for
+  `protect-test` and `protect-main` now allows `merge` alone, which is what
+  `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
+  on the merge methods. `protect-dep-test` still allows squash merges.
+- `mergecraft review --dry-run` exits 2 when it is asked for an output that needs
+  findings: `--json`, `--evidence-packet`, `--output-format sarif`, `jsonl` or
+  `hunk`, `--output-format json` with `--output`, and `--agent` with `--output`.
+  No review runs in a dry run, so these files were empty or missing. The JSON
+  envelope and the agent stream on stdout stay; both say `"dry_run": true`.
+- Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
+
+- `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
+  run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
+  verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
+- Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
+- `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
+- `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
+- The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
+- Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
+  `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
+  guarded `for` loop as unconditional, refuses stale baseline entries, and no longer accepts
+  `--write-baseline`. `make lint` checks the test-honesty, text-only-test and
+  pyright-test-error baselines and the `# honesty: allow` count against the pull request's base;
+  `scripts/count_text_only_tests.py --summary` reports the deterministic text-only counts and
+  `--prune` only lowers its baseline; `make pyright-tests-ratchet` enforces the pyright test
+  baseline; and `MERGECRAFT_TEST_TYPE_SCOPE=touched` makes `make pyright-new-tests` cover
+  modified test modules as well as added ones.
+- `make pyright-new-tests` now checks modified test modules by default, with
+  `MERGECRAFT_TEST_TYPE_SCOPE=added` narrowing it back to newly added modules. The ratcheted
+  text-only test baseline was lowered from 378 to 295 by replacing source-reading checks with
+  runtime checks against the production code they cover and removing duplicated static
+  assertions whose behaviour another named test already proves.
+- A wheel built from a tree with a tracked change or an untracked, not-ignored file records
+  `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
+  reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
+  only the import closure of the installed entry points: `mergecraft.evals` modules no installed
+  command imports and the unused eval force-included data are left out, enforced by
+  `make wheel-contents-check`. Runtime dependencies are declared as bounded ranges `>=L,<U`;
+  `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
+  installs every runtime dependency at its declared lower bound on Python 3.11, runs
+  `pip-audit`, and executes the unit suite via `make test-lowest`.
+- Capture tooling supports a deterministic nonexistent-model provocation for every provider's
+  `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
+  every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
+  request identifiers plus organisation and project ids with placeholders and counts. The
+  operator runbook documents the capture commands and the corpus's remaining limits. The corpus
+  now holds Codex 0.179.0 and OpenCode 2.6.4 recordings of a normal run, a refused key and a cut
+  stream; neither CLI reports an unknown model at exit 0.
+- `scripts/capture_external_shapes.py` hands OpenCode its key as `OPENCODE_API_KEY`, the variable
+  the CLI reads (it used `OPENCODE_ZEN_API_KEY`, which the CLI ignores), and runs it with the
+  product's isolation, apart from the operator's config, plugins and stored sign-ins.
+  `CAPTURE_MODEL_OPENCODE` picks the model for a key that does not cover the default one.
+  For Codex it accepts the ChatGPT sign-in in `CODEX_AUTH_JSON` instead of an API key, and it
+  retries the removal of the temporary Codex home, which failed while a plugin download was
+  still writing into it.
+
+### Docs
+
+#### Evals
+
+- Allow a disclosed operator-run labelling server by @alexhawat with @claude in [#2179](https://github.com/alexhawat/mergeCraft/pull/2179)
+- Note live detection refusal in live README by @alexhawat in [#1922](https://github.com/alexhawat/mergeCraft/pull/1922)
+
+#### Other
+
+- Check the workflow inventory against declared jobs by @alexhawat in [#2082](https://github.com/alexhawat/mergeCraft/pull/2082)
+- Generate exit codes, credential and redaction lists and run the Quickstart by @alexhawat in [#2081](https://github.com/alexhawat/mergeCraft/pull/2081)
+- Generate the config reference and correct two statements by @alexhawat in [#1920](https://github.com/alexhawat/mergeCraft/pull/1920)
+- Repair links in the moved changelog archive by @alexhawat with @claude in [#1864](https://github.com/alexhawat/mergeCraft/pull/1864)
+- Move process documents and update path references by @alexhawat in [#1861](https://github.com/alexhawat/mergeCraft/pull/1861)
+- Remove archived process records (batch 1) by @alexhawat in [#1845](https://github.com/alexhawat/mergeCraft/pull/1845)
+- Remove archived process records (batch 2) by @alexhawat in [#1846](https://github.com/alexhawat/mergeCraft/pull/1846)
+- Stop documenting commands outside the supported surface (cut, part 4a) by @alexhawat with @claude in [#1825](https://github.com/alexhawat/mergeCraft/pull/1825)
 
 ### Internal
+
+#### Action
+
+- Pin self-review to verified manifest 4ac1d847 by @mergecraft-reviewer and @github-actions in [#2117](https://github.com/alexhawat/mergeCraft/pull/2117)
+- Prepare verified image manifest ef408b67 by @alexhawat with @mergecraft-reviewer and @github-actions in [#2116](https://github.com/alexhawat/mergeCraft/pull/2116)
+- Pin self-review to verified manifest e383142d by @mergecraft-reviewer and @github-actions in [#2112](https://github.com/alexhawat/mergeCraft/pull/2112)
+- Prepare verified image manifest b107b8ec by @alexhawat with @mergecraft-reviewer and @github-actions in [#2111](https://github.com/alexhawat/mergeCraft/pull/2111)
+- Pin self-review to verified manifest b5d4f0d8 by @mergecraft-reviewer and @github-actions in [#2055](https://github.com/alexhawat/mergeCraft/pull/2055)
+- Prepare verified image manifest f9c032ed by @alexhawat with @mergecraft-reviewer and @github-actions in [#2054](https://github.com/alexhawat/mergeCraft/pull/2054)
+- Pin self-review to verified manifest 185c95c3 by @mergecraft-reviewer and @github-actions in [#2021](https://github.com/alexhawat/mergeCraft/pull/2021)
+- Prepare verified image manifest b68a714f by @alexhawat with @mergecraft-reviewer and @github-actions in [#2020](https://github.com/alexhawat/mergeCraft/pull/2020)
+- Pin self-review to verified manifest a4fe3753 by @mergecraft-reviewer and @github-actions in [#2010](https://github.com/alexhawat/mergeCraft/pull/2010)
+- Prepare verified image manifest 7d491a15 by @alexhawat with @mergecraft-reviewer and @github-actions in [#2002](https://github.com/alexhawat/mergeCraft/pull/2002)
+- Pin self-review to verified manifest 19dfc9b0 by @mergecraft-reviewer and @github-actions in [#1991](https://github.com/alexhawat/mergeCraft/pull/1991)
+- Prepare verified image manifest 48c4b002 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1990](https://github.com/alexhawat/mergeCraft/pull/1990)
+- Pin self-review to verified manifest ffe74747 by @mergecraft-reviewer and @github-actions in [#1901](https://github.com/alexhawat/mergeCraft/pull/1901)
+- Prepare verified image manifest b9cd0ece by @alexhawat with @mergecraft-reviewer and @github-actions in [#1900](https://github.com/alexhawat/mergeCraft/pull/1900)
+- Pin self-review to verified manifest 3f6f3030 by @mergecraft-reviewer and @github-actions in [#1873](https://github.com/alexhawat/mergeCraft/pull/1873)
+- Prepare verified image manifest 8701d9a5 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1872](https://github.com/alexhawat/mergeCraft/pull/1872)
+- Pin self-review to verified manifest a6c6abab by @mergecraft-reviewer and @github-actions in [#1857](https://github.com/alexhawat/mergeCraft/pull/1857)
+- Prepare verified image manifest 238279f9 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1856](https://github.com/alexhawat/mergeCraft/pull/1856)
+- Pin self-review to verified manifest cbdb6904 by @mergecraft-reviewer and @github-actions in [#1838](https://github.com/alexhawat/mergeCraft/pull/1838)
+- Prepare verified image manifest 3ccbb75a by @alexhawat with @mergecraft-reviewer and @github-actions in [#1837](https://github.com/alexhawat/mergeCraft/pull/1837)
+
+#### Deps
+
+- Bump types-jsonschema from 4.26.0.20261006 to 4.26.0.20261224 by @dependabot and @claude in [#2096](https://github.com/alexhawat/mergeCraft/pull/2096)
+- Bump the github-actions-patch-minor group across 1 directory with 2 updates by @dependabot and @claude in [#2097](https://github.com/alexhawat/mergeCraft/pull/2097)
+- Bump the python-patch-minor group with 8 updates by @dependabot and @claude in [#2095](https://github.com/alexhawat/mergeCraft/pull/2095)
+- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @dependabot and @claude in [#2094](https://github.com/alexhawat/mergeCraft/pull/2094)
+- Bump ruff from 0.17.7 to 0.17.8 in the python-ruff group by @alexhawat with @dependabot in [#1877](https://github.com/alexhawat/mergeCraft/pull/1877)
+- Bump the github-actions-patch-minor group across 2 directories with 3 updates by @alexhawat with @dependabot in [#1880](https://github.com/alexhawat/mergeCraft/pull/1880)
+- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @alexhawat with @dependabot in [#1878](https://github.com/alexhawat/mergeCraft/pull/1878)
+- Bump python from `b295aff` to `4d84f2a` in /docker by @alexhawat with @dependabot in [#1876](https://github.com/alexhawat/mergeCraft/pull/1876)
+- Bump golang from `d428728` to `d545147` in /docker by @alexhawat with @dependabot in [#1875](https://github.com/alexhawat/mergeCraft/pull/1875)
+- Bump logfire from 6.2.0 to 6.3.0 in the python-tracing group by @alexhawat with @dependabot in [#1874](https://github.com/alexhawat/mergeCraft/pull/1874)
+- Bump the python-patch-minor group with 13 updates by @alexhawat with @dependabot in [#1879](https://github.com/alexhawat/mergeCraft/pull/1879)
+- Update katex to 0.18.2 in the local analyzers by @alexhawat with @claude in [#1816](https://github.com/alexhawat/mergeCraft/pull/1816)
+
+#### History
+
+- Restore the review history index in a job without secrets by @alexhawat with @claude in [#2170](https://github.com/alexhawat/mergeCraft/pull/2170)
+- Remove orphaned LOOKUP_BUDGET_S docstring (D87) by @alexhawat in [#2114](https://github.com/alexhawat/mergeCraft/pull/2114)
+
+#### Review
+
+- Record Codex backup split sizing by @alexhawat with @claude in [#2156](https://github.com/alexhawat/mergeCraft/pull/2156)
+- Remove the advisory Claude Sonnet reviewer by @alexhawat with @claude in [#2088](https://github.com/alexhawat/mergeCraft/pull/2088)
+- Drop the Claude Sonnet backup from the self-review by @alexhawat with @claude in [#2053](https://github.com/alexhawat/mergeCraft/pull/2053)
+- Align promotion coverage and split range inventory by @alexhawat in [#2049](https://github.com/alexhawat/mergeCraft/pull/2049)
+- Calibrate split sizing with dense historical parts by @alexhawat in [#1971](https://github.com/alexhawat/mergeCraft/pull/1971)
+- Record measured primary split sizing by @alexhawat in [#1950](https://github.com/alexhawat/mergeCraft/pull/1950)
+- Enable shadow planning on test by @alexhawat in [#1908](https://github.com/alexhawat/mergeCraft/pull/1908)
+- Raise the review token budget to 24M by @alexhawat with @claude in [#1828](https://github.com/alexhawat/mergeCraft/pull/1828)
+- Review a large promotion in parts by @alexhawat with @claude in [#1806](https://github.com/alexhawat/mergeCraft/pull/1806)
+- Raise this repository's review token budget to 16M by @alexhawat with @claude in [#1789](https://github.com/alexhawat/mergeCraft/pull/1789)
+
+#### Other
+
+- Parse recorded Codex and OpenCode streams by @alexhawat in [#1984](https://github.com/alexhawat/mergeCraft/pull/1984)
+- Remove the temporary promotion check by @alexhawat with @claude in [#1818](https://github.com/alexhawat/mergeCraft/pull/1818)
+- Remove tests of commands outside the supported surface (cut, part 1/6) by @alexhawat with @claude in [#1805](https://github.com/alexhawat/mergeCraft/pull/1805)
+- Turn on promotion credit for test by @alexhawat with @claude in [#1841](https://github.com/alexhawat/mergeCraft/pull/1841)
+- Make trace_sink_region module-private (D84) by @alexhawat in [#2051](https://github.com/alexhawat/mergeCraft/pull/2051)
+- Remove dead private constants \_PACKET_DIR_ENV and _REVIEW_MODES (D83) by @alexhawat in [#2011](https://github.com/alexhawat/mergeCraft/pull/2011)
+- Add Codex and OpenCode recordings by @alexhawat with @claude in [#1980](https://github.com/alexhawat/mergeCraft/pull/1980)
+- Drive the editor in a browser and pin the draft rule by @alexhawat in [#2073](https://github.com/alexhawat/mergeCraft/pull/2073)
+- Cover approval mutation survivors from promotion by @alexhawat in [#1989](https://github.com/alexhawat/mergeCraft/pull/1989)
+- Drop unused e2e_proof glob helpers (D81) by @alexhawat in [#1884](https://github.com/alexhawat/mergeCraft/pull/1884)
+- Hoist trufflehog resolve_repo_relative_path import by @alexhawat in [#2174](https://github.com/alexhawat/mergeCraft/pull/2174)
+- Drop unused DEFAULT_PREP_TIMEOUT_S from types \__all__ (D85) by @alexhawat in [#2079](https://github.com/alexhawat/mergeCraft/pull/2079)
+- Merge 0.1.0a9 back by @alexhawat with @mergecraft-reviewer, @github-actions and @claude in [#1792](https://github.com/alexhawat/mergeCraft/pull/1792)
+- Untrack generated artefacts and share skill packages by @alexhawat in [#1865](https://github.com/alexhawat/mergeCraft/pull/1865)
+- Record durations for the tests added since the last run by @alexhawat with @claude in [#1820](https://github.com/alexhawat/mergeCraft/pull/1820)
+- Run the live collector checks again by @alexhawat with @claude in [#2115](https://github.com/alexhawat/mergeCraft/pull/2115)
+- Drop unused re-exports from utils/__init__ (D86) by @alexhawat in [#2099](https://github.com/alexhawat/mergeCraft/pull/2099)
+- Deduplicate YAML loading in auth_manifest (D82) by @alexhawat in [#1953](https://github.com/alexhawat/mergeCraft/pull/1953)
+- Wait for the editor to display the save conflict by @alexhawat in [#2087](https://github.com/alexhawat/mergeCraft/pull/2087)
+- Issue loopback certificates with explicit key identifiers by @alexhawat in [#2080](https://github.com/alexhawat/mergeCraft/pull/2080)
+- Run the pinned Chromium shell on supported Ubuntu 24.04 by @alexhawat in [#2077](https://github.com/alexhawat/mergeCraft/pull/2077)
+- Require explicit collection outcomes in reviews and integrations by @alexhawat in [#2076](https://github.com/alexhawat/mergeCraft/pull/2076)
+- Check analyzer, CI and CLI collections explicitly by @alexhawat in [#2075](https://github.com/alexhawat/mergeCraft/pull/2075)
+- Check 3.11 early and run the full integration suite nightly by @alexhawat in [#2070](https://github.com/alexhawat/mergeCraft/pull/2070)
+- Enforce permanent case replay and guard checks by @alexhawat in [#2072](https://github.com/alexhawat/mergeCraft/pull/2072)
+- Exercise malformed commit patches through the real writer by @alexhawat in [#2066](https://github.com/alexhawat/mergeCraft/pull/2066)
+- Exercise workflow, evaluation and SARIF contracts and lower test ratchets by @alexhawat in [#2074](https://github.com/alexhawat/mergeCraft/pull/2074)
+- Bind terminal review fixtures to real clean checkouts by @alexhawat in [#2067](https://github.com/alexhawat/mergeCraft/pull/2067)
+- Count Git preview rows by line feed in coverage checks by @alexhawat in [#2064](https://github.com/alexhawat/mergeCraft/pull/2064)
+- Flag near variants of vacuous asserts and pin rule names by @alexhawat in [#2065](https://github.com/alexhawat/mergeCraft/pull/2065)
+- Explain changed tests and fall back for unmapped inputs by @alexhawat in [#2059](https://github.com/alexhawat/mergeCraft/pull/2059)
+- Settle the asserts recorded in the honesty baseline by @alexhawat with @claude in [#2018](https://github.com/alexhawat/mergeCraft/pull/2018)
+- Flag the family of conditional asserts and settle the half-run ones by @alexhawat with @claude in [#2016](https://github.com/alexhawat/mergeCraft/pull/2016)
+- Run security checks on test, warn on unreadable bypass, bound downloads by @alexhawat with @claude in [#2015](https://github.com/alexhawat/mergeCraft/pull/2015)
+- Make conditional asserts always check something by @alexhawat in [#1925](https://github.com/alexhawat/mergeCraft/pull/1925)
+- Run docs checks on test and reuse promotion results by @alexhawat in [#1924](https://github.com/alexhawat/mergeCraft/pull/1924)
+- Expect merge commits only on test and main by @alexhawat with @claude in [#1911](https://github.com/alexhawat/mergeCraft/pull/1911)
+- Cut text-only tests and type-check modified test files by @alexhawat in [#1887](https://github.com/alexhawat/mergeCraft/pull/1887)
+- Clear the leftovers the promotion review found by @alexhawat with @claude in [#1835](https://github.com/alexhawat/mergeCraft/pull/1835)
+- Sync main into test and finish the cut cleanups by @alexhawat with @claude in [#1831](https://github.com/alexhawat/mergeCraft/pull/1831)
+- Remove tests of the packages outside the supported surface (cut, part 3/6) by @alexhawat with @claude in [#1822](https://github.com/alexhawat/mergeCraft/pull/1822)
+- Remove the other tests of commands outside the supported surface (cut, part 2/6) by @alexhawat with @claude in [#1819](https://github.com/alexhawat/mergeCraft/pull/1819)
+- Make conditional asserts unconditional in group C2 by @alexhawat in [#1803](https://github.com/alexhawat/mergeCraft/pull/1803)
+- Make conditional asserts unconditional in group C1 by @alexhawat in [#1801](https://github.com/alexhawat/mergeCraft/pull/1801)
+- Make conditional asserts unconditional in group B by @alexhawat in [#1798](https://github.com/alexhawat/mergeCraft/pull/1798)
+- Make conditional asserts unconditional in group A by @alexhawat in [#1796](https://github.com/alexhawat/mergeCraft/pull/1796)
+- Remove fixed sleeps and swallowed exceptions by @alexhawat in [#1795](https://github.com/alexhawat/mergeCraft/pull/1795)
+- Ratchet test honesty and refuse broad raises by @alexhawat in [#1794](https://github.com/alexhawat/mergeCraft/pull/1794)
+- Dirty stamp, wheel from the import closure, dependency ranges by @alexhawat in [#1779](https://github.com/alexhawat/mergeCraft/pull/1779)
 
 - This repository's Codex backup review works again. It now uses GPT-6.1 Terra, because
   Codex no longer accepts GPT-5.6 Terra with a ChatGPT login.
@@ -955,6 +931,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reviews of this repository may use 24M tokens per run instead of 8M (`runBounds.tokenBudget` in
   `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
   without a verdict. The default for other repositories is unchanged.
+
+### Other
+
+- Flag always-true literal comparisons and skips before the first assertion by @alexhawat in [#2085](https://github.com/alexhawat/mergeCraft/pull/2085)
+- Reject punctuated placeholders in campaign resolver names by @alexhawat in [#2083](https://github.com/alexhawat/mergeCraft/pull/2083)
+- CI speedup: lighter test tier and sharded promotion coverage by @alexhawat in [#2019](https://github.com/alexhawat/mergeCraft/pull/2019)
+- Remove obsolete x/net image waivers for #1885 by @alexhawat in [#1888](https://github.com/alexhawat/mergeCraft/pull/1888)
+- Resolve #1885 conflicts in pyproject.toml and uv.lock by @alexhawat with @claude and @cursoragent in [#1886](https://github.com/alexhawat/mergeCraft/pull/1886)
+- split-review: select part counts from measured completion by @alexhawat in [#1870](https://github.com/alexhawat/mergeCraft/pull/1870)
+- opencode: deny web search during reviews by @alexhawat with @claude in [#1867](https://github.com/alexhawat/mergeCraft/pull/1867)
+- Enforce split review policy from the pinned target base by @alexhawat in [#1859](https://github.com/alexhawat/mergeCraft/pull/1859)
+- Restore manual split review opt-in on test by @alexhawat in [#1858](https://github.com/alexhawat/mergeCraft/pull/1858)
+- docker: replace npm bundled http-cache-semantics with 4.3.0 by @alexhawat with @claude in [#1853](https://github.com/alexhawat/mergeCraft/pull/1853)
+- Remove redundant \_resolved_within_root wrapper in instruction_discovery by @alexhawat in [#1851](https://github.com/alexhawat/mergeCraft/pull/1851)
+- P1a · Add default-off split review settings by @alexhawat in [#1842](https://github.com/alexhawat/mergeCraft/pull/1842)
+- action: keep main's image digest for the promotion by @alexhawat with @claude in [#1800](https://github.com/alexhawat/mergeCraft/pull/1800)
 
 ## 0.1.0a9
 
