@@ -417,3 +417,24 @@ test("a legacy lens without guidance has an honest fallback for its option", asy
     running.done();
   }
 });
+
+test("card menu explains role and ownership restrictions without editing", async () => {
+  const running = await start();
+  try {
+    const { app } = running.dom;
+    for (const [id, reason] of [
+      ["publish", /fixed stage/i], ["security", /base configuration/i],
+      ["verifier", /primary agent/i], ["reviewer", /last my-ci reviewer/i],
+    ]) {
+      app.querySelector('[data-node="' + id + '"]').fire("contextmenu");
+      const menu = app.querySelector(".graph-menu");
+      assert.ok(menu, id);
+      assert.match(textOf(menu), reason);
+      assert.equal(buttonByText(menu, "Duplicate after").disabled === true, id !== "reviewer");
+      buttonByText(menu, "Close").fire("click");
+    }
+    assert.equal(running.page.sent("dirty").length, 0);
+  } finally {
+    running.done();
+  }
+});

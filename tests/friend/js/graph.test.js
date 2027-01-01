@@ -196,14 +196,17 @@ test("hosted graph exposes edit from keyboard and context menu", async () => {
   const selections = [];
   renderGraph(pane, VIEW, "reviewer", {
     select: (id) => selections.push(id),
+    menu: (id) => selections.push(id + ":menu"),
     expand: (id) => selections.push(id + ":edit"),
     presentation: { offsets: new Map() },
   });
   const node = pane.querySelector('[data-node="reviewer"]');
   node.fire("click");
   node.fire("contextmenu");
+  node.fire("keydown", { shiftKey: true, key: "F10" });
+  pane.querySelector('[data-actions-for="reviewer"]')?.fire("click");
   node.fire("dblclick");
-  assert.deepEqual(selections, ["reviewer", "reviewer:edit", "reviewer:edit"]);
+  assert.deepEqual(selections, ["reviewer", "reviewer:menu", "reviewer:menu", "reviewer:menu", "reviewer:edit"]);
   assert.ok(pane.querySelector(".graph-tool-layout"));
   assert.ok(pane.querySelector(".graph-tool-find"));
 });

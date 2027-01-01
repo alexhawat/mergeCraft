@@ -264,6 +264,19 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
         loaded["secretNames"] = view["effective"]["secretNames"] = []
         for chain in view["pipeline"]:
             chain[0]["model"] = "openai/" + "long-model-" * 8
+    if mode == "graph":
+        view["pipeline"] = [
+            {
+                "name": name,
+                "label": chain[0]["label"],
+                "chain": chain,
+                "after": None,
+                "required": True,
+                "lens": None,
+                "timeoutSeconds": None,
+            }
+            for name, chain in zip(("reviewer", "reviewer-2"), view["pipeline"], strict=True)
+        ]
     loaded = {k: loaded[k] for k in ("secretNames", "revision", "base")}
     loaded.update(
         baseText=(friend_repo / ".mergecraft/config.yaml").read_text(),
@@ -331,6 +344,8 @@ def hosted(context: Any, friend_repo: Path, request: pytest.FixtureRequest) -> I
                         "role": "reviewer",
                         "modelChain": [slot["model"] for slot in chain],
                     }
+                    if mode == "graph" and item["after"]:
+                        agents[name]["after"] = item["after"]
                 reply["origins"]["agents"] = {name: "my-ci" for name in agents}
                 if mode == "long":
                     agents["verifier"] = {"role": "verifier", "modelChain": ["openai/gpt-5"]}
@@ -1035,3 +1050,99 @@ def test_credential_edit_stays_local_until_valid(hosted: Any) -> None:
     field.press("Tab")
     slot.get_by_text("key missing: UI_AUDIT_API_KEY", exact=True).wait_for()
     assert slot.get_by_label("Model", exact=True).input_value() == "openai/gpt-5"
+
+
+@pytest.mark.parametrize("context", [True], indirect=True)
+def test_graph_actions(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(4000)
+    card = frame.locator('[data-node="reviewer"]')
+    card.click()
+    frame.locator(".reviewer-form").wait_for()
+    assert not frame.locator(".inspector-pane").evaluate("el=>el.matches(':modal')")
+    card.click(button="right")
+    menu = frame.get_by_role("menu")
+    menu.wait_for()
+    _check_guidance(frame)
+    titles = menu.get_by_role("menuitem").all_text_contents()
+    page.keyboard.press("Escape")
+    assert card.evaluate("el=>el===document.activeElement")
+    card.press("Shift+F10")
+    assert menu.get_by_role("menuitem").all_text_contents() == titles
+    page.keyboard.press("Escape")
+    card.dblclick()
+    frame.locator(".expanded-editor:modal").wait_for()
+    page.keyboard.press("Escape")
+    assert card.evaluate("el=>el===document.activeElement")
+    frame.locator('[data-actions-for="reviewer"]').tap()
+    assert menu.get_by_role("menuitem").all_text_contents() == titles
+    menu.get_by_text("Duplicate after", exact=True).tap()
+    frame.locator('[data-node="reviewer-3"]').wait_for()
+    frame.get_by_text("Undo", exact=True).click()
+    frame.locator('[data-node="reviewer-3"]').wait_for(state="detached")
+    assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
+
+
+def _drag_card(page: Any, source: Any, target: Any) -> None:
+    a = source.bounding_box()
+    b = target.bounding_box()
+    page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=12)
+    page.mouse.up()
+
+
+@pytest.mark.parametrize("hosted", ["graph"], indirect=True)
+@pytest.mark.parametrize("context", [True], indirect=True)
+def test_graph_dependencies(hosted: Any) -> None:
+    page, frame = hosted
+    page.set_default_timeout(5000)
+    first = frame.locator('[data-node="reviewer"]')
+    second = frame.locator('[data-node="reviewer-2"]')
+    edge = frame.locator(".edge-hit-after")
+    pipeline = "messages.filter(m=>m.type==='effective').at(-1).payload.pipeline"
+    frame.locator(".graph-tool-fit").click()
+    first.scroll_into_view_if_needed()
+    _drag_card(page, frame.locator('[data-handle-for="reviewer-2"]'), first)
+    frame.locator(".edge-after").wait_for()
+    dragged = page.evaluate(pipeline)
+    assert dragged[1]["after"] == "reviewer"
+    edge.wait_for()
+    first.hover()
+    frame.locator(".edge-after.path-downstream").wait_for()
+    second.focus()
+    frame.locator(".edge-after.path-upstream").wait_for()
+    _drag_card(page, frame.locator('[data-handle-for="reviewer"]'), second)
+    frame.get_by_text("Choose an earlier my-ci reviewer.", exact=False).wait_for()
+    assert page.evaluate(pipeline) == dragged
+    edge.tap()
+    menu = frame.get_by_role("menu")
+    menu.get_by_text("reviewer-2 runs after reviewer", exact=True).wait_for()
+    _check_guidance(frame)
+    menu.get_by_text("Disconnect", exact=True).click()
+    edge.wait_for(state="detached")
+    assert page.evaluate(pipeline)[1]["after"] is None
+    frame.get_by_text("Undo", exact=True).click()
+    edge.wait_for()
+    frame.get_by_text("Redo", exact=True).click()
+    edge.wait_for(state="detached")
+    second.press("Enter")
+    field = frame.get_by_label("Runs after", exact=True)
+    field.press("ArrowDown")
+    edge.wait_for()
+    assert page.evaluate(pipeline) == dragged
+    frame.locator(".graph-tool-dependencies").press("Enter")
+    menu.get_by_text("reviewer-2 runs after reviewer", exact=True).press("Enter")
+    menu.get_by_text("Insert between", exact=True).press("Enter")
+    frame.locator('[data-node="reviewer-3"]').wait_for()
+    assert [r["after"] for r in page.evaluate(pipeline)] == [None, "reviewer", "reviewer-3"]
+    frame.get_by_text("Undo", exact=True).click()
+    edge.wait_for()
+    assert page.evaluate(pipeline) == dragged
+    frame.get_by_text("Undo", exact=True).click()
+    edge.wait_for(state="detached")
+    before = first.bounding_box()
+    _drag_card(page, first, second)
+    assert first.bounding_box()["y"] > before["y"]
+    assert page.evaluate(pipeline)[1]["after"] is None
+    assert not page.evaluate("messages.filter(m=>m.type==='dirty').at(-1).payload.dirty")
