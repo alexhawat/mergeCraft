@@ -69,7 +69,7 @@ test("the reload button re-renders in place instead of navigating", async () => 
   const text = textOf(section);
   assert.match(text, /Trust tier/);
   assert.match(text, /reviewer/);
-  assert.match(text, /p0 anthropic\/claude-sonnet/);
+  assert.match(text, /Primary anthropic\/claude-sonnet/);
 });
 
 

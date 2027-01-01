@@ -196,14 +196,54 @@ test("hosted graph exposes edit from keyboard and context menu", async () => {
   const selections = [];
   renderGraph(pane, VIEW, "reviewer", {
     select: (id) => selections.push(id),
+    menu: (id) => selections.push(id + ":menu"),
     expand: (id) => selections.push(id + ":edit"),
     presentation: { offsets: new Map() },
   });
   const node = pane.querySelector('[data-node="reviewer"]');
   node.fire("click");
   node.fire("contextmenu");
+  node.fire("keydown", { shiftKey: true, key: "F10" });
+  pane.querySelector('[data-actions-for="reviewer"]')?.fire("click");
   node.fire("dblclick");
-  assert.deepEqual(selections, ["reviewer", "reviewer:edit", "reviewer:edit"]);
+  assert.deepEqual(selections, ["reviewer", "reviewer:menu", "reviewer:menu", "reviewer:menu", "reviewer:edit"]);
   assert.ok(pane.querySelector(".graph-tool-layout"));
   assert.ok(pane.querySelector(".graph-tool-find"));
+});
+
+test("hosted bounds include edge corridors and an off-left publish stage", async () => {
+  const { reflowCards } = await graph();
+  const view = structuredClone(VIEW);
+  view.layout.nodes.publish = { x: -140, y: 600, w: 176, h: 64 };
+  view.stages.push({ id: "publish" });
+  view.layout.paths[0].points[1][0] = 1600;
+  const layout = reflowCards(view, new Map(), new Map());
+  assert.ok(layout.nodes.publish.x >= 0);
+  assert.ok(layout.width > layout.paths[0].points[1][0]);
+  assert.equal(view.layout.nodes.publish.x, -140);
+});
+
+test("agent cards label repeated models by position without changing slot IDs", async () => {
+  const { nodeModels } = await graph();
+  const view = structuredClone(VIEW);
+  const slug = "provider/" + "LongModel".repeat(12);
+  for (const [index, agent] of view.agents.entries()) {
+    agent.origin = index ? "my-ci" : "base";
+    agent.timeoutS = 90;
+    agent.required = index === 0;
+    agent.modelChain = ["p0", "p1", "p2"].map((slot) => ({ slot, slug }));
+  }
+  const before = JSON.stringify(view);
+  const cards = nodeModels(view).filter((model) => model.kind === "agent");
+  assert.ok(cards.length >= 2);
+  for (const card of cards) {
+    for (const label of ["Primary", "Backup 1", "Backup 2"]) {
+      assert.ok(card.lines.includes(label + " " + slug), card.lines);
+    }
+    assert.doesNotMatch(card.lines.join(" "), /\bp\d+\b/);
+    assert.match(card.label, /90s/);
+    assert.match(card.label, /2 backups/i);
+    assert.match(card.label, card.id === "reviewer" ? /required/i : /optional/i);
+  }
+  assert.equal(JSON.stringify(view), before);
 });

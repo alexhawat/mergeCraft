@@ -5,11 +5,12 @@
  * message carries a key value.
  */
 
+import { operationsFor } from "../setting-editor.js";
 import { humanise } from "../forms.js";
-import { missingKeys, ownerOf, pipelinesEqual } from "../hosted-model.js";
+import { draftStatus, missingKeys, pipelinesEqual, toShape2, validBaseOutput } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
 import { motionAllowed } from "../motion.js";
-import { element, notice, renderDiff } from "../widgets.js";
+import { element, explain, issueLocation, notice, renderDiff, slotLabel } from "../widgets.js";
 
 const MY_CI_EFFECT =
   "takes effect at the next run or retry; queued runs keep their settings";
@@ -23,7 +24,7 @@ const FREE_TIER_WARNING =
 const NO_REVIEWER =
   "Neither the base config nor my-ci's pipeline names a reviewer, so there is no order or " +
   "model to show. The pipeline page marks mergeCraft's built-in agents as implicit.";
-const PATHS_NOTE = "changed paths are not known here";
+const PATHS_NOTE = "Changed paths are unknown here. File-specific decisions wait for the diff.";
 const TRY_LABEL = "Run the saved pipeline on this pull request";
 const TRY_DIRTY = "save first: my-ci runs the saved pipeline";
 
@@ -73,7 +74,7 @@ function capped(lines) {
 }
 
 /** Describe the my-ci-side changes of the draft in words, never a key value. */
-export function describeMyCiChanges(state) {
+export function describeMyCiChanges(state, display = false) {
   const draft = state.draft || { settings: {}, pipeline: [] };
   const settings = state.loadSettings || {};
   const lines = [];
@@ -87,13 +88,13 @@ export function describeMyCiChanges(state) {
   const before = state.loadPipeline || [];
   const after = draft.pipeline || [];
   if (!pipelinesEqual(before, after)) {
-    lines.push(...describePipelineChanges(before, after));
+    lines.push(...describePipelineChanges(before, after, display));
   }
   return capped(lines);
 }
 
 /** Describe the pipeline rows that differ, in words and never a key value. */
-export function describePipelineChanges(before, after) {
+export function describePipelineChanges(before, after, display = false) {
   const lines = [];
   const chains = Math.max(before.length, after.length);
   for (let index = 0; index < chains; index += 1) {
@@ -113,23 +114,25 @@ export function describePipelineChanges(before, after) {
     for (let slot = 0; slot < slots; slot += 1) {
       const old = oldChain[slot];
       const current = newChain[slot];
+      const position = display ? slotLabel(slot) : `model ${slot + 1}`;
+      const label = display ? position : current?.label || old?.label || position;
       if (!old) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} added: ${current.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} added: ${current.model}`);
       } else if (!current) {
-        lines.push(`Reviewer ${index + 1}, model ${slot + 1} removed: ${old.model}`);
+        lines.push(`Reviewer ${index + 1}, ${position} removed: ${old.model}`);
       } else if (old.model !== current.model) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label || old.label || `model ${slot + 1}`}: ${old.model} changes to ${current.model}`,
+          `Reviewer ${index + 1}, ${label}: ${old.model} changes to ${current.model}`,
         );
       }
       if (old && current && old.label !== current.label) {
         lines.push(
-          `Reviewer ${index + 1}, model ${slot + 1}: label ${old.label} changes to ${current.label}`,
+          `Reviewer ${index + 1}, ${position}: label ${old.label} changes to ${current.label}`,
         );
       }
       if (old && current && old.credential !== current.credential) {
         lines.push(
-          `Reviewer ${index + 1}, ${current.label}: key ${old.credential} changes to ${current.credential}`,
+          `Reviewer ${index + 1}, ${display ? position : current.label}: key ${old.credential} changes to ${current.credential}`,
         );
       }
     }
@@ -139,12 +142,24 @@ export function describePipelineChanges(before, after) {
 }
 
 /** Describe the base-side operations of the log in words. */
-export function describeBaseChanges(operations) {
+export function describeBaseChanges(operations, display = false) {
   return capped(
     (operations || []).map((operation) => {
       const kind = operation.kind || "change";
       if (kind === "skipPaths.set") {
         return `Skip paths: ${(operation.value || []).join(", ")}`;
+      }
+      if (display && kind === "stage.set") {
+        return issueLocation(operation.path) + (operation.unset ? " · Reset to inherited" : " · Update setting");
+      }
+      if (display && operation.name) {
+        const action = {
+          "agent.set": "Update " + humanise(operation.field || "settings"),
+          "agent.create": "Add agent", "agent.delete": "Remove agent",
+          "agent.rename": "Rename agent", "chain.move": "Reorder models",
+          "chain.remove": "Remove model", "chain.assign": "Assign model",
+        }[kind] || "Edit agent";
+        return operation.name + " · " + action;
       }
       if (operation.path && operation.value !== undefined) {
         return `${kind} ${operation.path} = ${show(operation.value)}`;
@@ -157,11 +172,11 @@ export function describeBaseChanges(operations) {
   );
 }
 
-function button(label, onClick, reason, readOnly) {
+function button(id, label, onClick, reason, readOnly) {
   if (readOnly) {
     return null;
   }
-  const node = element("button", "save-button", label);
+  const node = element("button", "save-button", label, id);
   node.type = "button";
   if (reason) {
     node.disabled = true;
@@ -198,12 +213,15 @@ function pullSelect(state, context, results) {
     results.replaceChildren(pending);
     context.previewPull(number);
   });
+  explain(select, "review.pull", "Pull request", {
+    choice: (number) => number ? "Preview the draft against PR #" + number + " without running it." : "No pull request selected.",
+  });
   label.appendChild(select);
   return label;
 }
 
 /** Draw the preview panel: the pulls, my-ci's skip, the plan and the try button. */
-function previewPanel(state, context) {
+function previewPanel(state, context, status, missing) {
   if (state.absent.preview) {
     return null;
   }
@@ -212,7 +230,7 @@ function previewPanel(state, context) {
     element(
       "p",
       "muted",
-      "This shows what my-ci would run. It calls no model and starts nothing.",
+      "Inspect the draft review order. Preview calls no model and starts nothing.",
     ),
   );
   const card = element("div", "preview-results");
@@ -221,14 +239,22 @@ function previewPanel(state, context) {
   if (state.pullError) {
     card.appendChild(notice(state.pullError));
   }
-  const preview = previewRows(state.plan, state.previewSkip, state.view);
-  if (preview.skip) card.appendChild(notice(preview.skip));
+  const preview = previewRows(state.plan, state.previewSkip, state.view, missing, state.effective.blockers);
+  if (preview.blocker && state.previewPull != null) {
+    const warning = element("p", "preview-blocker", "Blocked · " + preview.blocker);
+    warning.setAttribute("role", "alert");
+    card.appendChild(warning);
+  }
+  if (preview.skip) card.appendChild(element("p", "preview-decision", preview.skip));
   if (!state.plan) return panel;
-  const stopped = state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined";
-  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. No usage data was supplied."));
+  const stopped = preview.blocker || (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined");
+  card.appendChild(element("p", "muted", "Cost and token estimates unavailable. Preview lacks token counts and model pricing."));
   card.appendChild(element("p", "muted", PATHS_NOTE));
   if (!preview.rows.length && !stopped && !preview.verifier) {
     card.appendChild(notice(NO_REVIEWER));
+  }
+  if (stopped && (preview.rows.length || preview.verifier)) {
+    card.appendChild(element("h3", null, "Configured order for reference"));
   }
   const list = element("ol", "plan-levels");
   const addLevel = (label) => {
@@ -264,15 +290,15 @@ function previewPanel(state, context) {
   card.appendChild(list);
   if (!state.readOnly && !state.absent.try) {
     card.appendChild(element("p", "muted", "Retry uses the saved configuration and asks my-ci for confirmation."));
-    const run = element("button", "save-button", TRY_LABEL);
+    const run = element("button", "save-button", TRY_LABEL, "review.run");
     run.type = "button";
     if (state.retryPending || stopped) {
       run.disabled = true;
       run.appendChild(element("span", "muted", state.retryPending ? " — retry pending" : " — review blocked or skipped"));
-    } else if (state.needsReload || state.settingEdits?.size) {
+    } else if (state.needsReload || status.blocked) {
       run.disabled = true;
       run.appendChild(element("span", "muted", " — resolve draft conflicts first"));
-    } else if (state.store.isDirty()) {
+    } else if (status.dirty) {
       run.disabled = true;
       run.setAttribute("title", TRY_DIRTY);
       run.appendChild(element("span", "muted", ` — ${TRY_DIRTY}`));
@@ -286,7 +312,7 @@ function previewPanel(state, context) {
     card.appendChild(run);
   }
   if (state.runId !== null && state.runId !== undefined) {
-    const link = element("button", "small run-link", `Open run ${state.runId}`);
+    const link = element("button", "small run-link", `Open run ${state.runId}`, "review.result");
     link.type = "button";
     link.addEventListener("click", () => context.openRun(state.runId));
     card.appendChild(link);
@@ -306,9 +332,17 @@ function group(title) {
  */
 export async function render(state, context) {
   const draft = state.draft;
-  const origins = state.effective.origins;
+  const origins = structuredClone(state.effective.origins);
   const log = draft.log || [];
-  const baseOps = log.filter((operation) => ownerOf(operation, origins) === "base");
+  const baseOps = operationsFor(log, "base");
+  // Route the base binding under its original owner when the managed roster
+  // shadows it. A fixed binding still goes through the host's refusal path.
+  const managed = new Set(toShape2(draft.pipeline).map((item) => item.name));
+  for (const { name } of baseOps) {
+    if (name && origins.agents[name] === "my-ci" && managed.has(name)) {
+      origins.agents[name] = "base";
+    }
+  }
   const summary = describeMyCiChanges(state);
 
   const section = element("section", "hosted-save");
@@ -321,7 +355,7 @@ export async function render(state, context) {
   let routeError = null;
   try {
     const route = await context.route(
-      log.filter((operation) => !operation.local),
+      log.map((entry) => entry.operation).filter((operation) => !operation.local),
       origins,
     );
     refused = Array.isArray(route.refused) ? route.refused : [];
@@ -337,7 +371,7 @@ export async function render(state, context) {
       const row = element("div", "missing-key");
       row.appendChild(element("p", "mono", name));
       if (!state.readOnly) {
-        const setKey = element("button", "small", "Set key");
+        const setKey = element("button", "small", "Set key", "credential.set");
         setKey.type = "button";
         setKey.addEventListener("click", () => context.setKey(name));
         row.appendChild(setKey);
@@ -361,50 +395,6 @@ export async function render(state, context) {
     section.appendChild(notice(routeError));
   }
 
-  const invalid = state.settingEdits?.size > 0;
-  if (invalid) {
-    const back = element("button", "small", "Review unresolved my-ci settings");
-    back.type = "button";
-    back.addEventListener("click", () => {
-      state.focusInvalidSetting = true;
-      context.select("my-ci");
-      window.location.hash = context.pipelineHref || "#/pipeline";
-    });
-    section.appendChild(back);
-    if (!summary.length && context.resetGroup && !state.readOnly) {
-      section.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
-      ));
-    }
-  }
-  const blocked = invalid || refused.length > 0 || routeError !== null;
-  const blockedReason = invalid ? "Resolve pending or invalid settings first" : refused.length
-    ? refused.map((entry) => entry.reason).join("; ")
-    : routeError;
-
-  if (summary.length) {
-    const myCi = group("Saved in my-ci");
-    const list = element("ul", "changes");
-    for (const line of summary) {
-      list.appendChild(element("li", null, line));
-    }
-    myCi.appendChild(list);
-    myCi.appendChild(element("p", "muted", MY_CI_EFFECT));
-    const save = button(
-      "Save in my-ci",
-      () => context.saveMyCi(summary),
-      blocked ? blockedReason : null,
-      state.readOnly,
-    );
-    if (save) {
-      myCi.appendChild(save);
-      if (context.resetGroup) myCi.appendChild(button(
-        "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
-      ));
-    }
-    section.appendChild(myCi);
-  }
-
   let baseAnswer = null;
   let baseFailure = null;
   if (baseOps.length) {
@@ -414,18 +404,75 @@ export async function render(state, context) {
       baseFailure = error.message;
     }
   }
-  const baseChanged =
-    baseOps.length > 0 &&
-    (baseAnswer === null ||
-      baseAnswer.configText !== state.loadBaseText ||
-      (baseAnswer.diff || "").trim() !== "");
+  if (baseOps.length && !baseFailure &&
+      (!validBaseOutput(baseAnswer, state.loadBaseText, Boolean(state.requireBaseDiff)) ||
+       baseAnswer.configText !== draft.baseText)) {
+    baseFailure = "the base changes could not be reproduced";
+  }
+  context.comparison?.(draft, baseFailure);
+  const status = draftStatus(state);
+  const models = Array.from(state.modelEdits?.values() || []);
+  const baseChanged = status.base || baseFailure || state.baseEdits?.size ||
+    models.some((edit) => edit.owner === "base");
+  let unresolved = null;
+  if (status.blocked) unresolved = "Resolve pending or invalid edits first.";
+  if (state.needsReload) unresolved = "Review the conflict before reloading.";
+  if (baseFailure) unresolved = baseFailure;
+  if (unresolved) section.appendChild(notice(unresolved));
+  for (const issue of status.issues) {
+    if (issue.code !== "comparison") section.appendChild(notice(issue.message));
+  }
+  const invalid = state.settingEdits?.size > 0;
+  if (!status.myCi && (invalid || models.some((edit) => edit.owner === "my-ci")) &&
+      context.resetGroup && !state.readOnly) {
+    section.appendChild(button(
+      "reset.host", "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+    ));
+  }
+  if (invalid) {
+    const back = element("button", "small", "Review unresolved my-ci settings", "review.invalid");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      state.focusInvalidSetting = true;
+      context.select("my-ci");
+      if (context.backToEditor) context.backToEditor();
+      else window.location.hash = context.pipelineHref || "#/pipeline";
+    });
+    section.appendChild(back);
+  }
+  const blockedReason = unresolved || (refused.length
+    ? refused.map((entry) => entry.reason).join("; ")
+    : routeError);
+
+  if (status.myCi) {
+    const myCi = group("Changes to my-ci");
+    if (state.revision) myCi.appendChild(element("p", "muted", "my-ci settings revision: " + state.revision));
+    const list = element("ul", "changes");
+    for (const line of describeMyCiChanges(state, true)) {
+      list.appendChild(element("li", null, line));
+    }
+    myCi.appendChild(list);
+    myCi.appendChild(element("p", "muted", MY_CI_EFFECT));
+    const save = button(
+      "save.host", "Save in my-ci",
+      () => context.saveMyCi(summary, draft),
+      blockedReason,
+      state.readOnly,
+    );
+    if (save) {
+      myCi.appendChild(save);
+      if (context.resetGroup) myCi.appendChild(button(
+        "reset.host", "Reset settings and reviewers", () => context.resetGroup("my-ci"), null, false,
+      ));
+    }
+    section.appendChild(myCi);
+  }
 
   if (baseChanged) {
-    const base = group("Pull request to the host");
-    let reproducible = true;
+    const base = group("Base configuration pull request");
+    if (state.base?.commit) base.appendChild(element("p", "muted", "Base commit: " + state.base.commit));
     let baseIssue = null;
-    if (baseAnswer) {
-      reproducible = baseAnswer.configText === draft.baseText;
+    if (baseAnswer && !baseFailure) {
       const issues = Array.isArray(baseAnswer.issues) ? baseAnswer.issues : [];
       baseIssue = issues.find((issue) => issue.severity === "error") || null;
       const diff = element("div", "base-diff");
@@ -435,42 +482,33 @@ export async function render(state, context) {
         base.appendChild(element("p", "warning-line", warning.message));
       }
     }
-    for (const line of describeBaseChanges(baseOps)) {
+    for (const line of describeBaseChanges(baseOps, true)) {
       base.appendChild(element("p", "muted", line));
     }
     base.appendChild(element("p", "muted", BASE_EFFECT));
-    let reason = blocked ? blockedReason : null;
-    if (!reason && baseFailure) {
-      reason = baseFailure;
-    }
-    if (!reason && !reproducible) {
-      reason = "the base changes could not be reproduced";
-    }
-    if (!reason && baseIssue) {
-      reason = baseIssue.message;
-    }
+    const reason = blockedReason || baseIssue?.message;
     if (reason) {
       base.appendChild(notice(reason));
     }
     const save = button(
-      "Open a pull request",
-      () => context.saveBase(describeBaseChanges(baseOps)),
+      "save.base", "Open a pull request",
+      () => context.saveBase(describeBaseChanges(baseOps), draft),
       reason,
       state.readOnly,
     );
     if (save) {
       base.appendChild(save);
       if (context.resetGroup) base.appendChild(button(
-        "Reset base edits", () => context.resetGroup("base"), null, false,
+        "reset.base", "Reset base edits", () => context.resetGroup("base"), null, false,
       ));
     }
     section.appendChild(base);
   }
 
-  if (!invalid && !summary.length && !baseChanged) {
+  if (!status.dirty && !blockedReason) {
     section.appendChild(notice("Nothing has changed yet."));
   }
-  const preview = previewPanel(state, context);
+  const preview = previewPanel(state, context, status, missing);
   if (preview) {
     section.appendChild(preview);
   }

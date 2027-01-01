@@ -38,7 +38,10 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
-Open Templates to preview the replacement roster, model chains and credential names. Cancel setup leaves the draft unchanged. Add lens searches the catalog and lets you choose which reviewer the new agent waits for. Use + Reviewer to start from scratch.
+Use **+ Reviewer** to add a reviewer or **Templates** to preview a replacement.
+**Cancel setup** leaves the draft unchanged. **Add lens** searches the catalog
+and lets you choose a base reviewer to wait for. See
+[Library and templates](#library-and-templates) for scheduling and model selection.
 
 Cancelling a key prompt leaves your draft and undo history intact. Storing a
 key refreshes the names available to the editor. Saving settings acknowledges
@@ -129,6 +132,11 @@ drawn as text; anything from another window, another origin or the wrong shape
 changes nothing. A request with no reply in 20 seconds fails; the two saves,
 `set-key` and `try` wait on a person in the host and do not time out.
 
+The inspector sits beside the graph when there is room. At 760 CSS pixels
+or less in the workspace, selecting a card opens an inspector sheet. Use
+**Back to graph** or **Escape** to return focus to that card. Closing the
+sheet keeps the draft, including input that still needs correction.
+
 What the page shows:
 
 - the pipeline my-ci will run, drawn from the host's `view` answer, with each
@@ -152,22 +160,37 @@ What the page shows:
   names my-ci already stores, and enables **Apply** only when every slot has a
   name; a name that is not stored comes with a **Set key** button. Applying
   replaces the my-ci pipeline and nothing else;
-- a graph with wrapping cards. Select a card with Enter or a click. F2,
-  right-click or a second click opens its editing controls. **Back to graph**
-  returns focus. Use **Find** for a card or model. Drag an agent vertically or
+- a graph with wrapping cards. Select a card with Enter or a click. Double-click
+  or press F2 for a larger editor. Right-click, press Shift+F10 or tap **⋯**
+  for card actions. **Escape** closes the menu or expanded editor and
+  returns focus to the card. Use **Find** for a card or model. Drag an agent vertically or
   use Alt+Up/Down to adjust spacing in its column. **Auto-layout** clears
   spacing. Moving a card never changes execution order. To make B run after
   A, drag B’s arrow to A or use B’s **Runs after** control. For my-ci reviewers
   the target must come earlier in the roster. **Duplicate after** inserts a
   dependent reviewer with the same model and credential names. **Insert
-  reviewer** uses new settings. Either insertion takes one Undo. The inspector
-  appears below the graph on small screens;
-- a preview of a chosen open pull request: my-ci's own skip reason above the
-  reviewers it would run, level by level, with the first model of each and the
-  state of its key. A separate verifier appears once after the reviewers.
-  Fallbacks come from the matching effective model chain. Changing a draft or
-  pull request clears the old preview. No preview calls a model or queues a
-  review. The editor cannot estimate cost or usage from a model name. my-ci
+  reviewer** uses new settings. Either insertion takes one Undo.
+  **Fit** measures the space below the toolbar. On smaller screens the cards
+  show compact titles and warning counts. Select **100%** for all model and
+  credential details, then scroll the canvas or use **Reveal selection**.
+  **Expand graph** asks my-ci for more space. **Escape** restores the previous
+  view and returns focus to the expand button.
+  Press **Ctrl+K** or **Cmd+K** to ask my-ci to search repositories.
+  While a field has focus or you are composing text, the editor leaves
+  these shortcuts and **Escape** to the field. You can still click
+  **Search repositories** or **Exit expanded graph**. If the
+  browser intercepts the shortcut or an older host declines the request, use
+  the repository search outside the editor. Expansion still works inside the
+  frame. These actions leave the draft and run order unchanged;
+- a preview of a chosen open pull request. **Blocked** explains what to fix
+  first, including missing keys. **Skipped** gives my-ci's reason. In either
+  case the configured order is for reference only. **Planned** describes
+  the draft order, **Conditional** depends on matching changes and **Unknown**
+  means the preview lacks information. A separate verifier appears once
+  after the reviewers. Backups follow the matching effective model chain.
+  Changing a draft or pull request clears the old preview. No preview calls
+  a model or queues a review. Cost and usage estimates are unavailable
+  because the preview lacks token counts and model pricing. my-ci
   stores no list of changed paths, so path decisions stay pending until the
   run sees the diff. **Run the
   saved pipeline on this pull request** asks the host to start the review and
@@ -185,7 +208,15 @@ What the page shows:
   the draft and are checked by `effective`, base-config items go through
   `compute edit`;
 - the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. Reset either group separately
+  changes handed to the host as a pull request. Choose **Back to editor** above
+  the summary to return to the selected card without saving. The draft, Undo
+  history and unresolved settings stay in the editor. **Review unresolved my-ci
+  settings** takes you straight to the field that needs correction.
+  Browser Back and Forward move between these views in the same session.
+  If you opened the summary directly, use **Back to editor**. Reloading or
+  leaving the repository can discard the draft. Follow the host’s warning
+  and cancel the exit to keep editing.
+  Reset either group separately
   and use Undo on the pipeline page to restore it. The my-ci group takes effect at
   the next run or retry (queued runs keep their settings); the base group takes
   effect after the pull request merges, because my-ci reads the base branch.
@@ -221,14 +252,21 @@ The page draws the whole run as a graph:
   editable stage opens its settings (see [Editing stage settings](#editing-stage-settings));
 - a dashed "Agent roster" region holding one card per agent, in columns by
   dispatch level, with the verifier after the last level; each card shows the
-  agent's name, role or lens, and its model chain as `p0 <provider/model>`
-  lines (a reviewer or verifier the configuration leaves implicit is shown and
-  marked implicit);
+  agent's name, role, lens if present, and its models in order. **Primary**
+  runs first, followed by **Backup 1**, **Backup 2** and so on if needed.
+  Open **Model identifiers** in the inspector to copy the slot and model ID.
+  Reviewers and verifiers supplied implicitly are marked **implicit**;
 - verdict and publish on a bottom row;
-- the issues the server found, with severity, document path and the underlying
-  message, filtered to the selected card;
+- the issues the server found, with severity, affected setting and message.
+  Open **Diagnostic details** to copy the original code and document path;
 - whether the configuration file has comments, and a button that reloads the
   page.
+
+On **Review and save**, **Changes to my-ci** identifies the settings revision.
+**Base configuration pull request** shows the base commit and YAML diff.
+These headings describe proposed changes. Check the acknowledgement for each
+destination after confirming a save. If a save fails, review the error and
+retry only the remaining changes.
 
 Selecting a card with the pointer or with Tab and Enter opens its inspector on
 the right: the stages' summary, or an agent's role, "Runs after", lens, timeout,
@@ -237,6 +275,24 @@ computes, so the same document always produces the same drawing; the Fit and
 100% buttons scale the view.
 
 ## Editing the roster
+
+In the hosted graph, open **⋯** to configure, rename, duplicate, insert or
+remove a reviewer. Unavailable actions explain the restriction. Renaming a
+my-ci reviewer changes its label and keeps its dependency ID. Removing the
+last my-ci reviewer restores the base roster. **Reset position** clears only
+the selected card’s manual spacing.
+
+In the hosted graph, **A → B** means **B runs after A**. Hover over a card
+or focus it to trace upstream paths (dashed) and downstream paths (solid).
+Drag B’s arrow handle onto A or choose A under **Runs after** on B. A
+my-ci reviewer can only wait for an earlier reviewer. If a link would make
+a cycle, the editor explains the refusal and keeps the previous draft.
+
+Tap the line or open **Dependencies** with the keyboard. Choose **Inspect**
+to open B, **Redirect** to choose a different predecessor, or **Disconnect**
+to clear the dependency. **Insert between** copies A into a new my-ci
+reviewer and makes B wait for the copy. One **Undo** restores the original
+connection. Stage flow is fixed.
 
 The editor applies the same roster rules as the command line, and every edit is
 posted to the server as one operation that it checks before answering. A
@@ -302,6 +358,26 @@ repositories.** Everything else on the page keeps working.
 
 ## Saving
 
+In the hosted editor, **Review and save** compares the current settings,
+reviewers in order (including each slot’s credential name) and resulting
+base YAML with the loaded version. For example, turn on an inherited
+analyzer and choose **Reset**. If the YAML matches again and nothing else
+changed, the host clears the unsaved warning. **Undo** restores the override
+and **Redo** returns to the inherited setting.
+
+Base edits stay with the base file even if a managed reviewer temporarily
+hides a base reviewer with the same name. Correcting a rejected rename
+supersedes the previous attempt. Removing a reviewer or replacing the roster
+discards rejected input for the removed slots.
+
+A pending or rejected edit keeps the warning active. Check **Issues** and
+correct the value in its field. For example, entering 3060 for a timeout
+limited to 3000 leaves the last accepted timeout in the draft. To discard
+one group, reset it in **Review and save**. If the editor cannot reproduce
+the YAML, it blocks both saves. Review the remaining edits before using
+**Reload**, which discards the local draft. Retry uses the saved configuration
+and stays unavailable while changes or unresolved edits remain.
+
 **Review and save** shows the two files' diffs, the issues and the places the
 document can go. Nothing is written until the primary button is pressed, and a
 document with an error cannot be saved. A save checks an agent's timeout, lens
@@ -357,6 +433,46 @@ happened, and the page asks you to reload.
 
 ## Credentials
 
+In a hosted model slot, **Search providers** filters the provider list.
+Choose **All providers** to clear that restriction. **Find provider or model**
+filters model IDs separately. Filtering leaves the selected slot and its
+credential name intact, even when the current model is missing from the
+catalog. A catalog free-tier flag gives no guarantee of price or capacity.
+
+Choose **Other provider** or **Other model** to open the **Registration guide**.
+Review the provider label, harness and case-sensitive model ID before making
+a change. Opening the guide does not change the chain.
+
+For a new OpenAI-compatible provider, enter its public base URL without
+tokens or credentials. Copy the commands into a trusted local checkout.
+For example, from the repository root run
+
+```sh
+mergecraft provider add --label studio --harness opencode --url https://models.example/v1
+mergecraft model add Mixed-2 --provider studio  # Experimental
+```
+
+Skip the first command for an existing provider. Review the changes to
+`.mergecraft/config.yaml` in a pull request. Keep `.env` local. The editor
+never runs these commands. After merge, choose **Refresh catalog** and
+select the registered ID. If the repository revision has changed, preserve
+your edits and reopen the repository to load the new base. Refresh leaves
+the current slot untouched.
+
+When the catalog is unavailable, including in the laptop my-ci editor, enter
+a full registered ID in **Other model**. The server checks the base configuration
+before applying the change. With a catalog, choose a listed model or register
+it first. A rejected credential name stays local and blocks saving until you
+correct it or remove the affected reviewer.
+
+For a supported my-ci provider, you can also enter a full ID such as
+`openai/Custom-V1` for validation with the draft. Enter a credential **name**
+only. Use `API_KEY` or a name such as `UI_AUDIT_API_KEY` ending in `_API_KEY`.
+Start with an uppercase letter and use only uppercase letters, digits and
+underscores, up to 101 characters. Correct an invalid name beside the
+field. A valid name can still show **key missing**. Only **Set key** opens
+the host's credential dialog. Cancelling leaves the slot unchanged.
+
 Every model the roster names carries a credential state on the graph card and in
 the inspector:
 
@@ -396,6 +512,28 @@ button: `mergecraft provider auth <provider> --scope github` (or `--scope both`
 in a local checkout).
 
 ## Library and templates
+
+In the hosted editor, **Set up your first reviewer** appears only after
+the current configuration loads with review enabled and no reviewer.
+Inherited and locked reviewers count. A missing key blocks an existing
+reviewer. A verifier checks findings and cannot take the reviewer’s place.
+Removing the last managed reviewer brings back the base roster. Wait for
+that check before deciding whether to add another reviewer. Adding one
+leaves the review switch unchanged.
+
+**Templates** compares the current reviewers and verifiers with the proposed
+my-ci roster. Check which reviewers start in parallel, which wait, and the
+credential name for each model. **Apply template** replaces the managed
+roster in one undoable step. Managed reviewers take precedence over base
+reviewers. The base file and verifier stay unchanged.
+
+**Add lens** edits the base draft. Choose an editable base reviewer under
+**Runs after**, or leave it at **nothing** to run in parallel. Selecting an
+inherited reviewer records its binding in the draft. A managed or locked
+reviewer cannot serve as a base dependency. Scheduling does not copy a
+model. Check the lens inspector for its assigned or inherited chain. If the
+chain is empty, choose a registered **Primary model** and add it before
+saving. Use **Undo** to remove a newly added lens.
 
 The **Library** page keeps pipelines you want to reuse. Each pipeline is one
 YAML file in the library directory (`--library-dir`, by default
@@ -443,12 +581,54 @@ pipeline** creates an empty entry.
 
 ## Editing stage settings
 
+Focus or hover over a control for a short hint. Open **About** with Enter,
+a click or a tap to compare options without changing the draft. For example,
+open **About lens** to read the examples before choosing a lens. Tab into a
+long list to scroll it. Escape closes the explanation and returns focus to
+its heading. The graph and toolbar group their explanations under **About
+graph** and **About actions**.
+
+A lens describes what a specialist reviewer looks for. For example, the
+security lens checks authorization, input validation and secret handling.
+**Runs after** sets the dependency separately. Choosing a lens does not
+choose a predecessor. The catalog supplies an operator description and an
+example for each bundled lens. If a catalog lacks guidance, the editor says
+so. Reviewer instructions stay on the server.
+
 Selecting the trust, gates, analyzers, verdict or publish card opens that
 stage's settings in the inspector. The form is built from the JSON Schema of the
 settings the server sends for that stage: the field list, labels, defaults and
 bounds all come from the configured settings model, so the page never carries a
 copy of them. The event and context cards describe the run and have no editable
 fields.
+
+In the hosted **Analyzer library**, search by tool or language and filter
+by category, state and source. **Shown** counts matches. **On** counts
+enabled settings across the entire catalog. Expand a check to see its
+purpose, file patterns, severity mapping, example and suggested fix. For
+example, actionlint can flag a workflow dependency on a missing job.
+
+**Auto** depends on changed files and, for some tools, project configuration.
+Even an enabled check needs matching files and a suitable runner and trust
+level. Turning off the group disables inherited checks. An explicit **On**
+or **Off** takes priority. **Reset** removes just that choice so the check
+inherits the group switch and catalog default again.
+
+**Preview workflow checks** proposes **On** for available CI analyzers
+that match GitHub workflow files (actionlint and zizmor). **Preview catalog
+defaults** proposes removing explicit enablement choices. Both previews
+cover the full catalog, even while filtering. Check the before and after
+states, especially when the group is off. Select **Replace explicit
+overrides** to include checks already set to **On** or **Off**. Locked
+settings, unknown tools, other options and the group switch stay intact.
+
+Choose **Cancel** to leave the draft alone or **Apply preset** to validate
+the entire batch. One **Undo** reverses it. Review the base diff before
+opening a pull request. Read-only sessions can inspect the preview. If
+validation fails, the draft stays unchanged. Resolve the reported error
+and preview again. The editor accepts up to 64 base operations including
+earlier draft edits. If the batch exceeds that limit, change individual
+checks in smaller groups and review them separately.
 
 A field whose key is not in the configuration shows its schema default as a
 placeholder and a **default** tag; leaving it alone keeps the key absent.

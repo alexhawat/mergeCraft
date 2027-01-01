@@ -5,6 +5,7 @@
  * `textContent`.
  */
 
+import { explain, slotLabel, workspaceShortcutAllowed } from "./widgets.js";
 import { animateMotion, markEnter, motionAllowed, motionMs } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -100,39 +101,29 @@ export function nodeModels(view, selectedId = null) {
     if (!box) {
       continue;
     }
-    const descriptor = agent.lens ? `lens: ${agent.lens}` : `role: ${agent.role}`;
-    const lines = [descriptor];
-    for (const entry of agent.modelChain || []) {
-      lines.push(`${entry.slot} ${entry.slug}`);
-    }
-    if (agent.required) {
-      lines.push("required");
-    }
-    if (!agent.explicit) {
-      lines.push("implicit");
-    }
-    const extra = originLines(agent);
-    if (extra.length) {
-      if (agent.origin === "my-ci") {
-        const timeout = agent.timeoutS ? agent.timeoutS + "s" : "default";
-        const count = Math.max(0, (agent.modelChain || []).length - 1);
-        extra.unshift(`${count} fallback${count === 1 ? "" : "s"} · timeout ${timeout}`);
-        if (!agent.required) extra.push("optional");
-      }
+    const chain = agent.modelChain || [];
+    const count = Math.max(0, chain.length - 1);
+    const timeout = agent.timeoutS == null ? "default" : agent.timeoutS + "s";
+    const summary = count + (count === 1 ? " backup" : " backups") + " · timeout " + timeout;
+    const role = agent.role + (agent.lens ? " · lens " + agent.lens : "");
+    const lines = [role + (agent.required ? " · required" : " · optional")];
+    if (agent.reviewerLabel && agent.reviewerLabel !== agent.name) lines.unshift(agent.reviewerLabel);
+    chain.forEach((entry, index) => lines.push(slotLabel(index) + " " + entry.slug));
+    if (!agent.explicit) lines.push("implicit");
+    if (agent.origin) {
+      lines.push(summary, ...originLines(agent));
       const blocked = blockedSlots(agent, view);
-      for (const entry of agent.modelChain || []) {
+      for (const entry of chain) {
         if (blocked.has(String(entry.slot).replace(/^p/, "")) || blocked.has(entry.slot)) {
-          extra.push("not usable with an API key");
+          lines.push("not usable with an API key");
         }
       }
-      lines.push(...extra);
     }
-    const chain = (agent.modelChain || []).map((entry) => entry.slug).join(", ");
-    const role = agent.lens ? `lens ${agent.lens}` : `role ${agent.role}`;
-    const details = [role, `chain ${chain || "empty"}`, ...extra].join(", ");
+    const details = (agent.origin ? lines : [...lines, summary]).join(", ");
     models.push({
       id: agent.name,
       kind: "agent",
+      role: agent.role,
       box,
       title: agent.name,
       lines,
@@ -198,9 +189,8 @@ function connectAnchor(canvas, sourceId) {
  * Start a pointer connection from one agent's handle; drop on an agent button.
  */
 function startConnect(event, sourceId, canvas, svg, handlers) {
-  if (event.preventDefault) {
-    event.preventDefault();
-  }
+  if (event.button !== undefined && event.button !== 0) return;
+  event.preventDefault?.();
   const start = connectAnchor(canvas, sourceId);
   if (!start) {
     return;
@@ -224,10 +214,12 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
     };
   };
   const move = (moveEvent) => {
+    if (moveEvent.pointerId !== event.pointerId) return;
     const current = point(moveEvent);
     preview.setAttribute("d", `M ${start.x} ${start.y} L ${current.x} ${current.y}`);
   };
   const finish = (upEvent) => {
+    if (upEvent.pointerId !== event.pointerId) return;
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", finish);
@@ -247,7 +239,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
     while (target && !(target.getAttribute && target.getAttribute("data-node"))) {
       target = target.parentElement;
     }
-    if (!target) {
+    if (!target || canvas.isConnected === false) {
       return;
     }
     const targetId = target.getAttribute("data-node");
@@ -255,7 +247,7 @@ function startConnect(event, sourceId, canvas, svg, handlers) {
       handlers.connect(sourceId, targetId);
     }
   };
-  const cancel = () => finish({ type: "pointercancel" });
+  const cancel = finish;
   if (typeof document.addEventListener === "function") {
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", finish);
@@ -342,6 +334,17 @@ function createNodeButton(model, canvas, svg, handlers) {
   button.type = "button";
   button.setAttribute("aria-label", model.label);
   button.setAttribute("title", model.label);
+  const roles = {
+    reviewer: "Checks changes and reports findings.",
+    verifier: "Checks the evidence for reported findings.",
+    orchestrator: "Coordinates review work.",
+    recall: "Retrieves relevant review history.",
+    judge: "Evaluates the review evidence.",
+    classifier: "Classifies changes to guide review.",
+  };
+  const purpose = model.role ? roles[model.role] || "Custom agent role." : "Inspect this stage.";
+  explain(button, (model.role ? "role." + model.role : "stage." + model.id), model.title,
+    { text: purpose });
   button.setAttribute("data-node", model.id);
   button.setAttribute("data-kind", model.kind);
   applyBoxStyle(button, model.box);
@@ -351,7 +354,7 @@ function createNodeButton(model, canvas, svg, handlers) {
   }
   button.addEventListener("click", (event) => {
     if (button._dragged && event.detail) return;
-    handlers.select?.(model.id);
+    handlers.select?.(model.id, event);
   });
   button.addEventListener("focus", () => handlers.focus?.(model.id));
   canvas.appendChild(button);
@@ -366,6 +369,7 @@ function createNodeButton(model, canvas, svg, handlers) {
     handle.addEventListener("pointerdown", (event) =>
       startConnect(event, model.id, canvas, svg, handlers),
     );
+    explain(handle, "graph.connect", "Connect " + model.id);
     canvas.appendChild(handle);
   }
   return button;
@@ -568,7 +572,7 @@ function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
     markEnter(button, "graph-node-enter");
   }
 
-  ensureFitTools(mount, pane);
+  if (!handlers.presentation) ensureFitTools(mount, pane);
 }
 
 function createGraphMount(pane, layout, view, selectedId, handlers) {
@@ -600,19 +604,30 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   for (const model of nodeModels(view, selectedId)) {
     createNodeButton(model, canvas, svg, handlers);
   }
-  mount.appendChild(canvas);
+  if (handlers.presentation) {
+    const viewport = element("div", "graph-viewport");
+    viewport.tabIndex = 0;
+    viewport.setAttribute("role", "region");
+    viewport.setAttribute("aria-label", "Pipeline graph");
+    viewport.appendChild(canvas);
+    mount.appendChild(viewport);
+  } else {
+    mount.appendChild(canvas);
+  }
 
   const tools = element("div", "graph-tools");
   const fit = element("button", "graph-tool graph-tool-fit", "Fit");
   fit.type = "button";
   const reset = element("button", "graph-tool graph-tool-reset", "100%");
   reset.type = "button";
+  explain(fit, "graph.fit", "Fit");
+  explain(reset, "graph.reset", "100%");
   tools.appendChild(fit);
   tools.appendChild(reset);
   mount.appendChild(tools);
 
   mount._layout = layout;
-  ensureFitTools(mount, pane);
+  if (!handlers.presentation) ensureFitTools(mount, pane);
 
   if (motionAllowed()) {
     for (const path of graphEdgePaths(svg)) {
@@ -699,23 +714,106 @@ export function reflowCards(view, heights, offsets) {
     }
     return { ...path, points };
   });
-  const height = Math.max(layout.height, ...Object.values(nodes).map((b) => b.y + b.h + 48));
-  return { ...layout, nodes, paths, height, topGrowth };
+  // Publish can sit left of x=0 on a one-column run. Translate the entire
+  // drawing, including its ports, so that native scrolling reaches it.
+  const boxes = Object.values(nodes);
+  const points = paths.flatMap((path) => path.points);
+  const shift = Math.max(0, ...boxes.map((b) => 24 - b.x), ...points.map(([x]) => 12 - x));
+  for (const box of boxes) box.x += shift;
+  for (const point of points) point[0] += shift;
+  const width = Math.max(layout.width + shift, ...boxes.map((b) => b.x + b.w + 24),
+    ...points.map(([x]) => x + 12));
+  const height = Math.max(layout.height, ...boxes.map((b) => b.y + b.h + 48),
+    ...points.map(([, y]) => y + 12));
+  return { ...layout, nodes, paths, width, height, topGrowth };
+}
+
+// The SVG paths remain the source of geometry. Wide transparent strokes
+// follow the visible lines through zoom, reflow and manual repositioning.
+function edgeControls(svg, paths, buttons, edges, handlers) {
+  const highlight = (id) => {
+    for (const [direction, source, target] of [
+      ["upstream", "to", "from"], ["downstream", "from", "to"],
+    ]) {
+      const reached = new Set(id ? [id] : []);
+      for (const current of reached) {
+        for (const edge of edges) {
+          if (edge[source] === current && edge[target]) reached.add(edge[target]);
+        }
+      }
+      edges.forEach((edge, index) => {
+        paths[index].classList.toggle("path-" + direction, reached.has(edge[source]));
+      });
+    }
+  };
+  for (const button of buttons) {
+    const show = () => highlight(button.getAttribute("data-node"));
+    button.addEventListener("mouseenter", show);
+    button.addEventListener("focus", show);
+    button.addEventListener("mouseleave", () => highlight(document.activeElement?.getAttribute("data-node")));
+    button.addEventListener("blur", () => highlight(null));
+  }
+  return edges.map((edge, index) => {
+    const hit = svgElement("path", "edge-hit edge-hit-" + edge.kind);
+    const title = svgElement("title");
+    title.textContent = edgeLabel(edge);
+    hit.appendChild(title);
+    hit.setAttribute("d", paths[index].getAttribute("d"));
+    hit.addEventListener("mouseenter", () => paths[index].classList.add("edge-hover"));
+    hit.addEventListener("mouseleave", () => paths[index].classList.remove("edge-hover"));
+    const inspect = (event) => {
+      event.preventDefault();
+      handlers.edgeMenu(edge, buttons.find((node) => node.getAttribute("data-node") === edge.to));
+    };
+    hit.addEventListener("click", inspect);
+    hit.addEventListener("contextmenu", inspect);
+    svg.appendChild(hit);
+    return hit;
+  });
+}
+
+export function edgeLabel(edge) {
+  return edge.kind === "after" ? edge.to + " runs after " + edge.from
+    : edge.from + " → " + edge.to + " (fixed flow)";
 }
 
 function hostedTools(pane, mount, view, selected, handlers) {
   const presentation = handlers.presentation;
+  const viewport = mount.querySelector(".graph-viewport");
   const canvas = mount.querySelector(".graph-canvas");
   const tools = mount.querySelector(".graph-tools");
   const svg = canvas.querySelector("svg");
   const buttons = [...canvas.querySelectorAll(".graph-node")];
   const handles = new Map([...canvas.querySelectorAll(".node-handle")]
     .map((handle) => [handle.getAttribute("data-handle-for"), handle]));
+  const menus = new Map();
   const paths = graphEdgePaths(svg);
+  const edges = view.layout.paths || [];
+  const hits = handlers.edgeMenu ? edgeControls(svg, paths, buttons, edges, handlers) : [];
+  const zoom = (scale) => {
+    presentation.scale = scale;
+    canvas.style.zoom = String(scale);
+  };
   const position = () => {
-    const heights = new Map(buttons.map((button) => [button.getAttribute("data-node"), button.offsetHeight]));
-    const layout = reflowCards(view, heights, presentation.offsets);
+    // At small scales keep titles and warning counts legible. The full
+    // accessible name, Find and the 100% view always use the complete card.
+    const measure = (compact) => {
+      canvas.classList.toggle("graph-compact", compact);
+      const heights = new Map(buttons.map((button) => [
+        button.getAttribute("data-node"), button.offsetHeight,
+      ]));
+      return reflowCards(view, heights, presentation.offsets);
+    };
+    const compact = presentation.fit
+      ? fitScale(viewport, view.layout.width, view.layout.height) < 0.8
+      : presentation.scale < 0.8;
+    let layout = measure(compact);
+    if (presentation.fit && !compact && fitScale(viewport, layout.width, layout.height) < 0.8) {
+      layout = measure(true);
+    }
     mount._layout = layout;
+    canvas.style.width = layout.width + "px";
+    svg.setAttribute("width", String(layout.width));
     canvas.style.height = layout.height + "px";
     svg.setAttribute("height", String(layout.height));
     svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
@@ -724,27 +822,37 @@ function hostedTools(pane, mount, view, selected, handlers) {
     edgeModels(adjusted).forEach((edge, index) => {
       const path = paths[index];
       path.setAttribute("d", edge.d);
+      hits[index]?.setAttribute("d", edge.d);
       const { from, to } = layout.paths[index];
       path.classList.toggle("edge-selected", Boolean(selected && [from, to].includes(selected)));
     });
     for (const button of buttons) {
       const id = button.getAttribute("data-node");
       const box = layout.nodes[id];
+      button.style.left = box.x + "px";
       button.style.top = box.y + "px";
+      const actions = menus.get(id);
+      actions.style.left = box.x + 2 + "px";
+      actions.style.top = box.y + 2 + "px";
       const handle = handles.get(id);
-      if (handle) handle.style.top = box.y - 10 + "px";
+      if (handle) {
+        handle.style.left = box.x + box.w - 34 + "px";
+        handle.style.top = box.y + 2 + "px";
+      }
     }
-    if (presentation.fit) fit();
+    if (presentation.fit) {
+      zoom(Math.max(0.5, fitScale(viewport, layout.width, layout.height)));
+    }
   };
-  const zoom = (scale) => {
-    presentation.scale = scale;
-    canvas.style.transform = "scale(" + scale + ")";
+  const reveal = (card) => {
+    card.focus();
+    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
-  const fit = () => zoom(fitScale(pane, mount._layout.width, mount._layout.height));
-  const tool = (id, label, action) => {
+  const tool = (id, label, action, text) => {
     const button = element("button", "graph-tool graph-tool-" + id, label);
     button.type = "button";
     button.addEventListener("click", action);
+    explain(button, "graph." + id, label, { text });
     tools.appendChild(button);
   };
   const search = element("input", "graph-tool-find");
@@ -754,7 +862,7 @@ function hostedTools(pane, mount, view, selected, handlers) {
   const find = () => {
     const query = search.value.trim().toLowerCase();
     const card = buttons.find((node) => node.getAttribute("aria-label").toLowerCase().includes(query));
-    if (card) card.focus();
+    if (card) reveal(card);
     else {
       search.setCustomValidity("No matching cards");
       search.reportValidity();
@@ -764,23 +872,32 @@ function hostedTools(pane, mount, view, selected, handlers) {
   search.addEventListener("keydown", (event) => {
     if (event.key === "Enter") find();
   });
+  explain(search, "graph.find", "Find a card");
   tools.appendChild(search);
   tool("search", "Find", find);
+  const current = buttons.find((node) => node.getAttribute("data-node") === selected);
+  if (current) tool("reveal", "Reveal selection", () => reveal(current));
   for (const [id, label, step] of [["in", "Zoom in", 0.25], ["out", "Zoom out", -0.25]]) {
     tool(id, label, () => {
       presentation.fit = false;
-      zoom(Math.min(3, Math.max(0.25, (presentation.scale || 1) + step)));
+      zoom(Math.min(3, Math.max(0.5, (presentation.scale || 1) + step)));
+      position();
     });
   }
   mount.querySelector(".graph-tool-fit").addEventListener("click", () => {
     presentation.fit = true;
-    fit();
-    pane.scrollTo?.(0, 0);
+    position();
+    viewport.scrollTo?.(0, 0);
   });
   mount.querySelector(".graph-tool-reset").addEventListener("click", () => {
     presentation.fit = false;
     zoom(1);
+    position();
   });
+  if (handlers.dependencies) {
+    tool("dependencies", "Dependencies", (event) => handlers.dependencies(edges, event.currentTarget),
+      "Inspect arrows or edit dependencies. A → B means B runs after A.");
+  }
   tool("layout", "Auto-layout", () => {
     presentation.offsets.clear();
     position();
@@ -789,17 +906,36 @@ function hostedTools(pane, mount, view, selected, handlers) {
   expand.type = "button";
   expand.setAttribute("aria-pressed", "false");
   const full = (on) => {
+    if (on === pane.classList.contains("graph-full")) return;
+    if (on && pane.showPopover) {
+      pane.popover = "manual";
+      pane.showPopover();
+    } else if (!on && pane.hidePopover) {
+      pane.hidePopover();
+      pane.removeAttribute("popover");
+    }
     pane.classList.toggle("graph-full", on);
+    handlers.workspace?.(on ? "expand" : "restore");
+    expand.focus();
     expand.setAttribute("aria-pressed", String(on));
     expand.textContent = on ? "Exit expanded graph" : "Expand graph";
   };
   expand.addEventListener("click", () => full(!pane.classList.contains("graph-full")));
   pane.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") full(false);
+    if (event.key !== "Escape" || event.ctrlKey || event.metaKey ||
+        !workspaceShortcutAllowed(event)) return;
+    full(false);
   });
+  explain(expand, "graph.expand", "Expand graph");
   tools.appendChild(expand);
   for (const node of buttons) {
     const id = node.getAttribute("data-node");
+    const warnings = [...node.querySelectorAll(".node-line")].filter((line) =>
+      line.textContent.startsWith("key missing") || line.textContent === "not usable with an API key");
+    if (warnings.length) {
+      const badge = element("span", "node-warning", warnings.length === 1 ? "1 warning" : warnings.length + " warnings");
+      node.appendChild(badge);
+    }
     node.style.minHeight = node.style.height;
     node.style.height = "auto";
     node.setAttribute("aria-pressed", String(id === selected));
@@ -807,12 +943,34 @@ function hostedTools(pane, mount, view, selected, handlers) {
       event.preventDefault?.();
       handlers.expand(id);
     };
-    node.addEventListener("contextmenu", edit);
+    const menu = (event) => {
+      event.preventDefault?.();
+      handlers.menu?.(id, node, () => {
+        presentation.offsets.delete(id);
+        position();
+      });
+    };
+    const actions = element("button", "node-actions", "⋯");
+    actions.type = "button";
+    actions.setAttribute("data-actions-for", id);
+    actions.setAttribute("aria-label", "Actions for " + id);
+    actions.setAttribute("aria-haspopup", "menu");
+    explain(actions, "graph.actions", "Card actions", { text: "Open card actions (Shift+F10)." });
+    actions.addEventListener("click", menu);
+    canvas.appendChild(actions);
+    menus.set(id, actions);
+    node.addEventListener("contextmenu", menu);
     node.addEventListener("dblclick", edit);
-    node.addEventListener("keydown", (event) => {
-      if (event.key === "F2" || (event.shiftKey && event.key === "F10")) edit(event);
-    });
     const handle = handles.get(id);
+    node.setAttribute("aria-keyshortcuts", handle
+      ? "F2 Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "F2 Shift+F10");
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "F2") return edit(event);
+      if (event.shiftKey && event.key === "F10") return menu(event);
+      if (!handle || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
+    });
     if (!handle) continue;
     handle.addEventListener("click", (event) => {
       if (event.detail === 0) edit(event);
@@ -821,12 +979,6 @@ function hostedTools(pane, mount, view, selected, handlers) {
       presentation.offsets.set(id, Math.max(0, Math.min(800, offset)));
       position();
     };
-    node.setAttribute("aria-keyshortcuts", "F2 Alt+ArrowUp Alt+ArrowDown");
-    node.addEventListener("keydown", (event) => {
-      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      move((presentation.offsets.get(id) || 0) + (event.key === "ArrowDown" ? 32 : -32));
-    });
     node.addEventListener("pointerdown", (event) => {
       node._dragged = false;
       if (event.button !== 0 || event.pointerType === "touch") return;
@@ -852,14 +1004,24 @@ function hostedTools(pane, mount, view, selected, handlers) {
   }
   zoom(presentation.scale || 1);
   if (typeof ResizeObserver !== "undefined") {
+    requestAnimationFrame(() => {
+      if (!mount.isConnected) return;
+      position();
+      if (current && current === document.activeElement) reveal(current);
+    });
+    document.fonts?.ready.then(() => {
+      if (mount.isConnected) position();
+    });
     const observer = new ResizeObserver(() => {
       if (!mount.isConnected) {
         observer.disconnect();
+        if (pane.classList.contains("graph-full")) handlers.workspace?.("restore");
         return;
       }
       position();
     });
     for (const button of buttons) observer.observe(button);
-    observer.observe(pane);
+    observer.observe(viewport);
+    observer.observe(tools);
   }
 }

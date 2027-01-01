@@ -15,6 +15,7 @@ from mergecraft.config.agent_roster import AGENT_NAME_PATTERN
 from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.agent_limits import MAX_TIMEOUT_S
 from mergecraft.friend.document import load_document
+from mergecraft.friend.help_text import lens_help
 from mergecraft.friend.library import LibraryError
 
 if TYPE_CHECKING:
@@ -38,7 +39,10 @@ def catalog(document: Mapping[str, Any]) -> dict[str, Any]:
     lens_ids = sorted(load_lens_catalog().all_lens_ids)
     return {
         "roles": [role.value for role in AgentRole],
-        "lenses": [{"id": lens_id, "title": get_lens(lens_id).title} for lens_id in lens_ids],
+        "lenses": [
+            {"id": lens_id, "title": get_lens(lens_id).title, **lens_help(lens_id)}
+            for lens_id in lens_ids
+        ],
         "providers": _providers(document),
         "limits": {
             "agentName": AGENT_NAME_PATTERN,

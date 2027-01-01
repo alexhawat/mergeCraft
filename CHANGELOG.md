@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hosted analyzer library explains findings and fixes for all 70
+  bundled checks. Preview workflow checks or catalog defaults, choose
+  whether to replace overrides and undo the batch in one step.
+- The hosted graph offers card actions, a larger editor and a keyboard
+  dependency list. Select a line to inspect, redirect, insert or disconnect.
+- The hosted pipeline editor separates provider and model searches, guides
+  trusted registration and explains credential name errors beside the field.
+- The pipeline editor explains controls on focus and hover. Open **About** to
+  compare options, including examples for all 20 review lenses, before choosing.
 - `mergecraft history sync` (experimental) gathers past reviews, their findings and what
   became of each one into a local SQLite file. It only reads GitHub and redacts secrets
   before it stores anything. No review reads the file to decide anything.
@@ -197,6 +206,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The pipeline editor labels primary and backup models, identifies where
+  draft changes go and shows review blockers before the configured order.
+  Preview explains pending path checks and unavailable estimates.
 - The review round cap (`review.maxReviewRounds`) now posts its "reconsider the approach"
   finding as `Minor` instead of `Major`. Past the cap, every later push used to fail
   `mergecraft-approval` whatever the code looked like. The finding is still posted once per
@@ -345,6 +357,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `not applicable` and `unassigned` when freezing or loading label receipts.
 - CI checks both paths of a rename so moving code into documentation cannot
   skip code checks. Filenames retain whitespace and embedded newlines.
+
+- Base edits survive a managed reviewer with the same name, including during
+  Undo, Redo and partial saves. Correcting a rename or replacing a reviewer
+  clears obsolete validation errors.
+- The laptop my-ci editor keeps invalid credential names local and marks the
+  draft unsaved until corrected. Without a catalog, the editor asks the server
+  to validate manually entered base model IDs.
+
+- The hosted editor recognises existing reviewers across configuration
+  sources. Templates show which reviewers change, and lens setup lists
+  eligible base dependencies and flags missing models.
+
+- The hosted pipeline editor wraps forms and opens the inspector as a sheet
+  in narrow frames. Graph controls have their own space above the canvas.
+  **Fit** keeps labels readable and **100%** shows full credential warnings.
+  Compatible hosts can expand the frame and open repository search with
+  Ctrl+K or Cmd+K.
+
+- The hosted editor clears its unsaved warning when resetting an analyzer
+  restores the loaded configuration. Undo and Redo still work. Rejected
+  timeouts and model IDs stay visible in the editor and in Issues, and a
+  failed YAML comparison blocks saving.
+
+- The hosted pipeline editor now offers **Back to editor** on every review
+  summary. Browser Back and Forward between the editor and review keep the
+  selected card, unsaved model order and Undo history in the same session.
 
 - The local pipeline editor offers draft recovery after files change, asks for
   confirmation before replacing newer edits and refuses saves during a run.

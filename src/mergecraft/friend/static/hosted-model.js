@@ -246,6 +246,10 @@ function isSettings(value) {
   );
 }
 
+export function isCredentialName(value) {
+  return isText(value, 101) && /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value);
+}
+
 export function isSlot(value) {
   if (!hasExactKeys(value, ["credential", "label", "model"])) {
     return false;
@@ -256,8 +260,7 @@ export function isSlot(value) {
     label.length <= 80 &&
     isText(value.model, 180) &&
     value.model.length > 0 &&
-    isText(value.credential, 101) &&
-    /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value.credential)
+    isCredentialName(value.credential)
   );
 }
 
@@ -436,7 +439,7 @@ function isTemplateSlot(value) {
     isText(value.model, 180) &&
     value.model.length > 0 &&
     typeof value.credential === "string" &&
-    (value.credential === "" || /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value.credential))
+    (value.credential === "" || isCredentialName(value.credential))
   );
 }
 
@@ -659,6 +662,66 @@ export function pipelinesEqual(left, right) {
   return deepEqual(toShape2(left), toShape2(right));
 }
 
+/** Compare accepted output, independent of how many operations produced it. */
+export function draftChanges(draft, baseline) {
+  const settings = !deepEqual(draft.settings, baseline.settings);
+  const pipeline = !pipelinesEqual(draft.pipeline, baseline.pipeline);
+  const base = draft.baseText !== baseline.baseText;
+  return { settings, pipeline, base, myCi: settings || pipeline, dirty: settings || pipeline || base };
+}
+
+/** An edit reply must describe the same change in its text and diff. */
+export function validBaseOutput(answer, baseline, requireDiff = true) {
+  if (typeof answer?.configText !== "string") return false;
+  // Loopback can return just the YAML. The frame requires the host diff.
+  if (!requireDiff && answer.diff === undefined) return true;
+  return typeof answer.diff === "string" &&
+    Boolean(answer.diff.trim()) === (answer.configText !== baseline);
+}
+
+// Only the view computed for this draft knows which base, inherited and
+// managed reviewers survived the host's precedence rules.
+export function reviewerRoster(state) {
+  const agents = state.view?.agents;
+  if (state.base?.error || state.needsReload || state.refreshFailure?.draft === state.draft ||
+      state.baseIssues?.some((issue) => issue.severity === "error")) {
+    return { status: "unavailable", reviewers: [], verifiers: [] };
+  }
+  if (!Array.isArray(agents) || ("effectiveDraft" in state && state.effectiveDraft !== state.draft) ||
+      [...(state.baseEdits?.values() || [])].some((edit) => !edit.message)) {
+    return { status: "loading", reviewers: [], verifiers: [] };
+  }
+  const reviewers = agents.filter((agent) => agent.role === "reviewer");
+  const verifiers = agents.filter((agent) => agent.role === "verifier");
+  const status = state.draft.settings.review === false ? "off"
+    : reviewers.length ? "configured" : verifiers.length ? "verifier-only" : "empty";
+  return { status, reviewers, verifiers };
+}
+
+/** One snapshot for the host guard, Issues, preview, and both save actions. */
+export function draftStatus(state) {
+  const changes = draftChanges(state.draft, state.store.original);
+  const issues = [];
+  for (const entries of [state.settingEdits, state.baseEdits, state.modelEdits]) {
+    for (const edit of entries?.values() || []) {
+      issues.push({
+        path: edit.path,
+        code: edit.message ? "not-applied" : "pending",
+        severity: edit.message ? "error" : "warning",
+        message: edit.message || "Checking this edit. The draft still uses the previous value.",
+      });
+    }
+  }
+  const checking = "effectiveDraft" in state && state.effectiveDraft !== state.draft;
+  if (checking && state.refreshFailure?.draft === state.draft) {
+    issues.push({ code: "validation", severity: "error", message: state.refreshFailure.message });
+  }
+  const failure = state.comparison?.draft === state.draft ? state.comparison.error : null;
+  if (failure) issues.push({ code: "comparison", severity: "error", message: failure });
+  const blocked = checking || issues.length > 0;
+  return { ...changes, issues, blocked, dirty: changes.dirty || blocked };
+}
+
 /** Return the controls a host that lacks the message keeps hidden. */
 export function absentControls() {
   return { preview: false, try: false };
@@ -689,7 +752,7 @@ export function templateCanApply(template) {
       reviewer.chain.every(
         (slot) =>
           typeof slot.credential === "string" &&
-          /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(slot.credential),
+          isCredentialName(slot.credential),
       ),
   );
 }

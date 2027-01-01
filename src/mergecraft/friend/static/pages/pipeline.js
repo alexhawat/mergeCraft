@@ -18,6 +18,8 @@ import {
   notice,
   openDialog,
   renderDiff,
+  slotDetails,
+  slotLabel,
   toolbarNode,
 } from "../widgets.js";
 
@@ -95,9 +97,11 @@ function agentCard(agent) {
     item.appendChild(element("div", "muted", "implicit"));
   }
   const chain = element("ul", "chain");
-  for (const entry of agent.modelChain) {
-    chain.appendChild(element("li", null, `${entry.slot} ${entry.slug}`));
-  }
+  agent.modelChain.forEach((entry, index) => {
+    const row = element("li", null, slotLabel(index) + " " + entry.slug);
+    row.appendChild(slotDetails(entry.slot, entry.slug));
+    chain.appendChild(row);
+  });
   if (!agent.modelChain.length) {
     chain.appendChild(element("li", null, "no model"));
   }

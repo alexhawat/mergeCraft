@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from mergecraft.analyzers.registry import load_catalog
 from mergecraft.config.settings import RepoSettings
+from mergecraft.friend.help_text import ANALYZER_HELP
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.manifest import AnalyzerManifest
@@ -270,6 +271,13 @@ def _lookup(schema: Mapping[str, Any], dotted: str) -> dict[str, Any]:
     return node
 
 
+def _analyzer_guidance(tool_id: str) -> dict[str, str]:
+    if tool_id not in ANALYZER_HELP:
+        return {}
+    purpose, example, remedy = ANALYZER_HELP[tool_id]
+    return {"purpose": purpose, "example": example, "remedy": remedy}
+
+
 @functools.cache
 def stage_schema(stage_id: str) -> dict[str, Any]:
     """Return the inlined JSON Schema of the keys one editable stage owns."""
@@ -291,7 +299,10 @@ def stage_schema(stage_id: str) -> dict[str, Any]:
                     "scope": tool.scope,
                     "files": tool.detect.files,
                     "default": tool.default_enabled,
-                    "example": next(
+                    "unavailable": tool.declared_unavailable,
+                    "trust": tool.trust,
+                    **_analyzer_guidance(tool.id),
+                    "severity": next(
                         (f"{key} → {value}" for key, value in tool.severity_map.items()), None
                     ),
                 }

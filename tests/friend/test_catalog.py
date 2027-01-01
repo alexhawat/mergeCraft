@@ -151,3 +151,25 @@ def test_catalog_route_maps_a_library_error_like_the_pipeline_route(
 
     assert response.status_code == 404, response.text
     assert response.json()["error"]["code"] == "not-found"
+
+
+def test_operator_guidance_covers_every_bundled_lens() -> None:
+    from mergecraft.agents.lenses import get_lens, load_lens_catalog
+    from mergecraft.friend.api.catalog import catalog
+
+    lenses = {entry["id"]: entry for entry in catalog({})["lenses"]}
+    assert len(lenses) == 20
+    assert set(lenses) == set(load_lens_catalog().all_lens_ids)
+    uncovered = [
+        name
+        for name, entry in lenses.items()
+        if set(entry) != {"id", "title", "purpose", "example"}
+        or not all(isinstance(entry[k], str) and entry[k].strip() for k in ("purpose", "example"))
+        or get_lens(name).rubric in str(entry)
+    ]
+    assert uncovered == []
+    security = lenses["security"]
+    assert {"injection", "CSRF", "authorization"} <= set(
+        security["purpose"].replace(",", "").split()
+    )
+    assert "tenant" in security["example"]

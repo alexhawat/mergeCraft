@@ -233,12 +233,15 @@
 
 .plan-row {
   color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .plan-rows.skipped .plan-row {
   color: var(--muted);
-  text-decoration: line-through;
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 0.5rem;
 }
 
 .run-link {
@@ -250,88 +253,8 @@
   padding-top: 0.75rem;
 }
 
-main:has(.hosted-pipeline) {
-  max-width: none;
-  padding: clamp(0.5rem, 2vw, 1.5rem);
-}
-.hosted-pipeline {
-  container-type: inline-size;
-}
-.graph-workspace {
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(18rem, 32%);
-  gap: 1rem;
-  margin-block: 1rem;
-}
-.graph-workspace .graph-pane,
-.graph-workspace .inspector-pane {
-  min-width: 0;
-  max-height: 72vh;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.graph-workspace .inspector-pane {
-  padding: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.graph-workspace .inspector-pane > * {
-  flex-shrink: 0;
-}
-.graph-workspace .inspector-pane :is(input, select, textarea) {
-  max-width: 100%;
-}
-.graph-workspace .node-title,
-.graph-workspace .node-line {
-  overflow: visible;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-.graph-workspace .graph-node.connection-target {
-  outline: 3px dashed var(--success);
-}
-.graph-workspace .node-handle {
-  touch-action: none;
-}
-.graph-workspace .edge-selected {
-  stroke: var(--accent);
-  stroke-width: 3;
-}
-.graph-workspace .graph-tools {
-  background: var(--surface);
-  left: 0;
-  flex-wrap: wrap;
-  border-top: 1px solid var(--border);
-}
-.graph-workspace .graph-tool-find {
-  width: 9rem;
-  max-width: 100%;
-}
-.graph-workspace .graph-full {
-  position: fixed;
-  inset: 0;
-  max-height: none;
-  z-index: 20;
-}
-.graph-workspace [role="alert"] {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.graph-workspace [role="alert"]:empty {
-  display: none;
-}
-@container (max-width: 760px) {
-  .graph-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .graph-workspace .graph-tools {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  .graph-workspace .graph-tools > * {
-    flex: none;
-  }
-}
+.missing-key { flex-wrap: wrap; }
+.base-diff { overflow: auto; }
 
 .analyzer-library {
   display: grid;
@@ -344,3 +267,80 @@ main:has(.hosted-pipeline) {
 .analyzer-results details { border-bottom: 1px solid var(--border); padding: .5rem 0; }
 .analyzer-results summary { cursor: pointer; }
 .analyzer-results button { margin-inline-end: .4rem; }
+
+/* About stays available on touch screens and for disabled controls. */
+.control-help, .field-help, .selected-help {
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.control-help summary, .field-help summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: .2rem;
+}
+.control-help[open] {
+  flex-basis: 100%;
+}
+.help-body {
+  padding: .5rem .75rem;
+  border-inline-start: .2rem solid var(--accent);
+  background: var(--ground);
+  max-height: 42vh;
+  overflow: auto;
+}
+.help-body p, .help-body ul, .selected-help {
+  margin-block: .25rem;
+}
+.help-body ul {
+  padding-inline-start: 1.2rem;
+}
+.help-body li + li {
+  margin-top: .5rem;
+}
+.selected-help:empty {
+  display: none;
+}
+.help-hint {
+  font-size: .875rem;
+  background: var(--ink);
+  color: var(--surface);
+  padding: .45rem .7rem;
+  border: 0;
+  border-radius: .35rem;
+}
+
+/* Keep the decision visible before the reference order, including at 200%. */
+.hosted-shell :is(.preview-results, .slot-details, .issue-details, .save-group, .missing-key) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hosted-shell :is(.preview-blocker, .preview-decision) {
+  margin-block: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 0.25rem solid currentColor;
+  color: var(--warning);
+  font-weight: 600;
+}
+.hosted-shell .preview-blocker,
+.hosted-shell .issue[data-severity="error"] strong {
+  color: var(--danger);
+}
+.hosted-shell .issue[data-severity="warning"] strong {
+  color: var(--warning);
+}
+.hosted-shell :is(.slot-details, .issue-details) {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.hosted-shell :is(.slot-details, .issue-details) summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.hosted-shell :is(.slot-details, .issue-details) code {
+  user-select: all;
+}
+.hosted-shell :is(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

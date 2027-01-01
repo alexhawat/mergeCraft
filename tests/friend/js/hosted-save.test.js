@@ -20,6 +20,7 @@ const BASE_TEXT = [
   "    - docs/**",
   "",
 ].join("\n");
+const EDITED_TEXT = BASE_TEXT.replace("{role: verifier}", "{role: verifier, required: true}");
 const MY_CI_EFFECT = "takes effect at the next run or retry; queued runs keep their settings";
 const BASE_EFFECT = "takes effect after the pull request merges, because my-ci reads the base branch";
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
@@ -176,8 +177,9 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
         editCalls += 1;
         return {
           configText:
-            editCalls > 1 && status.editText !== undefined ? status.editText : body.configText,
-          diff: status.diff || "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
+            editCalls > 1 && status.editText !== undefined ? status.editText :
+              status.diff === "" ? body.configText : EDITED_TEXT,
+          diff: status.diff ?? "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
           issues: status.editIssues || [],
           commentWarnings: [],
         };
@@ -208,7 +210,7 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
 async function start(options = {}) {
   const answers = answersFor(options);
   const dom = installDom();
-  const page = createFakeHost({ origin: ORIGIN, answers, hash: "#/pipeline" });
+  const page = createFakeHost({ origin: ORIGIN, answers, hash: options.hash || "#/pipeline" });
   globalThis.window = page;
   const copy = prepareHostedPage({ origin: ORIGIN });
   try {
@@ -308,6 +310,9 @@ test("only the groups with changes are drawn and both effect sentences are prese
     await makeEdits(running);
     await goToSave(running);
     const text = textOf(running.dom.app);
+    assert.match(text, /Changes to my-ci/);
+    assert.match(text, /Base configuration pull request/);
+    assert.doesNotMatch(text, /Saved in my-ci/);
     assert.ok(text.includes(MY_CI_EFFECT), text);
     assert.ok(text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"));
@@ -388,7 +393,7 @@ test("save-base carries exactly baseCommit, configText and summary, and the diff
     const sent = running.page.sent("save-base").at(-1);
     assert.deepEqual(Object.keys(sent.payload).sort(), ["baseCommit", "configText", "summary"]);
     assert.equal(sent.payload.baseCommit, COMMIT);
-    assert.equal(sent.payload.configText, BASE_TEXT);
+    assert.equal(sent.payload.configText, EDITED_TEXT);
     assert.ok(Array.isArray(sent.payload.summary));
     assert.ok(!JSON.stringify(running.page.messages()).includes("DIFF-SENTINEL"));
   } finally {
@@ -506,7 +511,7 @@ test("a my-ci edit that is changed back clears dirty and draws no my-ci group", 
     assert.deepEqual(dirtyFlags(running.page), [true, false]);
     await goToSave(running);
     const text = textOf(running.dom.app);
-    assert.ok(!text.includes("Saved in my-ci"), text);
+    assert.ok(!text.includes("Changes to my-ci"), text);
     assert.ok(!text.includes(MY_CI_EFFECT), text);
     assert.equal(buttonByText(running.dom.app, "Save in my-ci"), undefined);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
@@ -632,7 +637,7 @@ test("after a base pull request the save page no longer offers the base group", 
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"), text);
   } finally {
@@ -777,7 +782,7 @@ test("a later my-ci save does not bring the base edits back", async () => {
     await flush();
     const text = textOf(running.dom.app);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
-    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes("Base configuration pull request"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(!text.includes("DIFF-SENTINEL"), text);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined, text);
@@ -839,12 +844,13 @@ test("a reload event with a dirty draft shows a banner and does not reload", asy
   }
 });
 
-test("with readOnly the save page lists the groups and has no button", async () => {
+test("with readOnly the save page lists the groups without write controls", async () => {
   const running = await start({ readOnly: true });
   try {
     await makeEdits(running);
     await goToSave(running);
     const text = textOf(running.dom.app);
+    assert.ok(buttonByText(running.dom.app, "Back to editor"));
     assert.ok(text.includes(READ_ONLY) || text.includes(MY_CI_EFFECT), text);
     assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
     assert.equal(saveButton(running.dom.app, "pull request"), undefined);
@@ -1091,8 +1097,8 @@ test("only the latest preview selection can supply a plan or expose a retry", as
     assert.equal(computeMessages(page, "plan").length, 1);
     const text = textOf(dom.app);
     assert.ok(!text.includes("old choice"), text);
-    assert.equal(text.split("verifier · anthropic").length, 2);
-    assert.match(text, /decided-at-run-time/);
+    assert.equal(text.split("verifier · Primary anthropic").length, 2);
+    assert.match(text, /Conditional/);
     assert.match(text, /estimates unavailable/i);
     assert.equal(page.sent("try").length, 0);
     pull().value = "";
@@ -1201,7 +1207,7 @@ test("the preview draws the verifier after the reviewers", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("Verifier, after the reviewers"), text);
-    assert.ok(text.indexOf("verifier · anthropic") > text.indexOf("reviewer · openai"), text);
+    assert.ok(text.indexOf("verifier · Primary anthropic") > text.indexOf("reviewer · Primary openai"), text);
   } finally {
     running.done();
   }
@@ -1308,8 +1314,11 @@ test("settings help, invalid draft blocking and stale timeout refusals", async (
     assert.equal(timeout().getAttribute("aria-invalid"), "true");
     await goToSave(running);
     assert.equal(saveButton(dom.app, "save in my-ci").disabled, true);
-    page.location.hash = "#/pipeline";
+    const back = buttonByText(dom.app, "Back to editor");
+    assert.ok(back);
+    back.fire("click");
     await flush();
+    assert.equal(timeout().getAttribute("aria-invalid"), "true");
     assert.equal(timeout().value, "3060");
     page.withhold();
     change("3070");
@@ -1401,6 +1410,7 @@ for (const pending of [true, false]) {
       const parse = computeMessages(page, "stage-parse").at(-1);
       page.resume();
       await goToSave(running);
+      assert.ok(buttonByText(dom.app, "Back to editor"));
       assert.ok(buttonByText(dom.app, "Review unresolved my-ci settings"));
       buttonByText(dom.app, "Reset settings and reviewers").fire("click");
       await flush();
@@ -1420,3 +1430,307 @@ for (const pending of [true, false]) {
     }
   });
 }
+
+test("direct review entry can return without a prior history entry or open pulls", async () => {
+  const running = await start({
+    hash: "#/save",
+    state: { answers: { preview: () => ({ pulls: [], pull: null, skip: null }) } },
+  });
+  try {
+    const back = buttonByText(running.dom.app, "Back to editor");
+    assert.ok(back);
+    back.fire("click");
+    await flush();
+    assert.ok(buttonByText(running.dom.app, "Undo"));
+    assert.equal(running.page.sent("ready").length, 1);
+  } finally {
+    running.done();
+  }
+});
+
+test("return while pulls load ignores a late preview response", async () => {
+  const running = await start({ state: { answers: { preview: previewAnswer } } });
+  const { page, dom } = running;
+  try {
+    page.withhold();
+    await goToSave(running);
+    const request = page.sent("preview").at(-1);
+    const back = buttonByText(dom.app, "Back to editor");
+    page.resume();
+    back?.fire("click");
+    await flush();
+    page.deliver({ data: { friend: 1, id: request.id, ok: true, payload: previewAnswer({ pull: null }) } });
+    await flush();
+    assert.ok(back);
+    assert.ok(buttonByText(dom.app, "Undo"));
+    assert.equal(buttonByText(dom.app, "Back to editor"), undefined);
+  } finally {
+    running.done();
+  }
+});
+
+test("an empty base diff permits retry despite retained operations", async () => {
+  const running = await start({ state: {
+    diff: "", answers: { preview: previewAnswer }, plan: { levels: [], verifier: VERIFIER_ROW },
+  } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="verifier"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    await goToSave(running);
+    assert.ok(textOf(dom.app).includes("Nothing has changed yet."));
+    assert.equal(dirtyFlags(page).at(-1), false);
+    assert.equal(buttonByText(dom.app, "Open a pull request"), undefined);
+    const pull = control(dom.app, "Pull request");
+    pull.value = "7";
+    pull.fire("change");
+    await flush();
+    assert.ok(!buttonByText(dom.app, "Run the saved pipeline on this pull request").disabled);
+    assert.equal(page.sent("try").length, 0);
+    assert.equal(page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a replay mismatch blocks both destinations, including a real my-ci change", async () => {
+  const running = await start({ state: { editText: "unexpected YAML" } });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.equal(saveButton(running.dom.app, "save in my-ci").disabled, true);
+    assert.equal(dirtyFlags(running.page).at(-1), true);
+  } finally {
+    running.done();
+  }
+});
+
+test("Issues keeps rejected timeout separate from the accepted draft until correction", async () => {
+  const state = { properties: {
+    timeoutSeconds: { type: "integer", title: "Timeout", maximum: 3000 },
+  } };
+  const running = await start({ state });
+  const { page, dom } = running;
+  try {
+    dom.app.querySelector('[data-node="my-ci"]').fire("click");
+    await flush();
+    const change = async (value) => {
+      const field = dom.app.querySelector('[data-field="timeoutSeconds"]').querySelector("input");
+      field.value = value;
+      field.fire("change");
+      await flush();
+    };
+    await change("3000");
+    const rejection = "Must be at most 3000 seconds";
+    state.parseRefusal = { code: "invalid", message: rejection };
+    await change("3060");
+    assert.equal(page.sent("effective").at(-1).payload.settings.timeoutSeconds, 3000);
+    assert.match(textOf(dom.app.querySelector(".issues")), /Must be at most 3000 seconds.*draft keeps 3000/);
+    page.withhold();
+    await change("3060");
+    const old = computeMessages(page, "stage-parse").at(-1);
+    page.resume();
+    state.parseRefusal = null;
+    await change("600");
+    page.deliver({ data: { friend: 1, id: old.id, ok: false,
+      error: { code: "invalid", message: rejection } } });
+    await flush();
+    assert.equal(dirtyFlags(page).at(-1), false);
+    assert.doesNotMatch(textOf(dom.app), /Must be at most 3000 seconds/);
+  } finally {
+    running.done();
+  }
+});
+
+test("late base computation cannot overwrite a corrected field or clear its guard", async () => {
+  const running = await start({ state: { diff: "" } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="verifier"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    page.withhold();
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    const pending = computeMessages(page, "edit").at(-1);
+    const protectedWhilePending = dirtyFlags(page).at(-1);
+    page.resume();
+    page.reply(page.sent("dirty").at(-1));
+    required.checked = false;
+    required.fire("change");
+    await flush();
+    page.deliver({ data: { friend: 1, id: pending.id, ok: true,
+      payload: { configText: EDITED_TEXT, diff: "+required", issues: [], commentWarnings: [] } } });
+    await flush();
+    assert.equal(page.sent("effective").at(-1).payload.baseText, BASE_TEXT);
+    assert.equal(protectedWhilePending, true);
+    assert.equal(dirtyFlags(page).at(-1), false);
+  } finally {
+    running.done();
+  }
+});
+
+test("failed replay after a partial save cannot replace newer YAML with the baseline", async () => {
+  const state = {};
+  const running = await start({ state });
+  const { dom, page } = running;
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    state.editText = BASE_TEXT;
+    saveButton(dom.app, "save in my-ci").fire("click");
+    await flush();
+    assert.equal(page.sent("save-my-ci").length, 1);
+    assert.equal(page.sent("effective").at(-1).payload.baseText, EDITED_TEXT);
+    assert.equal(dirtyFlags(page).at(-1), true);
+    assert.equal(page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("a missing primary key leads the plan even when the host says yes", async () => {
+  const row = { ...VERIFIER_ROW, agent: "reviewer", origin: "my-ci", credential: "missing" };
+  const running = await previewWith({ levels: [[row]], verifier: VERIFIER_ROW });
+  try {
+    const results = running.dom.app.querySelector(".preview-results");
+    const text = textOf(results);
+    assert.match(text, /Blocked.*key missing/i);
+    assert.ok(text.indexOf("Blocked") < text.indexOf("Level 1"), text);
+    assert.doesNotMatch(text, /\byes\b|not-applicable|\$\d/i);
+    assert.match(text, /token counts/i);
+    assert.match(text, /pricing/i);
+    assert.match(text, /saved configuration/);
+    assert.ok(results.querySelector(".save-button").disabled);
+    assert.equal(running.page.sent("try").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("correcting a refused rename retires its failure and ignores late replies", async () => {
+  const answers = answersFor();
+  const running = await start({ state: { answers: {
+    compute(name, body) {
+      if (name === "edit" && body.operations.at(-1).to === "reviewer") {
+        return { __refuse: { code: "op-refused", message: "Duplicate name" } };
+      }
+      return answers.compute(name, body);
+    },
+  } } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    const rename = async (name) => {
+      const field = dom.app.querySelector('[aria-label="New agent name"]');
+      field.value = name;
+      field.fire("input");
+      buttonByText(dom.app, "Rename").fire("click");
+      await flush();
+    };
+    await rename("reviewer");
+    assert.match(textOf(dom.app.querySelector(".issues")), /Duplicate name/);
+    page.withhold();
+    await rename("stale");
+    const late = computeMessages(page, "edit").at(-1);
+    page.resume();
+    await rename("audit");
+    page.reply(late);
+    await flush();
+    await goToSave(running);
+    assert.deepEqual(computeMessages(page, "edit").at(-1).payload.body.operations,
+      [{kind: "agent.rename", name: "security", to: "audit"}]);
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});
+
+test("a managed save replays the original base edit even under a same-name reviewer", async () => {
+  const answers = answersFor();
+  const running = await start({ pipeline: [], state: { answers: {
+    effective({ pipeline }) {
+      const effective = structuredClone(EFFECTIVE);
+      effective.origins.agents.reviewer = pipeline.length ? "my-ci" : "base";
+      return effective;
+    },
+    compute(name, body) {
+      if (name === "view") {
+        const view = structuredClone(VIEW);
+        view.agents[0].origin = body.effective.origins.agents.reviewer;
+        return view;
+      }
+      return answers.compute(name, body);
+    },
+  } } });
+  const { dom, page } = running;
+  try {
+    dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const required = control(dom.app, "Required");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+    buttonByText(dom.app, "+ Reviewer").fire("click");
+    await flush();
+    const form = dom.app.querySelector(".add-slot");
+    for (const [label, value] of [["Label", "Audit"], ["Model", SLOT.model], ["Credential", SLOT.credential]]) {
+      form.querySelector('[aria-label="' + label + '"]').value = value;
+    }
+    buttonByText(form, "Add reviewer").fire("click");
+    await flush();
+    await goToSave(running);
+    const route = computeMessages(page, "route").at(-1).payload.body;
+    assert.equal(route.origins.agents.reviewer, "base");
+    assert.equal(route.operations.length, 2);
+    assert.ok(route.operations.every((op) => !("owner" in op)));
+    const edits = computeMessages(page, "edit").length;
+    saveButton(dom.app, "Save in my-ci").fire("click");
+    await flush();
+    const replay = computeMessages(page, "edit").slice(edits);
+    assert.ok(replay.length > 0);
+    for (const request of replay) {
+      assert.deepEqual(request.payload.body.operations,
+        [{ kind: "agent.set", name: "reviewer", field: "required", value: true }]);
+    }
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});
+
+test("a late base slot reply cannot edit a removed binding", async () => {
+  const running = await start();
+  const { page, dom } = running;
+  try {
+    dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    page.withhold();
+    const field = dom.app.querySelector('[aria-label="Other model"]');
+    field.value = "anthropic/claude-sonnet";
+    field.fire("change");
+    await flush();
+    const late = computeMessages(page, "edit").at(-1);
+    page.resume();
+    page.reply(page.sent("dirty").at(-1));
+    const rename = dom.app.querySelector('[aria-label="New agent name"]');
+    rename.value = "audit";
+    rename.fire("input");
+    buttonByText(dom.app, "Rename").fire("click");
+    await flush();
+    page.reply(late);
+    await flush();
+    await goToSave(running);
+    assert.deepEqual(computeMessages(page, "edit").at(-1).payload.body.operations,
+      [{kind: "agent.rename", name: "security", to: "audit"}]);
+    assert.ok(!saveButton(dom.app, "Open a pull request").disabled);
+  } finally {
+    running.done();
+  }
+});

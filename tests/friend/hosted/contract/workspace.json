@@ -1,0 +1,45 @@
+{
+  "refusal": {
+    "error": {
+      "code": "unknown-type",
+      "message": "Unknown message type"
+    },
+    "friend": 1,
+    "id": 2,
+    "ok": false
+  },
+  "requests": [
+    {
+      "friend": 1,
+      "id": 2,
+      "payload": {
+        "action": "search"
+      },
+      "type": "workspace"
+    },
+    {
+      "friend": 1,
+      "id": 3,
+      "payload": {
+        "action": "expand"
+      },
+      "type": "workspace"
+    },
+    {
+      "friend": 1,
+      "id": 4,
+      "payload": {
+        "action": "restore"
+      },
+      "type": "workspace"
+    }
+  ],
+  "success": {
+    "friend": 1,
+    "id": 2,
+    "ok": true,
+    "payload": {
+      "handled": true
+    }
+  }
+}

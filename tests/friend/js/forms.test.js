@@ -171,3 +171,44 @@ test("analyzer filters preserve explicit overrides and respect a disabled group"
   assert.equal(analyzerRows(registry, config, {status: "off"}).length, 68);
   assert.equal(analyzerRows([{id: "auto", default: "auto"}], {}, {})[0].active, "auto");
 });
+
+test("preset scope ignores filters and excludes locked, unavailable and unrelated entries", async () => {
+  const { analyzerPreset } = await import(STAGES);
+  assert.equal(typeof analyzerPreset, "function", "missing analyzer preset preview");
+  const registry = ["first", "second", "held", "absent", "other"].map((id) => ({
+    id, default: "auto", category: id === "other" ? "lint" : "ci",
+    files: [".github/workflows/*.{yml,yaml}"], unavailable: id === "absent" ? "unsupported" : null,
+  }));
+  const config = { enabled: false, overrides: {
+    second: { enabled: false, timeout: 123 }, held: {enabled: false}, outside: { enabled: true },
+  } };
+  const original = JSON.stringify(config);
+  const context = {
+    analyzerFilters: { query: "other" },
+    lockModels: (models) => models.map((m) => ({...m, locked: m.path.includes(".held.")})),
+  };
+  const plan = (name, replace, options = {}) =>
+    analyzerPreset(registry, config, name, replace, {...context, ...options}).operations;
+  const first = { kind: "stage.set", path: "analyzers.overrides.first.enabled", value: true };
+  const second = { kind: "stage.set", path: "analyzers.overrides.second.enabled", value: true };
+  assert.deepEqual(plan("workflow", false), [first]);
+  assert.deepEqual(plan("workflow", true), [first, second]);
+  assert.deepEqual(plan("defaults", false), []);
+  assert.deepEqual(plan("defaults", true), [{kind: "stage.set", path: second.path, unset: true}]);
+  assert.deepEqual(plan("workflow", true, {readOnly: true}), []);
+  assert.deepEqual(analyzerPreset([], {}, "workflow", true, context).operations, []);
+  assert.equal(JSON.stringify(config), original);
+});
+
+test("stage headings describe settings rather than schema classes", async () => {
+  const { fieldModels } = await import(FORMS);
+  const [group] = fieldModels({type: "object", properties: {
+    analyzers: {type: "object", title: "AnalyzersSettings", properties: {
+      pattern: {type: "object", title: "AnalyzerPatternSettings", properties: {
+        enabled: {type: "boolean"},
+      }},
+    }},
+  }}, {}, "");
+  assert.equal(group.label, "Analyzers");
+  assert.equal(group.children[0].label, "Pattern");
+});

@@ -12,15 +12,17 @@ import {
   applyPipelineOperation,
   checkReply,
   createRefresher,
+  draftChanges,
+  draftStatus,
   hideAfterRefusal,
   ownerOf,
-  pipelinesEqual,
   toShape2,
+  validBaseOutput,
 } from "./hosted-model.js";
-import { operationsFor, reconcileSave, validateSetting } from "./setting-editor.js";
+import { operationsFor, commitDraft, reconcileSave, syncDraft, validateBase, validateSetting } from "./setting-editor.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
-import { element, notice } from "./widgets.js";
+import { element, notice, workspaceShortcutAllowed } from "./widgets.js";
 import { render as renderPipeline } from "./pages/hosted-pipeline.js";
 import { render as renderSave } from "./pages/hosted-save.js";
 
@@ -61,6 +63,9 @@ const state = {
   writing: false,
   reloadAsked: false,
   settingEdits: new Map(),
+  baseEdits: new Map(),
+  requireBaseDiff: true,
+  modelEdits: new Map(),
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
@@ -70,7 +75,6 @@ const state = {
   templateId: "",
   templateNames: {},
   pulls: [],
-  pullsLoaded: false,
   previewSequence: 0,
   effectiveDraft: null,
   retryPending: false,
@@ -98,11 +102,33 @@ function setTheme(value) {
   }
 }
 
+// Optional host chrome. A refusal leaves the local canvas and draft intact.
+let legacyWorkspace = false;
+const shortcutHint = element("span", "muted");
+shortcutHint.setAttribute("role", "status");
+
+async function workspace(action) {
+  if (legacyWorkspace) return;
+  try {
+    await bridge.request("workspace", { action });
+    shortcutHint.textContent = "";
+  } catch (error) {
+    if (error.code === "unknown-type") legacyWorkspace = true;
+    shortcutHint.textContent = "Use Search repositories outside the editor.";
+  }
+}
+
 /** Draw the shell: the repository, the base revision and a content slot. */
 function drawShell() {
   const shell = element("section", "hosted-shell");
   const header = element("header", "card page-head");
   header.appendChild(drawText("h1", "repo-name", state.repo));
+  const search = element("button", "small", "Search repositories");
+  search.type = "button";
+  search.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+  search.addEventListener("click", () => workspace("search"));
+  header.appendChild(search);
+  header.appendChild(shortcutHint);
   shell.appendChild(header);
   if (state.readOnly) {
     shell.appendChild(notice(READ_ONLY));
@@ -159,7 +185,7 @@ function draftNow() {
 }
 
 function sendDirty() {
-  const dirty = state.store.isDirty() || state.settingEdits.size > 0;
+  const dirty = draftStatus(state).dirty;
   if (dirty === state.lastDirty) {
     return;
   }
@@ -167,11 +193,14 @@ function sendDirty() {
   bridge.request("dirty", { dirty }).catch(() => {});
 }
 
+let refreshSequence = 0;
+
 /**
  * Ask my-ci for the effective config of the current draft, then the view, and
  * draw. Failures keep the draft and are shown as a notice.
  */
 async function refresh() {
+  const sequence = ++refreshSequence;
   clearPreview();
   state.effectiveDraft = null;
   const draft = draftNow();
@@ -184,6 +213,7 @@ async function refresh() {
         pipeline: draft.pipeline,
       }),
     );
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     const view = checkReply(
       "view",
       await bridge.request("compute", {
@@ -196,13 +226,18 @@ async function refresh() {
         },
       }),
     );
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     state.effectiveDraft = draft;
+    state.refreshFailure = null;
     state.effective = effective;
-    state.view = view;
+    state.view = { ...view };
     state.message = null;
   } catch (error) {
+    if (sequence !== refreshSequence || draft !== draftNow()) return;
     state.message = error.message;
+    state.refreshFailure = { draft, message: error.message };
   }
+  sendDirty();
   await draw();
 }
 
@@ -210,7 +245,7 @@ const scheduleRefresh = createRefresher(() => refresh());
 
 /** Take a reload the host asked for: at once, or on request when the draft has edits. */
 function hostReload() {
-  if (state.store && (state.store.isDirty() || state.settingEdits.size)) {
+  if (state.store && draftStatus(state).dirty) {
     state.banner = CHANGED_ELSEWHERE;
     state.needsReload = true;
     redraw();
@@ -251,33 +286,49 @@ function clearFeedback() {
 
 function commit(next, logEntries) {
   clearFeedback();
-  const draft = draftNow();
-  state.store.push({
-    baseText: next.baseText === undefined ? draft.baseText : next.baseText,
-    settings: next.settings === undefined ? draft.settings : next.settings,
-    pipeline: next.pipeline === undefined ? draft.pipeline : next.pipeline,
-    log: [...(draft.log || []), ...(logEntries || [])],
-  });
-  state.draft = state.store.current();
+  commitDraft(state, next, logEntries);
   sendDirty();
   scheduleRefresh().catch(() => {});
 }
 
-async function editBase(operations) {
-  const draft = draftNow();
-  try {
-    const answer = await bridge.request("compute", {
-      name: "edit",
-      body: { configText: draft.baseText, operations },
-    });
-    if (typeof answer.configText !== "string") {
-      throw new Error("my-ci's edit answer did not carry a configuration text");
-    }
-    commit({ baseText: answer.configText }, operations);
-  } catch (error) {
-    state.message = error.message;
-    await draw();
+// A preset is a review of one specific revision. Never rebase it silently
+// or retain a refused batch as pending input for an individual field.
+async function applyAnalyzerPreset(operations, draft) {
+  if (!operations.length || state.readOnly || state.writing || state.needsReload ||
+      draft !== draftNow() || draftStatus(state).blocked) {
+    throw new Error("Resolve pending edits and preview again on the current draft.");
   }
+  const origins = state.effective.origins;
+  if (operations.some((op) => ownerOf(op, origins) !== "base")) {
+    throw new Error("The host controls one of these settings. Preview again.");
+  }
+  const replay = [...operationsFor(draft.log, "base"), ...operations];
+  if (replay.length > 64) {
+    throw new Error("The editor accepts up to 64 base edits together. Review existing edits or change fewer checks individually.");
+  }
+  const key = Symbol("preset");
+  state.baseEdits.set(key, { operations, path: "analyzers" });
+  sendDirty();
+  try {
+    const answer = await context.recomputeBase(replay);
+    if (!state.baseEdits.has(key) || draft !== draftNow() || state.effectiveDraft !== draft ||
+        state.needsReload || state.baseEdits.size !== 1) {
+      throw new Error("The draft changed. Preview the preset again.");
+    }
+    const issue = answer?.issues?.find((item) => item.severity === "error");
+    if (issue) throw new Error(issue.message);
+    if (!validBaseOutput(answer, state.loadBaseText) || answer.configText === draft.baseText) {
+      throw new Error("The editor could not confirm the requested configuration changes.");
+    }
+    state.baseEdits.delete(key);
+    commit({ baseText: answer.configText }, operations);
+  } finally {
+    if (state.baseEdits.delete(key)) sendDirty();
+  }
+}
+
+function editBase(operations) {
+  return validateBase({ state, host: bridge, commit, draw, sendDirty }, operations);
 }
 
 function commitPipeline(operation) {
@@ -326,10 +377,6 @@ async function loadCatalog() {
 }
 
 async function loadPulls() {
-  if (state.pullsLoaded) {
-    return;
-  }
-  state.pullsLoaded = true;
   if (state.absent.preview) {
     return;
   }
@@ -372,7 +419,7 @@ async function previewPull(number) {
   const sequence = state.previewSequence;
   const current = () => sequence === state.previewSequence && draftNow() === draft;
   state.previewPull = number;
-  if (state.effectiveDraft !== draft || state.settingEdits?.size) {
+  if (draftStatus(state).blocked) {
     state.pullError = "Check your draft and resolve pending settings before previewing.";
     return draw();
   }
@@ -410,8 +457,8 @@ async function tryRun(selected) {
   const number = state.previewPull;
   const sequence = state.previewSequence;
   if (number !== selected || number === null || !state.plan || state.readOnly ||
-      (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined") || state.store.isDirty() ||
-      state.settingEdits?.size || state.retryPending || state.needsReload) return;
+      (state.previewSkip && state.previewSkip.code !== "skip-paths-undetermined") || draftStatus(state).dirty ||
+      state.retryPending || state.needsReload) return;
   state.retryPending = true;
   try {
     const answer = checkReply("try", await bridge.request("try", { pull: number }));
@@ -432,6 +479,10 @@ function resetGroup(group) {
   if (state.writing) return;
   // validateSetting checks the exact map entry again after each await.
   // Clearing it also retires any responses still in flight.
+  if (group === "base") state.baseEdits.clear();
+  for (const [path, edit] of state.modelEdits) {
+    if (edit.owner === group) state.modelEdits.delete(path);
+  }
   if (group === "my-ci") {
     state.settingEdits.clear();
     state.focusInvalidSetting = false;
@@ -440,7 +491,7 @@ function resetGroup(group) {
   const defaults = group === "base"
     ? { baseText: state.loadBaseText }
     : { pipeline: state.loadPipeline, settings: state.loadSettings };
-  const log = draft.log.filter((op) => ownerOf(op, state.effective.origins) !== group);
+  const log = draft.log.filter((entry) => entry.owner !== group);
   state.store.push({ ...draft, ...defaults, log });
   state.draft = draftNow();
   clearFeedback();
@@ -455,12 +506,65 @@ function redraw() {
   });
 }
 
+// Keep only route metadata in history. If the browser restricts history
+// updates, the links can still use ordinary same-document fragments.
+function writeRoute(route, push = false) {
+  const history = window.history;
+  const method = push ? "pushState" : "replaceState";
+  if (!history?.[method]) return false;
+  try {
+    history[method]({ route, fromEditor: push }, "", "#/" + route);
+    return true;
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+    return false;
+  }
+}
+
+function openReview(event) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (window.location.hash === "#/save") {
+    event.preventDefault();
+    return;
+  }
+  if (writeRoute("save", true)) {
+    event.preventDefault();
+    redraw();
+  }
+}
+
+// A direct load (including a reload on #/save) has no known editor entry
+// behind it. Only step back from an entry this document pushed.
+let returning = false;
+function backToEditor() {
+  if (returning) return;
+  const history = window.history;
+  if (history?.state?.fromEditor && history.back) {
+    returning = true;
+    history.back();
+  } else if (writeRoute("pipeline")) {
+    routeChanged();
+  } else {
+    window.location.hash = "#/pipeline";
+  }
+}
+
+function routeChanged() {
+  returning = false;
+  if (window.location.hash !== "#/save") clearPreview();
+  redraw();
+}
+
 const context = {
   mode: "hosted",
+  openReview,
+  backToEditor,
+  workspace,
   host: bridge,
   api: bridge.call,
   readOnly: false,
   reload: redraw,
+  sendDirty,
   select: (id) => {
     const isAgent = ((state.view && state.view.agents) || []).some((agent) => agent.name === id);
     state.selection = { kind: isAgent ? "agent" : "stage", id };
@@ -528,14 +632,14 @@ const context = {
     state.templateNames[`${reviewerIndex}:${slotIndex}`] = name;
     redraw();
   },
-  applyTemplate: (pipeline) => {
+  applyTemplate: (pipeline, insert = false) => {
     state.setupPanel = "";
     state.templateId = "";
     state.templateNames = {};
     const next = toShape2(pipeline);
     // The replacement is logged like any other my-ci edit, so a later reload
     // replays it; `local` keeps it off the wire (the host has no such operation).
-    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next }]);
+    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next, insert }]);
   },
   addLensAgent: (lens, after) => {
     state.setupPanel = "";
@@ -553,6 +657,7 @@ const context = {
   },
   setSetting,
   setStageValue,
+  applyAnalyzerPreset,
   editBase,
   setSkipPaths: (lines) => editBase([{ kind: "skipPaths.set", value: lines }]),
   setKey: async (name) => {
@@ -588,8 +693,9 @@ const context = {
       name: "edit",
       body: { configText: state.loadBaseText, operations },
     }),
-  saveMyCi: async (summary) => {
-    if (state.readOnly || state.settingEdits.size) {
+  saveMyCi: async (summary, reviewed) => {
+    const status = draftStatus(state);
+    if (state.readOnly || state.needsReload || status.blocked || !status.myCi || reviewed !== draftNow()) {
       return;
     }
     const draft = draftNow();
@@ -610,8 +716,9 @@ const context = {
       await handleRefusal(error);
     }
   },
-  saveBase: async (summary) => {
-    if (state.readOnly || state.settingEdits.size) {
+  saveBase: async (summary, reviewed) => {
+    const status = draftStatus(state);
+    if (state.readOnly || state.needsReload || status.blocked || !status.base || reviewed !== draftNow()) {
       return;
     }
     const draft = draftNow();
@@ -641,7 +748,7 @@ const context = {
     if (!state.store.undo()) {
       return;
     }
-    state.draft = draftNow();
+    syncDraft(state);
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
@@ -650,29 +757,81 @@ const context = {
     if (!state.store.redo()) {
       return;
     }
-    state.draft = draftNow();
+    syncDraft(state);
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
   },
 };
 
+// Like selection and undo history, scroll positions belong to this session.
+let editorPosition = null;
+let pullsRequest;
+let drawSequence = 0;
+
+function rememberEditor() {
+  const page = main.querySelector(".hosted-pipeline");
+  if (!page) return;
+  const graph = page.querySelector(".graph-viewport") ? ".graph-viewport" : ".graph-pane";
+  const panes = [graph, ".inspector-pane"].map((selector) => {
+    const pane = page.querySelector(selector);
+    return { selector, x: pane.scrollLeft, y: pane.scrollTop };
+  });
+  editorPosition = { panes, x: window.scrollX, y: window.scrollY };
+}
+
+function restoreEditor(page) {
+  const position = editorPosition;
+  editorPosition = null;
+  if (!position || state.focusInvalidSetting) return;
+  for (const { selector, x, y } of position.panes) {
+    page.querySelector(selector)?.scrollTo?.(x, y);
+  }
+  window.scrollTo?.(position.x, position.y);
+  page.querySelector("a.toolbar-item")?.focus?.({ preventScroll: true });
+}
+
 async function draw() {
+  const sequence = ++drawSequence;
+  const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
+  const reviewing = matched?.route === ROUTES[1];
+  // Leaving a field can schedule a draft refresh after the inspector has
+  // already returned focus to its card. Preserve that focus across redraw.
+  const focusedCard = document.activeElement?.matches?.(".graph-node.selected");
+  if (reviewing) rememberEditor();
   const shell = drawShell();
   drawBaseLine(shell.header);
-  const matched = matchRoute(ROUTES, window.location.hash || "#/pipeline");
   if (!matched) {
     shell.content.replaceChildren(notice("Unknown page."));
     return;
   }
-  if (matched.route === ROUTES[1]) {
-    await loadPulls();
+  if (reviewing) {
+    // Navigation stays available while the host computes the summary.
+    const back = element("button", "small", "Back to editor");
+    back.type = "button";
+    back.addEventListener("click", context.backToEditor);
+    shell.content.appendChild(back);
+    pullsRequest ??= loadPulls();
+    await pullsRequest;
+    if (sequence !== drawSequence) return;
   }
   try {
-    const page = await matched.route.render(state, context);
-    shell.content.replaceChildren(page);
+    const page = await matched.route.render(state, reviewing ? {
+      ...context,
+      comparison(draft, error) {
+        if (sequence !== drawSequence || draft !== draftNow()) return;
+        state.comparison = { draft, error };
+        sendDirty();
+      },
+    } : context);
+    if (sequence !== drawSequence) return;
+    shell.content.appendChild(page);
+    if (!reviewing) {
+      restoreEditor(page);
+      if (focusedCard) page.querySelector(".graph-node.selected")?.focus();
+    }
   } catch (error) {
-    shell.content.replaceChildren(notice(error.message));
+    shell.content.appendChild(notice(error.message));
   }
 }
 
@@ -681,6 +840,8 @@ async function reloadBase() {
   // Only an explicit reload discards uncommitted input. Save acknowledgements
   // must preserve newer pending validations and rejected text across applyLoad.
   state.settingEdits.clear();
+  state.baseEdits.clear();
+  state.modelEdits.clear();
   applyLoad(load);
   sendDirty();
   await refresh();
@@ -701,13 +862,8 @@ function applyLoad(load) {
     pipeline: toShape2(load.pipeline),
     log: [],
   };
-  // A changed-back setting or slot may still have operations in the replay log.
-  state.store = createStore(state.draft, (live, original) =>
-    live.baseText === original.baseText &&
-    JSON.stringify(live.settings) === JSON.stringify(original.settings) &&
-    pipelinesEqual(live.pipeline, original.pipeline) &&
-    !operationsFor(live.log, state.effective?.origins || {}, "base").length,
-  );
+  state.store = createStore(state.draft, (live, original) => !draftChanges(live, original).dirty);
+  state.draft = draftNow();
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }
@@ -762,7 +918,15 @@ async function start() {
   state.readOnly = ready.readOnly;
   context.readOnly = ready.readOnly;
   setTheme(ready.theme);
+  const shortcut = (event) => {
+    if (event.key.toLowerCase() !== "k" || event.ctrlKey === event.metaKey ||
+        !workspaceShortcutAllowed(event)) return;
+    event.preventDefault();
+    workspace("search");
+  };
+  window.addEventListener("keydown", shortcut);
   bridge.onHostEvent((event) => {
+    if (event.type === "closing") window.removeEventListener("keydown", shortcut);
     if (event.type === "theme") {
       setTheme(event.payload.theme);
     } else if (event.type === "reload") {
@@ -773,7 +937,7 @@ async function start() {
       }
     }
   });
-  drawShell();
+  drawShell().content.appendChild(notice("Checking reviewer roster…"));
 
   let load;
   try {
@@ -800,10 +964,13 @@ async function start() {
     return;
   }
   await loadCatalog();
+  const hash = window.location.hash || "#/pipeline";
+  const matched = matchRoute(ROUTES, hash);
+  if (matched) {
+    writeRoute(matched.route.path.slice(1));
+  }
+  window.addEventListener("hashchange", routeChanged);
   await refresh();
-  window.addEventListener("hashchange", () => {
-    draw().catch(() => {});
-  });
 }
 
 start();

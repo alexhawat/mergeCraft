@@ -401,3 +401,208 @@ test("template requirements include models registered in the base document", asy
   assert.equal(catalogAvailable({ catalog }), true);
   assert.deepEqual(missingTemplateModels(template, catalog), []);
 });
+
+test("a legacy lens without guidance has an honest fallback for its option", async () => {
+  const running = await start();
+  try {
+    buttonByText(running.dom.app, "Add lens").fire("click");
+    await flush();
+    const lens = running.dom.app.querySelector('[aria-label="New lens agent lens"]');
+    assert.ok(lens);
+    const security = lens.children.find((entry) => entry.value === "security");
+    assert.equal(security.getAttribute("data-help-id"), "lens.security");
+    assert.match(security.getAttribute("title"), /no description/i);
+    assert.equal(lens.value, "");
+  } finally {
+    running.done();
+  }
+});
+
+test("card menu explains role and ownership restrictions without editing", async () => {
+  const running = await start();
+  try {
+    const { app } = running.dom;
+    for (const [id, reason] of [
+      ["publish", /fixed stage/i], ["security", /base configuration/i],
+      ["verifier", /primary agent/i], ["reviewer", /last my-ci reviewer/i],
+    ]) {
+      app.querySelector('[data-node="' + id + '"]').fire("contextmenu");
+      const menu = app.querySelector(".graph-menu");
+      assert.ok(menu, id);
+      assert.match(textOf(menu), reason);
+      assert.equal(buttonByText(menu, "Duplicate after").disabled === true, id !== "reviewer");
+      buttonByText(menu, "Close").fire("click");
+    }
+    assert.equal(running.page.sent("dirty").length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("locked agents cannot be changed from the graph menu", async () => {
+  const answers = baseAnswers();
+  const view = structuredClone(VIEW);
+  view.agents[0].locked = true;
+  const running = await start({ answers: {
+    ...answers, compute: (name, body) => name === "view" ? view : answers.compute(name, body),
+  } });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="reviewer"]').fire("contextmenu");
+    const menu = app.querySelector(".graph-menu");
+    assert.match(textOf(menu), /Locked by my-ci/);
+    for (const action of ["Rename", "Remove", "Insert after", "Duplicate after"]) {
+      assert.equal(buttonByText(menu, action).disabled, true, action);
+    }
+    buttonByText(menu, "Configure").fire("click");
+    await flush();
+    assert.equal(app.querySelector(".reviewer-form"), null);
+  } finally {
+    running.done();
+  }
+});
+
+const prompt = "Set up your first reviewer";
+const baseReviewer = { ...VIEW.agents[2], name: "audit" };
+const verifier = VIEW.agents[1];
+
+function rosterAnswers(agents, { managed = false, review = true, readOnly = false, failure = false } = {}) {
+  const answers = baseAnswers();
+  const names = agents.map((item) => item.name);
+  return {
+    ...answers,
+    ready: { ...answers.ready, readOnly },
+    load: {
+      ...answers.load, pipeline: managed ? [[SLOT]] : [],
+      settings: { ...SETTINGS, review },
+    },
+    effective: {
+      ...EFFECTIVE,
+      origins: { ...EFFECTIVE.origins, agents: Object.fromEntries(agents.map((a) => [a.name, a.origin])) },
+      config: { agents: Object.fromEntries(agents.map((a) =>
+        [a.name, { role: a.role, modelChain: a.modelChain.map((m) => m.slug) }])) },
+    },
+    compute(name, body) {
+      if (name !== "view") return answers.compute(name, body);
+      if (failure) return { __refuse: { code: "invalid", message: "Unavailable view" } };
+      return { ...VIEW, agents, layout: boxes([...names, "my-ci", "trust", "publish"]) };
+    },
+  };
+}
+
+for (const [scenario, agents, options, expected, message] of [
+  ["base and verifier", [baseReviewer, verifier], {}, false],
+  ["inherited", [{ ...baseReviewer, explicit: false }], {}, false],
+  ["fixed", [{ ...baseReviewer, locked: true, origin: "fixed" }], {}, false],
+  ["managed", [VIEW.agents[0]], { managed: true }, false],
+  ["mixed", [VIEW.agents[0], baseReviewer], { managed: true }, false],
+  ["missing key", [{ ...baseReviewer, modelChain: [{ slot: "p0", slug: "a/m", credential: "missing" }] }], {}, false],
+  ["empty", [], {}, true],
+  ["verifier only", [{ ...verifier, name: "reviewer" }], {}, true, /verifier.*cannot replace a reviewer/i],
+  ["review off", [], { review: false }, false, /review is off/i],
+  ["read only", [], { readOnly: true }, false],
+  ["failed view", [], { failure: true }, false, /roster is unavailable/i],
+]) {
+  test("effective setup: " + scenario, async () => {
+    const running = await start({ answers: rosterAnswers(agents, options) });
+    try {
+      const content = textOf(running.dom.app);
+      assert.equal(content.includes(prompt), expected);
+      if (message) assert.match(content, message);
+      // M2 keeps the guard active when the host cannot verify the draft.
+      assert.equal(running.page.sent("dirty").some((m) => m.payload.dirty), Boolean(options.failure));
+    } finally {
+      running.done();
+    }
+  });
+}
+
+test("a stale empty view cannot invite setup while a reviewer is pending", async () => {
+  const answers = rosterAnswers([]);
+  const running = await start({ answers });
+  try {
+    const { app } = running.dom;
+    assert.ok(textOf(app).includes(prompt));
+    running.page.withhold();
+    buttonByText(app, "+ Reviewer").fire("click");
+    await flush();
+    const form = app.querySelector(".add-slot");
+    for (const [label, value] of [["Label", "Audit"], ["Model", SLOT.model], ["Credential", SLOT.credential]]) {
+      const field = form.querySelector('[aria-label="' + label + '"]');
+      field.value = value;
+    }
+    buttonByText(form, "Add reviewer").fire("click");
+    await flush();
+    running.page.resume();
+    assert.equal(running.page.sent("effective").at(-1).payload.pipeline.length, 1);
+    app.querySelector('[data-node="trust"]').fire("click");
+    await flush();
+    const pending = textOf(app);
+    for (const msg of running.page.messages().slice(-3).filter((m) => ["dirty", "effective"].includes(m.type))) {
+      running.page.deliver({ data: { friend: 1, id: msg.id, ok: true, payload: msg.type === "dirty" ? {} : EFFECTIVE } });
+    }
+    await flush();
+    assert.ok(!pending.includes(prompt));
+    assert.match(pending, /checking reviewer roster/i);
+  } finally {
+    running.done();
+  }
+});
+
+test("lens setup separates base dependencies from host slots and locked roles", async () => {
+  const agents = [VIEW.agents[0], baseReviewer, verifier,
+    { ...baseReviewer, name: "policy", origin: "fixed", locked: true }];
+  const running = await start({ answers: rosterAnswers(agents, { managed: true }) });
+  try {
+    const { app } = running.dom;
+    buttonByText(app, "Add lens").fire("click");
+    await flush();
+    const select = app.querySelector('[aria-label="New lens agent runs after"]');
+    assert.deepEqual(select.querySelectorAll("option").map((item) => item.value), ["", "audit"]);
+    assert.match(textOf(app), /my-ci.*base configuration/i);
+    assert.match(textOf(app), /inherits.*default model chain/i);
+  } finally {
+    running.done();
+  }
+});
+
+test("an empty lens chain has an actionable explanation", async () => {
+  const lens = { ...baseReviewer, lens: "security", modelChain: [] };
+  const running = await start({ answers: rosterAnswers([lens]) });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="audit"]').fire("click");
+    await flush();
+    assert.match(textOf(app), /no usable model.*assign/i);
+  } finally {
+    running.done();
+  }
+});
+
+test("lens inspector distinguishes inherited and assigned models", async () => {
+  const lens = { ...baseReviewer, lens: "security" };
+  const assigned = { ...lens, name: "audit2" };
+  const answers = rosterAnswers([lens, assigned]);
+  delete answers.effective.config.agents.audit.modelChain;
+  const running = await start({ answers });
+  try {
+    const { app } = running.dom;
+    app.querySelector('[data-node="audit"]').fire("click");
+    await flush();
+    assert.match(textOf(app), /inherits the default model chain/);
+    app.querySelector('[data-node="audit2"]').fire("click");
+    await flush();
+    assert.match(textOf(app), /configured on its base binding/);
+  } finally {
+    running.done();
+  }
+});
+
+test("issues identify the model position and keep the original diagnostic in details", async () => {
+  installDom();
+  const { issueList } = await import("../../../src/mergecraft/friend/static/widgets.js");
+  const path = "agents.reviewer-2.modelChain.1.credential";
+  const list = issueList([{severity: "error", code: "missing-credential", path, message: "Add a key"}]);
+  assert.match(textOf(list), /Error.*reviewer-2.*Backup 1.*Credential/);
+  assert.ok(textOf(list.querySelector("details")).includes(path));
+});

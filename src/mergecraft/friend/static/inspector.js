@@ -5,23 +5,27 @@
  * posts that operation to the server.
  */
 
+import { element, explain, slotDetails, slotLabel } from "./widgets.js";
 import { modelPicker } from "./model-picker.js";
 
 const PRIMARY_NAMES = ["reviewer", "verifier", "orchestrator"];
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
+export function agentRestrictions(agent) {
+  const renameReason = !agent.explicit
+    ? "An implicit binding cannot be renamed"
+    : PRIMARY_NAMES.includes(agent.name)
+      ? "A role-named primary agent cannot be renamed"
+      : null;
+  const deleteReason = !agent.explicit
+    ? "An implicit binding cannot be deleted"
+    : !agent.deletable
+      ? `The pipeline needs at least one ${agent.role}`
+      : null;
+  return { rename: renameReason, remove: deleteReason };
 }
 
-function button(label, onClick, reason) {
-  const node = element("button", "small", label);
+function button(id, label, onClick, reason) {
+  const node = element("button", "small", label, id);
   node.type = "button";
   if (reason) {
     node.disabled = true;
@@ -32,7 +36,8 @@ function button(label, onClick, reason) {
   return node;
 }
 
-function field(labelText, control) {
+function field(labelText, control, id, catalog) {
+  explain(control, id, labelText, { catalog });
   const label = element("label", "field");
   label.appendChild(element("span", "field-label", labelText));
   label.appendChild(control);
@@ -58,15 +63,16 @@ function chainRows(agent, catalog, handlers) {
   const list = element("ul", "chain-rows");
   chain.forEach((entry, index) => {
     const row = element("li", "chain-row");
-    row.appendChild(element("span", "mono", `${entry.slot} ${entry.slug}`));
+    row.appendChild(element("strong", null, slotLabel(index) + " " + entry.slug));
+    row.appendChild(slotDetails(entry.slot, entry.slug));
     if (catalog?.models || handlers.hosted) {
       row.appendChild(modelPicker(catalog, entry.slug, (slug) =>
         handlers.edit?.({ kind: "chain.assign", name: agent.name, slot: `p${index}`, slug }),
-      { base: true }));
+      { base: true, serverValidation: handlers.hosted, refreshCatalog: handlers.refreshCatalog }));
     }
     row.appendChild(
       button(
-        "Move up",
+        "slot.up", "Move up",
         () =>
           handlers.edit?.({
             kind: "chain.move",
@@ -79,7 +85,7 @@ function chainRows(agent, catalog, handlers) {
     );
     row.appendChild(
       button(
-        "Move down",
+        "slot.down", "Move down",
         () =>
           handlers.edit?.({
             kind: "chain.move",
@@ -92,7 +98,7 @@ function chainRows(agent, catalog, handlers) {
     );
     row.appendChild(
       button(
-        "Remove",
+        "slot.remove", "Remove",
         () => handlers.edit?.({ kind: "chain.remove", name: agent.name, slot: entry.slot }),
         chain.length === 1 ? "A model chain must keep one model" : null,
       ),
@@ -108,16 +114,21 @@ function chainRows(agent, catalog, handlers) {
 function addFallback(agent, catalog, handlers) {
   if (catalog?.models || handlers.hosted) {
     const row = element("div", "chain-add");
-    const add = button("+ Add fallback model", () =>
+    const first = handlers.hosted && agent.lens && !agent.modelChain?.length;
+    const label = first ? "Primary model" : "Fallback model";
+    const add = button(first ? null : "slot.fallback", first ? "+ Add primary model" : "+ Add fallback model", () =>
       handlers.edit?.({ kind: "chain.assign", name: agent.name,
         slot: `p${agent.modelChain?.length || 0}`, slug: add.value }),
     );
+    if (first) explain(add, "lens.primary", "Add primary model", {
+      text: "Choose a registered model to start the lens chain in the base configuration.",
+    });
     add.disabled = true;
     row.appendChild(modelPicker(catalog, "", (slug) => {
       add.value = slug;
       add.disabled = false;
       add.textContent = `+ Add ${slug}`;
-    }, { base: true, label: "Fallback model" }));
+    }, { base: true, serverValidation: handlers.hosted, refreshCatalog: handlers.refreshCatalog, label }));
     row.appendChild(add);
     return row;
   }
@@ -137,9 +148,9 @@ function addFallback(agent, catalog, handlers) {
     slugs[0],
     () => {},
   );
-  row.appendChild(field("Fallback model", control));
+  row.appendChild(field("Fallback model", control, "model", catalog));
   row.appendChild(
-    button("+ Add fallback model", () =>
+    button("slot.fallback", "+ Add fallback model", () =>
       handlers.edit?.({ kind: "chain.add", name: agent.name, slug: control.value }),
     ),
   );
@@ -153,8 +164,24 @@ function agentSection(agent, view, catalog, handlers) {
     element("p", "muted", agent.lens ? `lens: ${agent.lens}` : `role: ${agent.role}`),
   );
 
+  if (handlers.hosted && agent.lens) {
+    const binding = handlers.binding;
+    if (!agent.modelChain?.length) {
+      const warning = element("p", "key-missing",
+        "No usable model for this lens. Assign a registered model or check the default model chain before saving.");
+      warning.setAttribute("role", "alert");
+      section.appendChild(warning);
+    } else if (binding) {
+      const source = binding.modelChain?.length || binding.model
+        ? "This lens uses a model configured on its base binding."
+        : "This lens inherits the default model chain from the base configuration.";
+      section.appendChild(element("p", "muted", source));
+    }
+  }
+
   const others = (view.agents || [])
-    .filter((other) => other.name !== agent.name && other.role === agent.role)
+    .filter((other) => other.name !== agent.name && other.role === agent.role &&
+      (other.name === agent.after || !handlers.connectionError?.(agent.name, other.name)))
     .map((other) => ({ value: other.name, label: other.name }));
   section.appendChild(
     field(
@@ -169,7 +196,7 @@ function agentSection(agent, view, catalog, handlers) {
             field: "after",
             value: value || null,
           }),
-      ),
+      ), "dependency",
     ),
   );
 
@@ -190,7 +217,7 @@ function agentSection(agent, view, catalog, handlers) {
             field: "lens",
             value: value || null,
           }),
-      ),
+      ), "lens", catalog,
     ),
   );
 
@@ -207,7 +234,7 @@ function agentSection(agent, view, catalog, handlers) {
       value: timeout.value === "" ? null : Number(timeout.value),
     }),
   );
-  section.appendChild(field("Timeout (seconds)", timeout));
+  section.appendChild(field("Timeout (seconds)", timeout, "agent.timeout"));
 
   const required = element("input");
   required.type = "checkbox";
@@ -220,7 +247,7 @@ function agentSection(agent, view, catalog, handlers) {
       value: required.checked,
     }),
   );
-  section.appendChild(field("Required", required));
+  section.appendChild(field("Required", required, "agent.required"));
 
   section.appendChild(element("h3", null, "Model chain"));
   section.appendChild(chainRows(agent, catalog, handlers));
@@ -231,15 +258,12 @@ function agentSection(agent, view, catalog, handlers) {
   const renameInput = element("input");
   renameInput.type = "text";
   renameInput.value = agent.name;
+  explain(renameInput, "agent.name", "New agent name");
   renameInput.setAttribute("aria-label", "New agent name");
   renameRow.appendChild(renameInput);
-  const renameReason = !agent.explicit
-    ? "An implicit binding cannot be renamed"
-    : PRIMARY_NAMES.includes(agent.name)
-      ? "A role-named primary agent cannot be renamed"
-      : null;
+  const { rename: renameReason, remove: deleteReason } = agentRestrictions(agent);
   const renameButton = button(
-    "Rename",
+    "agent.rename", "Rename",
     () =>
       handlers.edit?.({
         kind: "agent.rename",
@@ -256,18 +280,13 @@ function agentSection(agent, view, catalog, handlers) {
   renameRow.appendChild(renameButton);
   section.appendChild(renameRow);
 
-  const deleteReason = !agent.explicit
-    ? "An implicit binding cannot be deleted"
-    : !agent.deletable
-      ? `The pipeline needs at least one ${agent.role}`
-      : null;
   const deleteRow = element("div", "delete-row");
   if (deleteReason) {
     deleteRow.appendChild(element("p", "muted", deleteReason));
   }
   deleteRow.appendChild(
     button(
-      "Delete agent",
+      "agent.delete", "Delete agent",
       () => handlers.edit?.({ kind: "agent.delete", name: agent.name }),
       deleteReason,
     ),

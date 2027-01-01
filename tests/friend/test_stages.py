@@ -156,3 +156,94 @@ def test_analyzer_library_matches_packaged_defaults_and_resets_only_enabled() ->
     assert reset["analyzers"]["overrides"] == {
         key: value for key, value in overrides.items() if key != "antislop"
     }
+
+
+def test_analyzer_guidance_covers_the_bundled_registry() -> None:
+    from mergecraft.analyzers.registry import load_catalog
+    from mergecraft.friend.stages import stage_schema
+
+    pinned = [
+        "actionlint",
+        "agentsec",
+        "antislop",
+        "ast-grep",
+        "bandit",
+        "basedpyright",
+        "biome",
+        "blinter",
+        "brakeman",
+        "buf",
+        "bundler-audit",
+        "cargo-audit",
+        "cargo-deny",
+        "checkmake",
+        "checkov",
+        "circleci",
+        "clang-tidy",
+        "clippy",
+        "cppcheck",
+        "detekt",
+        "dotenv-linter",
+        "ember-template-lint",
+        "eslint",
+        "flake8",
+        "fortitude",
+        "gherkin-lint",
+        "golangci-lint",
+        "govulncheck",
+        "hadolint",
+        "htmlhint",
+        "infer",
+        "jscpd",
+        "knip",
+        "languagetool",
+        "luacheck",
+        "markdownlint",
+        "mypy",
+        "oasdiff",
+        "opengrep",
+        "osv-scanner",
+        "oxlint",
+        "phpcs",
+        "phpmd",
+        "phpstan",
+        "pmd",
+        "presidio",
+        "prisma-lint",
+        "psscriptanalyzer",
+        "pylint",
+        "pyright",
+        "regal",
+        "rubocop",
+        "ruff",
+        "self-silencing",
+        "semgrep",
+        "shellcheck",
+        "shopify-theme-check",
+        "smarty-lint",
+        "sqlfluff",
+        "squawk",
+        "stylelint",
+        "swiftlint",
+        "tflint",
+        "trivy",
+        "trufflehog",
+        "tsc",
+        "typos",
+        "vulture",
+        "yamllint",
+        "zizmor",
+    ]
+    entries = stage_schema("analyzers")["schema"]["properties"]["analyzers"]["x-analyzers"]
+    assert len(entries) == len(pinned) == 70
+    assert sorted(row["id"] for row in entries) == sorted(pinned)
+    missing = [
+        (row["id"], key)
+        for row in entries
+        for key in ("purpose", "example", "remedy")
+        if not row.get(key, "").strip() or "→" in row[key]
+    ]
+    assert not missing
+    assert {row["id"]: row["severity"] for row in entries} == {
+        t.id: next((f"{k} → {v}" for k, v in t.severity_map.items()), None) for t in load_catalog()
+    }
