@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Maintainers can inventory remote branches with `scripts/branch_hygiene_report.py` and explicitly opt into guarded cleanup batches.
 
+### Fixed
+
+- Hardened workflows can fetch missing base refs in private repositories without saving credentials. Quickstart smoke checks now validate public and private scratch targets and report skipped live checks (#2050, #1336).
+
 ## 0.1.0a10
 ### Removed
 

@@ -16,6 +16,44 @@ mergecraft workflow sync --check      # exits non-zero when a roster model has n
 `GITHUB_TOKEN`); without one, the remote fields read `unknown`
 ([agent roster](agent-roster.md)).
 
+## Private base fetch or Quickstart smoke fails
+
+On a private repository, check the first failed step. If **Ensure PR base ref
+exists locally** failed, confirm the base branch still exists and the workflow
+has `contents: read`. Refresh the [hardened example](workflows.md#example-2--hardened-review-as-a-required-check)
+and keep `persist-credentials: false`.
+
+Maintainers can exercise the entire Quickstart on disposable repositories.
+Set repository variables `SMOKE_PUBLIC_REPO` and `SMOKE_PRIVATE_REPO` to the
+corresponding `owner/name` values. Each repository needs Actions enabled and
+a single trusted root commit on `main`. **Use dedicated scratch repositories
+only.** Cleanup force-resets `main`, closes smoke PRs, removes smoke branches
+and deletes provider secrets. The workflow verifies the canonical repository
+name and visibility before making changes.
+
+Provision `SMOKE_REPO_TOKEN` scoped to those repositories with permission to
+push workflows, manage secrets and PRs, read Actions runs and reset `main`.
+Set `SMOKE_PROVIDER_API_KEY` with a provider spending limit. Missing secrets
+produce `skipped (secrets not provisioned)` and the keyless check still runs.
+
+Check inputs offline with `python3 scripts/quickstart_smoke.py run --dry-run
+--repo owner/scratch --expect-repo owner/scratch --visibility private`.
+After approving provider spend, run each scenario from a trusted branch.
+
+```bash
+gh workflow run quickstart-smoke.yml --ref test -f visibility=public -f install=release
+gh workflow run quickstart-smoke.yml --ref test -f visibility=private -f install=release
+gh run list --workflow quickstart-smoke.yml --limit 5
+```
+
+The default target is public. Select `install=source` to exercise the checkout
+or `install=both` for sequential checks. Record the run ID, Actions URL,
+scratch review URL, visibility, install mode and cleanup result. On failure,
+record the first failing stage and sanitized error from `gh run view RUN_ID
+--log-failed`. Check the published release and checkout independently.
+A live pass requires a submitted review for the smoke commit and successful
+cleanup. A green keyless check alone provides no live evidence.
+
 ## The review never starts, or the check never appears
 
 | Symptom | Likely cause | Fix |

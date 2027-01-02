@@ -94,6 +94,12 @@ restrictions — [`examples/workflows/mergecraft-hardened.yml`](../examples/work
 ships wait-for-CI, same-repo guards, and an enforce step that flips a `neutral`
 approval check to blocking.
 
+For private repositories, keep `contents: read`, `fetch-depth: 0` and
+`persist-credentials: false`. The workflow uses the local base ref when
+available. If it is missing, a single fetch authenticates with the job token
+without saving credentials in Git configuration. The gate reads evidence
+only after a successful review step with a nonempty packet.
+
 ### Example 3 — local review before you push
 
 ```bash

@@ -529,19 +529,34 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Ensure PR base ref exists locally
+        id: ensure_base
         if: github.event_name == 'pull_request_target'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           base="${BASE_REF}"
-          git fetch --no-tags origin "${base}:refs/remotes/origin/${base}"
+          git check-ref-format "refs/heads/${base}"
+          remote_ref="refs/remotes/origin/${base}"
+          # The initial checkout normally includes every branch. For a missing ref,
+          # scope the token to one fetch without putting it on the command line.
+          if ! git rev-parse --verify --quiet "${remote_ref}^{commit}" >/dev/null; then
+            auth=$(printf 'x-access-token:%s' "${BASE_TOKEN:?}" | base64 -w 0)
+            AUTH_HEADER="AUTHORIZATION: basic ${auth}" \
+              git --config-env=http.https://github.com/.extraheader=AUTH_HEADER \
+                -c http.followRedirects=false fetch --no-tags origin "refs/heads/${base}:${remote_ref}"
+          fi
           # pull_request_target checks out the default branch (`main`). When the
           # PR targets `main`, `git branch -f main …` fails because that branch
           # is the active worktree — origin/main is already fetched above.
           if [ "$(git rev-parse --abbrev-ref HEAD)" != "${base}" ]; then
-            git branch -f "${base}" "origin/${base}"
+            git branch -f -- "${base}" "${remote_ref}"
           fi
+
+      - name: Report base ref failure
+        if: failure() && steps.ensure_base.outcome == 'failure'
+        run: echo 'Base branch unavailable. Check the base ref and contents read permission.' >> "$GITHUB_STEP_SUMMARY"
 
       # Shadow planning is read-only evidence inside the trusted review job: base
       # checkout, base settings and the authoritative diff, before any mergeCraft
@@ -1122,19 +1137,34 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Ensure PR base ref exists locally
+        id: ensure_base
         if: github.event_name == 'pull_request_target'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           base="${BASE_REF}"
-          git fetch --no-tags origin "${base}:refs/remotes/origin/${base}"
+          git check-ref-format "refs/heads/${base}"
+          remote_ref="refs/remotes/origin/${base}"
+          # The initial checkout normally includes every branch. For a missing ref,
+          # scope the token to one fetch without putting it on the command line.
+          if ! git rev-parse --verify --quiet "${remote_ref}^{commit}" >/dev/null; then
+            auth=$(printf 'x-access-token:%s' "${BASE_TOKEN:?}" | base64 -w 0)
+            AUTH_HEADER="AUTHORIZATION: basic ${auth}" \
+              git --config-env=http.https://github.com/.extraheader=AUTH_HEADER \
+                -c http.followRedirects=false fetch --no-tags origin "refs/heads/${base}:${remote_ref}"
+          fi
           # pull_request_target checks out the default branch (`main`). When the
           # PR targets `main`, `git branch -f main …` fails because that branch
           # is the active worktree — origin/main is already fetched above.
           if [ "$(git rev-parse --abbrev-ref HEAD)" != "${base}" ]; then
-            git branch -f "${base}" "origin/${base}"
+            git branch -f -- "${base}" "${remote_ref}"
           fi
+
+      - name: Report base ref failure
+        if: failure() && steps.ensure_base.outcome == 'failure'
+        run: echo 'Base branch unavailable. Check the base ref and contents read permission.' >> "$GITHUB_STEP_SUMMARY"
 
       # Mint per attempt: the full cascade can outlive a one-hour token.
       - name: Mint App token for Codex

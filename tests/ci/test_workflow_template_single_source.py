@@ -87,5 +87,8 @@ def test_base_ref_reaches_the_script_as_an_env_var(relative: str) -> None:
     doc: Any = yaml.safe_load(_read(relative).replace("__", "X"))
     steps = doc["jobs"]["review"]["steps"]
     step = next(s for s in steps if s.get("name") == "Ensure PR base ref exists locally")
-    assert step["env"] == {"BASE_REF": "${{ github.event.pull_request.base.ref }}"}
+    assert step["env"] == {
+        "BASE_REF": "${{ github.event.pull_request.base.ref }}",
+        "BASE_TOKEN": "${{ github.token }}",
+    }
     assert 'base="${BASE_REF}"' in step["run"]

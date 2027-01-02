@@ -52,16 +52,19 @@ _IGNORE_REASON = "nothing to review: all 2 changed file(s) are ignored by config
 
 _PACKET_EXPRESSIONS = {
     "REVIEW_VERDICT": (
-        "${{ steps.mergecraft.outputs.evidence_packet != '' && "
+        "${{ steps.mergecraft.outcome == 'success' && "
+        "steps.mergecraft.outputs.evidence_packet != '' && "
         "fromJSON(steps.mergecraft.outputs.evidence_packet).decision.verdict || '' }}"
     ),
     "REVIEW_SKIP_RECOGNIZER": (
-        "${{ steps.mergecraft.outputs.evidence_packet != '' && "
+        "${{ steps.mergecraft.outcome == 'success' && "
+        "steps.mergecraft.outputs.evidence_packet != '' && "
         "fromJSON(steps.mergecraft.outputs.evidence_packet).triage.tier == 'skip' && "
         "fromJSON(steps.mergecraft.outputs.evidence_packet).triage.recognizer || '' }}"
     ),
     "REVIEW_SKIP_REASON": (
-        "${{ steps.mergecraft.outputs.evidence_packet != '' && "
+        "${{ steps.mergecraft.outcome == 'success' && "
+        "steps.mergecraft.outputs.evidence_packet != '' && "
         "fromJSON(steps.mergecraft.outputs.evidence_packet).triage.reason || '' }}"
     ),
 }

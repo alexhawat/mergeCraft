@@ -3,8 +3,8 @@
 #
 # Follows the Quickstart as a new user would: install the CLI, `mergecraft init`,
 # `mergecraft provider auth opencode-go --scope github`, push the scaffold, open a
-# pull request, and assert the mergeCraft review was posted. The target is the private
-# scratch repository `alexhawat/mergecraft-smoke`; everything is reset afterwards.
+# pull request, and assert the mergeCraft review was posted. Use dedicated public and private
+# scratch repositories configured by a maintainer. Both are reset afterwards.
 #
 # Safety: this workflow holds a repo-scoped token and a provider key, so it is reachable
 # ONLY from `schedule`, `workflow_dispatch` and `workflow_call`. Never add a
@@ -23,6 +23,11 @@ on:
     - cron: "43 3 * * *"
   workflow_dispatch:
     inputs:
+      visibility:
+        description: "Scratch repository visibility"
+        type: choice
+        options: [public, private]
+        default: public
       install:
         description: "What to install: the published release, this checkout, or both (run in turn)"
         required: false
@@ -31,6 +36,10 @@ on:
         options: [release, source, both]
   workflow_call:
     inputs:
+      visibility:
+        description: "Scratch repository visibility"
+        type: string
+        default: public
       install:
         description: "release | source | both (a pre-release caller wants `source`)"
         required: false
@@ -77,7 +86,8 @@ jobs:
     timeout-minutes: 60
     env:
       INSTALL_MODE: ${{ inputs.install || 'release' }}
-      SCRATCH_REPO: alexhawat/mergecraft-smoke
+      VISIBILITY: ${{ inputs.visibility || 'public' }}
+      SCRATCH_REPO: ${{ inputs.visibility == 'private' && vars.SMOKE_PRIVATE_REPO || (inputs.visibility != 'private' && vars.SMOKE_PUBLIC_REPO || '') }}
     steps:
       - name: Check smoke secrets
         id: gate
@@ -87,9 +97,23 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${SMOKE_PROVIDER_API_KEY:-}" || -z "${SMOKE_REPO_TOKEN:-}" ]]; then
-            echo "::notice title=Quickstart smoke skipped::SMOKE_PROVIDER_API_KEY and SMOKE_REPO_TOKEN are not both configured (expected on forks)"
+            echo "::notice title=Quickstart smoke::skipped (secrets not provisioned)"
+            echo "Live smoke skipped (secrets not provisioned)" >> "$GITHUB_STEP_SUMMARY"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
+            case "$INSTALL_MODE" in
+              release|source|both) ;;
+              *) echo "::error::Invalid installation mode"; exit 2 ;;
+            esac
+            case "$VISIBILITY" in
+              public|private) ;;
+              *) echo "::error::Invalid scratch visibility"; exit 2 ;;
+            esac
+            if [[ -z "$SCRATCH_REPO" ]]; then
+              echo "::error::Configure a dedicated scratch repository"
+              exit 2
+            fi
+            echo "Live smoke ($VISIBILITY, $INSTALL_MODE) $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -108,7 +132,7 @@ jobs:
         timeout-minutes: 5
         env:
           SMOKE_REPO_TOKEN: ${{ secrets.SMOKE_REPO_TOKEN }}
-        run: python3 scripts/quickstart_smoke.py cleanup --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO"
+        run: python3 scripts/quickstart_smoke.py cleanup --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --visibility "$VISIBILITY"
 
       - name: Smoke (published release)
         if: steps.gate.outputs.enabled == 'true' && (env.INSTALL_MODE == 'release' || env.INSTALL_MODE == 'both')
@@ -116,7 +140,7 @@ jobs:
         env:
           SMOKE_PROVIDER_API_KEY: ${{ secrets.SMOKE_PROVIDER_API_KEY }}
           SMOKE_REPO_TOKEN: ${{ secrets.SMOKE_REPO_TOKEN }}
-        run: python3 scripts/quickstart_smoke.py run --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --install release --timeout 720 --run-id "${GITHUB_RUN_ID}"
+        run: python3 scripts/quickstart_smoke.py run --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --visibility "$VISIBILITY" --install release --timeout 720 --run-id "${GITHUB_RUN_ID}"
 
       - name: Smoke (this checkout)
         if: steps.gate.outputs.enabled == 'true' && (env.INSTALL_MODE == 'source' || env.INSTALL_MODE == 'both')
@@ -124,11 +148,11 @@ jobs:
         env:
           SMOKE_PROVIDER_API_KEY: ${{ secrets.SMOKE_PROVIDER_API_KEY }}
           SMOKE_REPO_TOKEN: ${{ secrets.SMOKE_REPO_TOKEN }}
-        run: python3 scripts/quickstart_smoke.py run --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --install source --timeout 720 --run-id "${GITHUB_RUN_ID}" --source-dir "$GITHUB_WORKSPACE"
+        run: python3 scripts/quickstart_smoke.py run --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --visibility "$VISIBILITY" --install source --timeout 720 --run-id "${GITHUB_RUN_ID}" --source-dir "$GITHUB_WORKSPACE"
 
       - name: Reset scratch repo
         if: always() && steps.gate.outputs.enabled == 'true'
         timeout-minutes: 5
         env:
           SMOKE_REPO_TOKEN: ${{ secrets.SMOKE_REPO_TOKEN }}
-        run: python3 scripts/quickstart_smoke.py cleanup --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO"
+        run: python3 scripts/quickstart_smoke.py cleanup --repo "$SCRATCH_REPO" --expect-repo "$SCRATCH_REPO" --visibility "$VISIBILITY"
