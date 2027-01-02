@@ -227,6 +227,9 @@ collection. With the flag set but secrets absent the suite still fails loudly
 
 ## Operator: branch protection
 
+Before retiring remote branches, use the [branch hygiene guide](../docs/branch-hygiene.md)
+to check protection, open pull requests and merge status against both base branches.
+
 The required `Verify (static + build py3.11)` and `py3.14` contexts are
 lightweight final gates. The `Static checks (py3.11)` and `py3.14` jobs run
 lint, typechecking, builds, workflow lint, wheel acceptance, docs checks and
