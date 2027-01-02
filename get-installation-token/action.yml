@@ -8,6 +8,10 @@ inputs:
   app_id:
     description: "GitHub App ID (defaults to GITHUB_APP_ID env)."
     required: false
+  client_id:
+    description: "GitHub App client ID for keyless OIDC (defaults to GITHUB_APP_CLIENT_ID without a private key)."
+    required: false
+    default: ""
   private_key:
     description: "GitHub App private key PEM (defaults to GITHUB_APP_PRIVATE_KEY env)."
     required: false
@@ -21,12 +25,49 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Select GitHub App credentials
+      id: select
+      shell: bash
+      env:
+        APP_ID: ${{ inputs.app_id || env.GITHUB_APP_ID }}
+        HAS_KEY: ${{ (inputs.private_key || env.GITHUB_APP_PRIVATE_KEY) != '' }}
+        CLIENT_ID: ${{ inputs.client_id }}
+        FALLBACK_CLIENT_ID: ${{ env.GITHUB_APP_CLIENT_ID }}
+      run: |
+        set -euo pipefail
+        if [[ "$HAS_KEY" == true ]]; then
+          if [[ -n "$CLIENT_ID" || ! "$APP_ID" =~ [^[:space:]] ]]; then
+            echo '::error::A private_key requires app_id and cannot be combined with client_id.' >&2
+            exit 1
+          fi
+          echo 'mode=pem' >> "$GITHUB_OUTPUT"
+        elif [[ "${CLIENT_ID:-$FALLBACK_CLIENT_ID}" =~ [^[:space:]] ]]; then
+          echo 'mode=oidc' >> "$GITHUB_OUTPUT"
+        else
+          echo '::error::Provide app_id and private_key, or client_id with id-token: write.' >&2
+          exit 1
+        fi
     - name: Create repository-scoped token
       id: mint
+      if: steps.select.outputs.mode == 'pem'
       uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       with:
         app-id: ${{ inputs.app_id || env.GITHUB_APP_ID }}
         private-key: ${{ inputs.private_key || env.GITHUB_APP_PRIVATE_KEY }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ format('{0},{1}', github.event.repository.name, inputs.repos) }}
+        permission-contents: read
+        permission-actions: read
+        permission-checks: write
+        permission-pull-requests: write
+        permission-issues: write
+    # Public preview requires id-token: write and a private App owned by the repository organization.
+    - name: Create repository-scoped token with OIDC
+      id: oidc
+      if: steps.select.outputs.mode == 'oidc'
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.client_id || env.GITHUB_APP_CLIENT_ID }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ format('{0},{1}', github.event.repository.name, inputs.repos) }}
         permission-contents: read
@@ -39,10 +80,14 @@ runs:
       shell: bash
       env:
         EXPECTED_ID: ${{ inputs.installation_id || env.GITHUB_APP_INSTALLATION_ID }}
-        ACTUAL_ID: ${{ steps.mint.outputs.installation-id }}
-        APP_TOKEN: ${{ steps.mint.outputs.token }}
+        ACTUAL_ID: ${{ steps.mint.outputs.installation-id || steps.oidc.outputs.installation-id }}
+        APP_TOKEN: ${{ steps.mint.outputs.token || steps.oidc.outputs.token }}
       run: |
         set -euo pipefail
+        if [[ -z "$APP_TOKEN" || -z "$ACTUAL_ID" ]]; then
+          echo '::error::GitHub App token or installation ID missing.'
+          exit 1
+        fi
         if [[ -n "$EXPECTED_ID" && "$EXPECTED_ID" != "$ACTUAL_ID" ]]; then
           echo '::error::GitHub App installation does not match the requested installation.'
           exit 1

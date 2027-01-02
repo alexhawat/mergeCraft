@@ -435,6 +435,43 @@ A workflow that used to dual-step (`if: HAS_CLAUDE` → one review, else
 
 **See also:** [`docs/action-reference.md`](action-reference.md) · [`README.md`](../README.md)
 
+## Standalone GitHub App installation token
+
+The `get-installation-token` composite action offers two ways to mint a
+repository-scoped token. Both return the `token` output after checking the
+optional `installation_id` and revoke the token when the job ends.
+
+- **PEM** — pass `app_id` and `private_key` (or set `GITHUB_APP_ID` and
+  `GITHUB_APP_PRIVATE_KEY`). Existing callers can leave `client_id` unset.
+  This mode ignores an ambient `GITHUB_APP_CLIENT_ID`.
+- **Keyless OIDC** — pass `client_id` or set `GITHUB_APP_CLIENT_ID`, and
+  omit both the private key input and its environment variable. The input
+  takes precedence. An App ID alone cannot select OIDC. Combining an
+  explicit client ID with a private key fails before minting.
+
+The OIDC public preview requires a private GitHub App owned by the workflow
+repository's organization. Install the App, configure its federation policy
+to trust only the intended repository and workflow, and grant the trusted job
+`id-token: write`. Use a reviewed commit of the composite that supports
+`client_id`. For example, in a job that already has the trusted
+checkout at its workspace root:
+
+```yaml
+permissions:
+  id-token: write
+  contents: read
+steps:
+  - uses: ./get-installation-token
+    id: app
+    with:
+      client_id: ${{ vars.APP_CLIENT_ID }}
+      installation_id: ${{ vars.EXPECTED_INSTALLATION_ID }}
+```
+
+The composite requests read access to contents and actions and write access
+to checks, pull requests and issues. It includes the current repository and
+any additional names supplied in `repos`. Keep untrusted code out of the job.
+
 ## Reviewer App identity
 
 The mergeCraft workflows support `MERGECRAFT_APP_ID` and
