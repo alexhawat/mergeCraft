@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Maintainers can inventory remote branches with `scripts/branch_hygiene_report.py` and explicitly opt into guarded cleanup batches.
+- The `get-installation-token` action accepts a GitHub App client ID for keyless OIDC as an alternative to PEM authentication (#1815).
 
 ## 0.1.0a10
 ### Removed
