@@ -89,7 +89,7 @@ def test_tracing_modules_report_zero_pyright_diagnostics() -> None:
     assert summary["errorCount"] == summary["warningCount"] == 0, report["generalDiagnostics"]
 
 
-def test_no_blanket_pyright_ignore_added() -> None:
+def test_no_blanket_pyright_ignore_added() -> None:  # honesty: allow text-only pragma audit
     ignores = []
     for path in _MODULES:
         with (_ROOT / path).open("rb") as source:
