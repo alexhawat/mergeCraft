@@ -22,7 +22,6 @@ def test_quickstart_smoke_has_no_pr_secret_triggers() -> None:
     assert doc["permissions"] == {"contents": "read"}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("visibility", ["private", "public"])
 @pytest.mark.parametrize("mode", ["posted", "exception", "missing", "wrong-target"])
 def test_quickstart_smoke_private_mode_asserts_review_and_cleanup(
@@ -66,7 +65,6 @@ def test_quickstart_smoke_private_mode_asserts_review_and_cleanup(
     assert ("actions/secrets" in calls[-1]) is allowed
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_quickstart_smoke_missing_secret_does_not_report_live_pass(tmp_path: Path) -> None:
     job = load_workflow(WORKFLOW)["jobs"]["smoke"]
     gate = job["steps"][0]
@@ -82,3 +80,43 @@ def test_quickstart_smoke_missing_secret_does_not_report_live_pass(tmp_path: Pat
     assert "enabled=false" in (tmp_path / "output").read_text()
     assert "skipped (secrets not provisioned)" in result.stdout
     assert "passed" not in result.stdout
+
+
+def test_visibility_wiring() -> None:
+    doc = load_workflow(WORKFLOW)
+    triggers = workflow_on(doc)
+    choice = triggers["workflow_dispatch"]["inputs"]["visibility"]
+    assert choice["default"] == "public"
+    assert choice["options"] == ["public", "private"]
+    job = doc["jobs"]["smoke"]
+    assert "vars.SMOKE_PRIVATE_REPO" in job["env"]["SCRATCH_REPO"]
+    assert "vars.SMOKE_PUBLIC_REPO" in job["env"]["SCRATCH_REPO"]
+    scripts = [s["run"] for s in job["steps"] if "quickstart_smoke.py" in s.get("run", "")]
+    assert len(scripts) == 4
+    for script in scripts:
+        assert '--visibility "$VISIBILITY"' in script
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_offline_preview(
+    visibility: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    smoke = importlib.import_module("quickstart_smoke")
+    monkeypatch.delenv("SMOKE_REPO_TOKEN", raising=False)
+    assert (
+        smoke.main(
+            [
+                "run",
+                "--repo",
+                "o/r",
+                "--expect-repo",
+                "o/r",
+                "--visibility",
+                visibility,
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    assert f"dry-run only: run o/r ({visibility})" in capsys.readouterr().out

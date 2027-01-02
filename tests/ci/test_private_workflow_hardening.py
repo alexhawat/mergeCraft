@@ -28,7 +28,6 @@ def _fetches(path: str) -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("path", [TEMPLATE, HARDENED, MIRROR, SELF])
 def test_hardened_template_never_fetches_anonymously(path: str) -> None:
     steps = _fetches(path)
@@ -52,7 +51,6 @@ def test_hardened_template_keeps_persist_credentials_false() -> None:
         assert step["with"]["persist-credentials"] is False
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("path", [TEMPLATE, HARDENED, MIRROR])
 def test_fromjson_consumers_guard_empty_upstream_outputs(path: str) -> None:
     expressions = [line for line in read_text(path).splitlines() if "fromJSON(steps." in line]
@@ -65,7 +63,6 @@ def test_fromjson_consumers_guard_empty_upstream_outputs(path: str) -> None:
         )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("local", [True, False])
 def test_private_git_fetch_stub_fails_before_and_uses_token_header_after(
     tmp_path: Path, local: bool
@@ -100,6 +97,7 @@ fi
     calls = (tmp_path / "calls").read_text()
     assert ("fetch " in calls) is not local
     assert "refs/remotes/origin/release/one" in calls
-    assert "git config" not in calls
+    assert "config " not in calls
+    assert not (tmp_path / ".git/config").exists()
     for secret in (token, encoded):
         assert secret not in calls + result.stdout + result.stderr
