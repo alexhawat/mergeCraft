@@ -261,19 +261,34 @@ jobs:
           persist-credentials: false
 
       - name: Ensure PR base ref exists locally
+        id: ensure_base
         if: github.event_name == 'pull_request_target'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           base="${BASE_REF}"
-          git fetch --no-tags origin "${base}:refs/remotes/origin/${base}"
+          git check-ref-format "refs/heads/${base}"
+          remote_ref="refs/remotes/origin/${base}"
+          # Full history normally includes every branch. For a missing ref,
+          # scope the token to one fetch without putting it on the command line.
+          if ! git rev-parse --verify --quiet "${remote_ref}^{commit}" >/dev/null; then
+            auth=$(printf 'x-access-token:%s' "${BASE_TOKEN:?}" | base64 -w 0)
+            AUTH_HEADER="AUTHORIZATION: basic ${auth}" \
+              git --config-env=http.https://github.com/.extraheader=AUTH_HEADER \
+                -c http.followRedirects=false fetch --no-tags origin "refs/heads/${base}:${remote_ref}"
+          fi
           # pull_request_target checks out the DEFAULT branch. When the PR targets
           # that same branch, `git branch -f` fails because it is the active
           # worktree — and origin/<base> is already fetched above.
           if [ "$(git rev-parse --abbrev-ref HEAD)" != "${base}" ]; then
-            git branch -f "${base}" "origin/${base}"
+            git branch -f -- "${base}" "${remote_ref}"
           fi
+
+      - name: Report base ref failure
+        if: failure() && steps.ensure_base.outcome == 'failure'
+        run: echo 'Base branch unavailable. Check the base ref and contents read permission.' >> "$GITHUB_STEP_SUMMARY"
 
       # The `history` job restored and checked the index, on a runner without secrets:
       # see docs/review-history.md. No outcome here changes the review.
@@ -450,13 +465,13 @@ jobs:
           # Only the verdict reaches the step, extracted before it starts: one
           # environment variable holds at most 128 KiB, and a large PR's whole
           # packet here stopped the gate from starting at all.
-          REVIEW_VERDICT: ${{ steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).decision.verdict || '' }}
+          REVIEW_VERDICT: ${{ steps.mergecraft.outcome == 'success' && steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).decision.verdict || '' }}
           # `ignorePaths` only when the same packet records a `skip` triage
           # tier because every changed file matched the review ignore paths
           # (read from base configuration) and no review ran. The gate passes
           # that neutral as "not reviewed"; every other neutral still fails.
-          REVIEW_SKIP_RECOGNIZER: ${{ steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.tier == 'skip' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.recognizer || '' }}
-          REVIEW_SKIP_REASON: ${{ steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.reason || '' }}
+          REVIEW_SKIP_RECOGNIZER: ${{ steps.mergecraft.outcome == 'success' && steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.tier == 'skip' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.recognizer || '' }}
+          REVIEW_SKIP_REASON: ${{ steps.mergecraft.outcome == 'success' && steps.mergecraft.outputs.evidence_packet != '' && fromJSON(steps.mergecraft.outputs.evidence_packet).triage.reason || '' }}
           # Set your mergeCraft App id here when the action authenticates as a
           # GitHub App, so the gate accepts that App's approval check. Left
           # empty, the gate trusts the github-actions issuer (job-token mode).
