@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `get-installation-token` action accepts a GitHub App client ID for keyless OIDC as an alternative to PEM authentication (#1815).
 - Maintainers can compare per-model Jev confidence floors on held-out human labels with the offline [calibration tool](docs/jev-gate-patterns.md#offline-calibration-protocol) (#1645, #736).
 
+### Changed
+
+- Direct access to enterprise submodules now loads them on demand, and `dir(mergecraft.enterprise)` lists all six exports before first use.
+
 ### Fixed
 
 - Hardened workflows can fetch missing base refs in private repositories without saving credentials. Quickstart smoke checks now validate public and private scratch targets and report skipped live checks (#2050, #1336).

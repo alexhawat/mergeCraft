@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _distribution_version
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Read from the installed distribution rather than restating the number here.
 # A literal drifted once already: `pyproject.toml` moved to the alpha while this
@@ -21,6 +21,11 @@ from mergecraft.version_info import (
     format_version_display,
     version_json_payload,
 )
+
+if TYPE_CHECKING:
+    __commit__: str | None
+    __dirty__: bool
+
 
 __all__ = [
     "__commit__",
