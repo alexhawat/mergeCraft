@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from mergecraft.agents.shared import Agent, AgentImpl, AgentResult, AgentRunContext, AgentUsage
 
 if TYPE_CHECKING:
+    from mergecraft.agents import claude, codex, cursor, gemini, opencode
     from mergecraft.types import AgentId
 
 _agents: dict[str, AgentImpl] | None = None

@@ -194,7 +194,7 @@ typecheck: ## mypy strict
 	$(MYPY) src/mergecraft
 
 pyright: ## Supplemental Pyright pass
-	$(UV) run pyright src/mergecraft
+	$(UV) run --isolated --locked --extra dev --extra tracing --extra agents pyright --warnings src/mergecraft
 
 .PHONY: pyright-tests pyright-tests-ratchet pyright-new-tests
 pyright-tests: ## Report Pyright diagnostics across the complete test tree

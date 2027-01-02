@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Hardened workflows can fetch missing base refs in private repositories without saving credentials. Quickstart smoke checks now validate public and private scratch targets and report skipped live checks (#2050, #1336).
+- Direct access to enterprise submodules now loads them on demand, and `dir(mergecraft.enterprise)` lists all six exports before first use.
 
 ## 0.1.0a10
 ### Removed
