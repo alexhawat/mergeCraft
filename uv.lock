@@ -1489,7 +1489,7 @@ wheels = [
 
 [[package]]
 name = "mergecraft-action"
-version = "0.1.0a10.dev0"
+version = "0.1.0a11.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
