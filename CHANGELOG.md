@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Maintainers can inventory remote branches with `scripts/branch_hygiene_report.py` and explicitly opt into guarded cleanup batches.
 
 ## 0.1.0a10
 ### Removed
