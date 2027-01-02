@@ -64,14 +64,12 @@ def test_existing_policy_falls_back_to_shared_floors() -> None:
     assert bucket_confidence(0.5, settings=RepoSettings(jev=jev)) == "possible"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("change", [{"agent_seeded": True}, {"provenance": "agent-seeded"}])
 def test_refuses_agent_seeded_labels_with_exit_2(tmp_path: Path, change: Row) -> None:
     assert _run(tmp_path, _rows(), manifest=MANIFEST | change) == 2
     assert not (tmp_path / CANDIDATE).exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "change",
     [
@@ -88,7 +86,6 @@ def test_refuses_missing_rater_or_self_labelled_status(tmp_path: Path, change: R
     assert not (tmp_path / "report.json").exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "change",
     [
@@ -110,7 +107,6 @@ def test_refuses_bad_row_even_under_valid_manifest(tmp_path: Path, change: Row) 
     assert not (tmp_path / CANDIDATE).exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_small_keep_class_refuses_calibrated_status(tmp_path: Path) -> None:
     assert _run(tmp_path, _rows(40, low=9 / 40, high=13 / 40)) == 0
     report = _report(tmp_path)
@@ -122,7 +118,6 @@ def test_small_keep_class_refuses_calibrated_status(tmp_path: Path) -> None:
     assert yaml.safe_load((tmp_path / CANDIDATE).read_bytes()) == {}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_deterministic_seed_and_disjoint_halves(tmp_path: Path) -> None:
     rows = _rows(61)
     assert _run(tmp_path, rows) == 0
@@ -161,7 +156,6 @@ def test_deterministic_seed_and_disjoint_halves(tmp_path: Path) -> None:
     assert _run(tmp_path / "synthetic", rows, manifest=MANIFEST | {"provenance": "synthetic"}) == 2
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_recovers_planted_threshold_and_beats_baseline_on_heldout(tmp_path: Path) -> None:
     rows = _rows(200) + _rows(200, OTHER, 0.6, 0.9)
     assert _run(tmp_path, rows) == 0
@@ -195,7 +189,6 @@ def test_recovers_planted_threshold_and_beats_baseline_on_heldout(tmp_path: Path
     assert actual == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_degenerate_constant_scores_report_none_for_undefined_pr(tmp_path: Path) -> None:
     assert _run(tmp_path, [row | {"score": 0.4} for row in _rows()]) == 0
     report = _report(tmp_path)
@@ -207,7 +200,6 @@ def test_degenerate_constant_scores_report_none_for_undefined_pr(tmp_path: Path)
     assert "NaN" not in json.dumps(report)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_candidate_validates_against_jev_settings_and_preserves_defaults(tmp_path: Path) -> None:
     source = Path(settings.__file__)
     before = source.read_bytes()
@@ -226,7 +218,6 @@ def test_candidate_validates_against_jev_settings_and_preserves_defaults(tmp_pat
     assert source.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_verified_digest_and_paired_margin_required(tmp_path: Path) -> None:
     rows = _rows()
     assert _run(tmp_path, rows) == 0
@@ -242,7 +233,6 @@ def test_verified_digest_and_paired_margin_required(tmp_path: Path) -> None:
     assert _run(tmp_path, rows[:-1], "--verified-sha256", digest) == 2
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_single_rater_and_smoke_splits_are_exploratory(tmp_path: Path) -> None:
     manifest = MANIFEST | {"provenance": "human-expert-labels", "rater_ids": ["fixture"]}
     assert _run(tmp_path, _rows(), "--min-per-class", "2", "--splits", "3", manifest=manifest) == 0
@@ -251,3 +241,40 @@ def test_single_rater_and_smoke_splits_are_exploratory(tmp_path: Path) -> None:
     assert report["min_class_warning"] is True
     assert len(report["models"][MODEL]["splits"]) == 3
     assert report["calibrated"] is False
+
+
+def test_split_floors_are_fitted_only_on_train_rows(tmp_path: Path) -> None:
+    rows = _rows(100)
+    assert _run(tmp_path, rows) == 0
+    splits = _report(tmp_path)["models"][MODEL]["splits"]
+    # For these ordered, separable classes both shared floors are too high.
+    # The closest optimal grid point is the lowest positive training score.
+    expected = [
+        {
+            key: min(
+                row["score"]
+                for row in rows
+                if row["id"] in split["train_ids"] and row["label"] == label
+            )
+            for key, label in ((LIKELY, "keep"), (CERTAIN, "escalate"))
+        }
+        for split in splits
+    ]
+    assert len(expected) == 50
+    assert [split["cutoffs"] for split in splits] == expected
+
+
+def test_exploratory_report_cannot_be_promoted_by_attestation(tmp_path: Path) -> None:
+    manifest = MANIFEST | {"provenance": "human-expert-labels", "rater_ids": ["fixture"]}
+    assert _run(tmp_path, _rows(), manifest=manifest) == 0
+    digest = _report(tmp_path)["dataset_sha256"]
+    assert _run(tmp_path, _rows(), "--verified-sha256", digest, manifest=manifest) == 0
+    report = _report(tmp_path)
+    assert report["calibrated"] is False
+    assert report["models"][MODEL]["calibrated"] is False
+
+
+@pytest.mark.parametrize("change", [{"rater_ids": ["agent", "person"]}, {"agent_seeded": None}])
+def test_unverifiable_manifest_is_refused(tmp_path: Path, change: Row) -> None:
+    assert _run(tmp_path, _rows(), manifest=MANIFEST | change) == 2
+    assert not (tmp_path / CANDIDATE).exists()
