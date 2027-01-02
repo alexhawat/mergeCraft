@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Hardened workflows can fetch missing base refs in private repositories without saving credentials. Quickstart smoke checks now validate public and private scratch targets and report skipped live checks (#2050, #1336).
+- Trusted Action reviews that exhaust a hard budget can publish validated findings from lines already read. The run remains inconclusive and cannot approve.
 
 ## 0.1.0a10
 ### Removed

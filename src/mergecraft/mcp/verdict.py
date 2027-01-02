@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown
     from mergecraft.evidence.trajectory import ToolCallRecord
     from mergecraft.mcp.context import ToolContext
-    from mergecraft.mcp.shared import ToolSpec
+    from mergecraft.mcp.shared import ToolBody, ToolSpec
 
 _ALLOWED_VERDICTS = frozenset({"approve", "request_changes"})
 _ALLOWED_TOP_LEVEL_KEYS = frozenset({"verdict", "summary", "findings"})
@@ -268,6 +268,11 @@ def _scope_read_breakdown(
     return None
 
 
+def split_part_ranges() -> str:
+    """Return the split planner's advisory scope, never used to narrow approval coverage."""
+    return os.environ.get("MERGECRAFT_SPLIT_PART_RANGES", "")
+
+
 def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     """Return the unread-range nudge for this run, or ``None``.
 
@@ -292,9 +297,7 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     if tool_state.diff_coverage_nudge_sent:
         return None
     repo = primary_repo_state(tool_state)
-    gate_breakdown = gate_read_breakdown(
-        tool_state, part_ranges=os.environ.get("MERGECRAFT_SPLIT_PART_RANGES", "")
-    )
+    gate_breakdown = gate_read_breakdown(tool_state, part_ranges=split_part_ranges())
     if gate_breakdown is not None:
         breakdown, path = gate_breakdown, str(repo.diff_path)
     else:
@@ -1556,10 +1559,15 @@ def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> 
     )
 
 
-def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
+def review_verdict_recorder(ctx: ToolContext, *, budget_stop: bool = False) -> ToolBody:
+    """Validate and record a verdict with the same scope, policy and finding checks."""
+
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         await check_terminal_scope(ctx.tool_state, "submit_review_verdict")
-        refuse_unread_verdict(ctx.tool_state)
+        # Advisory read prompts are useful only while the reviewer can still use tools.
+        # The independent coverage gate still checks all recorded reads at publication.
+        if not budget_stop:
+            refuse_unread_verdict(ctx.tool_state)
         dropped = purge_malformed_agent_findings(ctx.tool_state)
         if dropped:
             logger.warning(
@@ -1703,6 +1711,10 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             "replayed": replayed,
         }
 
+    return _run
+
+
+def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
     return tool(
         name="submit_review_verdict",
         description=(
@@ -1752,7 +1764,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
         },
         mutates=False,
         tool_class=ToolClass.TERMINAL_PROTOCOL,
-        execute=execute(_run, "submit_review_verdict"),
+        execute=execute(review_verdict_recorder(ctx), "submit_review_verdict"),
     )
 
 

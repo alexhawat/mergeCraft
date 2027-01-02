@@ -6,7 +6,7 @@ import asyncio
 import os
 import time
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,7 +27,7 @@ from mergecraft.agents.resolution.runtime import (
     resolve_model,
     resolve_runtime_agent,
 )
-from mergecraft.agents.shared import Agent, AgentResult, AgentRunContext
+from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY, Agent, AgentResult, AgentRunContext
 from mergecraft.agents.verifier import verifier_denied_tool_names
 from mergecraft.analyzers.redact import redact_secrets
 from mergecraft.analyzers.trust import (
@@ -82,7 +82,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from mergecraft.action.review_state import RunContext
+    from mergecraft.agents.verifier import AgentFinding
     from mergecraft.config.settings import RepoSettings
+    from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown
     from mergecraft.memory.feedback import ApprovedFeedback
     from mergecraft.modes import Mode
     from mergecraft.types import AgentId
@@ -119,6 +121,163 @@ def _note_budget_exhaustion(ctx: RunContext, exc: BudgetExhausted) -> None:
     """Keep the run's first exhaustion for finalization; a later one never replaces it."""
     if ctx.budget_exhaustion is None:
         ctx.budget_exhaustion = exc
+    if ctx.tool_state is not None:
+        ctx.tool_state.budget_exhausted = True
+
+
+@dataclass(frozen=True, slots=True)
+class FinalizationResult:
+    """Outcome of the run's single local budget stop, independent of approval."""
+
+    attempted: bool = False
+    submitted: bool = False
+
+
+_FINAL_OUTPUT_TOKENS = 4096
+_FINAL_OUTPUT_BYTES = 4 * _FINAL_OUTPUT_TOKENS
+
+
+def _already_read(finding: AgentFinding, reads: DiffCoverageBreakdown) -> bool:
+    """Only carry findings whose entire cited range was read at this head."""
+    if finding.line is None:
+        return False
+    start = finding.start_line or finding.line
+    return any(
+        span.start <= start <= finding.line <= span.end
+        for file in reads.files
+        if file.path == finding.path
+        for span in file.covered
+    )
+
+
+def _recorded_drafts(
+    state: ToolState, reads: DiffCoverageBreakdown, withdrawn: set[str]
+) -> list[AgentFinding]:
+    """Recover typed rows only, preserving verifier withdrawals and severity changes."""
+    from mergecraft.evidence.merge import merge_findings, typed_findings_from_rows
+    from mergecraft.findings.agent_adapter import finding_to_agent_draft
+
+    rows = typed_findings_from_rows([*state.agent_findings, *state.confirmed_findings])
+    return [
+        draft
+        for row in merge_findings(rows)
+        if row.fingerprint not in withdrawn
+        and _already_read(draft := finding_to_agent_draft(row), reads)
+    ]
+
+
+async def _finish_local_review(
+    tools: ToolContext, agent: Agent, reads: DiffCoverageBreakdown
+) -> bool:
+    """Accept an already-funded terminal response or recover the stopped review's drafts.
+
+    A harness can flush buffered output locally. It receives no MCP context, credentials
+    or model dispatch function. Drivers without that capability use only recorded drafts.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from mergecraft.mcp.verdict import (
+        SubmitReviewVerdictParams,
+        review_verdict_recorder,
+        withdrawn_fingerprints_for_state,
+    )
+    from mergecraft.review_taxonomy import finding_fingerprint
+
+    state = tools.tool_state
+    head = primary_repo_state(state).checkout_sha
+    attempt = state.attempt_id
+    receipt_count = len(state.tool_calls)
+    withdrawn = withdrawn_fingerprints_for_state(state, tmpdir=tools.tmpdir)
+    drafts = _recorded_drafts(state, reads, withdrawn)
+    flush = getattr(agent, "finalize_budget_locally", None)
+    if flush is None:
+        if not drafts:
+            return False
+        payload = SubmitReviewVerdictParams(
+            verdict="request_changes", summary="Review stopped at the run budget."
+        )
+    else:
+        raw = await flush(tools=[], max_output_tokens=_FINAL_OUTPUT_TOKENS)
+        if not isinstance(raw, str) or len(raw.encode("utf-8")) > _FINAL_OUTPUT_BYTES:
+            return False
+        payload = SubmitReviewVerdictParams.model_validate_json(raw)
+        if any(not _already_read(row, reads) for row in payload.findings):
+            return False
+    if (
+        state.checkout_scope_invalidated
+        or state.coverage.checkout_changed
+        or primary_repo_state(state).checkout_sha != head
+        or len(state.tool_calls) != receipt_count
+        or state.attempt_id != attempt
+        or state.terminal_submission is not None
+    ):
+        return False
+    # A stale buffered copy cannot undo a verifier decision, even if it
+    # supplies a new fingerprint for the same path and body.
+    known = {draft.identity() for draft in drafts} | withdrawn
+    known.update(finding_fingerprint(path=row.path, body=row.body) for row in drafts)
+    payload.findings = [
+        *drafts,
+        *(
+            row
+            for row in payload.findings
+            if row.identity() not in known
+            and finding_fingerprint(path=row.path, body=row.body) not in known
+        ),
+    ]
+    if len(payload.model_dump_json().encode("utf-8")) > _FINAL_OUTPUT_BYTES:
+        return False
+    record = review_verdict_recorder(tools, budget_stop=True)
+    await record(payload.model_dump(mode="json", exclude_none=True))
+    return state.terminal_submission is not None
+
+
+async def _attempt_budget_finalization(ctx: RunContext, agent: Agent) -> FinalizationResult:
+    """Stop once without opening a new model attempt or extending the run deadline."""
+    from mergecraft.evidence.coverage import gate_read_breakdown
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from mergecraft.mcp.verdict import split_part_ranges
+
+    state, tools = ctx.tool_state, ctx.tool_context
+    assert state is not None
+    assert tools is not None
+    if (
+        state.budget_finalization_attempted
+        or state.terminal_submission is not None
+        or state.terminal_submission_conflict
+        or state.selected_mode not in {"Review", "IncrementalReview"}
+        or state.checkout_scope_invalidated
+        or state.coverage.checkout_changed
+        or not primary_repo_state(state).checkout_sha
+        or ctx.authority_trust != "trusted"
+        or ctx.trust_tier != "trusted"
+        or tools.trust_tier != "trusted"
+        or tools.authority_trust != "trusted"
+        or state.offline_review
+        or (
+            not callable(getattr(agent, "finalize_budget_locally", None))
+            and not state.agent_findings
+            and not state.confirmed_findings
+        )
+        or split_part_ranges()
+    ):
+        return FinalizationResult()
+    timeout = 5.0
+    if ctx.agent_deadline_monotonic is not None:
+        timeout = min(timeout, ctx.agent_deadline_monotonic - time.monotonic())
+    if timeout <= 0:
+        return FinalizationResult()
+    try:
+        async with asyncio.timeout(timeout):
+            reads = gate_read_breakdown(state)
+            if reads is None or not reads.covered_lines:
+                return FinalizationResult()
+            state.budget_finalization_attempted = True
+            submitted = await _finish_local_review(tools, agent, reads)
+            return FinalizationResult(attempted=True, submitted=submitted)
+    except Exception as exc:
+        # Never surface arbitrary provider text or validation inputs.
+        logger.warning("Budget finalization unavailable ({})", type(exc).__name__)
+        return FinalizationResult(attempted=state.budget_finalization_attempted)
 
 
 def _charge_primary_attempt(
@@ -1019,7 +1178,10 @@ async def _run_agent_task_with_deadline(
     # budget refuses the next attempt.
     last_attempt: list[tuple[str, AgentResult]] = []
 
+    active_agent = agent
+
     async def _run_agent_once(slug: str) -> AgentResult:
+        nonlocal active_agent
         if (exhausted := _recorded_budget_exhaustion(ctx)) is not None:
             # No further paid attempt opens once the run's budget is spent; the
             # chain stops here and the attempt that ran last is its result.
@@ -1076,6 +1238,7 @@ async def _run_agent_task_with_deadline(
                 attempt_agent_id,
                 attempt_model or "(auto)",
             )
+        active_agent = attempt_agent
         attempt_result = await dispatch_chained(
             attempt_agent, attempt_ctx, settings, tool_state, attempt_model
         )
@@ -1170,6 +1333,21 @@ async def _run_agent_task_with_deadline(
                 kill_all_active_process_groups()
                 msg = f"agent run timed out after {ctx.timeout_raw or '1h'}"
                 raise _AgentTimeoutError(msg) from None
+
+    if (exhausted := _recorded_budget_exhaustion(ctx)) is not None:
+        _note_budget_exhaustion(ctx, exhausted)
+        final = await _attempt_budget_finalization(ctx, active_agent)
+        if final.attempted:
+            tool_state.budget_finalization_submitted = final.submitted
+        result = replace(
+            result,
+            metadata={
+                **result.metadata,
+                FAILOVER_ELIGIBLE_KEY: False,
+                "retryable": False,
+                "budget_exhausted": True,
+            },
+        )
 
     return winning_slug, result
 

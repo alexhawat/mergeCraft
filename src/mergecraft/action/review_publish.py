@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 from mergecraft.action.review_policy import _lite_completion_conclusion, bind_skip_head
 from mergecraft.action.review_record import (
+    _budget_finalization_note,
     _cost_summary,
     _token_summary,
     publish_deterministic_record,
@@ -416,4 +417,6 @@ async def _publish_learnings_and_status(
             credential_degradations=list(tool_context.tool_state.credential_degradations),
             feedback_report=feedback_report if effective_sink_error is None else None,
         )
+        if note := _budget_finalization_note(tool_context.tool_state):
+            summary_body += f"\n\n{note}\n"
         append_step_summary(summary_body)
