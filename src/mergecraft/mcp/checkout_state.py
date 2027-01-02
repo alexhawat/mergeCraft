@@ -71,6 +71,7 @@ RESET_TOOL_FIELDS = (
     "review_depth_nudge_sent",
     "review_round_index",
     "review_round_cap_announced",
+    "ui_proof_evaluation",
     "last_terminal_rejection",
     "lite_review",
     "risk_classification",

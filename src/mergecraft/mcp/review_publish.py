@@ -1802,6 +1802,16 @@ async def publish_github_review(
                 if agent_body.strip()
                 else attention_block
             )
+    from mergecraft.review.ui_proof import ui_proof_evidence_summary_line
+    from mergecraft.review.ui_proof_gate import ensure_ui_proof_evaluated
+
+    ensure_ui_proof_evaluated(ctx)
+    evaluation = getattr(ctx.tool_state, "ui_proof_evaluation", None)
+    evidence_line = ui_proof_evidence_summary_line(evaluation)
+    if evidence_line:
+        agent_body = (
+            f"{agent_body.rstrip()}\n\n{evidence_line}" if agent_body.strip() else evidence_line
+        )
     from mergecraft.findings.ledger import (
         hydrate_finding_ledger_from_progress_comment,
         merge_ledger_into_comment,

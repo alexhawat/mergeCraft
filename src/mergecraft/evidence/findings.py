@@ -90,12 +90,16 @@ def load_run_findings_with_drops(
     )
     if cap_rows:
         state.review_round_cap_announced = True
+    from mergecraft.review.ui_proof_gate import ensure_ui_proof_evaluated
+
+    ui_proof_rows = ensure_ui_proof_evaluated(ctx)
     merged = merge_findings(
         typed,
         ci_evidence_findings(state),
         list(extra or []),
         policy_findings,
         cap_rows,
+        ui_proof_rows,
     )
     return merged, dropped
 

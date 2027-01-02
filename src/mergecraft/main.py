@@ -166,6 +166,7 @@ from mergecraft.action.review_verdict import (
 from mergecraft.action.review_verdict import (
     publication_skip_reason as publication_skip_reason,
 )
+from mergecraft.review.ui_proof_gate import record_ui_proof_comment_sources
 
 
 class RunContext(ActionRunState):
@@ -518,6 +519,7 @@ async def _run_review_after_analyze(
     await _resolve_run_fix_labels(ctx)
     await _resolve_run_risk_config(ctx)
     await _resolve_run_pull_request_metadata(ctx)
+    await record_ui_proof_comment_sources(ctx)
     if sc_action == "skip_agent":
         assert isinstance(sc_payload, str)
         skip_reason = sc_payload

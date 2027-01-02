@@ -791,6 +791,12 @@ class ToolState:
     # no ``title`` and a PR-naming ``workflow_dispatch`` payload has none either, so
     # without this read a ``fix:``-titled pull request would pass as not a fix there.
     pull_request_title: str | None = None
+    # Pull request description cached for ``uiProof`` scanning.
+    pull_request_body_cached: str | None = None
+    # Issue-comment bodies scanned for ``Evidence`` blocks when ``uiProof`` is enabled.
+    pull_request_comment_bodies: tuple[str, ...] = ()
+    # Cached UI proof evaluation for this checkout; keyed implicitly by ``checkout_sha``.
+    ui_proof_evaluation: Any | None = None
 
     def iter_finding_rows(self) -> list[dict[str, Any]]:
         """Return every dict-shaped finding row across analyzer and agent lanes."""

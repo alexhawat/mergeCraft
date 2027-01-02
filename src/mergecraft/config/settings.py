@@ -397,6 +397,36 @@ class RevertProofSettings(_OptionalFeatureModel):
     )
 
 
+UiProofSeverity = Literal["advisory", "blocking"]
+
+
+class UiProofSettings(_OptionalFeatureModel):
+    """Require visual proof when user-facing UI paths change (#ui-proof gate).
+
+    Opt-in: ``enabled`` defaults to ``false``. When enabled, mergeCraft scans the
+    pull request description and issue comments for a documented ``Evidence``
+    block; see ``docs/ui-proof-evidence.md``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description="Require visual proof for UI file changes.",
+    )
+    paths: list[str] = Field(
+        default_factory=list,
+        description="Globs for paths that count as UI (built-in defaults apply when empty).",
+    )
+    severity: UiProofSeverity = Field(
+        default="advisory",
+        description="``advisory`` is a Minor finding; ``blocking`` is Major.",
+    )
+    exempt_labels: list[str] = Field(
+        default_factory=list,
+        alias="exemptLabels",
+        description="Pull request labels that skip the UI proof gate.",
+    )
+
+
 class GatesSettings(BaseModel):
     """Per-gate mode + override config (#46, #50, D12).
 
@@ -2062,6 +2092,11 @@ class RepoSettings(BaseModel):
         description="Configure evidence from reverting a fix.",
         default_factory=RevertProofSettings,
         alias="revertProof",
+    )
+    ui_proof: UiProofSettings = Field(
+        description="Require visual proof when UI paths change.",
+        default_factory=UiProofSettings,
+        alias="uiProof",
     )
     analyzers: AnalyzersSettings = Field(
         description="Select static analysis behavior.", default_factory=AnalyzersSettings
