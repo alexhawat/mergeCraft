@@ -273,7 +273,7 @@ jobs:
           base="${BASE_REF}"
           git check-ref-format "refs/heads/${base}"
           remote_ref="refs/remotes/origin/${base}"
-          # Full history normally includes every branch. For a missing ref,
+          # The initial checkout normally includes every branch. For a missing ref,
           # scope the token to one fetch without putting it on the command line.
           if ! git rev-parse --verify --quiet "${remote_ref}^{commit}" >/dev/null; then
             auth=$(printf 'x-access-token:%s' "${BASE_TOKEN:?}" | base64 -w 0)
