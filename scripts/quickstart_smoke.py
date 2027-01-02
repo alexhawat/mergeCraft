@@ -4,7 +4,7 @@
 Drives install -> ``init`` -> ``provider auth`` -> push scaffold -> open PR -> wait for
 the mergeCraft review, then asserts a review was actually posted and the review run
 concluded. Cleanup (close PR, delete branch, reset ``main``, delete the provider secret)
-runs from a separate subcommand so the workflow can invoke it from an ``always()`` step.
+runs in a finally block and again from an ``always()`` workflow step after interruptions.
 
 The pure parts (argument handling, README install-spec parsing, the "was a review posted"
 and "did the run conclude" predicates, the cleanup order, redaction) take plain data so
@@ -81,6 +81,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             help="the one repo this command may act on (the workflow's SCRATCH_REPO)",
         )
 
+        p.add_argument("--visibility", choices=("public", "private"))
+        p.add_argument(
+            "--dry-run", action="store_true", help="validate inputs without credentials or network"
+        )
+
     run = sub.add_parser("run", help="run one Quickstart scenario and assert the review")
     common(run)
     run.add_argument("--install", choices=("release", "source"), default="release")
@@ -98,7 +103,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     common(cleanup)
 
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repo) or args.repo.split("/")[1] in {
+        ".",
+        "..",
+    }:
         parser.error(f"--repo must be owner/name, got {args.repo!r}")
     if args.command == "run":
         if args.timeout <= 0 or args.poll_interval <= 0:
@@ -280,11 +288,20 @@ class Context:
     token: str
     api_key: str
     runner: Runner = subprocess.run
+    stage: str = "preflight"
     log: Callable[[str], None] = field(default=lambda m: print(m, flush=True))
 
     def env(self) -> dict[str, str]:
         env = {
-            k: v for k, v in os.environ.items() if k not in {"GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"}
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "SMOKE_PROVIDER_API_KEY",
+                "SMOKE_REPO_TOKEN",
+            }
         }
         env["GH_TOKEN"] = self.token
         env["GIT_TERMINAL_PROMPT"] = "0"
@@ -379,7 +396,7 @@ def cleanup(ctx: Context, base_sha: str) -> list[str]:
             ctx.log(f"cleanup: {name} ok")
         except (SmokeError, OSError, ValueError, KeyError) as exc:
             errors.append(f"{name}: {exc}")
-            ctx.log(f"cleanup: {name} FAILED: {exc}")
+            ctx.log(f"cleanup: {name} FAILED")
     return errors
 
 
@@ -401,11 +418,13 @@ def run_scenario(ctx: Context, args: argparse.Namespace) -> Verdict:
     }
     tool_env["PATH"] = f"{tools / 'bin'}{os.pathsep}{tool_env['PATH']}"
 
+    ctx.stage = "install"
     ctx.log(f"== install ({args.install})")
     target = spec if args.install == "release" else str(args.source_dir.resolve())
     ctx.sh(["uv", "tool", "install", "--force", target], env=tool_env)
     ctx.sh(["mergecraft", "--version"], env=tool_env)
 
+    ctx.stage = "clone"
     ctx.log(f"== clone {ctx.repo}")
     ctx.sh(["gh", "repo", "clone", ctx.repo, str(clone)])
     git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
@@ -424,9 +443,11 @@ def run_scenario(ctx: Context, args: argparse.Namespace) -> Verdict:
         ctx.sh([*git, "fetch", "origin"], cwd=clone)
         ctx.sh([*git, "reset", "--hard", base_sha], cwd=clone)
 
+    ctx.stage = "init"
     ctx.log("== mergecraft init")
     ctx.sh(["mergecraft", "init"], cwd=clone, env=tool_env)
 
+    ctx.stage = "auth"
     ctx.log(f"== mergecraft provider auth {args.provider} --scope github")
     # No flag stores the key as an Actions secret non-interactively (--api-key is local-only),
     # so the key goes to the prompt's stdin fallback; never on argv.
@@ -443,12 +464,14 @@ def run_scenario(ctx: Context, args: argparse.Namespace) -> Verdict:
     )
     ctx.sh(["mergecraft", "doctor"], cwd=clone, env=tool_env, check=False)
 
+    ctx.stage = "push"
     ctx.log("== push scaffold to main")
     ctx.sh([*git, "add", "-A"], cwd=clone)
     ctx.sh([*git, "commit", "-m", "chore: mergecraft quickstart scaffold"], cwd=clone)
     ctx.sh([*git, "push", "origin", "HEAD:main"], cwd=clone)
 
     branch = branch_name(args.run_id, args.install)
+    ctx.stage = "open PR"
     ctx.log(f"== open PR from {branch}")
     ctx.sh([*git, "checkout", "-b", branch], cwd=clone)
     (clone / "smoke_math.py").write_text(
@@ -485,26 +508,60 @@ def run_scenario(ctx: Context, args: argparse.Namespace) -> Verdict:
             head_sha,
         )
 
+    ctx.stage = "review"
     ctx.log("== waiting for the mergeCraft review")
     return wait_for_review(fetch, timeout=args.timeout, interval=args.poll_interval)
+
+
+def verify_scratch(ctx: Context, visibility: str | None) -> None:
+    """Check the canonical name and visibility before making any changes."""
+    if visibility is None:
+        return  # Compatibility with legacy standalone cleanup invocations.
+    ctx.log(f"== verify {visibility} scratch repo https://github.com/{ctx.repo}/actions")
+    info = ctx.api(f"repos/{ctx.repo}")
+    if (
+        not isinstance(info, dict)
+        or str(info.get("full_name")).lower() != ctx.repo.lower()
+        or info.get("visibility") != visibility
+    ):
+        raise SmokeError("scratch repository identity or visibility mismatch")
+
+
+def run_live(ctx: Context, args: argparse.Namespace) -> Verdict:
+    """Reset on both success and failure, even outside the workflow."""
+    verify_scratch(ctx, args.visibility)
+    root = discover_root_sha(ctx)
+    try:
+        result = run_scenario(ctx, args)
+    finally:
+        errors = cleanup(ctx, root)
+        if errors:
+            ctx.log("::error title=quickstart smoke::Scratch cleanup incomplete")
+    if errors:
+        raise SmokeError("scratch cleanup failed")
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     token = os.environ.get("SMOKE_REPO_TOKEN", "")
     api_key = os.environ.get("SMOKE_PROVIDER_API_KEY", "")
-    if not token or (args.command == "run" and not api_key):
-        print("::error title=quickstart smoke::SMOKE_REPO_TOKEN / SMOKE_PROVIDER_API_KEY not set")
-        return 2
     try:
         check_target(args.repo, args.expect_repo, os.environ.get("GITHUB_REPOSITORY", ""))
     except SmokeError as exc:
         print(f"::error title=quickstart smoke::{exc}")
         return 2
+    if args.dry_run:
+        print(f"dry-run only: {args.command} {args.repo} ({args.visibility or 'unspecified'})")
+        return 0
+    if not token or (args.command == "run" and not api_key):
+        print("::notice title=quickstart smoke::skipped (secrets not provisioned)")
+        return 2
     ctx = Context(repo=args.repo, token=token, api_key=api_key, runner=subprocess.run)
 
     if args.command == "cleanup":
         try:
+            verify_scratch(ctx, args.visibility)
             errors = cleanup(ctx, discover_root_sha(ctx))
         except SmokeError as exc:
             errors = [f"discover_root_sha: {exc}"]
@@ -513,10 +570,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1 if errors else 0
 
     try:
-        verdict = run_scenario(ctx, args)
-    except SmokeError as exc:
+        verdict = run_live(ctx, args)
+    except (SmokeError, OSError, ValueError, KeyError) as exc:
         print(
-            f"::error title=quickstart smoke ({args.install})::{redact(str(exc), (token, api_key))}"
+            f"::error title=quickstart smoke ({args.install}, {ctx.stage})::{redact(str(exc), (token, api_key))} "
+            f"https://github.com/{args.repo}/actions"
         )
         return 1
     where = f" Review run: {verdict.run_url}" if verdict.run_url else ""
