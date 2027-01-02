@@ -38,7 +38,6 @@ def _fresh_import(probe: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_enterprise_lazy_exports_resolve_submodules_and_dir() -> None:
     result = _fresh_import("""
 from importlib import import_module
@@ -72,7 +71,6 @@ def test_unknown_enterprise_attribute() -> None:
         getattr(enterprise, name)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_tracing_modules_report_zero_pyright_diagnostics() -> None:
     pyright = shutil.which("pyright")
     assert pyright is not None, "Install the pinned dev extra"
@@ -112,3 +110,11 @@ def test_missing_tracing_extra(monkeypatch: pytest.MonkeyPatch, sink: str) -> No
     monkeypatch.setitem(sys.modules, "opentelemetry", None)
     maybe_configure_logfire()
     assert isinstance(build_remote_sink(SimpleNamespace(type=sink)), NullSink)
+
+
+def test_enterprise_dir_after_from_import() -> None:
+    from mergecraft import enterprise
+    from mergecraft.enterprise import proxy
+
+    assert proxy is sys.modules["mergecraft.enterprise.proxy"]
+    assert dir(enterprise) == sorted(set(vars(enterprise)).union(enterprise.__all__))
