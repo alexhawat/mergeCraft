@@ -32,6 +32,8 @@ class GitHub:
         self.calls: list[tuple[str, str]] = []
         self.failure = ""
         self.pulls = 0
+        self.stale = False
+        self.extra: list[str] = []
 
     def run(self, args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert args[:2] == ["gh", "api"]
@@ -49,7 +51,7 @@ class GitHub:
                 )
             return subprocess.CompletedProcess(args, 0, "", "")
         if path.startswith("branches?"):
-            data = [[], [branch]]
+            data = [[{**branch, "name": name} for name in self.extra], [branch]]
         elif path.startswith("pulls?"):
             self.pulls += 1
             if self.pulls > 1 and self.failure == "api":
@@ -62,7 +64,7 @@ class GitHub:
         elif path == f"commits/{TIP}":
             data = {"commit": {"committer": {"date": "2020-01-01T00:00:00Z"}}}
         elif path in {f"compare/main...{TIP}", f"compare/test...{TIP}"}:
-            ahead = path.startswith("compare/main") or self.failure == "stale"
+            ahead = path.startswith("compare/main") or self.stale
             data = {
                 "status": "ahead" if ahead else "behind",
                 "ahead_by": int(ahead),
@@ -95,7 +97,6 @@ def test_encoding_control() -> None:
     assert quote("fix/é", safe="") == "fix%2F%C3%A9"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_protected_and_long_lived_branches_never_classified_deletable() -> None:
     script = tool()
     names = [
@@ -116,7 +117,6 @@ def test_protected_and_long_lived_branches_never_classified_deletable() -> None:
     assert script.classify("topic", True, set(), True, timedelta(), 30) == "protected"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_open_pr_head_excluded_even_when_merged_into_test() -> None:
     for repo in [REPO, "fork/mergeCraft"]:
         assert (
@@ -125,7 +125,6 @@ def test_open_pr_head_excluded_even_when_merged_into_test() -> None:
         )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_merged_into_test_but_not_main_still_merged(
     github: GitHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -138,7 +137,6 @@ def test_merged_into_test_but_not_main_still_merged(
     assert row["main"]["ahead"] == row["test"]["behind"] == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stale_days_boundary_and_measure_prefix_order() -> None:
     classify = tool().classify
     boundary = timedelta(days=30)
@@ -150,7 +148,6 @@ def test_stale_days_boundary_and_measure_prefix_order() -> None:
     assert classify("measure/x", False, set(), True, boundary, 1) == "merged"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_dry_run_issues_only_get_requests(
     github: GitHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -162,7 +159,6 @@ def test_dry_run_issues_only_get_requests(
     assert {method for method, _ in github.calls} == {"GET"}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("failure", ["tip", "pr", "protected", "api"])
 def test_apply_rechecks_tip_and_open_pr_before_delete(
     github: GitHub, capsys: pytest.CaptureFixture[str], failure: str
@@ -176,7 +172,6 @@ def test_apply_rechecks_tip_and_open_pr_before_delete(
     assert {method for method, _ in github.calls} == {"GET"}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("failure", ["", "409", "422", "500"])
 def test_branch_name_with_slash_url_encoded(
     github: GitHub, capsys: pytest.CaptureFixture[str], failure: str
@@ -191,7 +186,6 @@ def test_branch_name_with_slash_url_encoded(
     assert receipt[bucket] == [github.name]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(
     "args",
     [
@@ -208,9 +202,41 @@ def test_apply_invalid_arguments_do_not_contact_github(github: GitHub, args: lis
     assert not github.calls
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("name", ["main", "release/x", "chore/sync-main", "measure/x"])
 def test_no_implicit_cleanup_of_special_branches(github: GitHub, name: str) -> None:
     github.name = name
     assert tool().main(APPLY) == 0
     assert {method for method, _ in github.calls} == {"GET"}
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "allowed"),
+    [
+        ("topic", [], False),
+        ("topic", ["--include-measure"], False),
+        ("topic", ["--include-stale-unmerged"], True),
+        ("measure/x", ["--include-stale-unmerged"], False),
+        ("measure/x", ["--include-measure"], True),
+        ("dep_test", ["--include-measure", "--include-stale-unmerged"], False),
+    ],
+)
+def test_unmerged_cleanup_requires_matching_opt_in(
+    github: GitHub, name: str, flags: list[str], allowed: bool
+) -> None:
+    github.name = name
+    github.stale = True
+    assert tool().main([*APPLY, *flags]) == 0
+    assert [path for method, path in github.calls if method == "DELETE"] == (
+        ["git/refs/heads/" + quote(name, safe="")] if allowed else []
+    )
+
+
+def test_order_and_attempt_limit(github: GitHub, capsys: pytest.CaptureFixture[str]) -> None:
+    github.name = "a"
+    github.extra = ["z", "main", "j", "test"]
+    assert tool().main(["--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [row["name"] for row in report["branches"]] == ["main", "test", "a", "j", "z"]
+    assert tool().main([*APPLY, "--limit", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["deleted"] == ["a"]
+    assert [path for method, path in github.calls if method == "DELETE"] == ["git/refs/heads/a"]
