@@ -466,6 +466,9 @@ class ToolState:
     publication_incomplete: list[str] = field(default_factory=list)
     terminal_submission: TerminalSubmission | None = None
     terminal_submission_conflict: bool = False
+    budget_exhausted: bool = False
+    budget_finalization_attempted: bool = False
+    budget_finalization_submitted: bool = False
     reviewer_dispatch_errors: dict[str, str] = field(default_factory=dict)
     # D7 / #574 — per-reviewer findings recorded before terminal submission.
     reviewer_dispatch_runs: list[Any] = field(default_factory=list)
