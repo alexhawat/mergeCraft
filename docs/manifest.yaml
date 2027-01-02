@@ -361,6 +361,12 @@ pages:
     generator: null
     purpose: What a review spends, which settings change it, and where provider prices are recorded.
 
+  - path: docs/branch-hygiene.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Inventory remote branches and review a guarded cleanup batch.
+
   - path: docs/ci-tiers.md
     audience: contributor
     template: contributor
