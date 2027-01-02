@@ -223,3 +223,73 @@ Until an independently adjudicated corpus exists, treat every number here as
 provisional and do not describe the gate as calibrated. See
 [`eval-methodology.md`](eval-methodology.md) for corpus provenance and issue
 #140 for published precision/recall reporting.
+
+### Offline calibration protocol
+
+From a development checkout, use a dedicated private label export and a fresh
+output directory. Keep both out of version control. The script makes no
+provider calls, changes no settings and never publishes campaign results.
+
+```bash
+uv run python scripts/jev_threshold_calibration.py labels.jsonl --out .ignorelocal/jev-fit
+```
+
+Supply UTF-8 JSON Lines with one manifest followed by one object per finding.
+Do not reuse sealed campaign files. The manifest applies to every row.
+
+- Set `provenance` to `human-adjudicated`, `agent_seeded` to the boolean
+  `false` and `rater_ids` to an array of at least two distinct human IDs.
+  Set `label_status` to `unanimous`, `jointly_adjudicated` or
+  `independently_adjudicated` according to how the raters reached agreement.
+  For a single expert use `human-expert-labels` and one ID. Such runs are
+  always exploratory.
+- Each finding needs a globally unique `id`, a versioned decision `model`,
+  a numeric `score` in [0, 1] recording unit confidence, a human `label`
+  (`suppress`, `keep` or `escalate`) and an `adjudication` object with
+  `adjudicated_by` set to `human` and `at` set to an ISO 8601 timestamp
+  with time zone. Use opaque IDs because the report lists split membership.
+  Missing provenance, agent-generated truth, duplicate IDs and invalid rows
+  cause exit 2. Discard output from any failed run.
+
+The offline comparison maps Jev's possible, likely and certain confidence
+buckets to suppress, keep and escalate respectively. The two inclusive floors
+are `unit/v1.likely` and `unit/v1.certain`. These are evaluation labels only.
+Production still never suppresses a finding on that basis. The external
+combiner in issue #1645 used different inputs and cutoffs.
+
+The versioned `report.json` includes the SHA-256 of the validated manifest and
+ID-sorted rows serialized as a compact JSON array with sorted object keys.
+The first 64 bits seed the stratified shuffles. Each model gets 50 half/half
+splits by default (`--splits`, minimum 2). The fitter maximizes three-way
+accuracy on each training half, preferring floors closest to the shared
+defaults on ties. Both policies score exactly the same held-out items.
+
+Read the paired accuracy change alongside accuracy, Cohen's κ, and per-class
+precision and recall. Undefined values are null and excluded from summaries.
+Each test half has its own Wilson 95% accuracy interval. Mean, sample standard
+deviation, range and fifth and 95th percentiles describe split variance.
+Overlapping halves provide no independent replications. The proposal uses
+median training cutoffs across splits. Held-out scores describe the fitting
+procedure, so validate the final proposal on fresh findings before adoption.
+
+A successful command may still report `calibrated: false`. Check these
+conditions before proposing changes.
+
+1. Each class needs at least 15 findings per model. The report gives exact
+   counts and `insufficient_class_support` if any class falls short. Lowering
+   `--min-per-class` (minimum 2) is for smoke testing only and sets
+   `min_class_warning`. Constant scores cannot qualify.
+2. Mean held-out accuracy must match or beat the shared defaults. Set
+   `--min-improvement` to a fraction in [0, 1] before the run to require a
+   larger gain. The YAML omits unsupported, constant and below-margin models.
+3. Runs are advisory by default. Only after independently checking the human
+   raters, source records and export digest may an operator rerun with
+   `--verified-sha256` and that canonical digest. This flag records an operator
+   attestation. A digest alone cannot authenticate a person. Never attest
+   synthetic fixtures. A mismatch fails closed. All models must qualify for
+   the overall report to say `calibrated: true`.
+
+Review `thresholdsByModel.candidate.yaml` alongside the matching digest and
+report. It contains only the proposed map. If approved, submit selected
+entries under `jev.thresholdsByModel` in a separate settings PR with the
+validation evidence. Keep the existing model pin and shared defaults.
