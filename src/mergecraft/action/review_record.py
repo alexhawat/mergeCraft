@@ -23,6 +23,17 @@ if TYPE_CHECKING:
     )
 
 
+def _budget_finalization_note(state: ToolState) -> str:
+    """Expose the outcome of local recovery without quoting model output."""
+    if not state.budget_exhausted:
+        return ""
+    return (
+        "Run budget exhausted. "
+        f"`budget_finalization_attempted={str(state.budget_finalization_attempted).lower()}` "
+        f"`budget_finalization_submitted={str(state.budget_finalization_submitted).lower()}`"
+    )
+
+
 def _publication_record_lines(tool_state: ToolState) -> list[str]:
     """Record lines naming what GitHub shows when it differs from the recorded verdict.
 
@@ -350,6 +361,8 @@ async def _render_run_record(
         jev_advisory=jev_advisory,
     )
     publication_lines = _publication_record_lines(tool_state)
+    if note := _budget_finalization_note(tool_state):
+        publication_lines += ["", note]
     if approval_withheld_reason:
         publication_lines += [
             "",

@@ -42,6 +42,15 @@ outcome is `passed` or `failed`. An `inconclusive`, `configuration_error`,
 `infra_error` or `timed_out` run keeps its own code even when analyzer or
 reviewer findings include blockers.
 
+In the GitHub Action, exhausting a hard cost, token or tool-call limit
+leaves the review `inconclusive` (equivalent to exit `20`), even when the
+reviewer read every changed line. A trusted reviewer may finish once using
+buffered output or recorded findings for lines it already read. This local
+step opens no paid model call, grants no tools or read credit, and cannot
+approve the pull request. The run record and step summary report
+`budget_finalization_attempted` and `budget_finalization_submitted`.
+A wall-clock timeout remains `timed_out` (exit `50`).
+
 ## Other commands
 
 Non-review commands that fail after argument parsing typically exit
